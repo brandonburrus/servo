@@ -28,10 +28,11 @@ use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChildHandle, ChildSpec, CommittedPayload, Delivery, Error, Event,
     EventPayload, EventSink as _, EventStream, HistoryPage, Input, ModelInfo, PermissionAnswer,
-    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptReport, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing, StreamItem, TurnId,
-    TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
+    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptAdornment,
+    PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result,
+    SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    SlashCommandEntry, Spawned, Standing, StatusContribution, StreamItem, TurnId, TurnOutcome,
+    TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -42,9 +43,13 @@ use crate::events::Fanout;
 mod agents;
 mod jobs;
 mod log;
+mod prompt;
+mod slash;
 
 use agents::{Agent, Agents, Told};
 use log::Log;
+use prompt::Drawn;
+use slash::Slash;
 
 /// A session in another process.
 ///
@@ -58,6 +63,8 @@ pub struct RemoteSession {
     client: Client,
     log: Log,
     agents: Arc<Agents>,
+    slash: Arc<Slash>,
+    drawn: Drawn,
     seen: Arc<watch::Sender<Seen>>,
     /// Held by each message until it is on its way to the host. Its files go first, and the
     /// next message must not overtake it meanwhile.
@@ -74,6 +81,8 @@ struct Seen {
     turn: Option<TurnId>,
     /// How the last turn ended, with what it said.
     last: Option<Arc<TurnOutcome>>,
+    /// How many times the host told of its slash commands, which it does when they change.
+    commands: u64,
     /// How many things the host said have been taken, the events with them.
     taken: u64,
     /// How many messages are on their way.
@@ -113,6 +122,7 @@ impl Seen {
                 None => outcome,
             }));
         }
+        self.commands += u64::from(change.commands.is_some());
         self.state.merge(change);
     }
 }
@@ -129,8 +139,10 @@ impl Drop for RemoteSession {
     fn drop(&mut self) {
         // It holds the connection open for as long as it runs.
         self.following.abort();
+        self.slash.let_go();
         self.log.fanout.release();
         self.agents.end();
+        self.slash.end();
     }
 }
 
@@ -174,10 +186,13 @@ impl RemoteSession {
         }
         let seen = Arc::new(watch::Sender::new(seen));
         let agents = Arc::<Agents>::default();
+        let slash = Arc::<Slash>::default();
         let following = tokio::spawn(follow(
             from_host,
+            client.clone(),
             Arc::clone(&log.fanout),
             Arc::clone(&agents),
+            Arc::clone(&slash),
             Arc::clone(&seen),
         ));
         Ok(Arc::new_cyclic(|me| Self {
@@ -186,6 +201,8 @@ impl RemoteSession {
             client,
             log,
             agents,
+            slash,
+            drawn: Drawn::default(),
             seen,
             turnstile: Mutex::new(()),
             following,
@@ -212,6 +229,34 @@ impl RemoteSession {
             return Ok(());
         }
         self.client.call(Leave::default()).await.map(drop)
+    }
+
+    /// The slash commands of the session's plugins. Each runs in the host, and does what it
+    /// does to a surface through the services it is given here.
+    ///
+    /// They are the same objects for as long as the host has the same commands. There are
+    /// none until it has told of them, which it does within moments of being joined.
+    #[must_use]
+    pub fn slash_commands(&self) -> Vec<Arc<SlashCommandEntry>> {
+        let seen = self.seen.borrow();
+        let commands = seen.state.commands.as_deref();
+        self.slash.commands(&self.me, seen.commands, commands)
+    }
+
+    /// What the session's plugins draw around the prompt now. They are the same objects
+    /// while only what they draw changes.
+    #[must_use]
+    pub fn prompt_adornments(&self) -> Vec<Arc<dyn PromptAdornment>> {
+        let seen = self.seen.borrow();
+        let prompt = seen.state.prompt.as_ref();
+        let told = prompt.map_or(&[][..], |prompt| &prompt.adornments);
+        self.drawn.adornments(&self.me, told)
+    }
+
+    /// What the session's plugins have to report, which the host has chosen one of.
+    #[must_use]
+    pub fn statuses(&self) -> Vec<Arc<dyn StatusContribution>> {
+        vec![self.drawn.status(&self.me)]
     }
 
     /// Wait for the connection to end, and say whether the session had ended by then.
@@ -282,15 +327,17 @@ impl RemoteSession {
 /// Take everything the host says, until the connection ends.
 async fn follow(
     mut from_host: FromHost,
+    client: Client,
     fanout: Arc<Fanout>,
     agents: Arc<Agents>,
+    slash: Arc<Slash>,
     seen: Arc<watch::Sender<Seen>>,
 ) {
     while let Some(said) = from_host.next().await {
         let at = seen.borrow().taken;
         let (mut change, mut turn) = (None, None);
-        match said {
-            HostSaid::Event(StreamItem::Event { event, .. }) => {
+        match slash.take(&client, said) {
+            Some(HostSaid::Event(StreamItem::Event { event, .. })) => {
                 if let EventPayload::TurnStarted { turn_id, .. }
                 | EventPayload::TurnFinished { turn_id, .. } = &event.payload
                 {
@@ -299,13 +346,15 @@ async fn follow(
                 // It is written nowhere but here, so there is nothing to fail.
                 let _ = fanout.write(*event);
             }
-            HostSaid::Event(StreamItem::Lagged { dropped }) => fanout.lost(dropped),
-            HostSaid::AgentEvent(told) => agents.take(&told.agent, at, Told::Item(told.call)),
-            HostSaid::AgentClosed(closed) => agents.take(&closed.agent, at, Told::Closed),
-            HostSaid::State(state) => change = Some(*state),
-            HostSaid::Warn(warned) => drop(fanout.write(warning(warned))),
-            // Only for a slash command that runs in the host, and none is run.
-            _ => {}
+            Some(HostSaid::Event(StreamItem::Lagged { dropped })) => fanout.lost(dropped),
+            Some(HostSaid::AgentEvent(told)) => {
+                agents.take(&told.agent, at, Told::Item(told.call));
+            }
+            Some(HostSaid::AgentClosed(closed)) => agents.take(&closed.agent, at, Told::Closed),
+            Some(HostSaid::State(state)) => change = Some(*state),
+            Some(HostSaid::Warn(warned)) => drop(fanout.write(warning(warned))),
+            // Of a slash command that is over, or that nobody ran.
+            Some(_) | None => {}
         }
         seen.send_modify(|seen| {
             if let Some(change) = change {
@@ -319,6 +368,7 @@ async fn follow(
     seen.send_modify(|seen| seen.over = true);
     fanout.release();
     agents.end();
+    slash.end();
 }
 
 /// What the host warns this client of outside any slash command. It is in no log, and is

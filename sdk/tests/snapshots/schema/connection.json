@@ -5920,6 +5920,10 @@
     "SlashEnded": {
       "description": "The answer to [`RunSlash`].",
       "properties": {
+        "done": {
+          "description": "Whether it said that it did what was asked of it, which it says when nothing else\nshows that it did.",
+          "type": "boolean"
+        },
         "outcome": {
           "$ref": "#/$defs/SlashOutcome"
         }

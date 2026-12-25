@@ -303,7 +303,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `reload` | none | the `ReloadReport` |
 | `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
 | `answer` | `permission_id`, and `answer`: `"once"`, `{"session": [glob]}`, `{"always": [glob]}`, or `{"deny": {"reason"?}}`. A glob is `kind` (`command`\|`file`), `pattern`, and for a file its `access` | `{}`. The first answer counts: see "Permission answers" below |
-| `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended. One at a time for each client |
+| `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended, and `done?` when it said with `FrontendServices::done` that it did its work. One at a time for each client |
 | `slash.cancel` | none | `{}`. Refused for a command that does not allow it |
 | `page.detail` | `page_id`, `row` | `text` |
 | `aside.close` | `aside_id` | `{}` |

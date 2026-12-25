@@ -17,7 +17,8 @@ session in a host (`cli/src/host.rs`).
   agents, and `permission.rs` checks and gives an answer to a permission question.
   `client.rs` is a surface's end, and `remote.rs` a session over it that a surface holds as
   it would one of its own process: `remote/log.rs` keeps the events of a session or an
-  agent, and `remote/agents.rs` the agents a surface has open.
+  agent, `remote/agents.rs` the agents a surface has open, `remote/slash.rs` runs the
+  host's slash commands, and `remote/prompt.rs` has the status and the decorations.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
   makes the moment `open` answers with, for an agent too (`AgentHandle::watch` in
   `core/src/agents.rs`), and `core/src/queue.rs` keeps the queue's list.
@@ -60,6 +61,16 @@ session in a host (`cli/src/host.rs`).
 - **`RemoteSession` answers from what its one follower took.** A call returns only once
   everything the host said before the answer was taken (`call_in_place`), so nothing on it
   may answer from a reply alone when the events or `state` tell the same.
+- **A slash command of the host is served inside the stand-in's own `run`**
+  (`remote/slash.rs`). A surface judges a command by what is said during that call, such as
+  whether the lines behind it go out, so what the host asks or prints meanwhile must not be
+  given to the surface from any other task. The call itself is another task and holds the
+  turn until the host has answered: a `run` that was dropped would otherwise leave a command
+  going that the next one is refused for.
+- **The text of a page's row blocks the thread that reads it**, for as long as the host
+  takes. `PageDetail::text` is not async, so a surface reads it beside its loop.
+- **A stand-in stays the same `Arc` while what it stands for does.** A surface looks at the
+  list with its clock and puts it up again only when an entry is another one.
 - **A session method that `RemoteSession` lacks falls back to the SDK's default**, which
   says "none" or refuses without a word. Add it there when a surface starts to use it.
 - **The config is written after the session has taken an "always"**, never before

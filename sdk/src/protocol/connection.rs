@@ -735,13 +735,23 @@ pub enum SlashOutcome {
 #[non_exhaustive]
 pub struct SlashEnded {
     pub outcome: SlashOutcome,
+    /// Whether it said that it did what was asked of it, which it says when nothing else
+    /// shows that it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 impl SlashEnded {
+    /// How a command ended that did not say whether it did its work.
     #[must_use]
     pub fn new(outcome: SlashOutcome) -> Self {
-        Self { outcome }
+        Self {
+            outcome,
+            done: false,
+        }
     }
+
+    with_fields!(with_done => done: bool);
 }
 
 /// Cancel the slash command this client is running. One that does not allow it is

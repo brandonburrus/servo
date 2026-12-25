@@ -211,11 +211,11 @@ impl Tree {
         let started = servo_agent_core::start(session, hosted, children, fanout);
         let owner = Arc::new(Owner {
             closer: started.closer,
-            commands: Vec::new(),
+            commands: Mutex::default(),
             adornments: Vec::new(),
             statuses: Vec::new(),
         });
-        let mut frontend = FrontendHost::new(owner as Arc<dyn Sessions>);
+        let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>);
         if let Some(config) = config {
             frontend = frontend.with_config(config);
         }
@@ -227,6 +227,7 @@ impl Tree {
             blobs: Arc::default(),
             jobs: Arc::default(),
             names: Arc::default(),
+            owner,
             session: started.session,
         };
         Self {

@@ -36,12 +36,23 @@ impl Scripted {
 
     /// The next call, which has to be of `method`.
     pub(super) async fn asked(&mut self, method: &str) -> serde_json::Value {
-        let mut line = String::new();
-        let read = soon(method, self.far.read_line(&mut line)).await.unwrap();
-        assert!(read > 0, "the client left before {method}");
-        let call: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let call = self.next(method).await;
         assert_eq!(call["method"], method, "{call}");
         call
+    }
+
+    /// The next message, which has to be the answer to the host's call `id`.
+    pub(super) async fn answered(&mut self, id: u64) -> serde_json::Value {
+        let answer = self.next("an answer").await;
+        assert_eq!((&answer["id"], answer.get("method")), (&id.into(), None));
+        answer
+    }
+
+    async fn next(&mut self, what: &str) -> serde_json::Value {
+        let mut line = String::new();
+        let read = soon(what, self.far.read_line(&mut line)).await.unwrap();
+        assert!(read > 0, "the client left before {what}");
+        serde_json::from_str(&line).unwrap()
     }
 
     /// Write `lines` at once, so that the client reads them in one go.
