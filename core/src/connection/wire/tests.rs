@@ -453,6 +453,24 @@ async fn pieces_of_two_messages_may_take_turns() {
     assert_eq!(names(&read), ["between", "second", "first"]);
 }
 
+/// An empty piece holds no bytes, and what is kept of it takes room all the same.
+#[tokio::test]
+async fn only_so_many_messages_are_open_at_once_whatever_is_in_them() {
+    let open = |count: u64| (1..=count).map(|id| piece_line(id, "", false));
+    let most = OPEN_MOST as u64;
+    let message = encode_call(1, &RunSlash::new("last", ""));
+
+    let last = piece_line(most, &message, true);
+    let lines: String = open(most).chain([last]).collect();
+    let mut reader = Reader::new(lines.as_bytes(), ROOMY);
+    let read = reader.next().await.expect("they fit").expect("a message");
+    assert_eq!(names(&[read]), ["last"]);
+
+    let lines: String = open(most + 1).collect();
+    let refused = read_all(lines.as_bytes()).await;
+    assert!(matches!(refused, Err(WireError::MessageTooLong)));
+}
+
 #[tokio::test]
 async fn unfinished_messages_may_hold_the_limit_between_them_and_no_more() {
     let message = encode_call(1, &RunSlash::new("cost", ""));

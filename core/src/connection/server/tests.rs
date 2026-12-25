@@ -79,3 +79,14 @@ async fn an_answer_goes_behind_all_a_client_missed() {
         }
     }
 }
+
+/// A file of a message that waited goes back to its client, up to what one may have there.
+#[test]
+fn files_are_handed_back_until_a_client_has_as_much_as_it_may() {
+    let files = Files::default();
+    files.held().bytes = STAGED_MOST - 1;
+    files.have_room().expect("there is some");
+    files.keep(Attachment::new("a.txt", vec![b'a'; 2]));
+    let refused = files.have_room().expect_err("there is none").to_string();
+    assert!(refused.contains("send them first"), "{refused}");
+}

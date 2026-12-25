@@ -46,6 +46,9 @@ pub(crate) enum Incoming {
     Malformed { id: Option<u64>, message: String },
 }
 
+/// How many messages can be arriving in pieces at once: more than either side has waiting.
+const OPEN_MOST: usize = 1024;
+
 /// Why nothing more can be read. Each one ends the connection.
 #[derive(Debug)]
 pub(crate) enum WireError {
@@ -129,6 +132,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             return Err(WireError::MessageTooLong);
         }
         let mut message = self.pieces.remove(&piece.id).unwrap_or_default();
+        // Each takes room even while there is nothing in it.
+        if self.pieces.len() >= OPEN_MOST {
+            return Err(WireError::MessageTooLong);
+        }
         message.push_str(&piece.data);
         if !piece.last {
             self.pieces.insert(piece.id, message);

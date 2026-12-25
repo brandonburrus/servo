@@ -907,6 +907,7 @@ impl Served {
                 // A client this far behind may never read the answer, and the message
                 // would be nowhere: it stays in the queue until the answer can go out.
                 out.below(UNREAD_MOST).await;
+                files.have_room()?;
                 let input = session.take_queued(&asked.queue_id).await?;
                 let kept = input.attachments.into_iter().map(|file| files.keep(file));
                 Ok(Taken::new(input.text, kept.collect()).with_expand(input.expand))
@@ -1454,6 +1455,17 @@ impl Files {
             )));
         }
         Ok(self.keep(file))
+    }
+
+    /// Whether files that were attached before can be handed back to the client, whatever
+    /// their size: they are in the log already.
+    fn have_room(&self) -> Result<()> {
+        if self.held().bytes < STAGED_MOST {
+            return Ok(());
+        }
+        Err(Error::Invalid(
+            "too many files are attached already: send them first".to_owned(),
+        ))
     }
 
     fn keep(&self, file: Attachment) -> StagedFile {
