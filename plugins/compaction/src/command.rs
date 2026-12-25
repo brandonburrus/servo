@@ -86,6 +86,11 @@ impl Compact {
         };
         match compact(session, run).await {
             Ok(Outcome::Compacted(_)) => {}
+            // What was asked was not done, which a notice does not say.
+            Ok(blocked @ Outcome::Blocked { .. }) => services.warn(&Warning::new(
+                blocked.describe(),
+                "check the pre_compaction hook named in the reason, then retry /compact",
+            )),
             Ok(outcome) => services.notice(NoticeKind::Compaction, &outcome.describe()),
             Err(reason) => services.warn(&Warning::new(
                 format!("compaction failed and changed nothing: {reason}"),

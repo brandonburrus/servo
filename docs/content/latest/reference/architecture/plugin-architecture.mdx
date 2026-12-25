@@ -135,6 +135,12 @@ explicit `/reload` builds a fresh set and calls `Plugin::register` again, then
 swaps the frozen set into the session only after the whole refresh succeeds;
 contributions are never registered per turn.
 
+An interactive start registers the set more than once. The first pass reads only
+the user's own config, so the frontend can draw before the project is checked.
+`SessionControl::startup` registers again with what the project may set, and a
+start that goes on after the trust question registers once more. See
+[Startup and presentation](/reference/plugin-sdk/frontends/#startup-and-presentation).
+
 <Blocks>
   <Block title="Command" icon="square-terminal">
 A program reachable through the model's `bash` tool, with a spec, help, and an

@@ -25,10 +25,13 @@ const HELD_FOR: Duration = Duration::from_secs(2);
 /// The config of the command that is starting is not used: it is about that command, and
 /// what is deleted can be from another project.
 pub(crate) fn sweep() {
+    say(&sweep_unsaid());
+}
+
+/// [`sweep`], giving back what there is to say, for a caller that cannot say it yet.
+pub(crate) fn sweep_unsaid() -> Vec<String> {
     // A command that cannot find the store says so itself.
-    if let Ok((store, _)) = sessions::store() {
-        say(&swept(&store));
-    }
+    sessions::store().map_or_else(|_| Vec::new(), |(store, _)| swept(&store))
 }
 
 /// Delete the run that started with `top`, which has ended.
@@ -40,7 +43,7 @@ pub(crate) fn delete(top: &SessionId, overrides: &[ConfigOverride]) {
     });
 }
 
-fn say(lines: &[String]) {
+pub(crate) fn say(lines: &[String]) {
     for line in lines {
         eprintln!("{}", style::literal(format_args!("warning: {line}")));
     }

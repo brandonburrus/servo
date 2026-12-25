@@ -890,3 +890,34 @@ fn json_output_spells_controls_and_bidi_and_still_parses() {
     let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
     assert_eq!(parsed, value);
 }
+
+#[test]
+fn reading_the_servers_walks_each_checkout_once() {
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    for (cwd, expected) in checkouts.each() {
+        let sources = checkouts.sources(&cwd);
+        let (walks, loaded) = checkouts.walks(|| load(listing_verb(), &sources).expect("loads"));
+
+        assert!(loaded.resolved.servers.contains_key("demo"));
+        assert_eq!(walks, expected, "{}", cwd.display());
+    }
+}
+
+/// An approval is kept, so it is decided on the project as it is when it is given and
+/// not on the one the servers were read from.
+#[test]
+fn approving_a_server_of_a_project_that_has_changed_is_refused() {
+    let checkouts = crate::checkouts::Checkouts::trusted();
+    let loaded = load(listing_verb(), &checkouts.sources(&checkouts.main())).expect("loads");
+
+    checkouts.edit_skill();
+    let refused = approve(&loaded, "demo", &mut Vec::new()).expect_err("changed");
+
+    assert!(
+        refused
+            .message()
+            .contains("not trusted for its current content"),
+        "{}",
+        refused.message()
+    );
+}

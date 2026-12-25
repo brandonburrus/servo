@@ -9,10 +9,15 @@
 //!
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
+use crate::config::path_name;
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -22,6 +27,12 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::{PROJECT_FILE, Sha256Hex};
 use sha2::{Digest as _, Sha256};
 
+#[cfg(any(test, feature = "testing"))]
+mod walks;
+
+#[cfg(any(test, feature = "testing"))]
+pub use walks::project_walks;
+
 /// The trust store filename under Servo's home directory.
 pub use servo_agent_sdk::TRUST_FILE;
 
@@ -30,6 +41,14 @@ pub const TRUST_VERSION: u64 = 2;
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
+
+/// The most threads that read one project's directories. Four take half the time of one.
+/// Eight spend what they add in the kernel, and are hardly faster than four.
+const MAX_WALK_THREADS: usize = 4;
+
+/// How many directories have to wait before a walk gets more threads. Most projects never
+/// have this many waiting, and so never pay for a thread.
+const HELPED_FROM: usize = 64;
 
 /// `.git`, `commondir`, and `gitdir` each hold one path.
 const MAX_GIT_POINTER_BYTES: u64 = 4096;
@@ -44,6 +63,7 @@ const MAX_PLUGIN_ID_LEN: usize = 64;
 pub struct TrustError {
     problem: String,
     hint: String,
+    project: Option<ProjectRoot>,
 }
 
 impl TrustError {
@@ -51,7 +71,15 @@ impl TrustError {
         Self {
             problem: problem.into(),
             hint: hint.into(),
+            project: None,
         }
+    }
+
+    /// This failure to read what the store says of the project at `root`, whose content
+    /// was read.
+    pub(crate) fn of_project(mut self, root: ProjectRoot) -> Self {
+        self.project = Some(root);
+        self
     }
 
     pub fn problem(&self) -> &str {
@@ -60,6 +88,12 @@ impl TrustError {
 
     pub fn hint(&self) -> &str {
         &self.hint
+    }
+
+    /// The project whose content could be read, when a review failed only at the store.
+    /// It is known to exist and is not trusted, which is not the same as no project.
+    pub fn project(&self) -> Option<&ProjectRoot> {
+        self.project.as_ref()
     }
 }
 
@@ -182,7 +216,13 @@ impl ProjectContent {
     /// Resolve the project root containing `cwd` and fingerprint every
     /// `.servo.json`, `SKILL.md`, and agent definition in that project.
     pub fn resolve(cwd: &Path) -> Result<Self, TrustError> {
-        let root = ProjectRoot::resolve(cwd)?;
+        Self::of(ProjectRoot::resolve(cwd)?)
+    }
+
+    /// [`resolve`](Self::resolve) for a root that already is.
+    pub(crate) fn of(root: ProjectRoot) -> Result<Self, TrustError> {
+        #[cfg(any(test, feature = "testing"))]
+        walks::record(root.as_path());
         let (digest, files) = project_digest(root.as_path(), project_files(root.as_path())?)?;
         Ok(Self {
             root,
@@ -213,23 +253,195 @@ impl ProjectContent {
 /// Symlinked files and directories are followed with cycle detection so an
 /// out-of-tree target cannot change under a trusted path unnoticed.
 fn project_files(root: &Path) -> Result<Vec<String>, TrustError> {
-    let mut files = Vec::new();
-    let mut ancestors = BTreeSet::new();
-    if let Ok(canonical) = fs::canonicalize(root) {
-        ancestors.insert(canonical);
+    project_files_within(root, MAX_PROJECT_DIRS, Threads::available())
+}
+
+/// [`project_files`] for a project of at most `limit` directories, read by `threads`.
+fn project_files_within(
+    root: &Path,
+    limit: usize,
+    threads: Threads,
+) -> Result<Vec<String>, TrustError> {
+    let worktrees = linked_worktrees(root);
+    files_below(root, limit, threads, &|directory, files| {
+        read_directory(root, directory, &worktrees, files)
+    })
+}
+
+/// How a walk is shared out.
+#[derive(Clone, Copy)]
+struct Threads {
+    /// The most that read directories, the calling one included.
+    most: usize,
+    /// How many directories have to wait before the calling thread gets help.
+    helped_from: usize,
+    builder: fn() -> thread::Builder,
+}
+
+impl Threads {
+    fn available() -> Self {
+        Self {
+            most: thread::available_parallelism()
+                .map_or(1, |runs| runs.get().min(MAX_WALK_THREADS)),
+            helped_from: HELPED_FROM,
+            builder: || thread::Builder::new().name("servo-trust".to_owned()),
+        }
     }
-    let mut directories = 0;
-    collect_project_files(
+}
+
+/// Records the trust files in a directory and returns the directories to walk below it.
+type Read<'a> = dyn Fn(&Arc<Directory>, &mut Vec<String>) -> Result<Vec<Arc<Directory>>, TrustError>
+    + Sync
+    + 'a;
+
+/// Every file `read` records below `root`, sorted.
+fn files_below(
+    root: &Path,
+    limit: usize,
+    threads: Threads,
+    read: &Read<'_>,
+) -> Result<Vec<String>, TrustError> {
+    let walk = Walk {
         root,
-        Path::new(""),
-        &linked_worktrees(root),
-        &mut ancestors,
-        &mut directories,
-        &mut files,
-    )?;
+        limit,
+        read,
+        queue: Mutex::new(Queue {
+            waiting: vec![Directory::root(root)],
+            reading: 0,
+            found: 1,
+            files: Vec::new(),
+            failure: None,
+        }),
+        changed: Condvar::new(),
+    };
+    let shared = walk.read_until(threads.helped_from);
+    if shared {
+        thread::scope(|scope| {
+            for _ in 1..threads.most {
+                let helper =
+                    (threads.builder)().spawn_scoped(scope, || walk.read_until(usize::MAX));
+                // The threads there are read everything, only slower.
+                if helper.is_err() {
+                    break;
+                }
+            }
+            walk.read_until(usize::MAX);
+        });
+    }
+    let queue = walk
+        .queue
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    match queue.failure {
+        None => {}
+        Some(Failure::Panicked(panic)) => resume_unwind(panic),
+        // Which of several failures came first is up to the scheduler. One thread meets
+        // them in the order the directories list them, so the walk is done again for the
+        // one to name. A project that is refused pays for up to a second walk.
+        Some(Failure::Refused(error)) if shared => {
+            let alone = Threads {
+                helped_from: usize::MAX,
+                ..threads
+            };
+            return Err(files_below(root, limit, alone, read).err().unwrap_or(error));
+        }
+        Some(Failure::Refused(error)) => return Err(error),
+    }
+    let mut files = queue.files;
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// A walk, as the threads that read for it share it.
+struct Walk<'a> {
+    root: &'a Path,
+    limit: usize,
+    read: &'a Read<'a>,
+    queue: Mutex<Queue>,
+    /// Signalled when a directory waits for another thread, and when the walk is over.
+    changed: Condvar,
+}
+
+struct Queue {
+    waiting: Vec<Arc<Directory>>,
+    /// How many are being read. Each can still add to `waiting`, so an empty queue is
+    /// the end of the walk only when this is zero.
+    reading: usize,
+    /// How many were found. Counted then and not when read, so links that multiply the
+    /// paths to a directory cannot grow the queue far past the limit.
+    found: usize,
+    files: Vec<String>,
+    /// Nothing more is read once this is set.
+    failure: Option<Failure>,
+}
+
+enum Failure {
+    Refused(TrustError),
+    /// Kept, because a thread that unwound out of the walk would leave the others
+    /// waiting for what it was reading.
+    Panicked(Box<dyn Any + Send>),
+}
+
+impl Walk<'_> {
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Read directories until the walk is over or `many` of them wait, and say whether
+    /// any still has to be read.
+    ///
+    /// A thread sleeps only while another is reading, and whoever reads comes back to
+    /// the queue, so the last one to come back finds the walk over and wakes the others.
+    fn read_until(&self, many: usize) -> bool {
+        let mut files = Vec::new();
+        let mut queue = self.queue();
+        while queue.failure.is_none() && queue.waiting.len() < many {
+            let Some(directory) = queue.waiting.pop() else {
+                if queue.reading == 0 {
+                    break;
+                }
+                queue = self
+                    .changed
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            queue.reading += 1;
+            // One is enough: it wakes the next in the same way.
+            if !queue.waiting.is_empty() {
+                self.changed.notify_one();
+            }
+            drop(queue);
+            let read = catch_unwind(AssertUnwindSafe(|| (self.read)(&directory, &mut files)));
+            queue = self.queue();
+            queue.reading -= 1;
+            match read {
+                Ok(Ok(found)) => {
+                    queue.found += found.len();
+                    queue.waiting.extend(found);
+                    if queue.found > self.limit {
+                        queue.failure = Some(Failure::Refused(self.too_large()));
+                    }
+                }
+                Ok(Err(error)) => queue.failure = Some(Failure::Refused(error)),
+                Err(panic) => queue.failure = Some(Failure::Panicked(panic)),
+            }
+        }
+        queue.files.append(&mut files);
+        self.changed.notify_all();
+        queue.failure.is_none() && !queue.waiting.is_empty()
+    }
+
+    fn too_large(&self) -> TrustError {
+        TrustError::new(
+            format!(
+                "the project at {} has too many directories to verify its trust content",
+                self.root.display()
+            ),
+            "remove generated directory trees from the project or keep the repository smaller",
+        )
+    }
 }
 
 /// Fingerprint `files` by the path and exact bytes of each, and each by its own
@@ -335,8 +547,10 @@ fn difference(worktree: &ProjectContent, checkout: &ProjectContent) -> Option<St
             .files
             .binary_search_by(|(path, _)| path.cmp(relative))
         {
-            Err(_) => Some(format!("{relative} is not there")),
-            Ok(at) if checkout.files[at].1 != *bytes => Some(format!("{relative} differs there")),
+            Err(_) => Some(format!("{} is not there", path_name(relative))),
+            Ok(at) if checkout.files[at].1 != *bytes => {
+                Some(format!("{} differs there", path_name(relative)))
+            }
             Ok(_) => None,
         }
     })
@@ -353,6 +567,44 @@ pub enum Standing {
     /// Not trusted. The reason is set for a worktree of a checkout the person
     /// granted, which they would expect to carry over.
     Untrusted(Option<String>),
+}
+
+impl Standing {
+    /// Whether the project is trusted, by its own grant or an inherited one.
+    pub fn is_trusted(&self) -> bool {
+        !matches!(self, Self::Untrusted(_))
+    }
+}
+
+/// One look at a project's trust: the content it was walked to, where the trust store
+/// has it stand, and what is approved there.
+///
+/// It is as old as that walk, so it decides for one start, reload, or command and is not
+/// kept for a later one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustReview {
+    content: ProjectContent,
+    standing: Standing,
+    approvals: Vec<ProjectApproval>,
+}
+
+impl TrustReview {
+    pub fn content(&self) -> &ProjectContent {
+        &self.content
+    }
+
+    pub fn standing(&self) -> &Standing {
+        &self.standing
+    }
+
+    /// What [`TrustStore::approvals`] gives for this content.
+    pub fn approvals(&self) -> &[ProjectApproval] {
+        &self.approvals
+    }
+
+    pub fn is_trusted(&self) -> bool {
+        self.standing.is_trusted()
+    }
 }
 
 /// Whether the walk leaves out the directory at `path`, whose canonical form is
@@ -381,66 +633,104 @@ fn is_skipped_worktree(
         && !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
 }
 
-fn collect_project_files(
-    root: &Path,
-    relative: &Path,
-    worktrees: &BTreeSet<PathBuf>,
-    ancestors: &mut BTreeSet<PathBuf>,
-    directories: &mut usize,
-    files: &mut Vec<String>,
-) -> Result<(), TrustError> {
-    let directory = root.join(relative);
-    *directories += 1;
-    if *directories > MAX_PROJECT_DIRS {
-        return Err(TrustError::new(
-            format!(
-                "the project at {} has too many directories to verify its trust content",
-                root.display()
-            ),
-            "remove generated directory trees from the project or keep the repository smaller",
-        ));
+/// A directory the walk has found.
+struct Directory {
+    /// Its path below the root.
+    relative: PathBuf,
+    canonical: PathBuf,
+    /// The directory that lists it, or `None` for the root.
+    parent: Option<Arc<Directory>>,
+}
+
+impl Directory {
+    fn root(root: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            relative: PathBuf::new(),
+            // A root that cannot be resolved fails when it is read, which says why.
+            canonical: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+            parent: None,
+        })
     }
-    let entries = fs::read_dir(&directory).map_err(|error| content_error(&directory, error))?;
-    add_trust_files(root, relative, files)?;
+
+    /// Whether `canonical` is this directory or one on the way to it. Only those are
+    /// left out as cycles: a directory that two links reach is walked for each, because
+    /// a loader can open its files by either path.
+    fn is_within(&self, canonical: &Path) -> bool {
+        std::iter::successors(Some(self), |directory| directory.parent.as_deref())
+            .any(|directory| directory.canonical == canonical)
+    }
+}
+
+/// Record the trust files in `directory` and return the directories to walk below it.
+///
+/// The listing already says what each entry is, and a real directory's canonical path is
+/// its parent's plus its name, so only a symlink is looked up. Most entries of a large
+/// project are build output, and looking up each would be most of the time a walk takes.
+fn read_directory(
+    root: &Path,
+    directory: &Arc<Directory>,
+    worktrees: &BTreeSet<PathBuf>,
+    files: &mut Vec<String>,
+) -> Result<Vec<Arc<Directory>>, TrustError> {
+    let path = root.join(&directory.relative);
+    let entries = match fs::read_dir(&path) {
+        Ok(entries) => entries,
+        // It was there when its parent was listed, and a build may be rewriting the tree.
+        // One that is gone holds nothing a loader could open.
+        Err(error)
+            if directory.parent.is_some() && error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(content_error(&path, error)),
+    };
+    add_trust_files(root, &directory.relative, files)?;
+    let mut found = Vec::new();
     let mut hidden = false;
     for entry in entries {
-        let entry = entry.map_err(|error| content_error(&directory, error))?;
+        let entry = entry.map_err(|error| content_error(&path, error))?;
         let name = entry.file_name();
         if name == ".git" {
             continue;
         }
         hidden |= name.as_encoded_bytes().starts_with(b".");
-        let child_relative = relative.join(&name);
         let path = entry.path();
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
+        let listed = entry.file_type();
+        let is_link = listed.as_ref().is_ok_and(fs::FileType::is_symlink);
+        let kind = if is_link {
+            fs::metadata(&path).map(|metadata| metadata.file_type())
+        } else {
+            listed
+        };
+        match kind {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(content_error(&path, error)),
-        };
-        if metadata.is_dir() {
-            let canonical = fs::canonicalize(&path).map_err(|error| content_error(&path, error))?;
-            if is_skipped_worktree(&path, &child_relative, &canonical, worktrees)
-                || !ancestors.insert(canonical.clone())
-            {
-                continue;
-            }
-            collect_project_files(
-                root,
-                &child_relative,
-                worktrees,
-                ancestors,
-                directories,
-                files,
-            )?;
-            ancestors.remove(&canonical);
         }
+        let canonical = if is_link {
+            fs::canonicalize(&path).map_err(|error| content_error(&path, error))?
+        } else {
+            directory.canonical.join(&name)
+        };
+        let relative = directory.relative.join(&name);
+        if is_skipped_worktree(&path, &relative, &canonical, worktrees)
+            || directory.is_within(&canonical)
+        {
+            continue;
+        }
+        found.push(Arc::new(Directory {
+            relative,
+            canonical,
+            parent: Some(Arc::clone(directory)),
+        }));
     }
     // Looked for only beside a dot name, because this runs for every directory of
     // the project. No filesystem folds another character to a dot.
     if hidden {
-        add_agent_files(root, relative, files)?;
+        add_agent_files(root, &directory.relative, files)?;
     }
-    Ok(())
+    Ok(found)
 }
 
 /// Record the trust files in one directory, asking for each by the name its
@@ -530,6 +820,58 @@ impl StoreState {
             .is_some_and(|digest| digest == content.digest.as_str())
     }
 
+    /// Where `content` stands. `inheritance` is what [`Self::inheritance`] gives, asked
+    /// for only without a grant of its own, because it walks the main checkout.
+    fn standing(
+        &self,
+        content: &ProjectContent,
+        inheritance: impl FnOnce() -> Standing,
+    ) -> Standing {
+        if self.granted(content) {
+            Standing::Granted
+        } else {
+            inheritance()
+        }
+    }
+
+    /// Where `content` stands and what is approved for it, from one walk of the main
+    /// checkout for both, or none when neither needs one: a grant of its own says where it
+    /// stands, and when nothing is approved for another root there is nothing to inherit.
+    fn review(self, content: ProjectContent) -> TrustReview {
+        let root = &content.root.0;
+        let granted = self.granted(&content);
+        let inheritance = if granted && self.approvals.keys().all(|(other, _, _)| other == root) {
+            Standing::Untrusted(None)
+        } else {
+            self.inheritance(&content)
+        };
+        let own = granted.then(|| content.root.clone());
+        let checkout = match &inheritance {
+            Standing::Inherited(checkout) => Some(checkout.clone()),
+            _ => None,
+        };
+        let roots: Vec<ProjectRoot> = own.into_iter().chain(checkout).collect();
+        let standing = self.standing(&content, || inheritance);
+        let approvals = self
+            .approvals
+            .into_iter()
+            .filter_map(|((root, plugin, entry), definition)| {
+                let root = roots.iter().find(|given| given.as_path() == root)?;
+                Some(ProjectApproval {
+                    root: root.clone(),
+                    plugin,
+                    entry,
+                    definition_sha256: Sha256Hex::new(definition),
+                })
+            })
+            .collect();
+        TrustReview {
+            content,
+            standing,
+            approvals,
+        }
+    }
+
     /// Whether `content` takes the trust of its repository's main checkout,
     /// whatever its own root was granted: `Inherited`, or `Untrusted` with why.
     fn inheritance(&self, content: &ProjectContent) -> Standing {
@@ -540,14 +882,10 @@ impl StoreState {
         };
         let worktree = format!("it is a worktree of {}", main.display());
         let untrusted = |why: String| Standing::Untrusted(Some(why));
-        let checkout = match ProjectContent::resolve(&main) {
-            Ok(checkout) => checkout,
-            Err(error) => {
-                return untrusted(format!(
-                    "{worktree}, which could not be read: {}",
-                    error.problem()
-                ));
-            }
+        // The error names a path in the repository, which is not for the reason: running
+        // `servo trust status` in that checkout says it.
+        let Ok(checkout) = ProjectContent::resolve(&main) else {
+            return untrusted(format!("{worktree}, which could not be read"));
         };
         if !self.granted(&checkout) {
             return untrusted(format!(
@@ -598,12 +936,19 @@ impl TrustStore {
         &self.path
     }
 
+    /// Everything the store says of `content`, from one read of it and at most one walk
+    /// of the main checkout. A store that cannot be read is an error, as for
+    /// [`status`](Self::status).
+    pub fn review(&self, content: ProjectContent) -> Result<TrustReview, TrustError> {
+        Ok(self.read_state()?.review(content))
+    }
+
     /// Whether this exact project content is trusted, by its own grant or an
     /// inherited one. A missing store trusts nothing; a malformed or unreadable
     /// store is an error, so callers fail closed. A version 1 store is read
     /// without error but grants no trust.
     pub fn status(&self, content: &ProjectContent) -> Result<bool, TrustError> {
-        Ok(!matches!(self.standing(content)?, Standing::Untrusted(_)))
+        Ok(self.standing(content)?.is_trusted())
     }
 
     /// Where `content` stands, with what decided it.
@@ -612,10 +957,7 @@ impl TrustStore {
     /// changing the main checkout ends it at once.
     pub fn standing(&self, content: &ProjectContent) -> Result<Standing, TrustError> {
         let state = self.read_state()?;
-        if state.granted(content) {
-            return Ok(Standing::Granted);
-        }
-        Ok(state.inheritance(content))
+        Ok(state.standing(content, || state.inheritance(content)))
     }
 
     pub fn roots(&self) -> Result<Vec<ProjectRoot>, TrustError> {
@@ -727,26 +1069,7 @@ impl TrustStore {
     /// definition, not the files it runs, so a script it names runs as the
     /// worktree's branch has it.
     pub fn approvals(&self, content: &ProjectContent) -> Result<Vec<ProjectApproval>, TrustError> {
-        let state = self.read_state()?;
-        let own = state.granted(content).then(|| content.root.clone());
-        let checkout = match state.inheritance(content) {
-            Standing::Inherited(checkout) => Some(checkout),
-            _ => None,
-        };
-        let roots: Vec<ProjectRoot> = own.into_iter().chain(checkout).collect();
-        Ok(state
-            .approvals
-            .into_iter()
-            .filter_map(|((root, plugin, entry), definition)| {
-                let root = roots.iter().find(|given| given.as_path() == root)?;
-                Some(ProjectApproval {
-                    root: root.clone(),
-                    plugin,
-                    entry,
-                    definition_sha256: Sha256Hex::new(definition),
-                })
-            })
-            .collect())
+        Ok(self.review(content.clone())?.approvals)
     }
 
     fn read_state(&self) -> Result<StoreState, TrustError> {
@@ -1114,16 +1437,7 @@ pub struct ProjectTrust {
 
 impl ProjectTrust {
     pub fn resolve(cwd: &Path, store: &TrustStore) -> Result<Self, TrustError> {
-        let content = ProjectContent::resolve(cwd)?;
-        let (trusted, why) = match store.standing(&content)? {
-            Standing::Untrusted(why) => (false, why),
-            Standing::Granted | Standing::Inherited(_) => (true, None),
-        };
-        Ok(Self {
-            content,
-            trusted,
-            why,
-        })
+        Ok(Self::from(&store.review(ProjectContent::resolve(cwd)?)?))
     }
 
     pub fn new(content: ProjectContent, trusted: bool) -> Self {
@@ -1166,6 +1480,19 @@ impl ProjectTrust {
                 self.root()
             ),
         ))
+    }
+}
+
+impl From<&TrustReview> for ProjectTrust {
+    fn from(review: &TrustReview) -> Self {
+        Self {
+            content: review.content.clone(),
+            trusted: review.is_trusted(),
+            why: match &review.standing {
+                Standing::Untrusted(why) => why.clone(),
+                Standing::Granted | Standing::Inherited(_) => None,
+            },
+        }
     }
 }
 

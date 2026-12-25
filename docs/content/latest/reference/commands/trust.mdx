@@ -101,18 +101,51 @@ Headless runs (`servo run`) never prompt: an untrusted project whose config sets
 gated keys exits 2 with an error naming the root and keys and a hint to run
 `servo trust grant`.
 
-Bare `servo` asks inside the TUI before opening a session: a question box
-replaces the prompt field and offers `Trust` and `Decline` (`j`/`k` or the arrow
-keys move, Enter or Space chooses, and Esc or Ctrl-C declines). It asks for any
+Bare `servo` and `servo session resume` ask inside the TUI, which is on screen
+before the check starts and opens no session until you answer. They ask for any
 untrusted project workspace (a repository or a directory with project config),
-even when the config sets no gated keys. Accepting records the root and its
-current content digest and loads the project's config; the answer re-checks the
-content and refuses the grant if it changed while the question was open.
-Declining follows the user-only `trust.deny_behavior`:
+even when the config sets no gated keys. A question box replaces the prompt field:
 
-- `quit` (default): exit without starting a session.
+```text
+This config sets mcp.servers. Project /path/to/project is not trusted.
+Trust this project and load its config?
+
+  Trust
+  Decline and quit
+```
+
+With no gated keys it reads `Project /path/to/project is not trusted.` and
+`Trust this project?`. In a worktree, any reason that `servo trust status` gives
+follows `not trusted`, cut in the middle when it is longer than 200 characters.
+
+No choice is marked when the question opens. The arrow keys mark one, `Enter`
+takes the marked one, and `Esc` or `Ctrl+C` declines. See
+[Trust question](/reference/configuration/keybinds/#trust-question) for every key.
+
+Accepting records the root and its current content digest and loads the project's
+config. The answer checks the content again and refuses the grant if it changed
+while the question was open. Declining follows the user-only
+`trust.deny_behavior`:
+
+- `quit` (default): exit without starting a session, and print a line that names
+  `servo trust grant`. The choice reads `Decline and quit`. Lines you sent before
+  you declined are kept in your input history.
 - `no_config`: start with every layer of the untrusted project's config skipped
-  and a visible notice naming its keys.
+  and a warning naming its keys. The choice reads
+  `Decline and open without its config`. Lines you sent before you declined
+  [come back unsent](/reference/built-in-plugins/tui/#lines-that-wait).
+
+### How gated keys are named
+
+The question, the notice after declining, the headless error, and `servo doctor`
+name the gated keys the same way. A list of up to 8 keys and 80 characters is
+given whole. A longer one names `hooks.handlers` and `mcp.servers` first when the
+config sets anything under them, then other keys up to 8 names in all, and ends
+with `and N more`.
+
+Key names come from the project, so each part of one is cut with `…` at the first
+character that is not a letter, a digit, or one of `_`, `-`, `/`, `:`, `@`, and
+`$`. A whole name is cut at 64 characters.
 
 A child session inherits the parent surface's policy and never prompts on its
 own. Security-key violations remain hard errors regardless of trust or deny

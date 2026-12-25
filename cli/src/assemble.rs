@@ -1003,8 +1003,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that
     // landed despite one is replayed once, which repeats a line rather than
-    // losing it. A file this run could not read is not its to remove.
-    if session.log_failure().is_none() && rewrite {
+    // losing it. A file this run could not read is not its to remove. A new
+    // session has none, and clearing it would only sync the log before the first
+    // prompt.
+    if resuming && rewrite && session.log_failure().is_none() {
         open.forget_reaped();
     }
     // The sessions below are closed after the one above them has written what it

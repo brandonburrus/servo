@@ -278,6 +278,22 @@ fn the_list_takes_exactly_its_keys_and_a_box_ignores_what_is_held() {
     }
 }
 
+/// A picker opens because somebody asked for it, so letters read it. The question asked
+/// before a session comes up by itself, where they are a line being typed.
+#[test]
+fn letters_and_space_answer_a_picker_and_not_the_startup_question() {
+    let keys = Keymap::default();
+    for (typed, action) in [
+        ('j', KeyAction::PickerNext),
+        ('k', KeyAction::PickerPrevious),
+        (' ', KeyAction::PickerChoose),
+    ] {
+        let typed = press(KeyCode::Char(typed), KeyModifiers::NONE);
+        assert_eq!(keys.picker(&typed), Some(action));
+        assert_eq!(keys.startup(&typed), None, "{typed:?}");
+    }
+}
+
 /// The floated answer is a place of its own: its keys are looked up in it and
 /// nowhere else, and a letter is bindable there because it has nothing to type
 /// into.

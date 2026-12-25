@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Measure the TUI's first frame and its keypress-to-render from its own trace.
+"""Measure the TUI's first frame, when it can take a prompt, and its keypress-to-render,
+all from its own trace.
 
 The surface writes one line per frame to the file `SERVO_TUI_TRACE` names, so the
 latencies are the surface's own. Each line says when the frame landed on the wall
 clock, which is the same clock this harness reads, so cold start is the gap
 between spawning the binary and that stamp rather than the moment a poll noticed
-the line: config load, the session open, the log replay, and the render are all in
-it, and none of the harness's own latency is.
+the line. Loading the person's own config and the render are in it, and none of the
+harness's own latency is. The first line that says `ready=true` is timed the same way:
+from that frame on, a prompt can be sent, so the project's trust check, its config, the
+session open, and the log replay are in that one.
 
 A keystroke is timed from the write to that same stamp: the key waits in the
 terminal's buffer until the loop reads it, and that wait is part of what pressing
@@ -14,24 +17,45 @@ a key costs, so a measurement taken from the surface's own read would leave it
 out. The stamp is the frame's, not the poll's, so the harness's latency after the
 frame landed is not in it.
 
-    python3 scripts/tui-bench.py [--runs N] [--binary PATH] [--agents N]
-        [--json PATH] [--baseline PATH] [--regression PCT]
+    python3 scripts/tui-bench.py [--runs N] [--binary PATH]
+        [--agents N | --project empty|large|worktree [--resume]]
+        [--limit-first-frame MS] [--json PATH] [--baseline PATH] [--regression PCT]
+
+Without `--project` or `--agents` the surface starts in the current directory with the
+settings of whoever measures, so the size of that project is in the numbers.
 
 `--agents` times the same key while that many agents work: a model endpoint inside
 this script has the session start them and then keeps every one of them streaming
 until the run is over. The run gets a home and a project of its own, so it reads no
 settings and stores no session of the person who measures.
 
+`--project` measures in a project it generates, once for all the runs, with a home of
+its own that trusts it. `empty` is an empty directory. `large` is a git repository with
+some 5,000 directories and 70,000 files, most of them build output and packages that git
+ignores, which is what the trust check walks before a session opens. `worktree` is a
+linked worktree of such a repository with a tree of its own, trusted through its main
+checkout. `--resume` starts every run from a session stored there. These runs also time
+a key typed right after `/plugin` is submitted, up to the frame that shows it. A surface
+that drops the key is reported as "no frame", and the run goes on.
+
+Every measure has a median, a p95 (nearest rank, so the worst of fewer than twenty runs)
+and a worst. `--limit-first-frame` fails when the first frame's p95 is over that many
+milliseconds.
+
 `--baseline` compares each median with a recorded JSON result and fails when it
 regresses by more than `--regression` percent (20 by default), the rule in
-`spec/tech/quality.md`. `--json` writes the measured result so it can be recorded
+`spec/tech/quality.md`. It has to be a result of the same kind of run, and a measure it
+does not have is not compared. `--json` writes the measured result so it can be recorded
 or used as a baseline later.
 """
 
 import argparse
+import contextlib
 import fcntl
 import http.server
+import itertools
 import json
+import math
 import os
 import pty
 import re
@@ -45,8 +69,33 @@ import tempfile
 import termios
 import threading
 import time
+import typing
 
 FIELD = re.compile(r"(\w+)=(\w*)")
+
+# The kinds of project `--project` generates, and the size of the ones that are not
+# empty: about what a checkout holds once it was built and its packages installed.
+PROJECTS = ("empty", "large", "worktree")
+DIRECTORIES, FILES = 5_000, 70_000
+
+# How long a `--project` run waits for a frame before it goes on without it, or ends.
+# A large project on a busy machine takes seconds, and that is what it is there to show.
+WAIT_SECONDS = 30
+
+# The skills a generated repository has, which are files the trust check reads.
+SKILLS = ("review", "release", "triage", "docs")
+
+# What git runs with: none of the person's settings, which may sign a commit.
+GIT = {
+    "PATH": os.environ.get("PATH", ""),
+    "HOME": os.devnull,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "bench",
+    "GIT_AUTHOR_EMAIL": "bench@localhost",
+    "GIT_COMMITTER_NAME": "bench",
+    "GIT_COMMITTER_EMAIL": "bench@localhost",
+}
 
 # The room the surface is measured in. A pty is born 0x0 unless it is told
 # otherwise, and a backend drawing into 0x0 times an empty screen.
@@ -57,9 +106,24 @@ ROWS, COLS = 40, 120
 PROMPT = "start the agents"
 TASK = "keep working on part"
 
+# A key that is in nothing the surface draws by itself, so seeing it on the screen is
+# seeing the key.
+MARK = "¤".encode()
+
 # The gap between two words of an agent's answer: twenty a second, which is what a
 # model that thinks before it types sends, and far more often than a frame is due.
 WORD_SECONDS = 0.05
+
+
+class Measured(typing.NamedTuple):
+    """One run: seconds to the first frame and until ready, microseconds for the keys,
+    and kibibytes resident. A field is None when the run could not measure it."""
+
+    cold: float
+    keys: int
+    resident: int | None
+    ready: float | None = None
+    busy: int | None = None
 
 
 def fields(line):
@@ -95,7 +159,7 @@ def reply_to(request):
     if not request.get("tools"):
         # The summarizer, asking for a title. No text is no title.
         return "", None, False
-    if any(message.get("role") == "tool" for message in messages):
+    if PROMPT not in told or any(message.get("role") == "tool" for message in messages):
         return "They are at work.", None, False
     return "", "start", False
 
@@ -185,7 +249,116 @@ class Answer(http.server.BaseHTTPRequestHandler):
         """The measurements are the output."""
 
 
-def spawn(binary, trace, env, cwd=None):
+def isolated(home, base_url="http://127.0.0.1:1/v1"):
+    """The environment of a child that knows nothing of the person who measures: a home
+    of its own, and a model at `base_url`, where by default nothing answers."""
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": home,
+        "SERVO_HOME": home,
+        "SERVO_MODEL": "bench/scripted",
+        "SERVO_BASE_URL": base_url,
+        "SERVO_API_KEY_ENV": "BENCH_API_KEY",
+        "BENCH_API_KEY": "bench",
+        "SERVO_MODELS_DEV_URL": "",
+    }
+
+
+def output(command, cwd, env):
+    """What `command` printed, or the end of the benchmark with what it said."""
+    done = subprocess.run(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True
+    )
+    if done.returncode:
+        name = " ".join([os.path.basename(command[0]), *command[1:]])
+        raise SystemExit(f"{name} failed in {cwd}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def nested():
+    """Directories without end, nested the way build output and installed packages
+    are, and each after the one it is in."""
+    yield from ("target", "target/debug", "target/debug/build", "node_modules")
+    for number in itertools.count():
+        for package in (f"target/debug/build/crate-{number}", f"node_modules/package-{number}"):
+            for inside in ("", "/src", "/src/lib", "/src/lib/inner", "/dist"):
+                yield package + inside
+
+
+def tree(root, directories, files):
+    """Put `files` small files in `directories` new directories below `root`."""
+    made = [os.path.join(root, name) for name in itertools.islice(nested(), directories)]
+    for directory in made:
+        os.mkdir(directory)
+    for number in range(files):
+        path = os.path.join(made[number % len(made)], f"file-{number}")
+        with open(path, "wb") as handle:
+            handle.write(b"generated\n")
+
+
+def repository(scratch, directories, files):
+    """A git repository in `scratch` whose generated tree is ignored, the way build
+    output is, so git has little to do and a walk of the project has much."""
+    root = os.path.join(scratch, "project")
+    for name in SKILLS:
+        folder = os.path.join(root, ".agents", "skills", name)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "SKILL.md"), "w", encoding="utf-8") as handle:
+            handle.write(f"---\nname: {name}\ndescription: The {name} steps\n---\n\nDo it.\n")
+    with open(os.path.join(root, ".gitignore"), "w", encoding="utf-8") as handle:
+        handle.write("target/\nnode_modules/\n")
+    output(["git", "init", "--quiet"], root, GIT)
+    output(["git", "add", "--all"], root, GIT)
+    output(["git", "commit", "--quiet", "--message", "start"], root, GIT)
+    tree(root, directories, files)
+    return root
+
+
+def linked(root, directories, files):
+    """A linked worktree beside the repository at `root`, built in as well, so what
+    walks a worktree and its main checkout has two trees to walk."""
+    path = os.path.join(os.path.dirname(root), "worktree")
+    output(["git", "worktree", "add", "--quiet", "-b", "bench", path], root, GIT)
+    tree(path, directories, files)
+    return path
+
+
+class Place(typing.NamedTuple):
+    """Where a `--project` run starts, and what it is started with."""
+
+    env: dict
+    cwd: str
+    arguments: list
+
+
+@contextlib.contextmanager
+def project(binary, kind, resume):
+    """A trusted project of `kind` with a home of its own, for as long as it is used."""
+    with tempfile.TemporaryDirectory(prefix="servo-agent-tui-") as scratch:
+        env = isolated(os.path.join(scratch, "home"))
+        os.mkdir(env["HOME"])
+        if kind == "empty":
+            root = os.path.join(scratch, "project")
+            os.mkdir(root)
+        else:
+            root = repository(scratch, DIRECTORIES, FILES)
+        # Only the main checkout is trusted: a worktree of it takes that trust over,
+        # which is how a person's worktrees start.
+        output([binary, "trust", "grant"], root, env)
+        cwd = linked(root, DIRECTORIES, FILES) if kind == "worktree" else root
+        arguments = ["session", "resume", stored_session(binary, cwd, env)] if resume else []
+        yield Place(env, cwd, arguments)
+
+
+def stored_session(binary, cwd, env):
+    """The id of a new session in `cwd` that has run one turn."""
+    with Model(0) as model:
+        env = env | {"SERVO_BASE_URL": model.base_url()}
+        events = output([binary, "run", "--json", "say hello"], cwd, env)
+    return json.loads(events.splitlines()[0])["session_id"]
+
+
+def spawn(binary, trace, env, cwd=None, arguments=()):
     """The surface on a pty of its own, and when it was started."""
     env = dict(env)
     env["SERVO_TUI_TRACE"] = trace
@@ -199,15 +372,15 @@ def spawn(binary, trace, env, cwd=None):
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         if cwd:
             os.chdir(cwd)
-        os.execve(binary, [binary], env)
+        os.execve(binary, [binary, *arguments], env)
     return Box(pid, fd, trace), started
 
 
-def cold_start(binary, box, started):
+def cold_start(binary, box, started, seconds=10):
     """The seconds from the start to the first frame, and how many lines that was."""
-    first = box.wait(1, time.monotonic() + 10)
+    first = box.wait(1, time.monotonic() + seconds)
     if not first:
-        raise SystemExit(f"no first frame in 10s from {binary}")
+        raise SystemExit(f"no first frame in {seconds}s from {binary}")
     stamped = fields(first[0]).get("at_unix_us")
     if not stamped:
         raise SystemExit("the first frame carried no at_unix_us stamp")
@@ -232,12 +405,51 @@ def keystroke(binary, box, skip):
     return round((int(landed) / 1e6 - typed) * 1e6)
 
 
+def ready_after(box, started, seconds=10):
+    """The seconds from the start to the first frame that can send a prompt, or None
+    when no frame says it can: the binary is older than the field, or the surface is
+    still asking whether to trust the project."""
+    if "ready" not in fields(lines(box.trace)[0]):
+        return None
+    able = box.wait_until(
+        lambda line: fields(line).get("ready") == "true", 0, time.monotonic() + seconds
+    )
+    return int(fields(able)["at_unix_us"]) / 1e6 - started if able else None
+
+
+def key_during(box, command):
+    """The microseconds from writing a key, right after submitting `command`, to the
+    frame that drew it, or None when no frame did.
+
+    A frame that says it follows a key may still have dropped it, so the key is one the
+    surface never draws by itself, and it has to reach the screen. It is the last key of
+    the run, which makes the last frame to follow a key the one that drew it.
+    """
+    box.type(command.encode())
+    # What was typed is drawn, so the frames past `skip` follow Enter and the key.
+    box.pump(0.5)
+    skip = len(lines(box.trace))
+    box.drawn.clear()
+    box.type(b"\r")
+    typed = box.type(MARK)
+    deadline = time.monotonic() + WAIT_SECONDS
+    while MARK not in box.drawn:
+        if typed is None or time.monotonic() > deadline:
+            return None
+        box.pump(0.02)
+    # A frame's line is written after the frame.
+    box.pump(0.2)
+    after = [line for line in lines(box.trace)[skip:] if "since_input_us=" in line]
+    return round(int(fields(after[-1])["at_unix_us"]) - typed * 1e6) if after else None
+
+
 def run(binary, trace):
     """One cold start and one keystroke, both measured from their trace lines."""
     box, started = spawn(binary, trace, os.environ)
     try:
         cold, seen = cold_start(binary, box, started)
         keys = keystroke(binary, box, seen)
+        ready = ready_after(box, started)
         # The first ctrl-c clears the line and the second leaves at an idle
         # prompt; a surface that does not leave is killed, never waited on.
         resident = box.resident()
@@ -245,7 +457,27 @@ def run(binary, trace):
         box.leave()
     finally:
         box.close()
-    return cold, keys, resident
+    return Measured(cold, keys, resident, ready)
+
+
+def run_in_project(binary, trace, place):
+    """The same in a generated project, and then a key typed while `/plugin` runs."""
+    box, started = spawn(binary, trace, place.env, place.cwd, place.arguments)
+    try:
+        cold, seen = cold_start(binary, box, started, WAIT_SECONDS)
+        keys = keystroke(binary, box, seen)
+        ready = ready_after(box, started, WAIT_SECONDS)
+        if ready is None and "ready" in fields(lines(trace)[0]):
+            raise SystemExit(f"{binary} was never ready for a prompt in {WAIT_SECONDS}s")
+        resident = box.resident()
+        # The key above is still on the line the command is typed on.
+        box.type(b"\x7f")
+        busy = key_during(box, "/plugin")
+        os.kill(box.pid, signal.SIGTERM)
+        box.leave()
+    finally:
+        box.close()
+    return Measured(cold, keys, resident, ready, busy)
 
 
 def run_with_agents(binary, trace, agents):
@@ -256,19 +488,10 @@ def run_with_agents(binary, trace, agents):
             os.mkdir(directory)
         with open(os.path.join(home, "config.json"), "w", encoding="utf-8") as handle:
             json.dump({"agents": {"max_running": agents}}, handle)
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": home,
-            "SERVO_HOME": home,
-            "SERVO_MODEL": "bench/scripted",
-            "SERVO_BASE_URL": model.base_url(),
-            "SERVO_API_KEY_ENV": "BENCH_API_KEY",
-            "BENCH_API_KEY": "bench",
-            "SERVO_MODELS_DEV_URL": "",
-        }
-        box, started = spawn(binary, trace, env, project)
+        box, started = spawn(binary, trace, isolated(home, model.base_url()), project)
         try:
             cold, _ = cold_start(binary, box, started)
+            ready = ready_after(box, started)
             box.type(PROMPT.encode() + b"\r")
             deadline = time.monotonic() + 20
             while not model.at_work():
@@ -287,17 +510,19 @@ def run_with_agents(binary, trace, agents):
             box.leave()
         finally:
             box.close()
-        return cold, keys, resident
+        return Measured(cold, keys, resident, ready)
 
 
 class Box:
-    """A child on a pty whose screen is drained so it never blocks on output."""
+    """A child on a pty whose screen is drained so it never blocks on output. What it
+    drew is kept in `drawn`."""
 
     def __init__(self, pid, fd, trace):
         self.pid = pid
         self.fd = fd
         self.trace = trace
         self.left = False
+        self.drawn = bytearray()
 
     def pump(self, seconds):
         end = time.monotonic() + seconds
@@ -308,6 +533,7 @@ class Box:
                     seen = os.read(self.fd, 65536)
                     if not seen:
                         return
+                    self.drawn += seen
                     self.answer(seen)
             except OSError:
                 return
@@ -315,11 +541,10 @@ class Box:
     def answer(self, seen):
         """Say what terminal this is, the way a real one would.
 
-        The surface asks the primary device attributes question before it draws
-        its first frame and waits two seconds for an answer. A pty that never
-        answers is a terminal nobody has, and that wait would be counted as cold
-        start; a VT100 with advanced video is what iTerm2 and Ghostty look like
-        from here, so the box answers as one and the frame is timed alone.
+        The surface asks the primary device attributes question once its first
+        frame is up, and gives up on an answer after two seconds. A pty that never
+        answers is a terminal nobody has; a VT100 with advanced video is what
+        iTerm2 and Ghostty look like from here, so the box answers as one.
         """
         if b"\x1b[c" in seen:
             try:
@@ -402,19 +627,30 @@ class Box:
             pass
 
 
-def summarize(cold, keys, rss, runs, agents=0):
+def p95(values):
+    """The 95th percentile by nearest rank, so always a value that was measured. For
+    fewer than twenty it is the worst one."""
+    return sorted(values)[math.ceil(95 * len(values) / 100) - 1]
+
+
+def summarize(cold, keys, rss, runs, agents=0, ready=(), busy=(), no_frame=0):
     """The recorded result for one benchmark run, with missing samples omitted."""
     result = {"runs": runs}
     if agents:
         result["agents"] = agents
+    if no_frame:
+        result["plugin_key_no_frame"] = no_frame
     for name, values in (
         ("cold_start_ms", cold),
+        ("ready_ms", ready),
         ("keypress_ms", keys),
+        ("plugin_key_ms", busy),
         ("rss_mb" if agents else "idle_rss_mb", rss),
     ):
         if values:
             result[name] = {
                 "median": statistics.median(values),
+                "p95": p95(values),
                 "worst": max(values),
                 "samples": values,
             }
@@ -440,12 +676,48 @@ def regressions(current, baseline, percent):
     return failed
 
 
+def traced(measure, binary, *arguments):
+    """One run of `measure`, with a trace file of its own."""
+    handle, path = tempfile.mkstemp(prefix="servo-agent-tui-", suffix=".trace")
+    os.close(handle)
+    try:
+        return measure(binary, path, *arguments)
+    finally:
+        os.unlink(path)
+
+
+def spread(metric, digits):
+    """How one metric of a result reads in a line of the report."""
+    return ", ".join(f"{metric[name]:.{digits}f}ms {name}" for name in ("median", "p95", "worst"))
+
+
+def where(result):
+    """The place a result was measured in, which a comparison has to share."""
+    if "project" not in result:
+        return "in the current directory"
+    article = "an" if result["project"] == "empty" else "a"
+    stored = ", resumed" if result.get("resume") else ""
+    return f"in {article} {result['project']} project{stored}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--binary", default="target/release/servo")
     parser.add_argument(
         "--agents", type=int, default=0, help="time the key while this many agents work"
+    )
+    parser.add_argument(
+        "--project", choices=PROJECTS, help="measure in a generated project and a home of its own"
+    )
+    parser.add_argument(
+        "--resume", action="store_true", help="start from a session stored in the --project"
+    )
+    parser.add_argument(
+        "--limit-first-frame",
+        type=float,
+        metavar="MS",
+        help="fail when the first frame's p95 is over this many milliseconds",
     )
     parser.add_argument("--json", help="write the measured medians and samples to this path")
     parser.add_argument("--baseline", help="fail when a median regresses past --regression")
@@ -459,6 +731,16 @@ def main():
         parser.error(f"--runs takes at least one run, not {args.runs}")
     if args.agents < 0:
         parser.error(f"--agents takes a number of agents, not {args.agents}")
+    if args.resume and not args.project:
+        parser.error("--resume needs a --project to store its session in")
+    if args.agents and args.project:
+        parser.error("--agents makes a project of its own, so it does not take --project")
+    # Asked this way round so that a NaN, which no frame is ever over, is refused too.
+    if args.limit_first_frame is not None and not args.limit_first_frame > 0:
+        parser.error(
+            "--limit-first-frame takes a number of milliseconds above zero, "
+            f"not {args.limit_first_frame:g}"
+        )
     binary = locate(args.binary)
     if binary is None:
         raise SystemExit(
@@ -466,35 +748,40 @@ def main():
             "or point --binary at the one to measure"
         )
 
-    cold, keys, rss = [], [], []
-    for _ in range(args.runs):
-        handle, path = tempfile.mkstemp(prefix="servo-agent-tui-", suffix=".trace")
-        os.close(handle)
-        try:
-            if args.agents:
-                first, pressed, resident = run_with_agents(binary, path, args.agents)
-            else:
-                first, pressed, resident = run(binary, path)
-        finally:
-            os.unlink(path)
-        cold.append(first * 1000)
-        if pressed is not None:
-            keys.append(pressed / 1000)
-        if resident is not None:
-            rss.append(resident / 1024)
+    if args.project:
+        with project(binary, args.project, args.resume) as place:
+            runs = [traced(run_in_project, binary, place) for _ in range(args.runs)]
+    elif args.agents:
+        runs = [traced(run_with_agents, binary, args.agents) for _ in range(args.runs)]
+    else:
+        runs = [traced(run, binary) for _ in range(args.runs)]
+    cold = [run.cold * 1000 for run in runs]
+    keys = [run.keys / 1000 for run in runs]
+    rss = [run.resident / 1024 for run in runs if run.resident is not None]
+    ready = [run.ready * 1000 for run in runs if run.ready is not None]
+    busy = [run.busy / 1000 for run in runs if run.busy is not None]
+    no_frame = len(runs) - len(busy) if args.project else 0
 
-    result = summarize(cold, keys, rss, args.runs, args.agents)
+    result = summarize(cold, keys, rss, args.runs, args.agents, ready, busy, no_frame)
+    if args.project:
+        result["project"] = args.project
+        if args.resume:
+            result["resume"] = True
     if args.agents:
         print(f"with {args.agents} agents at work:")
+    if args.project:
+        print(f"{where(result)}:")
     print(
-        f"cold start to first frame: {statistics.median(cold):.0f}ms median, "
-        f"{max(cold):.0f}ms worst, {args.runs} runs (target 150ms p95)"
+        f"cold start to first frame: {spread(result['cold_start_ms'], 0)}, "
+        f"{args.runs} runs (target 150ms p95)"
     )
-    if keys:
-        print(
-            f"keypress to render:        {statistics.median(keys):.1f}ms median, "
-            f"{max(keys):.1f}ms worst (target 16ms)"
-        )
+    if ready:
+        print(f"ready for a prompt:        {spread(result['ready_ms'], 0)}")
+    print(f"keypress to render:        {spread(result['keypress_ms'], 1)} (target 16ms)")
+    if busy:
+        print(f"key while /plugin runs:    {spread(result['plugin_key_ms'], 1)}")
+    if no_frame:
+        print(f"key while /plugin runs:    no frame in {no_frame} of {args.runs} runs")
     if rss and args.agents:
         # The target is for a surface with nothing going on.
         print(
@@ -510,6 +797,14 @@ def main():
         with open(args.json, "w", encoding="utf-8") as handle:
             json.dump(result, handle, indent=2, sort_keys=True)
             handle.write("\n")
+    failed = False
+    first = result["cold_start_ms"]["p95"]
+    if args.limit_first_frame is not None and first > args.limit_first_frame:
+        print(
+            f"first frame p95 {first:.1f}ms is over the limit of {args.limit_first_frame:g}ms "
+            "(--limit-first-frame)"
+        )
+        failed = True
     if args.baseline:
         with open(args.baseline, encoding="utf-8") as handle:
             baseline = json.load(handle)
@@ -518,14 +813,16 @@ def main():
                 f"{args.baseline} was measured with {baseline.get('agents', 0)} agents, "
                 f"not {args.agents}"
             )
-        failed = regressions(result, baseline, args.regression)
-        if failed:
-            for name, old, new, change in failed:
-                print(
-                    f"regression: {name} median {new:.1f} vs baseline {old:.1f} "
-                    f"(+{change:.0f}%, limit {args.regression:g}%)"
-                )
-            raise SystemExit(1)
+        if where(baseline) != where(result):
+            raise SystemExit(f"{args.baseline} was measured {where(baseline)}, not {where(result)}")
+        for name, old, new, change in regressions(result, baseline, args.regression):
+            print(
+                f"regression: {name} median {new:.1f} vs baseline {old:.1f} "
+                f"(+{change:.0f}%, limit {args.regression:g}%)"
+            )
+            failed = True
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

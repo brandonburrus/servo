@@ -12,6 +12,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode, Stdio};
 
 use serde_json::{Value, json};
+use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
+
+use super::args::Fail;
+
+mod walks;
 
 const ARGS: &str = "SERVO_CLI_TEST_ARGS";
 const MARK: &str = "servo-cli-exit=";
@@ -398,10 +403,13 @@ fn an_mcp_server_is_added_listed_and_removed() {
 /// The content address of no bytes, for a system prompt that is empty.
 const EMPTY_BLOB: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-/// A stored session with one finished turn, written the way the store writes it.
-fn store_session(home: &ThrowawayHome, id: &str, cwd: &str) {
+/// A stored session with one finished turn, written the way the store writes it, in the
+/// home of the throwaway directory `root`.
+pub(crate) fn store_session(root: &Path, id: &str, cwd: &str) {
+    let session = root.join("home/.servo/sessions").join(id);
+    std::fs::create_dir_all(session.join("blobs")).expect("dirs");
+    std::fs::write(session.join("blobs").join(EMPTY_BLOB), "").expect("write");
     let prompt = format!("sha256:{EMPTY_BLOB}");
-    home.write(&format!("home/.servo/sessions/{id}/blobs/{EMPTY_BLOB}"), "");
     let records = [
         json!({"type": "session.created", "schema_version": 1, "session_id": id, "depth": 0,
             "cwd": cwd, "model": "scenario", "provider": "mock", "api": "chat_completions",
@@ -418,7 +426,7 @@ fn store_session(home: &ThrowawayHome, id: &str, cwd: &str) {
         record["ts"] = json!("2026-12-18T10:00:00.000Z");
         text.push_str(&format!("{record}\n"));
     }
-    home.write(&format!("home/.servo/sessions/{id}/events.jsonl"), &text);
+    std::fs::write(session.join("events.jsonl"), text).expect("write");
 }
 
 #[test]
@@ -426,8 +434,8 @@ fn a_stored_session_is_listed_renamed_and_forked() {
     let home = ThrowawayHome::new();
     let id = "20261218-100000-abcd";
     let project = std::fs::canonicalize(home.path("project")).expect("project");
-    store_session(&home, id, project.to_str().expect("utf8"));
-    store_session(&home, "20261218-100000-efab", "/somewhere/else");
+    store_session(&home.path(""), id, project.to_str().expect("utf8"));
+    store_session(&home.path(""), "20261218-100000-efab", "/somewhere/else");
 
     let here = home.servo(&["session", "ls"]).exits(0);
     assert!(here.stdout.contains(id), "{}", here.stdout);
@@ -471,7 +479,7 @@ fn an_unreadable_session_is_a_warning_and_the_listing_goes_on() {
     let home = ThrowawayHome::new();
     let project = std::fs::canonicalize(home.path("project")).expect("project");
     store_session(
-        &home,
+        &home.path(""),
         "20261218-100000-abcd",
         project.to_str().expect("utf8"),
     );
@@ -555,4 +563,135 @@ fn a_command_shim_that_cannot_reach_its_session_exits_69() {
         "{}",
         unreachable.stderr
     );
+}
+
+/// The project of a throwaway home, trusted for a config that shows commands' output.
+fn trusted_project(root: &Path) -> PathBuf {
+    let project = root.join("project");
+    crate::checkouts::write(
+        &project.join(".servo.json"),
+        r#"{"tui": {"bash_verbosity": "output"}}"#,
+    );
+    let content = servo_agent_core::ProjectContent::resolve(&project).expect("content");
+    let store = root.join("home/.servo").join(servo_agent_core::TRUST_FILE);
+    servo_agent_core::TrustStore::at(store)
+        .grant(&content)
+        .expect("grant");
+    project
+}
+
+fn terminal_frontend(
+    overrides: &[&str],
+) -> Result<(super::plugins::Surface, servo_agent_core::TuiConfig), Fail> {
+    let overrides: Vec<_> = overrides
+        .iter()
+        .map(|item| servo_agent_core::ConfigOverride::parse(item).expect("an override"))
+        .collect();
+    let needs = super::args::parse_invocation([])
+        .expect("servo alone")
+        .needs();
+    super::frontend_for(
+        "tui",
+        Fail::new("no frontend", "link one"),
+        needs,
+        &overrides,
+    )
+}
+
+/// Every start of a surface deletes what a crashed run that was not to be saved left, one
+/// that ends before any frontend is up included.
+#[test]
+fn a_start_with_no_frontend_still_deletes_a_run_that_was_not_saved() {
+    in_throwaway_home(
+        "tests::a_start_with_no_frontend_still_deletes_a_run_that_was_not_saved",
+        &[],
+        |root| {
+            let id = "20261219-100000-beef";
+            store_session(root, id, root.to_str().expect("utf8"));
+            let session = root.join("home/.servo/sessions").join(id);
+            std::fs::write(
+                session.join(servo_agent_sdk::UNSAVED_FILE),
+                format!("{id}\n"),
+            )
+            .expect("the mark");
+            let needs = super::args::parse_invocation([])
+                .expect("servo alone")
+                .needs();
+
+            super::surface(
+                "nothing",
+                super::started(None),
+                Fail::new("no frontend", "link one"),
+                needs,
+                Vec::new(),
+                None,
+            );
+
+            assert!(!session.exists());
+        },
+    );
+}
+
+/// A frontend is on screen before anyone knows what the project holds, however large it
+/// is and whatever is wrong with it.
+#[test]
+fn a_frontend_is_started_without_a_look_at_the_project() {
+    in_throwaway_home(
+        "tests::a_frontend_is_started_without_a_look_at_the_project",
+        &[],
+        |root| {
+            crate::checkouts::write(
+                &root.join("home/.servo/config.json"),
+                r#"{"tui": {"submit_while_running": "queue"}}"#,
+            );
+            let project = trusted_project(root);
+            let before = servo_agent_core::project_walks(&project);
+
+            let (chosen, tui) = terminal_frontend(&["tui.transcript_verbosity=full"])
+                .expect("the person's own config is enough");
+
+            assert_eq!(chosen.id, "tui");
+            assert!(!chosen.commands.is_empty(), "a line typed early has a menu");
+            let shown = super::manager::presentation_of(&tui);
+            assert_eq!(shown.submit_while_running, SubmitWhileRunning::Queue);
+            assert_eq!(shown.transcript, TranscriptVerbosity::Full);
+            assert_ne!(
+                shown.commands,
+                CommandLevel::Output,
+                "that is the project's"
+            );
+            assert_eq!(servo_agent_core::project_walks(&project), before);
+
+            crate::checkouts::write(&project.join(".servo.json"), "{nope");
+            terminal_frontend(&[]).expect("nothing has read the project's");
+        },
+    );
+}
+
+/// What is wrong with the person's own config is all there is to say, so nothing is drawn.
+#[test]
+fn a_frontend_the_persons_config_does_not_give_is_said_in_two_lines() {
+    let home = ThrowawayHome::new();
+    let said = |ran: Ran, lines: [&str; 2]| {
+        let ran = ran.exits(2);
+        assert_eq!(ran.stdout.trim(), "", "nothing was drawn");
+        let said: Vec<&str> = ran.stderr.lines().collect();
+        assert!(said.len() == 2, "{}", ran.stderr);
+        for (said, wanted) in said.iter().zip(lines) {
+            assert!(said.contains(wanted), "{}", ran.stderr);
+        }
+    };
+    for command in [&[] as &[&str], &["session", "resume"]] {
+        let off = [&["-c", "tui.disabled=true"], command].concat();
+        said(
+            home.servo(&off),
+            [
+                "the tui frontend is off: the tui plugin is disabled",
+                "servo plugin enable tui",
+            ],
+        );
+        home.write("home/.servo/config.json", "{nope");
+        said(home.servo(command), ["config.json", "Hint:"]);
+        home.write("home/.servo/config.json", "{}");
+    }
 }

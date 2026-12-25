@@ -1,0 +1,587 @@
+//! From the first frame until there is a session to show.
+//!
+//! The surface goes up at once and can be typed into, because what a session waits for
+//! takes as long as the project is large: deciding what the project may bring, loading
+//! it, and replaying the log of a session that is brought back. All of that is a task of
+//! its own ([`prepare`]). The loop here draws, edits the line being written, and hears
+//! how far the task has come. It waits for none of it, so a key always lands.
+//!
+//! A line sent meanwhile is held ([`crate::held`]) until the session is there to take it.
+
+use std::io::{self, Write as _};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossterm::event::Event as Input;
+use servo_agent_sdk::signals::SignalWatcher;
+use servo_agent_sdk::{
+    EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened, PromptAdornment,
+    Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer, StartupQuestion,
+    StartupStep, StatusContribution, TurnReason, Warning,
+};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use crate::app::{Action, App};
+use crate::frontend::{
+    Capabilities, NOTICE, TICK, asked, beside, drain, edit_line, end_reason, exit_code, finish,
+    here, open, pressed, protected,
+};
+use crate::held::{self, Ahead};
+use crate::history::History;
+use crate::keymap::Keymap;
+use crate::surface::{Shared, Signals, Tty, tty};
+use crate::terminal::{Events, Screen};
+
+/// The terminal, once the surface has taken it.
+pub(crate) struct Taken {
+    pub(crate) screen: Screen,
+    pub(crate) terminal: Tty,
+    /// Where its keys come from, when that is not the terminal itself.
+    pub(crate) keys: Option<Events>,
+}
+
+impl Taken {
+    pub(crate) fn take() -> io::Result<Self> {
+        Ok(Self {
+            screen: Screen::enter()?,
+            terminal: tty()?,
+            keys: None,
+        })
+    }
+}
+
+/// How the opening ended.
+pub(crate) enum Ended {
+    Ready(Box<Ready>),
+    /// Without a session, and what the process exits with.
+    Left(u8),
+}
+
+/// A session that is open, with everything it takes to put it on screen.
+pub(crate) struct Ready {
+    pub(crate) session: Arc<dyn SessionHandle>,
+    pub(crate) stream: EventStream,
+    app: App,
+    /// When its log was read into `app`.
+    folded: std::time::Instant,
+    commands: Option<Vec<Arc<SlashCommandEntry>>>,
+    adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
+    statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    /// Whether the person declined what the start asked, and it goes on all the same.
+    declined: bool,
+}
+
+impl Ready {
+    /// Close a session nobody will see, saying how to come back to one that is stored.
+    async fn close(self, caps: &Capabilities, reason: TurnReason) -> u8 {
+        let id = self.session.id();
+        let closed = caps.sessions.close(self.session, end_reason(reason)).await;
+        let committed = self.app.committed();
+        finish(
+            &id,
+            committed,
+            reason,
+            closed.as_ref().err(),
+            &self.app.palette,
+        )
+    }
+
+    /// Put the session up in place of the opening, which gives it the line being written,
+    /// lets what was held go to it, and leaves it whatever the opening had to say.
+    pub(crate) fn show(self, shared: &Shared) -> EventStream {
+        let mut app = self.app;
+        shared.set_level(app.commands);
+        // Installed before the app goes up, which takes its completion list from
+        // whatever is installed.
+        if let Some(commands) = self.commands {
+            shared.replace_slash_commands(commands);
+        }
+        if let Some(adornments) = self.adornments {
+            shared.replace_prompt_adornments(adornments);
+        }
+        if let Some(statuses) = self.statuses {
+            shared.replace_statuses(statuses);
+        }
+        app.blocks.extend(shared.take_since(0));
+        shared.replace(app);
+        // What was sent ahead of the answer was written for the project with its config.
+        if self.declined {
+            shared
+                .app()
+                .give_back_because(None, "the project is not trusted");
+        }
+        shared.app().waiting.unbar();
+        // The first frame of the session says how long its replay waited for one.
+        shared.folded_at(self.folded);
+        shared.attached();
+        self.stream
+    }
+}
+
+/// The surface before it knows its session: the person's own theme and keys, the prompt,
+/// and the directory. What the session will say, which model, how much effort, which
+/// branch and for one brought back which directory, is left blank rather than guessed.
+pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> App {
+    let mut app = App::new(String::new(), history);
+    app.branch = None;
+    if start.resume.is_some() {
+        app.cwd.clear();
+    }
+    app.keymap = Arc::new(keymap);
+    app.set_theme(start.theme.clone());
+    app.commands = start.presentation.commands;
+    // Then a task that was named goes first.
+    app.waiting.bar(match start.task {
+        Some(_) => Ahead::Work(held::Work::Turn),
+        None => Ahead::Answer(None),
+    });
+    app
+}
+
+/// Draw, and take what is typed, until the session is open or there will be none.
+///
+/// Without one the terminal is the person's again when this returns, and so it is
+/// before anything that can take long is waited for.
+pub(crate) async fn begin(
+    shared: &Shared,
+    signals: &Signals,
+    caps: &Capabilities,
+    start: FrontendStart,
+    warnings: Vec<Warning>,
+) -> Result<Ended> {
+    // The first frame goes up before anything else is begun: neither what a terminal
+    // takes to say what it can do, nor what the host is asked for, holds it up.
+    if let Err(error) = shared.draw() {
+        shared.give_back().await;
+        return Err(error);
+    }
+    shared.ask_terminal();
+    let mut work = Work::begin(caps.clone(), start, warnings);
+    let over = wait(shared, signals, &mut work).await;
+    if let Ok(Over::Came(Ok(Some(ready)))) = over {
+        return Ok(Ended::Ready(ready));
+    }
+    // Before the terminal is given back, because from then on Ctrl+C is a signal.
+    let mut again = SignalWatcher::install();
+    // No prompt is left to give them back to. Whoever leaves on purpose has let go of them.
+    let kept = match &over {
+        Ok(Over::Came(_)) | Err(_) => shared.app().keep_queued(),
+        Ok(Over::Left | Over::Signalled) => None,
+    };
+    shared.give_back().await;
+    if let Some(kept) = kept {
+        // Not `eprintln`, which panics once the terminal is gone.
+        let _ = writeln!(io::stderr(), "{kept}");
+    }
+    let (reason, ended) = match over {
+        Ok(Over::Came(came)) => return came.map(|_| Ended::Left(0)),
+        Ok(Over::Left) => (TurnReason::Completed, None),
+        Ok(Over::Signalled) => (TurnReason::Interrupted, None),
+        Err(error) => (TurnReason::Error, Some(error)),
+    };
+    let code = work.abandon(caps, reason, &mut again).await;
+    match ended {
+        Some(error) => Err(error),
+        None => Ok(Ended::Left(code)),
+    }
+}
+
+/// Why the loop is over.
+enum Over {
+    /// The work is, one way or the other.
+    Came(Result<Option<Box<Ready>>>),
+    /// The person left.
+    Left,
+    /// The process was told to end.
+    Signalled,
+}
+
+/// The loop itself. It awaits nothing the host does: that is all in `work`.
+async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Over> {
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // What the host waits for the person to answer, while it does.
+    let mut asked: Option<oneshot::Sender<bool>> = None;
+    let mut doing = "Checking project trust";
+    // How long the person has been waiting, which they are not while they are asked.
+    let mut since = Instant::now();
+    let mut dirty = false;
+    loop {
+        if std::mem::take(&mut dirty) {
+            shared.draw()?;
+        }
+        tokio::select! {
+            biased;
+            () = signals.shutdown() => return Ok(Over::Signalled),
+            done = &mut work.done => return Ok(Over::Came(came(done))),
+            Some(news) = work.news.recv() => {
+                match news {
+                    News::Asked(question, answer) => {
+                        let mut app = shared.app();
+                        app.activity = None;
+                        app.asking(question);
+                        asked = Some(answer);
+                    }
+                    News::Settled => {
+                        doing = "Opening the session";
+                        work.settled = true;
+                    }
+                }
+                dirty = true;
+            }
+            event = shared.next_key() => {
+                let Some(event) = event else {
+                    return Err(Error::Other("the terminal was closed".to_owned()));
+                };
+                dirty = true;
+                if asked.is_some() {
+                    let answered = shared.app().answer_startup(&event);
+                    if let Some(accept) = answered
+                        && let Some(answer) = asked.take()
+                    {
+                        since = Instant::now();
+                        if accept {
+                            doing = "Loading the project";
+                        }
+                        let _ = answer.send(accept);
+                    }
+                    continue;
+                }
+                match event {
+                    Input::Key(key) => match pressed(shared, key) {
+                        Action::Quit => return Ok(Over::Left),
+                        Action::Edit => edit_line(shared).await,
+                        // Not remembered for the session: the mode is not on screen yet,
+                        // so the press could loosen one the person has not seen.
+                        Action::CyclePermissions => shared.app().warning(
+                            "The session is not open yet",
+                            "wait for the session to open, then change the permission mode",
+                        ),
+                        // No key asks for these yet: a line is held, and there is nothing
+                        // running to stop and no box to answer. Named one by one so that an
+                        // action a key can ask for is not dropped without a word.
+                        Action::None
+                        | Action::Send(_)
+                        | Action::Steer(_)
+                        | Action::Slash(_)
+                        | Action::InlineSkills { .. }
+                        | Action::Shell(_)
+                        | Action::Interrupt
+                        | Action::Cancel
+                        | Action::Resolve(..)
+                        | Action::ResolveQuestion(..)
+                        | Action::ResolvePermission(..)
+                        | Action::ForceStop
+                        | Action::Agents(_) => {}
+                    },
+                    Input::Paste(text) => shared.app().paste(&text),
+                    _ => {}
+                }
+            }
+            _ = tick.tick() => {
+                let mut app = shared.app();
+                // A wait the person would not notice is not worth a word about it.
+                if asked.is_none() && since.elapsed() >= NOTICE {
+                    dirty = app.activity.as_deref() != Some(doing);
+                    app.activity = Some(doing.to_owned());
+                }
+                dirty |= app.spin();
+                drop(app);
+                dirty |= shared.plugin_adornments() || shared.plugin_status_changed();
+            }
+        }
+    }
+}
+
+/// The opening of a surface that has no terminal to go up on, which is why it ends in
+/// `error`.
+///
+/// The project is settled and the session opened all the same: what is wrong with either
+/// is what the person has to put right first, and it is said before `error` is.
+pub(crate) async fn without_terminal(
+    caps: Capabilities,
+    start: FrontendStart,
+    signals: &Signals,
+    error: Error,
+) -> Result<u8> {
+    let mut work = Work::begin(caps.clone(), start, Vec::new());
+    let (reason, ended) = loop {
+        tokio::select! {
+            biased;
+            () = signals.shutdown() => break (TurnReason::Interrupted, None),
+            done = &mut work.done => match came(done)? {
+                Some(ready) => {
+                    ready.close(&caps, TurnReason::Error).await;
+                    return Err(error);
+                }
+                None => return Ok(0),
+            },
+            Some(news) = work.news.recv() => match news {
+                // There is nobody to ask.
+                News::Asked(..) => break (TurnReason::Error, Some(error)),
+                News::Settled => work.settled = true,
+            },
+        }
+    };
+    let mut again = SignalWatcher::install();
+    let code = work.abandon(&caps, reason, &mut again).await;
+    match ended {
+        Some(error) => Err(error),
+        None => Ok(code),
+    }
+}
+
+/// What the work says while it goes on.
+enum News {
+    /// The person has to be asked this first. It waits for the answer.
+    Asked(StartupQuestion, oneshot::Sender<bool>),
+    /// What the project may bring is decided and loaded.
+    Settled,
+}
+
+/// The work beside the loop.
+struct Work {
+    news: mpsc::UnboundedReceiver<News>,
+    /// Dropped once nobody is waiting, which stops the work where it can be stopped.
+    awaited: oneshot::Sender<()>,
+    /// No session when the person was not there, or chose, to have one.
+    done: JoinHandle<Result<Option<Box<Ready>>>>,
+    /// Whether it has said that the project is settled, after which it opens the session.
+    settled: bool,
+}
+
+impl Work {
+    fn begin(caps: Capabilities, start: FrontendStart, warnings: Vec<Warning>) -> Self {
+        let (tell, news) = mpsc::unbounded_channel();
+        let (awaited, left) = oneshot::channel();
+        Self {
+            news,
+            awaited,
+            done: tokio::spawn(prepare(caps, start, warnings, tell, left)),
+            settled: false,
+        }
+    }
+
+    /// Stop the work, for `reason`, answering what the process exits with.
+    ///
+    /// What is being opened can only be put away once it is open, so that is waited for.
+    /// Why it did not open is no news to somebody who no longer wants it.
+    async fn abandon(
+        self,
+        caps: &Capabilities,
+        reason: TurnReason,
+        again: &mut Option<SignalWatcher>,
+    ) -> u8 {
+        drop(self.awaited);
+        let what = match self.settled {
+            true => "closing the session you left",
+            false => "acting on your trust answer",
+        };
+        see_out(what, again, async {
+            match came(self.done.await) {
+                Ok(Some(ready)) => ready.close(caps, reason).await,
+                Ok(None) | Err(_) => exit_code(reason),
+            }
+        })
+        .await
+    }
+}
+
+/// How long a wait with nothing on screen goes on before the person is told of it.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Do `work` for somebody who has left, and say that servo is still doing `what` once
+/// that has taken long enough to wonder at.
+///
+/// The next signal `again` hears ends the process, as a second one ends `servo run`:
+/// nobody reads [`Signals`] any more, and what a signal does by itself is gone with it.
+pub(crate) async fn see_out<T>(
+    what: &str,
+    again: &mut Option<SignalWatcher>,
+    work: impl Future<Output = T>,
+) -> T {
+    let told = async {
+        tokio::time::sleep(PATIENCE).await;
+        // Not `eprintln`, which panics once the terminal is gone.
+        let _ = writeln!(
+            io::stderr(),
+            "servo is still {what}; press Ctrl+C to stop waiting"
+        );
+        std::future::pending().await
+    };
+    let stopped = async {
+        if let Some(again) = again
+            && again.recv().await.is_some()
+        {
+            std::process::exit(exit_code(TurnReason::Interrupted).into());
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        biased;
+        done = work => done,
+        done = stopped => done,
+        done = told => done,
+    }
+}
+
+/// What the work came to. A panic in it goes on here, as it would have in the loop.
+fn came(
+    done: std::result::Result<Result<Option<Box<Ready>>>, tokio::task::JoinError>,
+) -> Result<Option<Box<Ready>>> {
+    done.unwrap_or_else(|error| match error.try_into_panic() {
+        Ok(panic) => std::panic::resume_unwind(panic),
+        Err(error) => Err(Error::Other(format!("the start did not finish: {error}"))),
+    })
+}
+
+/// Settle the project, open the session, and read its log into an app that is ready to go
+/// up.
+///
+/// Only finding out what the project is can be abandoned, which changes nothing. What the
+/// person then answers is written down by the host, and a session half open may hold a
+/// lock, a worktree or a process: both are always seen through, and whoever waits for
+/// this closes the session.
+async fn prepare(
+    caps: Capabilities,
+    mut start: FrontendStart,
+    key_warnings: Vec<Warning>,
+    news: mpsc::UnboundedSender<News>,
+    mut left: oneshot::Receiver<()>,
+) -> Result<Option<Box<Ready>>> {
+    // The first fenced block of a reply must not pay for the syntax set on a frame's
+    // path, and building it overlaps with the rest of this.
+    let warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
+    let settled = match caps.control.as_deref() {
+        Some(control) => settle(control, &news, &mut left).await?,
+        None => Some((StartupAnswer::proceed(), false)),
+    };
+    let Some((answer, declined)) =
+        settled.filter(|(answer, _)| answer.proceed && still_awaited(&mut left))
+    else {
+        return Ok(None);
+    };
+    let _ = news.send(News::Settled);
+    if let Some(presentation) = answer.presentation {
+        start.presentation = presentation;
+    }
+    let Opened {
+        session,
+        mut warnings,
+        ..
+    } = open(&*caps.sessions, &start, &here()?).await?;
+    let _ = warming.await;
+    warnings.extend(answer.warnings);
+    warnings.extend(key_warnings);
+    let mut ready = match read(Arc::clone(&session), &start, &warnings).await {
+        Ok(ready) => ready,
+        // The manager holds the closer, so a session returned without one keeps its
+        // teardown, and whatever runs at the end of a session, from happening.
+        Err(error) => {
+            let _ = caps.sessions.close(session, EndReason::Error).await;
+            return Err(error);
+        }
+    };
+    // The session's own plugins are what its first frame must show. A host that cannot
+    // say leaves what settling the project came to, and that leaves what was installed.
+    let surfaces = caps.surfaces.as_deref();
+    ready.declined = declined;
+    let session = &ready.session;
+    ready.commands = surfaces
+        .and_then(|surfaces| surfaces.slash_commands(session))
+        .or(answer.commands);
+    ready.adornments = surfaces
+        .and_then(|surfaces| surfaces.prompt_adornments(session))
+        .or(answer.prompt_adornments);
+    ready.statuses = surfaces
+        .and_then(|surfaces| surfaces.statuses(session))
+        .or(answer.statuses);
+    Ok(Some(Box::new(ready)))
+}
+
+/// Decide what the project may bring, asking the person when the host has to, and say
+/// whether they declined. `None` when they are not there to answer.
+async fn settle(
+    control: &dyn SessionControl,
+    news: &mpsc::UnboundedSender<News>,
+    left: &mut oneshot::Receiver<()>,
+) -> Result<Option<(StartupAnswer, bool)>> {
+    let step = tokio::select! {
+        biased;
+        _ = left => return Ok(None),
+        step = control.startup() => step?,
+    };
+    let question = match step {
+        StartupStep::Ready(answer) => return Ok(Some((answer, false))),
+        StartupStep::Ask(question) => question,
+        // It may be something a person has to agree to, so no session is opened.
+        _ => {
+            return Err(Error::Invalid(
+                "this surface does not know what the start asks for".to_owned(),
+            ));
+        }
+    };
+    let (answer, answered) = oneshot::channel();
+    let _ = news.send(News::Asked(question, answer));
+    match answered.await {
+        Ok(accept) => Ok(Some((control.answer_startup(accept).await?, !accept))),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Whether somebody still waits for the work.
+fn still_awaited(left: &mut oneshot::Receiver<()>) -> bool {
+    matches!(left.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+}
+
+/// Read the log of `session` into an app for it.
+///
+/// The view is rebuilt from the committed events, because the transcript says what was
+/// said but not how each command ended or where its output went.
+async fn read(
+    session: Arc<dyn SessionHandle>,
+    start: &FrontendStart,
+    warnings: &[Warning],
+) -> Result<Ready> {
+    // What the subscription starts with is already in hand, so it is drained here; what
+    // follows arrives live.
+    let mut stream = session.subscribe(Some(0)).await?;
+    let model = asked(&*session, start.model.as_deref());
+    let mut app = App::new(model, History::at(None));
+    app.set_theme(start.theme.clone());
+    let folded = std::time::Instant::now();
+    app.replay(drain(&mut stream), warnings);
+    // The replayed log says where the session runs, which a resume of
+    // another project's session needs: the title belongs to the session,
+    // not to the directory `servo` was typed in.
+    match app.canonical.session().map(|info| info.cwd.clone()) {
+        Some(cwd) => app.opened(&cwd),
+        None => app.rooted(),
+    }
+    app.protected = protected(&*session);
+    app.commands = start.presentation.commands;
+    app.transcript = start.presentation.transcript;
+    app.submit_while_running = start.presentation.submit_while_running;
+    app.effort = session.reasoning().effort;
+    if let Ok(report) = session.permissions().await {
+        app.permitted(&report);
+    }
+    let (jobs, agents) = beside(&*session);
+    app.set_background_jobs(jobs);
+    app.set_live_agents(agents);
+    Ok(Ready {
+        session,
+        stream,
+        app,
+        folded,
+        commands: None,
+        adornments: None,
+        statuses: None,
+        declined: false,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

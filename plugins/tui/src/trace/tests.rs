@@ -9,6 +9,7 @@ fn a_named_file_gets_the_frames_the_surface_drew() {
     install_at(&path);
     let mut frames = crate::surface::Frames::new();
     frames.drawn(std::time::Duration::from_micros(7));
+    frames.attached();
     frames.drawn(std::time::Duration::from_micros(9));
 
     let written = std::fs::read_to_string(&path).expect("the trace file");
@@ -18,6 +19,11 @@ fn a_named_file_gets_the_frames_the_surface_drew() {
     assert!(written.contains("render_us=7"), "{written}");
     assert!(written.contains("since_start_us="), "{written}");
     assert!(written.contains("at_unix_us="), "{written}");
+    let ready: Vec<bool> = written
+        .lines()
+        .map(|line| line.contains("ready=true"))
+        .collect();
+    assert_eq!(ready, [false, true], "{written}");
 }
 
 /// Another crate logging at debug is not a frame: the trace is a file the

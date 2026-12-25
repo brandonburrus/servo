@@ -1,0 +1,33 @@
+# A session is killed with SIGKILL while its command is still running, and the person's
+# own config cannot be read when `servo session resume` starts. The terminal surface is
+# chosen from that config, so there is no surface to settle the resume: the command line
+# has to, before it says what is wrong.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo tick >> beats.txt; sleep 0.1; done"
+          description: "Keep the workspace busy"
+actions:
+  - run: ["run", "--json", "keep busy"]
+    wait_ms: 15000
+    signals:
+      - after: request
+        after_ms: 300
+        signal: kill
+  - run: ["session", "resume"]
+    wait_ms: 15000
+    write:
+      .servo/config.json: "{ this is not json"
+expect:
+  requests: 1
+  processes:
+    - exit: 137
+      stdout_contains:
+        - tool.started
+    - exit: 2
+      stderr_contains:
+        - .servo/config.json is not valid JSON
+  # A file that keeps growing after both processes exited is the killed process's
+  # command, which nothing stopped.
+  quiet: beats.txt

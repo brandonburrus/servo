@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    ConfigOverride, LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, Sources,
+    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, ProjectTrustGate, Sources,
     Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
@@ -21,11 +21,11 @@ use crate::style;
 /// What a surface does after its startup question is answered.
 #[derive(Debug)]
 pub(crate) enum Decision {
-    /// Stop without opening the surface.
-    Quit,
-    /// Open the surface with this policy, and show `warning` when one is set.
+    /// Stop without opening the surface, and say this once the terminal is given back.
+    Quit(String),
+    /// Open the surface on this config, and show `warning` when one is set.
     Continue {
-        policy: ProjectConfigPolicy,
+        loaded: Box<LoadedConfig>,
         warning: Option<Warning>,
     },
 }
@@ -33,6 +33,8 @@ pub(crate) enum Decision {
 /// An untrusted workspace a surface must ask about before opening a session.
 #[derive(Debug)]
 pub(crate) struct Question {
+    /// Holds no trust review: the answer can come minutes later, and is given about the
+    /// project as it then is.
     sources: Sources,
     content: ProjectContent,
     ask: StartupQuestion,
@@ -58,8 +60,11 @@ impl Question {
             }
             let store = TrustStore::for_env(&self.sources.env).map_err(trust_fail)?;
             store.grant(&current).map_err(trust_fail)?;
+            // Walked again by this read, not taken for what was just granted: a config
+            // written since that walk is not the one that was accepted.
+            let loaded = read_under(&self.sources, ProjectConfigPolicy::RequireTrust)?;
             return Ok(Decision::Continue {
-                policy: ProjectConfigPolicy::RequireTrust,
+                loaded: Box::new(loaded),
                 warning: None,
             });
         }
@@ -79,62 +84,49 @@ impl Question {
 /// of the untrusted project's config skipped.
 pub(crate) struct Inspection {
     pub question: Option<Question>,
-    /// The workspace config already loaded when no trust question is needed,
-    /// so startup can register plugins and read TUI settings without reading
-    /// the layers again.
-    pub loaded: Option<LoadedConfig>,
-}
-
-pub(crate) fn inspect(
-    cwd: Option<&Path>,
-    overrides: &[ConfigOverride],
-) -> Result<Inspection, Fail> {
-    let mut sources = Sources::from_process()
-        .map_err(app::fail_from)?
-        .with_overrides(overrides);
-    if let Some(cwd) = cwd {
-        sources.cwd = cwd.to_path_buf();
-    }
-    inspect_with_loaded(&sources)
+    /// The workspace config the surface opens with. While a question waits for its
+    /// answer an untrusted project's is ignored, so a session opened before then has none
+    /// of it.
+    pub loaded: LoadedConfig,
 }
 
 #[cfg(test)]
 fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
-    Ok(inspect_with_loaded(sources)?.question)
+    Ok(inspect(sources)?.question)
 }
 
-fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
-    match LoadedConfig::read(sources) {
+pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
+    let mut reviewed = sources.clone();
+    match LoadedConfig::read_reviewed(&mut reviewed) {
         Ok(loaded) => {
             let setup = loaded.prompt_setup();
             if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
                 return Ok(Inspection {
                     question: None,
-                    loaded: Some(loaded),
+                    loaded,
                 });
             }
-            let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
-            let root = content.root().clone();
-            let store = TrustStore::for_env(&sources.env).map_err(trust_fail)?;
-            let Standing::Untrusted(why) = store.standing(&content).map_err(trust_fail)? else {
+            let review = reviewed.review().map_err(trust_fail)?;
+            let root = review.content().root();
+            let Standing::Untrusted(why) = review.standing() else {
                 return Ok(Inspection {
                     question: None,
-                    loaded: Some(loaded),
+                    loaded,
                 });
             };
-            let why = because(why.as_deref());
+            let why = because(why.as_deref().map(briefly).as_deref());
             Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
-                    content,
+                    content: review.content().clone(),
                     ask: StartupQuestion::new(
                         format!("Project {root} is not trusted{why}."),
                         "Trust this project?",
-                        vec!["Trust".to_owned(), "Decline".to_owned()],
+                        choices(setup.trust.deny_behavior),
                     ),
                     deny: setup.trust.deny_behavior,
                 }),
-                loaded: None,
+                loaded: read_under(&reviewed, ProjectConfigPolicy::IgnoreUntrusted)?,
             })
         }
         Err(error) => {
@@ -142,28 +134,45 @@ fn inspect_with_loaded(sources: &Sources) -> Result<Inspection, Fail> {
                 return Err(app::fail_from(error));
             };
             let root = gate.root().clone();
-            let content = ProjectContent::resolve(&sources.cwd).map_err(trust_fail)?;
-            let keys = gate.keys().join(", ");
-            let why = because(gate.why());
-            let skipped_sources = sources
+            let review = reviewed.review().map_err(trust_fail)?;
+            let keys = gate.named_keys();
+            let why = because(gate.why().map(briefly).as_deref());
+            // More than a look at `deny_behavior`: this read has the project's other keys, and
+            // a mistake in those is refused here, before anybody is asked to trust it.
+            let skipped_sources = reviewed
                 .clone()
                 .with_project_config(ProjectConfigPolicy::SkipUntrusted);
             let (setup, _) = load_prompt_config_report(&skipped_sources).map_err(app::fail_from)?;
             Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
-                    content,
+                    content: review.content().clone(),
                     ask: StartupQuestion::new(
-                        format!("Project {root} is not trusted{why}, and its config sets {keys}."),
+                        // The keys come first: the box cuts from the end, and the reason
+                        // can run long with what the repository called its files.
+                        format!("This config sets {keys}. Project {root} is not trusted{why}."),
                         "Trust this project and load its config?",
-                        vec!["Trust".to_owned(), "Decline".to_owned()],
+                        choices(setup.trust.deny_behavior),
                     ),
                     deny: setup.trust.deny_behavior,
                 }),
-                loaded: None,
+                loaded: read_under(&reviewed, ProjectConfigPolicy::IgnoreUntrusted)?,
             })
         }
     }
+}
+
+/// The question's choices. Declining does as the user has set it, so its choice says what.
+fn choices(behavior: TrustDenyBehavior) -> Vec<String> {
+    let decline = match behavior {
+        TrustDenyBehavior::Quit => "Decline and quit",
+        TrustDenyBehavior::NoConfig => "Decline and open without its config",
+    };
+    vec!["Trust".to_owned(), decline.to_owned()]
+}
+
+fn read_under(sources: &Sources, policy: ProjectConfigPolicy) -> Result<LoadedConfig, Fail> {
+    LoadedConfig::read(&sources.clone().with_project_config(policy)).map_err(app::fail_from)
 }
 
 fn decline(
@@ -173,32 +182,29 @@ fn decline(
     policy: ProjectConfigPolicy,
 ) -> Result<Decision, Fail> {
     match behavior {
-        TrustDenyBehavior::Quit => Ok(Decision::Quit),
+        TrustDenyBehavior::Quit => Ok(Decision::Quit(format!(
+            "servo quit because project {root} is not trusted; run servo trust grant there to \
+             trust it"
+        ))),
         TrustDenyBehavior::NoConfig => {
-            let skipped_sources = sources.clone().with_project_config(policy);
-            let (_, skipped) =
-                load_prompt_config_report(&skipped_sources).map_err(app::fail_from)?;
-            let mut listed = Vec::new();
-            for gate in &skipped {
-                for key in gate.keys() {
-                    if !listed.contains(key) {
-                        listed.push(key.clone());
-                    }
-                }
+            let loaded = read_under(sources, policy)?;
+            let mut listed = ProjectTrustGate::new(root.clone(), Vec::new());
+            for gate in loaded.skipped() {
+                listed.add(gate);
             }
-            let warning = if listed.is_empty() {
+            let warning = if listed.keys().is_empty() {
                 format!("project {root} is not trusted")
             } else {
                 format!(
                     "project {root} is not trusted: skipped config keys {}",
-                    listed.join(", ")
+                    listed.named_keys()
                 )
             };
             Ok(Decision::Continue {
-                policy,
+                loaded: Box::new(loaded),
                 warning: Some(Warning::new(
                     warning,
-                    "run servo trust in the project directory to trust it, then restart servo",
+                    "run servo trust grant in the project directory to trust it, then restart servo",
                 )),
             })
         }
@@ -272,6 +278,21 @@ fn run_with(
     }
     out.flush().map_err(write_error)?;
     Ok(0)
+}
+
+/// The longest reason the question carries.
+const WHY_CHARS: usize = 200;
+
+/// `why` as the question carries it: on one line, and cut in the middle when it is long.
+fn briefly(why: &str) -> String {
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = why.chars().count();
+    if count <= WHY_CHARS {
+        return why;
+    }
+    let head: String = why.chars().take(WHY_CHARS / 2).collect();
+    let tail: String = why.chars().skip(count - WHY_CHARS / 2 + 1).collect();
+    format!("{head}\u{2026}{tail}")
 }
 
 /// `why` as it follows "not trusted" in a sentence.

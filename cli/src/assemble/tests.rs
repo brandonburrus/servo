@@ -1348,6 +1348,12 @@ async fn a_fresh_session_is_built_with_its_prompt_stored() {
         !open.dir().join(servo_agent_core::EVENTS_FILE).exists(),
         "a session with no message in it has no log"
     );
+    // Settling a resume's outcomes syncs the session to disk, which a new one, having
+    // none, would only pay for before its first prompt.
+    assert!(
+        !open.dir().join(servo_agent_core::META_FILE).exists(),
+        "nothing was synced for a session that has nothing to settle"
+    );
     let blobs: Vec<_> = fs::read_dir(open.dir().join(servo_agent_core::BLOBS_DIR))
         .expect("the blob directory")
         .collect();

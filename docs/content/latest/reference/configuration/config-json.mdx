@@ -887,9 +887,12 @@ reached at that provider's own endpoint and key.
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a visible notice naming its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
+| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a warning that names its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
 
 {/* /config */}
+
+The notice names a long list of keys in short, as
+[the trust question does](/reference/commands/trust/#how-gated-keys-are-named).
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's

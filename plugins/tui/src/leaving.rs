@@ -11,7 +11,7 @@ use std::time::Instant;
 use crossterm::event::{KeyEvent, KeyEventKind};
 use servo_agent_sdk::StartupQuestion;
 
-use crate::app::SETTLE;
+use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};
 
 /// What leaving would end.
@@ -66,6 +66,8 @@ pub(crate) struct Leaving {
     /// How many choices the last draw showed: one nobody could read is not one to
     /// take, and before the first draw that is all of them.
     pub(crate) shown: Cell<usize>,
+    /// Since when a key can mark or take one.
+    pub(crate) standing: Standing,
     /// When `Enter` was last pressed: at first, the one that sent `/quit`. Coming out
     /// from behind another box counts as one, since it may have closed that box.
     entered: Instant,
@@ -84,6 +86,7 @@ impl Leaving {
             ),
             pick: 0,
             shown: Cell::new(0),
+            standing: Standing::default(),
             entered: Instant::now(),
         }
     }
@@ -103,13 +106,18 @@ impl Leaving {
 
     /// Move to the choice below, or the one above, and say whether that moved.
     pub(crate) fn wheel(&mut self, down: bool) -> bool {
+        if !self.standing.seen() {
+            return false;
+        }
         let pick = usize::from(down);
         std::mem::replace(&mut self.pick, pick) != pick
     }
 
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Answer {
         match keymap.picker(key) {
-            Some(KeyAction::PickerNext | KeyAction::PickerPrevious) => self.pick = 1 - self.pick,
+            Some(KeyAction::PickerNext | KeyAction::PickerPrevious) if self.standing.seen() => {
+                self.pick = 1 - self.pick;
+            }
             Some(KeyAction::PickerCancel) => return Answer::Cancel,
             // The Enter that sent `/quit` repeats while it is held, and a repeat must
             // not be what ends the work. Many terminals report one as a fresh press, so
@@ -117,7 +125,7 @@ impl Leaving {
             // in the moment before it. A keyboard set to repeat only after longer than
             // that is not caught. Cancelling ends nothing and needs no such care.
             Some(KeyAction::PickerChoose) => {
-                let settled = self.entered.elapsed() >= SETTLE;
+                let settled = self.standing.settled() && self.entered.elapsed() >= SETTLE;
                 self.entered = Instant::now();
                 if key.kind == KeyEventKind::Press && self.pick < self.shown.get() {
                     match self.pick {
@@ -135,6 +143,7 @@ impl Leaving {
     /// Let the question stand long enough that `Enter` answers it.
     #[cfg(test)]
     pub(crate) fn stand(&mut self) {
+        self.standing.stand();
         self.entered -= SETTLE;
     }
 }

@@ -41,10 +41,10 @@ pub(crate) enum Context {
     Transcript,
     /// The list of commands the field opens.
     Completion,
-    /// A box a command offers rows in, and the question asked before a session.
+    /// A box a command offers rows in, and the question asked before leaving.
     Picker,
-    /// The request to run a refused command again, and the question whether a line
-    /// may run.
+    /// The request to run a refused command again, the question whether a line may
+    /// run, and the question asked before a session.
     Approval,
     /// The answer floated over the transcript, which a command asked a question
     /// of the model to put there.
@@ -724,6 +724,16 @@ impl Keymap {
     /// refuses however it is held.
     pub(crate) fn approval(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.exact_or_bare(Context::Approval, event, &[KeyCode::Esc])
+    }
+
+    /// What a key does to the question asked before a session: what it does to an
+    /// approval request, since this grants something too and can come up under a line
+    /// being typed. No binding can give those keys a character. `Esc` and `Ctrl+C`
+    /// decline, as they close a picker.
+    pub(crate) fn startup(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.picker(event)
+            .filter(|action| *action == KeyAction::PickerCancel)
+            .or_else(|| self.approval(event))
     }
 
     /// The modifiers held by the keys of the alternate submit: the ones whose going

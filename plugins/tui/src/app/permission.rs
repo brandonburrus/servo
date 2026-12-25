@@ -12,14 +12,14 @@
 //!    not written, so it comes before what a command that does run wants to know.
 //! 4. An owner question from `ask-user`.
 //!
-//! Whatever is behind keeps what was typed into it, and has to stand on its own for
-//! [`SETTLE`] when it comes forward: the `Enter` that closed the box in front must
-//! not answer it too.
+//! Whatever is behind keeps what was typed into it, and has to stand on its own when it
+//! comes forward: the `Enter` that closed the box in front must not answer it too. A
+//! question takes nothing typed before it was on screen, apart from what refuses it
+//! ([`Standing`]).
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
@@ -28,7 +28,9 @@ use servo_agent_sdk::{
     PermissionReport, ToolCallDelta,
 };
 
-use super::{Action, App, Conversation, PATH_CELLS, SETTLE, cut, holds_through_approval, shorten};
+use super::{
+    Action, App, Conversation, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
+};
 use crate::input::Input;
 use crate::keymap::{KeyAction, Keymap};
 use crate::view::permission::Row;
@@ -60,7 +62,8 @@ pub(crate) struct Ask {
     pub(crate) fields: Vec<Field>,
     /// Which of them has the keyboard.
     pub(crate) at: usize,
-    pub(super) opened: Instant,
+    /// Since when a key can mark or answer it.
+    pub(super) standing: Standing,
     /// Said back by the draw, which is the only thing that knows how tall the text is.
     read: Cell<Read>,
     /// The text of the box as it was last laid out, and the width it was laid out at.
@@ -126,7 +129,7 @@ impl Ask {
             reason: Input::default(),
             fields: Vec::new(),
             at: 0,
-            opened: Instant::now(),
+            standing: Standing::default(),
             read: Cell::default(),
             laid: RefCell::default(),
         }
@@ -261,7 +264,7 @@ impl Ask {
     /// enough, and nothing while an answer that outlasts the line has globs to
     /// settle on.
     fn choose(&mut self, workspace: &Path) -> Option<PermissionAnswer> {
-        if self.opened.elapsed() < SETTLE {
+        if !self.standing.settled() {
             return None;
         }
         match self.stage {
@@ -290,7 +293,7 @@ impl Ask {
         }
         self.at = 0;
         self.stage = stage;
-        self.opened = Instant::now();
+        self.standing = Standing::default();
         None
     }
 
@@ -560,7 +563,7 @@ impl Conversation {
     /// Start the wait of the question that is on screen from now on.
     pub(super) fn stand_permission(&mut self) {
         if let Some(ask) = self.permissions.front_mut() {
-            ask.opened = Instant::now();
+            ask.standing = Standing::default();
         }
     }
 }
@@ -572,10 +575,13 @@ impl App {
             return Action::None;
         };
         let boxed = keymap.approval(key);
+        if boxed == Some(KeyAction::ApprovalDeny) {
+            return self.answer_permission(PermissionAnswer::deny(None));
+        }
+        if !ask.standing.seen() {
+            return self.beside_permission(keymap, key);
+        }
         match boxed {
-            Some(KeyAction::ApprovalDeny) => {
-                return self.answer_permission(PermissionAnswer::deny(None));
-            }
             Some(action @ (KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown))
                 if ask.read().max_scroll > 0 =>
             {
@@ -599,15 +605,19 @@ impl App {
             Some(KeyAction::ApprovalPrevious) => ask.step(false),
             Some(KeyAction::ApprovalNext) => ask.step(true),
             Some(KeyAction::ApprovalChoose) => return self.choose_permission(),
-            // What is not an answer is the field's or the transcript's, and only the
-            // keys that interrupt or move the view still do what they always do.
-            _ => match keymap.focus(key) {
-                Some(KeyAction::Interrupt) => return self.interrupt_permission(),
-                Some(action) if holds_through_approval(action) => return self.perform(action),
-                _ => {}
-            },
+            _ => return self.beside_permission(keymap, key),
         }
         Action::None
+    }
+
+    /// A key the box does not take: only one that interrupts or moves the view still
+    /// does what it always does.
+    fn beside_permission(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        match keymap.focus(key) {
+            Some(KeyAction::Interrupt) => self.interrupt_permission(),
+            Some(action) if holds_through_approval(action) => self.perform(action),
+            _ => Action::None,
+        }
     }
 
     /// A key while a field of the box has the keyboard: it is edited as the prompt
@@ -647,7 +657,9 @@ impl App {
         let Some(ask) = self.conversation.permissions.front_mut() else {
             return;
         };
-        if let Some(input) = ask.typing() {
+        if ask.standing.seen()
+            && let Some(input) = ask.typing()
+        {
             type_line(input, text);
             ask.check(&self.workspace);
         }

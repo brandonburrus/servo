@@ -27,3 +27,6 @@ each surface does is in `spec/tech/surfaces.md`.
   directly. `src/plugins.rs` holds the build's plugin list, in load order.
 - **The build works with no frontend.** `cargo check -p servo-agent
   --no-default-features` must pass, so gate `tui` code by its feature.
+- **Nobody hears a signal once a frontend has returned.** Its handlers stay for the
+  life of the process and are read by no one, so whatever `attend` then waits for goes
+  through `see_out`, which says what it is and lets a signal end it.
