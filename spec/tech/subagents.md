@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Subagents
 
-**Status**: Built. Still open under `F38`: sending an agent's permission question to the owner (`S516`), and allowing an untagged MCP tool by name for a read-only agent (`S590`) · **Owner**: @brandonburrus
+**Status**: Built. Still open under `F38`: sending an agent's permission question to the owner (`S516`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
 
 A session can start other sessions to work for it. Each one, an **agent**, has its own
@@ -401,10 +401,10 @@ the tool's current tags before it calls:
 |---|---|
 | `readOnlyHint: false`, or `destructiveHint: true` | Refused, always |
 | `readOnlyHint: true`, and not tagged destructive | Runs |
-| Neither tag | Refused, because the protocol says to assume an untagged tool can change things. No `allow` entry changes that yet: allowing one by name is `S590` |
+| `readOnlyHint` left out, and not tagged destructive | Refused, because the protocol says to assume an untagged tool can change things. Runs when an `allow` entry of the owner [spells out the server and the tool](permissions.md#how-a-command-is-decided) |
 
-- A refusal exits `2` and names the tool and the tag. Listing and `--help` still work, and
-  the list marks the tools that cannot be called.
+- A refusal exits `2` and names the tool and the tag, or the entry that would open it. Listing and
+  `--help` still work, and the list marks the tools that cannot be called.
 - A tag is the server's own claim, and the protocol says to trust it only from a trusted
   server. This stops an honest server's write tools. It does not contain a dishonest one.
 - An agent that is not read-only is not affected by tags.
@@ -642,5 +642,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Permission questions from agents come with `S516`. Notifications, `/cost`, and `/diff` come
-with `F125`.
+Permission questions from agents come with `S516`. Notifications come with `F154`, and `/cost` and
+`/diff` with `F125`.

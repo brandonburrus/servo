@@ -107,9 +107,9 @@ handler.
 
 A command handler exits `0` with optional JSON on stdout. A blank line or
 non-JSON stdout is a no-op. On a block-capable event, exit `2` blocks and uses a
-bounded stderr line as the reason. Any other non-zero exit, spawn failure,
-timeout, or closed stdin is a non-blocking error. stdout and stderr over 1 MiB
-are a non-blocking error.
+bounded stderr line as the reason. Any other non-zero exit, spawn failure, or
+timeout is a non-blocking error. stdout and stderr over 1 MiB are a non-blocking
+error. A handler does not have to read stdin: its answer counts either way.
 
 An HTTP handler gets one POST with only the configured headers, no proxy, and no
 redirects. A 2xx response parses JSON; non-2xx, transport failure, a timeout, or

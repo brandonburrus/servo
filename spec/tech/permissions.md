@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Permissions
 
-**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) and allowing an untagged MCP tool by name for a read-only agent (`S590`) · **Owner**: @brandonburrus
+**Status**: Built, except [questions from agents](#questions-from-agents) (`S516`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F38`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md), [ADR-0015](../adr/0015-macos-containment-policy-and-egress.md)
 
 Permissions decide whether a command the model wrote may run, before it runs. The owner
@@ -136,12 +136,27 @@ about the file settles it.
 install` is also checked as `npm install`, because a command says where the one it starts begins
 (`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
 `ask-user`, `job` with `list`, `logs`, `wake`, or `kill`, and `agent` with `list`, `transcript`,
-`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. `job start`,
+`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
+[`canvas`](canvases.md) and [`browser`](browser.md) will be too, and ask about sites by themselves. `job start`,
 `agent start`, `agent run`, `agent send`, and every other MCP tool are not. In `manual`, a command
 nothing else settled is asked whether these arguments act (`Command::effect`), and one that does not
 say is treated as acting. An MCP server is asked for its tags then, and only then, and again each
 time, since they can change. It cannot
 answer for a file its output goes to, so `context usage > notes.txt` is asked about.
+
+**What a command refuses in a read-only session is not asked about there**, because a yes would do
+nothing. The command says so (`CommandEffect::Writes`), runs, and refuses by itself with its own reason. Core takes that
+only from a command that honors read-only (`Command::honors_read_only`).
+Elsewhere it is asked about like any other. An MCP tool that is not tagged read-only is one.
+
+**An `allow` entry that spells out an MCP server and a tool also opens the tool to read-only agents**,
+when the server does not tag it: `"mcp-github search_issues": "allow"`. The first two words of the entry
+must be the command and the tool, with no `*`, and the entry must cover the call. `"mcp-github"` and
+`"mcp-*"` do not count, because they are written to stop questions about a server, not to say what one of its
+tools does. An answer for the session does not count either, and "always" does, since it writes an entry.
+[Read-only agents](subagents.md#read-only-agents) says what the tags decide. `deny` and `ask` entries on
+the tool still come first, so a tool with an `ask` entry is asked about, and a yes does not open it without the
+`allow` entry.
 
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
@@ -156,6 +171,23 @@ environment, and the shim sends it back:
 
 A job's token also settles what the line that started the job was allowed. A job the owner refused
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
+
+**Planned: a command that only the model's own line can use** (`F164`, `F166`). `browser`, and `job start`
+with `--port`, reach further than the sandbox that a script runs in, so a script must not be able to use
+them. Such a command says so (`Command::model_only`), and then:
+
+- A line that names it is parsed in every mode, `all` without rules included.
+- When it is invoked, its name and all of its arguments have to be those of a command on the line of the
+  running `bash` call. Anything else is refused, and so is every call from a job.
+- **Each place on the line allows one invocation.** A second one with the same arguments is refused, so a loop
+  has to be written out.
+- An argument that is only known when the line runs, such as `"$URL"` or `$(cat address)`, cannot be
+  compared, so the command is refused with a hint to write it out.
+
+**This does not prove who called.** A script on the same line that knows the arguments can make the call before
+the model's own command does. It gets that one call, exactly as the model wrote it, and the model's own is then
+refused with `This was already used on this line`, so it shows. A process that left the call's shell cannot be
+traced back with certainty, so no check could tell the two apart every time.
 
 **A token counts as running only from a process its call started.** It travels in the environment,
 which one process can read of another on macOS outside the sandbox
@@ -332,7 +364,8 @@ are written to its log and are in force again whenever it is resumed.
 | `/permissions <mode>` | This session, and its agents from their next command |
 | `Ctrl+P` in the prompt field | The same, moving to the next mode. It can be rebound |
 
-- The status row shows the mode unless it is `all`.
+- The status row shows the mode unless it is `all`. It is the `permission_mode` component of the
+  [status row](title-and-status-rows.md), and the count of waiting agents is `agents_waiting`.
 - The owner can choose a looser mode than a project asks for, in their own session. The
   status row and `/permissions` then name the project's mode as well.
 - A mode the owner chose is saved with the session. A resume uses it, unless
@@ -508,6 +541,7 @@ for `F38`.
 | Headless | Refused and listed; `--on-ask fail`; a nested run takes the parent's mode and rules; each loosening is refused |
 | Agents | Entries, the mode, and answers hold two levels deep, after a restart, and in a worktree with a config of its own; what would ask is refused. With `S516`: two waiting questions; typing is not interrupted; one answer settles both; stop while waiting |
 | Hooks | Deny, allow, failure, no effect on `deny`, and `allow` from a project handler ignored |
+| Model's own line | `browser` and `job start --port` from a script, with other arguments, with the same before and after the model's own, twice on one line, in a loop, from a job, and with an argument from a variable |
 | Owner's commands | `!` is not asked about or stopped by a file rule; a background loop cannot use its token |
 | Parser | A corpus of real commands; deep nesting, open and hidden, never ends the process |
 
@@ -524,6 +558,7 @@ input is never given to a real `bash`.
 | Answers are kept in the log | One record, and it cannot disagree with the session |
 | File rules are checked twice | The parser asks early; the sandbox catches the rest |
 | The read-only list names accepted options | An unknown option asks |
+| Only an entry that names the tool opens an untagged one to a read-only agent | A broad entry was written to stop questions, and would open every tool the server adds later |
 | Questions from agents wait until the field is empty | A key press meant for a prompt cannot approve something |
 
 ## Out of scope

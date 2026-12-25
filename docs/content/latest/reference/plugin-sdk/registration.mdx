@@ -130,7 +130,7 @@ must not leave behind a task or an I/O handle that a session needs later.
 | Method | Use |
 |---|---|
 | `settings()` | The raw settings object, merged across every configuration file. |
-| `layers()` | Each configuration file's own settings for the plugin, as `SettingsLayer` values, in the order the host read them: the user file first, then each project file down to the working directory, so the nearest is last. Empty when the host supplied none, which is not the same as the plugin having no settings. |
+| `extension::<T>()` | Metadata the host attached, found by its type, or `None`. `Vec<SettingsLayer>` holds each configuration file's own settings for the plugin, in the order the host read them: the user file first, then each project file down to the working directory, so the nearest is last. `None` means the host supplied no layers, which is not the same as the plugin having no settings. |
 | `parse::<T>()` | Deserialize the block into a `serde::Deserialize + Default` type. |
 | `expect_no_settings()` | Reject any leftover key. Use it when the plugin has no settings. Layers do not count as settings. |
 | `host()` | The `HostContext` the set is being built for. |
@@ -138,7 +138,8 @@ must not leave behind a task or an I/O handle that a session needs later.
 Core merges objects key by key, so two files that define the same entry under a
 plugin's block produce one entry that neither file wrote. A plugin that applies
 its own precedence, such as letting the nearest file's entry win whole or naming
-the file that won, reads `layers()` instead of `settings()`:
+the file that won, reads `extension::<Vec<SettingsLayer>>()` instead of
+`settings()`:
 
 ```rust
 pub enum ConfigScope {
@@ -157,7 +158,7 @@ pub struct SettingsLayer {
 supplied the layer, and `settings` is the plugin's block in that file without
 the keys the host reserves (`disabled`, `hook_timeout_s`, `command`, and
 `args`). Project layers appear only for a trusted project. The host attaches
-layers with `PluginConfig::with_layers(layers)`, which a test can use the same
+layers with `PluginConfig::with_extension(layers)`, which a test can use the same
 way.
 
 `HostContext` says where the session is: `cwd()`, `project_root()`,

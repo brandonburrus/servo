@@ -76,11 +76,6 @@ impl SlashCommand for Permissions {
             ("forget" | "rm" | "remove" | "delete", glob, _) if !glob.is_empty() => {
                 forget(&*session, Some(glob)).await
             }
-            ("auto", "", _) => Err(Warning::new(
-                "permission mode auto is not available in this version",
-                "use /permissions manual to be asked, or /permissions all to run everything no \
-                 entry stops",
-            )),
             _ => Err(Warning::new(
                 format!("/permissions does not take {}", args.trim()),
                 FORMS,

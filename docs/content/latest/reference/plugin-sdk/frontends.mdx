@@ -432,6 +432,8 @@ pub trait SessionOps: SessionRef {
     async fn fire_hook(&self, payload: HookPayload) -> HookOutcome;
     async fn elicit(&self, request: ElicitationRequest) -> ElicitationOutcome;
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    fn read_only(&self) -> bool;
+    fn allowed_by_name(&self, argv: &[String]) -> bool;
     async fn rename(&self, title: &str) -> Result<()>;
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;

@@ -14,7 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F98 — Local model provider plugin (proposed)** (M11) (P2)
   - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
   - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
-- [ ] **F53 — External subprocess host** (M16) (P3) (after `F37`, `F81`)
+- [ ] **F53 — External subprocess host** (M19) (P3) (after `F37`, `F81`)
   - [ ] **S142** — Initialize external plugins over JSON-RPC stdio and validate manifests, commands, prompts, and hooks.
   - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.
   - [ ] **S144** — Keep provider, executor, and frontend implementations in-process.
@@ -23,24 +23,24 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S243** — Use `hook.call` to invoke a registered hook; validate its outcome and reject mutations not allowed at that point.
   - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
   - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
-- [ ] **F56 — Web search and fetch (proposed)** (M17) (P3) (after `F38`)
+- [ ] **F56 — Web search and fetch (proposed)** (M20) (P3) (after `F38`)
   - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
   - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
   - [ ] **S152** — Add bounded page retrieval separately from search.
-- [ ] **F85 — External plugin session operations** (M16) (P3) (after `F53`)
+- [ ] **F85 — External plugin session operations** (M19) (P3) (after `F53`)
   - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
   - [ ] **S247** — Restrict `session.send`, `session.wait_idle`, `session.snapshot`, and `session.interrupt` to children the plugin created.
   - [ ] **S248** — Route `session.request_approval` through the normal approval mechanism without granting approval to the plugin (after `F36`).
-- [ ] **F58 — Dynamic workflows** (M17) (P3) (after `F5`, `F6`, `F36`)
+- [ ] **F58 — Dynamic workflows** (M20) (P3) (after `F5`, `F6`, `F36`)
   - [ ] **S156** — Run a configured sequence of standard sessions and record which work produced each result.
   - [ ] **S157** — Surface progress, failure, and cancellation without widening session permissions.
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
-- [ ] **F59 — Auto-merge plugin** (M17) (P3) (after `F58`)
+- [ ] **F59 — Auto-merge plugin** (M20) (P3) (after `F58`)
   - [ ] **S159** — Ship the PR review and merge workflow as a removable `auto-merge` plugin with scoped feedback access.
   - [ ] **S160** — Let the owner review changes and stop the run.
   - [ ] **S161** — Gate merge on explicit authorization and record the outcome.
-- [ ] **F95 — GitHub issue and PR mentions** (M17) (P3) (after `F45`, `F59`)
+- [ ] **F95 — GitHub issue and PR mentions** (M20) (P3) (after `F45`, `F59`)
   - [ ] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
   - [ ] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing.
   - [ ] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
@@ -48,5 +48,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
   - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
-- [ ] **F131 — Cross-session memory (proposed)** (M16) (P4)
+- [ ] **F131 — Cross-session memory (proposed)** (M19) (P4)
   - [ ] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.

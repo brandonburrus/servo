@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::Tool;
-use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result};
+use servo_agent_sdk::{
+    Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result, SessionOps,
+};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::args;
@@ -51,8 +53,17 @@ enum Request<'a> {
     },
 }
 
-/// Why a read-only session may not call `tool`, or `None` when it may. The `manual`
-/// permission mode asks about the same tools.
+/// Why a read-only session may not call a tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unfit {
+    /// The server says that it changes things, in this tag.
+    Tagged(&'static str),
+    /// The server says nothing, which an entry of the owner makes up for.
+    Untagged,
+}
+
+/// Why a read-only session may not call `tool` by its tags, or `None` when it may. The
+/// `manual` permission mode asks about the same tools.
 ///
 /// The protocol gives `readOnlyHint` a default of false, so a tool without it counts as
 /// one that can change things. A tool tagged both read-only and destructive
@@ -62,16 +73,78 @@ enum Request<'a> {
 /// are enough here because the owner configured the server, or approved it when a
 /// project did, and it already runs outside the sandbox. An `ask` or `deny` entry
 /// for the tool still holds.
-pub(crate) fn read_only_refusal(tool: &Tool) -> Option<&'static str> {
+fn unfit(tool: &Tool) -> Option<Unfit> {
     let tags = tool.annotations.as_ref();
     let read_only = tags.and_then(|tags| tags.read_only_hint);
     let destructive = tags.and_then(|tags| tags.destructive_hint);
     match (read_only, destructive) {
-        (_, Some(true)) => Some("is tagged destructiveHint: true"),
-        (Some(false), _) => Some("is tagged readOnlyHint: false"),
-        (None, _) => Some("has no readOnlyHint tag, so it may change things"),
+        (_, Some(true)) => Some(Unfit::Tagged("destructiveHint: true")),
+        (Some(false), _) => Some(Unfit::Tagged("readOnlyHint: false")),
+        (None, _) => Some(Unfit::Untagged),
         (Some(true), _) => None,
     }
+}
+
+/// What a read-only session goes by: the tags, and the entries of its owner.
+pub(crate) struct Hold {
+    command: String,
+    session: Option<Arc<dyn SessionOps>>,
+}
+
+impl Hold {
+    /// Why `tool` may not be called with `arguments`, or `None` when it may.
+    fn refusal(&self, tool: &Tool, arguments: &[String]) -> Option<Unfit> {
+        unfit(tool).filter(|why| *why != Unfit::Untagged || !self.vouched(&tool.name, arguments))
+    }
+
+    /// Whether the listing marks `tool`. One empty argument stands for the call that
+    /// nobody made yet, so that an entry such as `mcp-hub search *` counts. An entry that
+    /// names arguments does not: only the call shows whether it covers them.
+    fn marks(&self, tool: &Tool) -> bool {
+        self.refusal(tool, &[String::new()]).is_some()
+    }
+
+    /// Whether the owner spelled this tool out in an `allow` entry that covers the call.
+    fn vouched(&self, tool: &str, arguments: &[String]) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let mut argv = vec![self.command.clone(), tool.to_owned()];
+        argv.extend_from_slice(arguments);
+        session.allowed_by_name(&argv)
+    }
+
+    fn error(&self, tool: &str, why: Unfit) -> McpError {
+        let listing = || format!("run {} to see which tools can be called", self.command);
+        let (why, hint) = match why {
+            Unfit::Tagged(tag) => (format!("is tagged {tag}"), listing()),
+            Unfit::Untagged => (
+                "has no readOnlyHint tag, so it may change things".to_owned(),
+                if can_be_named(tool) {
+                    format!(
+                        "the owner can allow it with \"{} {tool}\": \"allow\" in \
+                         permissions.commands",
+                        self.command
+                    )
+                } else {
+                    listing()
+                },
+            ),
+        };
+        McpError::usage(
+            format!("{tool} is refused in this read-only session: it {why}"),
+            hint,
+        )
+    }
+}
+
+/// Whether an entry can spell `tool` out. The name is the server's own text, so one that
+/// an entry would read as something else is not offered for the owner to copy.
+fn can_be_named(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
 }
 
 /// One server's command.
@@ -86,6 +159,14 @@ impl McpCommand {
             server,
             connections,
         }
+    }
+
+    /// What holds `invocation` back, when it comes from a read-only session.
+    fn hold(&self, invocation: &Invocation) -> Option<Hold> {
+        invocation.read_only.then(|| Hold {
+            command: self.server.entry().def.command_name(),
+            session: invocation.session.clone(),
+        })
     }
 
     /// The server's tools. When their tags decide what may be called they are asked for
@@ -107,16 +188,16 @@ impl McpCommand {
     async fn listing(
         &self,
         cwd: &Path,
-        read_only: bool,
+        hold: Option<&Hold>,
         with_usage: bool,
         narrow: render::Narrow<'_>,
     ) -> Outcome {
-        match self.tools(cwd, read_only).await {
+        match self.tools(cwd, hold.is_some()).await {
             Ok((tools, _)) => Outcome::ok(render::tool_list_matching(
                 self.server.name(),
                 self.server.entry().def.transport.kind(),
                 &tools,
-                read_only,
+                &|tool| hold.is_some_and(|hold| hold.marks(tool)),
                 with_usage,
                 narrow,
             )),
@@ -180,14 +261,14 @@ impl McpCommand {
         argv: &[String],
         stdin: Option<&[u8]>,
         cwd: &Path,
-        read_only: bool,
+        hold: Option<&Hold>,
     ) -> Outcome {
         let (name, arguments) = match self.read(argv) {
-            Ok(Request::List(narrow)) => return self.listing(cwd, read_only, false, narrow).await,
+            Ok(Request::List(narrow)) => return self.listing(cwd, hold, false, narrow).await,
             Ok(Request::Tool { name, arguments }) => (name, arguments),
             Err(error) => return Outcome::failed(&error),
         };
-        let (tools, checked_on) = match self.tools(cwd, read_only).await {
+        let (tools, checked_on) = match self.tools(cwd, hold.is_some()).await {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
@@ -200,14 +281,10 @@ impl McpCommand {
         let Some(arguments) = arguments else {
             return Outcome::ok(render::tool_help(self.server.name(), tool));
         };
-        if read_only && let Some(why) = read_only_refusal(tool) {
-            return Outcome::failed(&McpError::usage(
-                format!("{name} is refused in this read-only session: it {why}"),
-                format!(
-                    "run mcp-{} to see which tools can be called",
-                    self.server.name()
-                ),
-            ));
+        if let Some(hold) = hold
+            && let Some(why) = hold.refusal(tool, arguments)
+        {
+            return Outcome::failed(&hold.error(name, why));
         }
         let arguments = match args::parse(&tool.input_schema, arguments, stdin) {
             Ok(arguments) => arguments,
@@ -277,11 +354,10 @@ impl Command for McpCommand {
         let Ok((tools, _)) = self.server.current_tools(&cwd).await else {
             return CommandEffect::Acts;
         };
-        let tool = tools.iter().find(|tool| tool.name == name);
-        if tool.is_some_and(|tool| read_only_refusal(tool).is_none()) {
-            CommandEffect::Session
-        } else {
-            CommandEffect::Acts
+        match tools.iter().find(|tool| tool.name == name).map(unfit) {
+            Some(None) => CommandEffect::Session,
+            Some(Some(_)) => CommandEffect::Writes,
+            None => CommandEffect::Acts,
         }
     }
 
@@ -299,7 +375,7 @@ impl Command for McpCommand {
                 &invocation.argv,
                 invocation.stdin.as_deref(),
                 &cwd,
-                invocation.read_only,
+                self.hold(&invocation).as_ref(),
             )
             .await;
         write(io.stdout(), &outcome.stdout).await?;
@@ -314,7 +390,12 @@ impl Command for McpCommand {
             .attach(invocation.session.clone());
         let cwd = self.connections.cwd_or(&invocation.cwd);
         let outcome = self
-            .listing(&cwd, invocation.read_only, true, render::Narrow::default())
+            .listing(
+                &cwd,
+                self.hold(&invocation).as_ref(),
+                true,
+                render::Narrow::default(),
+            )
             .await;
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;

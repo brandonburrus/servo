@@ -11,10 +11,18 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md)
 
-- [ ] **F71 — Browser surface** (M14) (P3) (after `F65`, `F36`)
-  - [ ] **S192** — Define a local access boundary and expose only authorized sessions, transcripts, and session operations.
-  - [ ] **S193** — Verify access outside the boundary cannot start a turn or acquire a writer lock.
-  - [ ] **S359** — Make `servo web` serve loopback only, print the URL after binding, and fail clearly on bind errors.
-  - [ ] **S194** — Send, stream, interrupt, and resume within the approved session boundary.
-  - [ ] **S195** — Reconnect to committed history and report ownership conflicts rather than silently switching sessions.
-  - [ ] **S324** — Show the same rich diff inspection as the desktop (`S323`), read-only in the browser boundary.
+- [ ] **F71 — Browser surface** (M16) (P3) (after `F157`, `F36`) ([ADR-0084](../../adr/0084-the-web-interface-signs-in-with-a-key.md), [spec](../../tech/web.md))
+  - [ ] **S735** — Give the web interface a look of its own, approved by the owner before the first screen is built.
+  - [ ] **S192** — Let a browser in with a one-time code and know it by a key it cannot reveal, with nothing but the page's own files served to anyone else.
+  - [ ] **S193** — Verify that another site, port, user, tailnet member, or sandboxed command can neither read a session nor start a turn.
+  - [ ] **S359** — Serve on loopback only with `servo web`, keep it on with `start` and `stop`, say who is signed in, forget a browser and those it let in, and offer it to the owner's devices through Tailscale.
+  - [ ] **S194** — Show and drive every session and the whole conversation from blocks, with questions and approvals.
+  - [ ] **S736** — Lay out everything for a phone, and open from its home screen.
+  - [ ] **S195** — Go on after a lost connection of any length without losing a message or sending one twice, and count a hidden or lost page as nobody there.
+  - [ ] **S737** — Notify a browser through its push service when it asked for that, with the title and a fixed line only.
+- [ ] **F163 — Web changes and agents** (M16) (P3) (after `F71`, `F125`, `F100`) ([spec](../../tech/web.md#the-release-after-the-first))
+  - [ ] **S324** — Show changes as the Mac app does (`S323`), read-only, with comments on lines.
+  - [ ] **S738** — Show agents, background jobs, and automations.
+- [ ] **F162 — Passkey sign-in** (M16) (P3) (after `F71`) ([spec](../../tech/web.md#passkeys-later))
+  - [ ] **S739** — Design and add a passkey that is asked for when the page is opened after a pause.
+  - [ ] **S740** — Make it the default, and move browsers that already have a key.

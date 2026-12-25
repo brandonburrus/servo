@@ -2746,17 +2746,16 @@ fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_no
     );
 
     let (_dir, sources) = with_session(json!({ "storage_limit": "32GiB" }));
-    let planned = error(&sources, None);
+    let unread = error(&sources, None);
     assert!(
-        planned.problem().contains("session.storage_limit"),
+        unread.problem().contains("session.storage_limit"),
         "{}",
-        planned.problem()
+        unread.problem()
     );
-    assert!(planned.hint().contains("S443"), "{}", planned.hint());
     assert!(
-        planned.hint().contains("session.auto_title"),
+        unread.hint().contains("session.auto_title"),
         "the hint names the key that is read: {}",
-        planned.hint()
+        unread.hint()
     );
 }
 
@@ -3210,7 +3209,7 @@ fn logging_is_user_only_and_legacy_log_keeps_its_hint() {
         .with_env("K", "v");
     let failure = error(&sources, None);
     assert!(
-        failure.hint().contains("removed from the spec"),
+        failure.hint().contains("logging replaced log"),
         "{}",
         failure.hint()
     );

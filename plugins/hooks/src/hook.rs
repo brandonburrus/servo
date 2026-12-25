@@ -1,6 +1,7 @@
 //! One configured handler as a plugin hook.
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -101,20 +102,23 @@ impl ConfiguredHandler {
                 let stdin = child.stdin.take();
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();
-                let written =
-                    async {
-                        let Some(mut stdin) = stdin else {
-                            return Ok(());
-                        };
-                        stdin.write_all(&bytes).await.map_err(|error| {
-                            Error::Invalid(format!("stdin write failed: {error}"))
-                        })?;
-                        stdin.shutdown().await.map_err(|error| {
-                            Error::Invalid(format!("stdin close failed: {error}"))
-                        })?;
-                        drop(stdin);
-                        Ok::<(), Error>(())
+                let written = async {
+                    let Some(mut stdin) = stdin else {
+                        return Ok(());
                     };
+                    let sent = match stdin.write_all(&bytes).await {
+                        Ok(()) => stdin.shutdown().await,
+                        failed => failed,
+                    };
+                    match sent {
+                        // The handler stopped reading, which it may: whether Servo sees
+                        // that depends on timing, so its answer cannot depend on it.
+                        Err(error) if error.kind() != ErrorKind::BrokenPipe => {
+                            Err(Error::Invalid(format!("stdin write failed: {error}")))
+                        }
+                        _ => Ok(()),
+                    }
+                };
                 let (written, stdout, stderr, status) = tokio::join!(
                     written,
                     read_capped(stdout),

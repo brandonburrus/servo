@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), the rest is not (`F125`) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), the rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
 something needs them, without watching the terminal. This spec covers that, and the flags
@@ -171,6 +171,20 @@ Cost                                                    Unknown
 Priced rows still show their cost. Requests, tokens, and the cache rate are still given, and
 savings are not. Every model without a price is named. A price of `0` is a known price.
 
+## The `/usage` page
+
+The owner approved this page on 2026-12-24.
+
+`/cost` is about this session and what limits it. `/usage` (`S330`, in `F26`) is about what was spent over time, as
+`servo usage` tells it.
+
+- **`/usage`** opens a page with the totals of this session. `Tab` changes between `This session` and `All sessions`,
+  and the first line names the one in view. `--since <date>` works as in `servo usage` and opens on all sessions.
+- **The numbers are those of `servo usage`**: turns, requests, tokens, cache reads and writes, the hit rate, and cost, for
+  each model and in total. With an unknown price there is no total, as in `/cost`.
+- **All sessions are read in the background**, with a count while it goes on, and `Esc` stops it. Nothing is asked of a
+  provider.
+
 ## The title row
 
 The right side of the title row gains two figures, with cost last, at the edge:
@@ -185,6 +199,8 @@ The right side of the title row gains two figures, with cost last, at the edge:
 - **Line counts** are the session view's added and removed lines. They are left out when they
   are zero or when that view is not available. They are counted again after each command.
 - **When the row is narrow**, line counts go first, then the token counts, then cost.
+- They are the `lines` and `cost` components of the [title row](title-and-status-rows.md), and join its
+  default right group as `["lines", "tokens", "cost"]`.
 - Money is written as `servo usage` writes it: four places under a dollar, two from there up.
 
 ## Notifications
@@ -201,11 +217,15 @@ Servo can tell the owner that something happened while they are in another windo
 }
 ```
 
-The keys are user-only.
+The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
+`detached`, for a session that nobody is attached to.
+
+Notifications are their own feature (`F154`). They ship before detached sessions, which use these events,
+delays, and wording.
 
 | Event | Fires when |
 |---|---|
-| `needs_you` | A question, a permission request, or a sandbox rerun waits for an answer, from this session or an agent |
+| `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)) |
 | `error` | A turn fails, or a limit or a hook fault stops it |
 | `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
 
@@ -396,7 +416,7 @@ Each is additive, and every struct and enum is open to new fields and variants.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F125` and `F91`.
+End-to-end tests must cover every row. They are the acceptance test for `F125`, `F154`, and `F91`.
 
 | Area | Cases |
 |---|---|
@@ -425,4 +445,4 @@ End-to-end tests must cover every row. They are the acceptance test for `F125` a
 - **A diff of one agent's worktree.** `git diff` shows it.
 - **Changing files from `/diff`.** Accept and reject come with `F115`.
 - **Built-in alerts to a phone or chat.** A hook runs the owner's script.
-- **Totals across sessions.** `S330` adds them to the terminal. `servo usage` has them now.
+- **A budget over several sessions.** [`/usage`](#the-usage-page) shows what they cost and limits nothing.

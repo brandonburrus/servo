@@ -131,6 +131,12 @@ pub enum CommandEffect {
     /// Nothing beyond the session it runs in, such as reading the context or
     /// stopping a job the session started.
     Session,
+    /// Something a read-only session may not do. The command refuses it there by
+    /// itself, so in one the owner is not asked about it: their yes would do nothing.
+    /// Anywhere else, and from a command that does not say that it
+    /// [honors read-only](Command::honors_read_only), it is the same as
+    /// [`Acts`](CommandEffect::Acts).
+    Writes,
     /// Something outside it, or nobody can say.
     #[default]
     Acts,

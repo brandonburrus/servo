@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-14
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0078](0078-a-command-reads-only-its-own-processes.md) · [ADR-0079](0079-a-session-writes-in-its-own-worktree.md) · [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md)
+**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0078](0078-a-command-reads-only-its-own-processes.md) · [ADR-0079](0079-a-session-writes-in-its-own-worktree.md) · [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md) · [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)
 
 ## Context
 

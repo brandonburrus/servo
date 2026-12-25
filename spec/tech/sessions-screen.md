@@ -16,6 +16,10 @@ Once sessions run without a terminal, the owner needs one place that says what i
 them, and what is done. `/sessions` is that place. It replaces `/resume`, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
+**Typing filters by title and folder at first**, over the sessions of the list that `Tab` chose. The
+session library (`F23`) comes after this screen and widens the same field to everything said in a
+session, archived ones included.
+
 The owner approved the commands, flags, keys, and config keys below. A change to one goes back to the
 owner before it is built.
 
@@ -48,7 +52,7 @@ Sessions                                              4 running · 1 needs you
   that was started in another project would vanish from the screen 10 minutes after it was done.
 - **Then this project's saved sessions**, the most recently used first. A project is a repository with
   all of its worktrees, so a session that got one is still found here. `Tab` changes between this
-  project and all of them, also for a search. Archived sessions appear only in a search.
+  project and all of them, also for a search. Archived sessions appear only in a search, with `F23`.
 - **The line for each session costs nothing to make.** It is the question that waits, else the
   description of the command that runs, which the model writes for every command, else the first words
   of the last reply, or the error. No model is asked for a summary.
@@ -69,7 +73,7 @@ Sessions                                              4 running · 1 needs you
 `Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
 first, and then does the same.
 
-`servo -s` takes no other flag. Without a terminal it exits `2` and names `servo session ls`, and from a
+`servo -s` takes only [`--cwd`](starting-sessions.md#--cwd), which says whose project comes first. Without a terminal it exits `2` and names `servo session ls`, and from a
 `bash` call it is refused.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
@@ -83,9 +87,8 @@ project is not trusted, or its config has changed since, that is asked first, as
 there. The check has to take any folder, where today it covers only the one Servo was started in.
 
 **Switching never stops anything and never asks.** The session that was left goes on, as after
-`/detach`, and an empty one ends by itself after 10 minutes. This replaces the rule in
-[detached sessions](detached-sessions.md#leaving-and-coming-back) that leaving through `/resume` asked
-as `/quit` does. `/new` and `/fork` leave a session the same way, also during a turn.
+`/detach`, and an empty one ends by itself after 10 minutes, as
+[detached sessions](detached-sessions.md#leaving-and-coming-back) says of `/sessions`. `/new` and `/fork` leave a session the same way, also during a turn.
 
 - **A line says what was left running**, such as `Rate limiter goes on: 1 turn, 1 job. /sessions`.
 - **Unsent text and attachments stay with their session** for as long as the terminal is open, and are
@@ -169,7 +172,12 @@ file.
   stored sessions. A host file also holds the session's line and its number of agents, redacted. A
   change of state is written at once, and a change of the line at most once a second. The screen reads
   the folder every second while it is open.
-- **What was seen is kept** in the session's `storage.json`, as a time.
+- **What was seen is kept by core, not by a surface**, because every surface shares it. A surface that opens the
+  session or marks it calls `Sessions::mark_seen`, as does `sessions.seen` of [`servo rpc`](rpc.md), and
+  `Sessions::list` gives the time back. Core keeps it in the session's folder, in a file of its own, `seen`, written
+  whole, by a rename, without the session's lock: it is not part of the log, so a host that still holds the session is
+  not disturbed. Commands cannot write it, and a fork does not copy it. [Storage](storage.md) may later keep it in
+  `storage.json`.
 - **Only the preview connects to a host**, one at a time, after the selection has rested for 150
   ms. So a list of fifty sessions opens no connections. Only then can it be known that a host does
   not answer, and the panel says so.
@@ -203,7 +211,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F139`.
 |---|---|
 | The list | Each group and its order; other projects; a worktree of this project; `Tab`, with and without a search; agents counted; one that finished and one that failed while nobody was there, after its host has ended; seen, and after 7 days; one held by `servo run`; a small terminal |
 | Its line | A question, a command, a reply, a failure; a secret in each |
-| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
+| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
 | Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
 | Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
 | Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |
