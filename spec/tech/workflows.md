@@ -164,7 +164,12 @@ cannot call `workflow`, `agent`, or any other Servo command.
   which is found where workflows are read from.
 - **Three levels are the most**: the workflow that was started, one it uses, and one in the `workflows/` of
   that. So `workflows/` inside a workflow that is itself inside `workflows/` is refused, and so is `uses:
-  workflows` in anything but the workflow that was started. This also means that none can include itself.
+  workflows` in anything but the workflow that was started.
+- **Workflows can be nested and never go in a circle.** One that leads back to itself, by whatever way, is refused at
+  the check, at every start, and at every change, with the way written out: `two > three > two`. This is a rule of its own and
+  does not rest on the limit of three levels.
+- **`servo run --workflow` is refused inside a workflow**, from a step and from a command, because no check of the files could see
+  a circle that goes through it. Servo marks their environment, which is a guardrail and not a security boundary, as `SERVO_BASH` is.
 - **It looks for agents and skills** in its own folder, then in the folder that holds it, then in its own `uses`.
 - **Its steps have the same coordinator**, count toward the same limits, and are listed as `Document/Draft`.
 
@@ -305,7 +310,7 @@ Before its first step a run needs a prepared folder: a copy of the workflow in
 
 | When | What |
 |---|---|
-| `workflow check`, and first at every start and change | Settings, types, and names; that each `{{...}}` and condition names something that can exist by then; that each script, link, agent, skill, and sub-workflow is there; the depth. At a start, the inputs too |
+| `workflow check`, and first at every start and change | Settings, types, and names; that each `{{...}}` and condition names something that can exist by then; that each script, link, agent, skill, and sub-workflow is there; that no workflow leads back to itself; the depth. At a start, the inputs too |
 | When a step is to start | That its inputs have the right types |
 | When a step hands back results, and when `next` answers | Each value against its type |
 
@@ -510,7 +515,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 - **There is no `servo workflow run`**, because `servo run` has the limits, the output formats, and the exit codes already.
 - **`servo run --workflow` exits** `1` when the workflow failed or was stopped and `4` when a limit ended it, whatever the coordinator says about it.
   Otherwise the codes are those of `servo run`.
-- **It is refused** with a task, `--resume`, or `--agent`, and for a workflow with an `ask` step, since nobody could answer.
+- **It is refused** with a task, `--resume`, or `--agent`, inside a workflow, and for a workflow with an `ask` step, since nobody could answer.
 
 ## The graph
 
@@ -625,7 +630,7 @@ End-to-end tests with a scripted model are the acceptance test for `F58`.
 | Dynamic | Grow, finish, finish while steps run, failed steps, each refused answer, a crash, a script corrected during a run, two steps that end during one call |
 | One at a time | A second start refused while running, blocked, limited, and interrupted; allowed after each end; two workflows in one |
 | Repairs | Each of the four, a change that has a mistake, a change during a loop, an `ask` step |
-| Levels | A sub-workflow, a used one with its own, a fourth level, a workflow that names itself |
+| Levels | A sub-workflow, a used one with its own, a fourth level; a circle of one, two, and three workflows, one that a change would make, and `servo run --workflow` from a step and a command |
 | Preparing | A first start, a second, a changed script, a new Servo, a `setup` that fails or needs the network |
 | Trust | Each kind of file changed, a workflow of an untrusted project, a saved one |
 | Recovery | Killed with steps running, waiting, and undelivered; resumed; the prepared folder gone |

@@ -40,6 +40,9 @@ workflow get no access to the session, because a step can write the code that th
 
 **A session runs one workflow at a time**, until it has finished, failed, or been stopped. Two at once are one workflow that uses both.
 
+**Workflows can be nested and never go in a circle.** One that leads back to itself is refused before anything runs. The rule
+holds by itself, whatever the limit on levels is.
+
 **A group can ask a command what to run next.** The command reads the state as JSON and answers with steps to add, which the
 Markdown has to define. Tasks, models, and permissions are therefore always in the file that people read.
 
