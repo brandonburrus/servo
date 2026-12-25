@@ -150,3 +150,50 @@ fn a_session_that_cannot_move_is_refused() {
     drop(terminal);
     assert!(!log(&work, &id).iter().any(|r| r["type"] == "session.moved"));
 }
+
+/// A worktree is tied to the repository's old path, so a moved agent that had one goes
+/// on from its branch.
+#[test]
+fn a_moved_agent_with_a_worktree_goes_on_from_its_branch() {
+    let work = Workspace::repo();
+    let parent = |reply| to("greet me", reply);
+    let child = |reply| to("do the work", reply);
+    // Each time the agent answers after the turn that asked it has ended.
+    let later = |command| Reply {
+        delay_ms: 2_000,
+        ..runs(command)
+    };
+    let mock = Mock::start(vec![
+        parent(runs("agent start --worktree --name parser 'do the work'")),
+        parent(says("waiting")),
+        child(later("echo made-by-the-agent > made")),
+        child(says("it is done")),
+        parent(says("done")),
+        parent(runs("agent send 1 'look again'")),
+        parent(says("asked")),
+        child(later("cat made; git rev-parse --git-common-dir")),
+        child(says("still there")),
+        parent(says("noted")),
+    ]);
+    from(&work, &mock, &work.project, &["trust", "grant"]);
+    from(&work, &mock, &work.project, &["run", "greet me"]);
+    let id = work.session_of("greet me");
+    let agent = work.session_of("do the work");
+    // Beside the old one, not in SERVO_HOME, where the sandbox writes nothing.
+    let moved = work.project.with_file_name("renamed");
+    std::fs::rename(&work.project, &moved).expect("the repository moves");
+
+    let moved_path = moved.to_str().expect("utf8");
+    from(&work, &mock, &moved, &["session", "move", &id, moved_path]);
+    from(&work, &mock, &moved, &["trust", "grant"]);
+    from(&work, &mock, &moved, &["run", "-r", &id, "carry on"]);
+
+    let continued = log(&work, &agent);
+    let printed = continued
+        .iter()
+        .rfind(|record| record["type"] == "tool.finished")
+        .expect("the agent looked again")
+        .to_string();
+    assert!(printed.contains("made-by-the-agent"), "{printed}");
+    assert!(printed.contains(moved_path), "{printed}");
+}
