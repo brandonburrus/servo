@@ -5,6 +5,7 @@
 
 use futures::FutureExt as _;
 
+use super::scripted::Scripted;
 use super::*;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
@@ -907,6 +908,19 @@ async fn a_client_that_leaves_ends_nothing() {
     assert_eq!(soon("it is gone", left).await.unwrap(), Left::Deliberately);
     let _rest: Vec<StreamItem> = soon("the stream ends", events.collect()).await;
     assert!(host.session.activity().busy, "the turn goes on");
+}
+
+/// A command in the host can end the session that a surface is about to leave.
+#[tokio::test]
+async fn leaving_a_session_that_ends_meanwhile_is_no_error() {
+    let (mut host, session) = Scripted::join().await;
+    let leaving = Arc::clone(&session);
+    let leaving = tokio::spawn(async move { leaving.leave().await });
+    host.asked("leave").await;
+    drop(host);
+    let left = soon("it answers", leaving).await.unwrap();
+    left.expect("there is nothing left to leave");
+    assert!(!session.was_let_go(), "nobody said that it goes on");
 }
 
 /// Whatever ends the surface closes the connection, and what still reads its events is
