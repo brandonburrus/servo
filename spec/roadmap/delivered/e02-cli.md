@@ -83,3 +83,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and give a closed session and its agents another folder with `servo session move <id> <dir>`.
   - [x] **S772** — Open the terminal and send a message as if typed there, slash commands and `!` included, with `servo -p|--prompt`.
   - [x] **S773** — Stop a headless run after a time with `servo run --max-time`.
+- [x] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#shell-completions), [answers](../../../cli/src/completions.rs), [verb table](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/tests/completions.rs))
+  - [x] **S780** — Print a completion script for zsh, bash, or fish with `servo completions <shell>`, covering every command, alias, and flag, made from the table of verbs so that it cannot fall behind.
+  - [x] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret.

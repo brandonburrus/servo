@@ -1539,6 +1539,10 @@ pub struct StoredKey {
 pub struct RuntimeSelection {
     pub(super) providers: BTreeMap<String, ProviderConfig>,
     pub(super) default_provider: Option<String>,
+    /// The model a session starts on, when the config or environment names one.
+    pub(super) default_model: Option<ResolvedModel>,
+    /// The models the summarizer and decision roles name.
+    pub(super) role_models: Vec<ResolvedModel>,
     pub(super) env_provides: bool,
     /// Whether `SERVO_API_KEY_ENV` names the default provider's key.
     pub(super) env_key: bool,
@@ -1570,6 +1574,58 @@ impl RuntimeSelection {
             }
             _ => self.default_provider.clone(),
         }
+    }
+
+    /// Every model the config names, as `provider/model`: the default first, then the
+    /// roles', then each provider's profiles. Nothing is asked of a provider.
+    #[must_use]
+    pub fn named_models(&self) -> Vec<String> {
+        let selected = self.default_model.iter().chain(&self.role_models);
+        let profiled = self.providers.iter().flat_map(|(provider, config)| {
+            config
+                .models
+                .keys()
+                .map(move |model| format!("{provider}/{model}"))
+        });
+        let mut named: Vec<String> = Vec::new();
+        for model in selected
+            .map(|model| format!("{}/{}", model.provider, model.id))
+            .chain(profiled)
+        {
+            if !named.contains(&model) {
+                named.push(model);
+            }
+        }
+        named
+    }
+
+    /// The reasoning levels declared for `model`, or for the configured default when
+    /// it is `None`. Empty when the model does not resolve or declares none.
+    #[must_use]
+    pub fn efforts(&self, model: Option<&str>) -> Vec<ReasoningEffort> {
+        let resolved = match model.map(str::trim) {
+            Some(spec) if !spec.is_empty() => {
+                model::resolve(spec, &self.providers, self.env_provides, "model").ok()
+            }
+            _ => self.default_model.clone(),
+        };
+        let Some(resolved) = resolved else {
+            return Vec::new();
+        };
+        let Some(provider) = self.providers.get(&resolved.provider) else {
+            return Vec::new();
+        };
+        provider
+            .models
+            .get(&resolved.id)
+            .and_then(|profile| profile.capabilities.as_ref())
+            .and_then(|capabilities| capabilities.reasoning.as_ref())
+            .and_then(|reasoning| reasoning.efforts.clone())
+            .or_else(|| {
+                let reasoning = provider.capabilities.reasoning.as_ref()?;
+                reasoning.efforts.clone()
+            })
+            .unwrap_or_default()
     }
 
     /// The provider api the configured default model selects.

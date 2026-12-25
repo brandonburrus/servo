@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- `servo completions <zsh|bash|fish>` completes commands, flags, and stored names (`F171`). The owner approved a script that
+  asks the installed `servo` on each Tab, over one with the commands written into it
+  ([shell completions](tech/surfaces.md#shell-completions)).
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every

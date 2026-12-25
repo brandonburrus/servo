@@ -13,6 +13,7 @@ mod changelog;
 #[cfg(test)]
 mod checkouts;
 mod child;
+mod completions;
 mod config;
 mod docs;
 mod doctor;
@@ -37,6 +38,7 @@ mod sink;
 mod skills;
 mod style;
 mod table;
+mod takes;
 mod telemetry;
 mod trust;
 mod unsaved;
@@ -128,6 +130,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
         Command::Version => printed(|out| out.line(version::line())),
         Command::Docs(docs_args) => match docs::run(docs_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Completions(args) => match completions::run(args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
