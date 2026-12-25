@@ -616,7 +616,7 @@ fn cleaned_up(context: &Context) -> Vec<Said> {
                      {hint}"
                 ))
             });
-            let mut said = account(&pass, context.config.limit);
+            let mut said = summarize(&pass, context.config.limit);
             said.extend(unknown);
             said
         }
@@ -628,7 +628,7 @@ fn cleaned_up(context: &Context) -> Vec<Said> {
 
 /// What there is to say about a pass, which is nothing when it changed nothing and the
 /// total is fine.
-fn account(pass: &Pass, limit: Option<u64>) -> Vec<Said> {
+fn summarize(pass: &Pass, limit: Option<u64>) -> Vec<Said> {
     let mut said = Vec::new();
     if !pass.trimmed.freed.is_empty() {
         said.push(Said::Note(format!(
