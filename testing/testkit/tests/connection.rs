@@ -1546,6 +1546,24 @@ async fn what_a_call_changed_is_told_before_its_answer() {
     }
 }
 
+/// The events that follow the moment go out after the answer, and what is read later than
+/// the moment can be ahead of them.
+#[tokio::test(start_paused = true)]
+async fn what_changed_since_is_told_after_the_answer_that_opens_a_session() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let state = raw.message().await.expect("it says what surrounds it");
+    assert_eq!(state["method"], "state", "{state}");
+    host.jobs.run("4");
+    raw.write(r#"{"jsonrpc":"2.0","id":2,"method":"open","params":{}}"#)
+        .await;
+    let answer = raw.message().await.expect("the host answers");
+    assert_eq!(answer["id"], 2, "{answer}");
+    let state = raw.message().await.expect("the host goes on");
+    assert_eq!(state["params"]["jobs"], serde_json::json!(["4"]), "{state}");
+}
+
 /// The answer waits with the events that go before it, for as long as the client does
 /// not read them.
 #[tokio::test]

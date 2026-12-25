@@ -49,6 +49,8 @@
   rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
 - An [interrupt over a connection](tech/protocols.md#session-connection) reaches every message sent before it, as it does in one
   process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
+- What changed in `state` while a client opens a session is [told after the events](tech/protocols.md#session-connection) that
+  led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
 
 ## 2026-12-24
 

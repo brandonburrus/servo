@@ -66,6 +66,8 @@ session in a host (`cli/src/host.rs`).
 - **Events wait in the session's stream, not in a lane**, so the ordered lane orders only
   what was pushed. `state` and each answer that keeps its place go through `Served::due`,
   which gives one only after the events made before it, and no more than there is room for.
+  The answer to `open` gives no `state` with it, since the events after its moment follow it
+  (`Then::Follow`).
 - **`Client` stops reading a host only while no call waits**, because the answer comes the
   same way as what the surface has not taken. With one waiting it drops pieces instead.
 - **`RemoteSession` answers from what its one follower took.** A call returns only once

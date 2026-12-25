@@ -508,7 +508,12 @@ impl Served {
     /// A client stops at the ending, so that is said only when it is `over`. Until then
     /// the session is ending, which is work.
     fn owe(&mut self, answer: Option<Done>, over: bool) {
-        let state = (self.greeting == Greeting::Given).then(|| {
+        // The events that follow a moment are given only after it, and the state can be of
+        // a time when some of them were made. It is told once they have been.
+        let follow = answer
+            .as_ref()
+            .is_some_and(|done| matches!(done.then, Then::Follow(..)));
+        let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let mut state = self
                 .shared
                 .surfaces
@@ -590,6 +595,7 @@ impl Served {
                         self.agents.push(Followed { agent, events });
                     }
                 }
+                self.tell_state();
                 None
             }
             Then::Greeted(greeting) => {
