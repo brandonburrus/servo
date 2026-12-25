@@ -506,6 +506,7 @@ impl Conversation {
                 // The transcript a reader is looking at is missing events, and
                 // nothing else on the surface says so: the surface carried on, but
                 // not with everything it was given.
+                self.queue.missed_some();
                 self.push_block(Block::Warning {
                     message: format!(
                         "{dropped} events were dropped: this surface could not keep up"
@@ -834,7 +835,11 @@ impl Conversation {
             } => self.agent_report(&content, &agents),
             EventPayload::UserMessage {
                 steered, queue_id, ..
-            } => self.user_message(change, steered, queue_id.is_some()),
+            } => {
+                let listed = queue_id.is_some();
+                self.queue.heard(queue_id, steered);
+                self.user_message(change, steered, listed)
+            }
             EventPayload::TurnStarted { turn_id } => {
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
@@ -1643,7 +1648,7 @@ impl Conversation {
         // Only this turn's: a line the next turn has already taken is that
         // turn's to read, and this `turn.finished` may be still on its way
         // to a surface the session has moved past.
-        self.queue.over(&turn_id);
+        self.queue.over(&turn_id, reason);
         // Queued turns are counted by their own `TurnStarted`, so finishing
         // one must not decrement another turn's place in the queue. A turn
         // that started before this one finished is already streaming, and

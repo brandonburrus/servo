@@ -1,7 +1,7 @@
 //! A session with agents, jobs, and a turn, each going for as long as a test says.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -14,8 +14,8 @@ use servo_agent_sdk::{
     BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
     Delivery, Error, Event, EventStream, ModelInfo, MsgId, PermissionAnswer, PermissionId,
     PermissionMode, PermissionReport, QuestionId, QuestionReply, QueueId, Result, SessionDriver,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TransientPayload,
-    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StoppedBy, StreamItem,
+    TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -186,6 +186,13 @@ pub(crate) struct FakeTree {
     pub(crate) mode: Mutex<PermissionMode>,
     /// What waits in it, for one that can say so.
     pub(crate) queue: Mutex<Option<FakeQueue>>,
+    /// Whether a message waits for the provider's key before its turn reads it.
+    pub(crate) needs_a_key: AtomicBool,
+    /// Whether a message is in the list even when it waits for no turn, as that of a session
+    /// in a process of its own is.
+    pub(crate) lists_all: AtomicBool,
+    /// The message that a turn was accepted for and has not read, and its name in the list.
+    opening: Mutex<Option<(String, Option<QueueId>)>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -228,6 +235,9 @@ impl FakeTree {
             slow: Arc::default(),
             mode: Mutex::default(),
             queue: Mutex::default(),
+            needs_a_key: AtomicBool::default(),
+            lists_all: AtomicBool::default(),
+            opening: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
@@ -331,28 +341,75 @@ impl FakeTree {
             return;
         };
         self.turn.send_replace(true);
-        self.commit(CommittedPayload::TurnStarted {
-            turn_id: waits.turn_id,
-        });
         self.commit(CommittedPayload::UserMessage {
             msg_id: MsgId::from(format!("read-{}", waits.id)),
             content: vec![ContentPart::Text { text: input.text }],
             steered: false,
             queue_id: Some(waits.id),
         });
+        self.commit(CommittedPayload::TurnStarted {
+            turn_id: waits.turn_id,
+        });
+    }
+
+    /// Read the message that the turn was accepted for, and begin.
+    pub(crate) fn begins(&self) {
+        let opening = lock(&self.opening).take();
+        if let Some((text, queue_id)) = opening {
+            if let Some(id) = &queue_id {
+                self.queues(|queue| queue.take(id));
+            }
+            self.commit(CommittedPayload::UserMessage {
+                msg_id: MsgId::from(format!("m{}", self.seq.load(Ordering::SeqCst))),
+                content: vec![ContentPart::Text { text }],
+                steered: false,
+                queue_id,
+            });
+        }
+        self.commit(CommittedPayload::TurnStarted {
+            turn_id: TurnId::new("turn"),
+        });
     }
 
     /// End the turn that is running as `reason`.
     pub(crate) fn finish_turn(&self, reason: TurnReason) {
+        self.begins();
+        self.finishes(reason, None);
+    }
+
+    /// End the turn that was accepted as `reason`, with its message in no log.
+    pub(crate) fn ends_unread(&self, reason: TurnReason, stopped_by: Option<StoppedBy>) {
+        let (_, queue_id) = lock(&self.opening).take().expect("a message waits");
+        if let Some(id) = queue_id {
+            let why = match reason {
+                TurnReason::Interrupted => Withdrawal::Interrupted,
+                _ => Withdrawal::Refused,
+            };
+            self.withdraws(&id, why).expect("it waited");
+        }
+        self.begins();
+        self.finishes(reason, stopped_by);
+    }
+
+    /// Accept a turn for `input`, whoever sent it.
+    pub(crate) fn accepts(&self, input: servo_agent_sdk::Input) {
+        self.turn.send_replace(true);
+        let text = input.text.clone();
+        let listed = self.lists_all.load(Ordering::SeqCst);
+        let turn = TurnId::new("turn");
+        let id = listed.then(|| self.queues(|queue| queue.waits(input, turn)));
+        *lock(&self.opening) = Some((text, id));
+        if lock(&self.queue).is_some() && !self.needs_a_key.load(Ordering::SeqCst) {
+            self.begins();
+        }
+    }
+
+    fn finishes(&self, reason: TurnReason, stopped_by: Option<StoppedBy>) {
         *lock(&self.ends) = reason;
-        let turn_id = TurnId::new("turn");
-        self.commit(CommittedPayload::TurnStarted {
-            turn_id: turn_id.clone(),
-        });
         self.commit(CommittedPayload::TurnFinished {
-            turn_id,
+            turn_id: TurnId::new("turn"),
             reason,
-            stopped_by: None,
+            stopped_by,
         });
         self.turn.send_replace(false);
     }
@@ -469,14 +526,8 @@ impl SessionDriver for FakeTree {
             self.queues(|queue| queue.waits(input, turn.clone()));
             return Ok(turn);
         }
-        self.turn.send_replace(true);
-        let turn_id = TurnId::new("turn");
-        if lock(&self.queue).is_some() {
-            self.commit(CommittedPayload::TurnStarted {
-                turn_id: turn_id.clone(),
-            });
-        }
-        Ok(turn_id)
+        self.accepts(input);
+        Ok(TurnId::new("turn"))
     }
 
     async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
@@ -595,6 +646,9 @@ impl SessionDriver for FakeTree {
 
     async fn interrupt(&self) -> Result<()> {
         self.hears("interrupt".to_owned()).await?;
+        if lock(&self.opening).is_some() && self.needs_a_key.load(Ordering::SeqCst) {
+            self.ends_unread(TurnReason::Interrupted, None);
+        }
         self.turn.send_replace(false);
         Ok(())
     }

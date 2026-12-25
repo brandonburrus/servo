@@ -1,10 +1,11 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
-    Attachment, Error, FrontendServices, Input, Result, SessionHandle, SlashCommand,
-    SlashCommandEntry, SlashCommandOptions, TurnReason,
+    Attachment, CommittedPayload, Error, FrontendServices, Input, Result, SessionHandle,
+    SlashCommand, SlashCommandEntry, SlashCommandOptions, StoppedBy, TurnReason,
 };
 
 use crate::agents::fake::FakeTree;
@@ -12,7 +13,7 @@ use crate::app::permission::tests::app;
 use crate::app::{Block, NoteKind};
 use crate::frontend::tests::{Taking, attended};
 use crate::held::Line;
-use crate::opening::tests::Desk;
+use crate::opening::tests::{Desk, a_millisecond};
 use crate::queue::fake::FakeQueue;
 use crate::surface::Signals;
 
@@ -165,7 +166,7 @@ fn asked(session: &FakeTree) -> Vec<String> {
 async fn settles(desk: &Desk) {
     let frames = desk.shared.drawn().len();
     for _ in 0..600 {
-        crate::opening::tests::a_millisecond().await;
+        a_millisecond().await;
     }
     assert!(desk.shared.drawn().len() >= frames);
 }
@@ -888,6 +889,21 @@ async fn waiting_for_the_key(calls: &[&str]) -> (Desk, Arc<FakeTree>) {
     (desk, session)
 }
 
+/// The same after `first` was sent, whose own turn waits for the key. `listed` is whether the
+/// session lists it meanwhile, as one in another process does.
+async fn opening_a_turn(first: &str, listed: bool, calls: &[&str]) -> (Desk, Arc<FakeTree>) {
+    let (desk, session) = waiting_for_the_key(calls).await;
+    session.needs_a_key.store(true, Ordering::SeqCst);
+    session.lists_all.store(listed, Ordering::SeqCst);
+    desk.sends(first);
+    // What is typed while the session is still being placed is held.
+    desk.until("a turn", |desk| {
+        *session.turn.borrow() && !desk.shared.app().running
+    })
+    .await;
+    (desk, session)
+}
+
 /// Wait until the session was asked for each of `calls`, which it does not answer yet.
 async fn hears(desk: &Desk, session: &FakeTree, calls: &[&str]) {
     let heard = |call: &&str| session.heard().contains(&(*call).to_owned());
@@ -905,31 +921,196 @@ async fn stops(desk: &Desk, session: &FakeTree) {
     .await;
 }
 
-/// The first starts the turn, the second is for the turn, and the third waits behind it.
+/// The first has a turn, the second is for that turn, and the third waits behind it. The
+/// answers and the end of the turn come in any order.
 #[tokio::test(start_paused = true)]
 async fn an_interrupt_gives_back_every_line_in_the_order_it_was_typed() {
-    let calls = ["one", "steer two", "three"];
-    let (desk, session) = waiting_for_the_key(&calls).await;
-    desk.sends("one");
-    // What is typed while the session is still being placed is held.
-    hears(&desk, &session, &["one"]).await;
-    desk.sends("two");
-    queues(&desk, "three");
-    hears(&desk, &session, &calls).await;
-    stops(&desk, &session).await;
-    for call in ["three", "steer two", "one"] {
-        session.answers(call, Err(interrupted()));
+    let calls = ["steer two", "three"];
+    for listed in [false, true] {
+        for answers_first in [false, true] {
+            let (desk, session) = opening_a_turn("one", listed, &calls).await;
+            session.sits_on("interrupt");
+            desk.sends("two");
+            queues(&desk, "three");
+            hears(&desk, &session, &calls).await;
+            stops(&desk, &session).await;
+            let refuses = || {
+                for call in ["three", "steer two"] {
+                    session.answers(call, Err(interrupted()));
+                }
+            };
+            if answers_first {
+                refuses();
+                a_millisecond().await;
+            }
+            session.answers("interrupt", Ok(()));
+            if !answers_first {
+                a_millisecond().await;
+                refuses();
+            }
+            desk.draft_is("one\ntwo\nthree").await;
+            desk.until("at rest", |desk| !desk.shared.app().status.busy())
+                .await;
+            settles(&desk).await;
+            assert_eq!(
+                said(&desk),
+                ["3 messages were not sent because you asked to stop; they are back in the prompt"],
+                "listed {listed}, answers first {answers_first}"
+            );
+            assert!(desk.shared.app().queue.queued().is_empty());
+        }
     }
-    desk.draft_is("one\ntwo\nthree").await;
+}
+
+/// A key that arrives in time makes it a message like any other.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_was_read_before_the_interrupt_does_not_come_back() {
+    for listed in [false, true] {
+        let (desk, session) = opening_a_turn("one", listed, &[]).await;
+        session.begins();
+        desk.shows("◆ one").await;
+        stops(&desk, &session).await;
+        session.finish_turn(TurnReason::Interrupted);
+        desk.until("at rest", |desk| !desk.shared.app().status.busy())
+            .await;
+        settles(&desk).await;
+        desk.draft_is("").await;
+        assert_eq!(said(&desk), [""; 0]);
+    }
+}
+
+fn warns(session: &FakeTree, code: &str, message: &str) {
+    session.commit(CommittedPayload::Warning {
+        code: code.to_owned(),
+        message: message.to_owned(),
+        hint: None,
+    });
+}
+
+/// The reason is on the screen by then, and what waits behind the message is read next.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_a_hook_refuses_comes_back_by_itself() {
+    let plugin = || StoppedBy::new("guard".to_owned(), "no secrets in a prompt".to_owned());
+    for (stopped_by, reason) in [
+        // It stops the turn.
+        (
+            Some(plugin()),
+            "guard stopped the turn: no secrets in a prompt",
+        ),
+        // It blocks the message, which is a warning of its own.
+        (
+            None,
+            "the prompt was blocked by guard: no secrets in a prompt",
+        ),
+    ] {
+        for listed in [false, true] {
+            let (desk, session) = opening_a_turn("my key is 1234", listed, &[]).await;
+            queues(&desk, "behind");
+            desk.writes("a draft");
+            desk.draft_is("a draft").await;
+            if stopped_by.is_none() {
+                warns(&session, "user_message_blocked", reason);
+            }
+            session.ends_unread(TurnReason::Stopped, stopped_by.clone());
+            desk.draft_is("my key is 1234\na draft").await;
+            settles(&desk).await;
+            assert_eq!(
+                said(&desk),
+                [
+                    reason,
+                    "1 message was not sent because the turn was stopped; it is back in the prompt",
+                ],
+                "listed {listed}"
+            );
+            assert_eq!(session.waiting(), ["behind"]);
+        }
+    }
+}
+
+/// A line that names a skill went up as it was sent. It stays there marked as failed when the
+/// skill is why it was not read, and comes back when that was something else.
+#[tokio::test(start_paused = true)]
+async fn a_line_that_names_a_skill_is_never_in_two_places() {
+    let line = "follow /review here";
+    for loads in [false, true] {
+        let desk = Desk::new();
+        reviews(&desk);
+        let session = Arc::clone(desk.host.session());
+        *session.queue.lock().expect("not poisoned") = Some(FakeQueue::default());
+        session.needs_a_key.store(true, Ordering::SeqCst);
+        desk.host.goes_on();
+        desk.ready().await;
+        desk.sends(line);
+        desk.until("a turn", |_| *session.turn.borrow()).await;
+        if !loads {
+            warns(&session, "skill_not_loaded", "the skill could not be read");
+        }
+        session.ends_unread(TurnReason::Stopped, None);
+        desk.until("at rest", |desk| !desk.shared.app().status.busy())
+            .await;
+        settles(&desk).await;
+        let app = desk.shared.app();
+        let lines = app.blocks.iter().filter_map(|block| match block {
+            Block::User { text, ran, .. } => Some((text.as_str(), *ran)),
+            _ => None,
+        });
+        let shown: Vec<_> = lines.collect();
+        match loads {
+            true => assert_eq!((app.input.text(), &*shown), (line, &[][..])),
+            false => assert_eq!((app.input.text(), &*shown), ("", &[(line, false)][..])),
+        }
+    }
+}
+
+/// Their own terminal gives it back to them.
+#[tokio::test(start_paused = true)]
+async fn a_message_of_another_terminal_is_not_put_into_this_prompt() {
+    let (desk, session) = over(Vec::new()).await;
+    session.needs_a_key.store(true, Ordering::SeqCst);
+    session.lists_all.store(true, Ordering::SeqCst);
+    session.accepts("theirs".into());
+    waits(&desk, &session, &["theirs"]).await;
+    stops(&desk, &session).await;
     desk.until("at rest", |desk| !desk.shared.app().status.busy())
         .await;
     settles(&desk).await;
+    desk.draft_is("").await;
+    assert_eq!(said(&desk), [""; 0]);
+    assert!(session.waiting().is_empty());
+}
+
+/// Nobody here asked for it, and the session has no error to say either.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_another_terminal_stops_comes_back_with_the_reason() {
+    let (desk, session) = opening_a_turn("mine", true, &[]).await;
+    session.ends_unread(TurnReason::Interrupted, None);
+    desk.draft_is("mine").await;
+    settles(&desk).await;
     assert_eq!(
         said(&desk),
-        ["3 messages were not sent because you asked to stop; they are back in the prompt"]
+        ["1 message was not sent because the turn was cancelled; it is back in the prompt"]
     );
-    assert_eq!(desk.host.took(), [""; 0]);
-    assert!(desk.shared.app().queue.queued().is_empty());
+}
+
+/// A message that was put back has gone from the queue, so it is as new as one just typed.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_was_put_back_and_stopped_comes_back() {
+    let (desk, session) = busy(&["one"]).await;
+    session.needs_a_key.store(true, Ordering::SeqCst);
+    edits_last(&desk);
+    desk.draft_is("one").await;
+    session.finish_turn(TurnReason::Completed);
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    enters(&desk);
+    desk.until("a turn", |_| *session.turn.borrow()).await;
+    stops(&desk, &session).await;
+    desk.draft_is("one").await;
+    settles(&desk).await;
+    assert_eq!(
+        said(&desk),
+        ["1 message was not sent because you asked to stop; it is back in the prompt"]
+    );
 }
 
 /// Nobody here asked for it, so the reason is said, and once.
@@ -1055,21 +1236,31 @@ async fn a_message_that_is_refused_after_all_says_that_its_files_are_gone() {
 /// What a refused line leaves behind it is no other line's reason.
 #[tokio::test(start_paused = true)]
 async fn lines_that_wait_behind_a_refused_one_come_back_with_it() {
-    let (desk, session) = waiting_for_the_key(&["one"]).await;
-    // As they are when both were typed before the session was open.
-    for line in ["one", "held"] {
-        let line = Line::plain(line.to_owned());
-        desk.shared.app().waiting.push(line);
+    // Whether it is refused in the answer to its call or by the end of its turn.
+    for accepted in [false, true] {
+        let (desk, session) = waiting_for_the_key(&["one"]).await;
+        session.needs_a_key.store(true, Ordering::SeqCst);
+        // As they are when both were typed before the session was open.
+        for line in ["one", "held"] {
+            let line = Line::plain(line.to_owned());
+            desk.shared.app().waiting.push(line);
+        }
+        hears(&desk, &session, &["one"]).await;
+        if accepted {
+            session.answers("one", Ok(()));
+            desk.until("a turn", |desk| desk.host.took() == ["one"])
+                .await;
+        }
+        stops(&desk, &session).await;
+        session.answers("one", Err(interrupted()));
+        desk.draft_is("one\nheld").await;
+        settles(&desk).await;
+        assert_eq!(
+            said(&desk),
+            ["2 messages were not sent because you asked to stop; they are back in the prompt"],
+            "accepted {accepted}"
+        );
     }
-    hears(&desk, &session, &["one"]).await;
-    stops(&desk, &session).await;
-    session.answers("one", Err(interrupted()));
-    desk.draft_is("one\nheld").await;
-    settles(&desk).await;
-    assert_eq!(
-        said(&desk),
-        ["2 messages were not sent because you asked to stop; they are back in the prompt"]
-    );
 }
 
 /// Quitting does not wait for the others, and the line is in the history for the next time.
@@ -1082,7 +1273,7 @@ async fn a_refused_line_is_not_lost_when_the_surface_ends() {
     desk.sends("two");
     hears(&desk, &session, &["one", "steer two"]).await;
     session.answers("steer two", Err(Error::Other("no more room".to_owned())));
-    crate::opening::tests::a_millisecond().await;
+    a_millisecond().await;
     assert!(desk.shared.app().input.is_empty(), "it waits for the other");
     desk.signals.raise();
     desk.ends().await.ok();

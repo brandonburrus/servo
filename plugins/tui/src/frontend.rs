@@ -837,7 +837,7 @@ impl Attended<'_> {
                 self.send_placed(Outgoing::Skills { input, steer });
             }
             Action::Interrupt => {
-                self.stopped = self.shared.app().queue.is_owed_an_answer();
+                self.stopped = self.shared.app().is_undecided();
                 self.call(Kind::Ask, |session| async move {
                     Came::Done {
                         done: session.interrupt().await,

@@ -24,9 +24,14 @@ impl Conversation {
         }
     }
 
+    /// Whether the session has not said yet what becomes of a line from here.
+    pub(crate) fn is_undecided(&self) -> bool {
+        self.queue.is_undecided(self.turn.as_ref())
+    }
+
     /// The message `id` will not be sent. A turn that was owed only for it is not any more.
     pub(super) fn withdrawn(&mut self, id: &QueueId, why: Withdrawal) {
-        let said = self.queue.withdrawn(id);
+        let said = self.queue.withdrawn(id, why);
         // Of the others the reason is told next, on the line itself.
         if let Some(said) = said
             && matches!(why, Withdrawal::Taken | Withdrawal::Dropped)

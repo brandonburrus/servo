@@ -264,3 +264,19 @@ fn lines_that_come_back_together_are_in_the_order_they_were_sent() {
         ]
     );
 }
+
+/// What was dropped may say that the message was read, and then it would be sent twice.
+#[test]
+fn a_line_is_not_given_back_after_events_were_dropped() {
+    for dropped in [false, true] {
+        let mut app = app();
+        let ticket = app.sent(&"mine".into());
+        app.answered(ticket, &Delivery::Queued(TurnId::new("t1")));
+        if dropped {
+            app.apply(StreamItem::Lagged { dropped: 3 });
+        }
+        begins(&mut app, "t1");
+        ends(&mut app, "t1");
+        assert_eq!(app.queue.unread().is_empty(), dropped);
+    }
+}

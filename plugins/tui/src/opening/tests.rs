@@ -8,10 +8,9 @@ use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandLevel, CommittedPayload, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind,
-    Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
-    SlashCommand, TurnId,
+    CommandLevel, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind, Page, PickItem,
+    Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
+    SessionId, SessionMeta, SessionSurfaces, Sessions, SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
@@ -1078,9 +1077,7 @@ async fn the_first_line_of_all_takes_the_startup_warnings_down() {
 #[tokio::test(start_paused = true)]
 async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
     let desk = warned(&["fix it"]).await;
-    desk.host.session().commit(CommittedPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::new("turn"),
-    });
+    desk.host.session().begins();
     desk.until("running", |desk| desk.shared.app().turn.is_some())
         .await;
     assert!(desk.still_warns());
