@@ -22,8 +22,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
-    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, ReportedAgent, Result,
-    SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd, read_only_mark,
+    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage, ReportedAgent,
+    Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, WatchFrom, Watched, format_usd,
+    read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -38,7 +39,7 @@ use crate::child::{
     link_child, spec_from, spec_json,
 };
 use crate::clock::now_ms;
-use crate::events::Fanout;
+use crate::events::{DiscardEvents, Fanout};
 use crate::spending::{count, count_limited, count_unread, stored_events};
 use crate::tree::{Seat, Tree, Turnstile, Used};
 
@@ -1286,6 +1287,12 @@ pub(crate) struct AgentHandle {
 }
 
 impl AgentHandle {
+    fn open(&self) -> Result<Arc<Open>> {
+        self.agent.cell().open.clone().ok_or_else(|| {
+            Error::Invalid(format!("agent {} has no open session to watch", self.id))
+        })
+    }
+
     fn stop_by(&self) -> Stop {
         match (self.by, self.above) {
             (By::Owner, _) => Stop::Owner,
@@ -1458,11 +1465,20 @@ impl ChildHandle for AgentHandle {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        let open = self.agent.cell().open.clone();
-        open.map(|open| open.fanout.subscribe(since))
-            .ok_or_else(|| {
-                Error::Invalid(format!("agent {} has no open session to watch", self.id))
-            })
+        Ok(self.open()?.fanout.subscribe(since))
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        self.open()?.fanout.watch(from)
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        if let Ok(open) = self.open() {
+            return Ok(open.fanout.history(before, limit));
+        }
+        let stored = self.events().await?;
+        let nobody = || Arc::new(DiscardEvents);
+        Ok(Fanout::new(nobody(), nobody(), 1, stored).history(before, limit))
     }
 }
 

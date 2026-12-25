@@ -213,6 +213,9 @@ pub struct Activity {
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
+    /// When the current turn started, in milliseconds since the Unix epoch, for a reader
+    /// on another clock than this one.
+    pub turn_started_at_ms: Option<u64>,
     /// The turn that ended last, when one has. Shared, because its text can be long and
     /// this is read often.
     pub last: Option<Arc<TurnOutcome>>,
@@ -223,6 +226,7 @@ impl Activity {
         with_busy => busy: bool,
         with_ended => ended: bool,
         with_turn_ms => turn_ms: Option<u64>,
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
     );
 }

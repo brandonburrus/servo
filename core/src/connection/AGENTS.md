@@ -12,9 +12,12 @@ in a host of their own (`F136`), so the tests are the only clients.
   two lanes and is written by one `write_to`. `server.rs` has `Server` (one session, any
   number of clients), `Served` (one client's loop), and `Listener`. `link.rs` is one
   client as a running slash command reaches it, `services.rs` the `FrontendServices` over
-  it, and `state.rs` what surrounds the conversation. `client.rs` is a surface's end.
+  it, and `state.rs` what surrounds the conversation. `agents.rs` reaches the session's
+  agents, and `permission.rs` checks and gives an answer to a permission question.
+  `client.rs` is a surface's end.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
-  makes the moment `open` answers with, and `core/src/queue.rs` keeps the queue's list.
+  makes the moment `open` answers with, for an agent too (`AgentHandle::watch` in
+  `core/src/agents.rs`), and `core/src/queue.rs` keeps the queue's list.
 
 ## Gotchas
 
@@ -22,6 +25,11 @@ in a host of their own (`F136`), so the tests are the only clients.
   The table gives both ends its name and answer type, and the schema snapshot
   (`task schema:check`) covers it. If its answer has to keep its place among the events,
   add it to `keeps_place` too.
+- **A call about an agent is the session's method with `agent` beside it** (`ForAgent`),
+  one row in the table's `agents` section and one arm in `Served::about`. `Served::call`
+  looks for `agent` before anything else and refuses it for a method without such an arm:
+  a field that is not known is otherwise ignored, and the session would be messaged or
+  stopped instead.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what
@@ -42,5 +50,10 @@ in a host of their own (`F136`), so the tests are the only clients.
   which gives one only after the events made before it, and no more than there is room for.
 - **`Client` stops reading a host only while no call waits**, because the answer comes the
   same way as what the surface has not taken. With one waiting it drops pieces instead.
+- **`permission::checked` repeats what `resolve_permission` refuses** (`core/src/session/owner.rs`),
+  because the config is written before the session is answered. A refusal added there
+  belongs here too, or a client can leave an entry behind that settled nothing.
+- **Nothing says that an agent below an agent changed**, so the list is read again every
+  500 ms, once for all clients, and after each call that changed one (`Shared::listed`).
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
   error for one rather than panicking.

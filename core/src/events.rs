@@ -991,6 +991,13 @@ impl Fanout {
         record.live.turn_ms()
     }
 
+    /// When the current turn started, in milliseconds since the Unix epoch.
+    #[must_use]
+    pub fn turn_started_at_ms(&self) -> Option<u64> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.live.turn_started_at_ms()
+    }
+
     /// What a listing calls the session, once something has given it a title.
     #[must_use]
     pub fn title(&self) -> Option<String> {

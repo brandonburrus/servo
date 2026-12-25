@@ -521,6 +521,11 @@ impl SessionRef for Driven {
             .with_busy(!ended && (state.busy > 0 || state.ended))
             .with_ended(ended)
             .with_turn_ms(self.fanout.as_ref().and_then(|fanout| fanout.turn_ms()))
+            .with_turn_started_at_ms(
+                self.fanout
+                    .as_ref()
+                    .and_then(|fanout| fanout.turn_started_at_ms()),
+            )
             .with_last(state.last.clone())
     }
 }

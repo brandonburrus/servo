@@ -17,15 +17,17 @@ use std::path::PathBuf;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::frontend::{
     CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
     Switched,
 };
 use crate::manager::Presentation;
+use crate::permissions::{PermissionAnswer, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
-    PickParams, PickResult, QuestionId, QuestionReply, QueueId, SessionId, StoppedBy, SubmitParams,
-    TurnId, TurnReason, WarnParams, id_type,
+    PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
+    SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -74,6 +76,10 @@ macro_rules! methods {
     (
         calls { $($params:ty => $method:literal -> $reply:ty,)+ }
         tells { $($told:ty => $name:literal,)+ }
+        agents {
+            calls { $($about:ty => $same:literal -> $other:ty,)+ }
+            tells { $($of:ty => $called:literal,)+ }
+        }
     ) => {
         $(impl Call for $params {
             const METHOD: &'static str = $method;
@@ -81,6 +87,13 @@ macro_rules! methods {
         })+
         $(impl Tell for $told {
             const METHOD: &'static str = $name;
+        })+
+        $(impl Call for ForAgent<$about> {
+            const METHOD: &'static str = $same;
+            type Reply = $other;
+        })+
+        $(impl Tell for ForAgent<$of> {
+            const METHOD: &'static str = $called;
         })+
 
         /// Every method with the JSON Schema of what it carries, for the committed
@@ -97,6 +110,13 @@ macro_rules! methods {
             $(methods.insert($name.to_owned(), serde_json::json!({
                 "params": generator.subschema_for::<$told>(),
             }));)+
+            $(methods[$same]["for_agent"] = serde_json::json!({
+                "params": generator.subschema_for::<ForAgent<$about>>(),
+                "reply": generator.subschema_for::<$other>(),
+            });)+
+            $(methods[$called]["for_agent"] = serde_json::json!({
+                "params": generator.subschema_for::<ForAgent<$of>>(),
+            });)+
             serde_json::json!({
                 "protocol": PROTOCOL,
                 "methods": methods,
@@ -136,10 +156,86 @@ methods! {
         StreamItem => "event",
         State => "state",
         Print => "ui.print",
+        Progress => "ui.progress",
         WarnParams => "ui.warn",
         SubmitParams => "ui.submit",
         Aside => "ui.aside",
+        AgentClosed => "agent.closed",
         Piece => "piece",
+    }
+    agents {
+        calls {
+            Open => "open" -> Moment,
+            History => "history" -> HistoryPage,
+            SendInput => "send" -> AgentTold,
+            SteerInput => "steer" -> AgentTold,
+            Interrupt => "interrupt" -> AgentInfo,
+        }
+        tells {
+            StreamItem => "event",
+        }
+    }
+}
+
+/// A call about one of the session's agents, or an event of one: the message as it is
+/// for the session, with the agent named beside it.
+///
+/// [`Open`] watches the agent's session, beside this session and any other agent the
+/// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
+/// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
+/// message before its next model request, and one that has ended goes on with it. They
+/// carry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it
+/// started, and is answered when it has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ForAgent<T> {
+    /// As the session names it, which is [`AgentInfo::id`].
+    pub agent: String,
+    #[serde(flatten)]
+    pub call: T,
+}
+
+impl<T> ForAgent<T> {
+    #[must_use]
+    pub fn new(agent: impl Into<String>, call: T) -> Self {
+        Self {
+            agent: agent.into(),
+            call,
+        }
+    }
+}
+
+/// What a message to an agent did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AgentTold {
+    pub delivery: AgentSent,
+}
+
+impl AgentTold {
+    #[must_use]
+    pub fn new(delivery: AgentSent) -> Self {
+        Self { delivery }
+    }
+}
+
+/// The session of an agent this client has open closed, and no more of its events
+/// follow. An agent that is put back to work is opened again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AgentClosed {
+    pub agent: String,
+}
+
+impl AgentClosed {
+    #[must_use]
+    pub fn new(agent: impl Into<String>) -> Self {
+        Self {
+            agent: agent.into(),
+        }
     }
 }
 
@@ -229,6 +325,12 @@ pub struct Running {
     pub queued: usize,
     /// How many background jobs are running.
     pub jobs: usize,
+    /// How many agents work or wait for a slot.
+    #[serde(default)]
+    pub agents: usize,
+    /// How many slash commands are running, for whichever client.
+    #[serde(default)]
+    pub slash: usize,
 }
 
 impl Running {
@@ -236,6 +338,8 @@ impl Running {
         with_turn => turn: bool,
         with_queued => queued: usize,
         with_jobs => jobs: usize,
+        with_agents => agents: usize,
+        with_slash => slash: usize,
     );
 }
 
@@ -524,6 +628,8 @@ pub enum Set {
     Effort(Option<String>),
     /// What a listing calls the session.
     Name(String),
+    /// What happens to the commands no entry decides, from the next one on.
+    Mode(PermissionMode),
 }
 
 /// Load config and plugins again.
@@ -545,6 +651,13 @@ pub enum Answer {
     Question {
         question_id: QuestionId,
         reply: QuestionReply,
+    },
+    /// [`PermissionAnswer::Always`] is a request here: the host writes the entries to
+    /// the owner's config before it answers. One it cannot write is allowed for the
+    /// session only, and a [`WarnParams`] says why.
+    Permission {
+        permission_id: PermissionId,
+        answer: PermissionAnswer,
     },
 }
 
@@ -735,8 +848,9 @@ pub struct Stop {}
 
 /// What a surface shows around the conversation.
 ///
-/// The first one holds every group. After that a group is sent whole when anything
-/// in it changed, and a group that is absent has not changed.
+/// The first one holds every group but `agents`, which follows as soon as they were
+/// read. After that a group is sent whole when anything in it changed, and a group that
+/// is absent has not changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -749,9 +863,14 @@ pub struct State {
     pub activity: Option<ActivityState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<GuardState>,
+    /// What decides the session's commands. Absent for a host that cannot say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<PermissionReport>,
     /// The ids of the background jobs that are running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<AgentsState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<Presentation>,
     /// The slash commands [`RunSlash`] can run.
@@ -759,6 +878,9 @@ pub struct State {
     pub commands: Option<Vec<SlashState>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptState>,
+    /// How many clients are a person's screen, this one included if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surfaces: Option<usize>,
 }
 
 impl State {
@@ -767,10 +889,13 @@ impl State {
         with_model => model: Option<ModelState>,
         with_activity => activity: Option<ActivityState>,
         with_guard => guard: Option<GuardState>,
+        with_permissions => permissions: Option<PermissionReport>,
         with_jobs => jobs: Option<Vec<String>>,
+        with_agents => agents: Option<AgentsState>,
         with_display => display: Option<Presentation>,
         with_commands => commands: Option<Vec<SlashState>>,
         with_prompt => prompt: Option<PromptState>,
+        with_surfaces => surfaces: Option<usize>,
     );
 
     /// Take over every group `change` holds.
@@ -784,10 +909,13 @@ impl State {
         take(&mut self.model, change.model);
         take(&mut self.activity, change.activity);
         take(&mut self.guard, change.guard);
+        take(&mut self.permissions, change.permissions);
         take(&mut self.jobs, change.jobs);
+        take(&mut self.agents, change.agents);
         take(&mut self.display, change.display);
         take(&mut self.commands, change.commands);
         take(&mut self.prompt, change.prompt);
+        take(&mut self.surfaces, change.surfaces);
     }
 
     /// The groups that differ from what `told` holds, or `None` when none does.
@@ -803,10 +931,13 @@ impl State {
             model: changed(&self.model, &told.model),
             activity: changed(&self.activity, &told.activity),
             guard: changed(&self.guard, &told.guard),
+            permissions: changed(&self.permissions, &told.permissions),
             jobs: changed(&self.jobs, &told.jobs),
+            agents: changed(&self.agents, &told.agents),
             display: changed(&self.display, &told.display),
             commands: changed(&self.commands, &told.commands),
             prompt: changed(&self.prompt, &told.prompt),
+            surfaces: changed(&self.surfaces, &told.surfaces),
         };
         (change != Self::default()).then_some(change)
     }
@@ -845,6 +976,24 @@ impl SessionState {
     );
 }
 
+/// The agents of the session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AgentsState {
+    /// How busy the tree the session belongs to is.
+    pub load: AgentLoad,
+    /// Every agent below the session, ended ones too, each one's own right after it.
+    pub list: Vec<AgentInfo>,
+}
+
+impl AgentsState {
+    #[must_use]
+    pub fn new(load: AgentLoad, list: Vec<AgentInfo>) -> Self {
+        Self { load, list }
+    }
+}
+
 /// What the next turn asks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -878,12 +1027,15 @@ pub enum Phase {
     Ended,
 }
 
-/// Whether the session is at work, and how its last turn ended.
+/// Whether the session is at work, since when, and how its last turn ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ActivityState {
     pub phase: Phase,
+    /// When the turn that is running started, in milliseconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn: Option<TurnEnd>,
 }
@@ -891,8 +1043,14 @@ pub struct ActivityState {
 impl ActivityState {
     #[must_use]
     pub fn new(phase: Phase, last_turn: Option<TurnEnd>) -> Self {
-        Self { phase, last_turn }
+        Self {
+            phase,
+            turn_started_at_ms: None,
+            last_turn,
+        }
     }
+
+    with_fields!(with_turn_started_at_ms => turn_started_at_ms: Option<u64>);
 }
 
 /// How a turn ended. What it said is in its events.
@@ -1029,6 +1187,28 @@ impl Print {
     }
 
     with_fields!(with_notice => notice: Option<NoticeKind>);
+}
+
+/// Show what the slash command that is running is busy with.
+///
+/// The line stands until a [`Print`] with the same `notice` or a warning takes its
+/// place, and no longer than the command: the answer to [`RunSlash`] ends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Progress {
+    pub notice: NoticeKind,
+    pub text: String,
+}
+
+impl Progress {
+    #[must_use]
+    pub fn new(notice: NoticeKind, text: impl Into<String>) -> Self {
+        Self {
+            notice,
+            text: text.into(),
+        }
+    }
 }
 
 /// Show something apart from the conversation until the person closes it.

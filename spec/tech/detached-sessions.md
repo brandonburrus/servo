@@ -262,31 +262,32 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 
 | Used by a surface today | Runs in | On the connection |
 |---|---|---|
-| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, and *later* the permission mode, agents, and limits | Host | `state`: whole when a client connects, then only changes |
+| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back a queued message | Host | `send`, `steer`, `queue.take` |
 | `@` text files and skills named in a typed prompt | Host | *later* (`F136`): `complete`, and `send` with `expand`. The code is in the terminal's crate. An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
-| Interrupting, also with every job, `!` commands, model, effort, name, reload, and *later* the mode | Host | `interrupt`, `shell`, `set`, `reload` |
+| Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
-| Answering a question or a permission | Host | `answer`. *Later* (`F136`): the scope, glob, and reason of a [permission answer](permissions.md), which the built call does not carry yet. It has to before the first host ships |
+| Answering a question or a permission | Host | `answer`, with the scope, globs, or reason of a [permission answer](permissions.md#asking-the-owner) |
+| Opening, watching, messaging, and stopping an agent | Host | `open`, `history`, `send`, and `interrupt` with an `agent` |
 | Slash commands, and stopping one at work | Host | `slash.run`, `slash.cancel` |
-| What a slash command shows | Client draws | `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
+| What a slash command shows | Client draws | `ui.print`, `ui.progress`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened | Host | `page.detail` |
 | Closing an aside, which ends its work | Host | `aside.close` |
-| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/diff`, `/cost`, `/agents`, `/storage`, and `/permissions` |
+| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/diff`, `/cost`, and `/storage` |
 | Leaving and ending | Host | `leave`, `stop` |
 | Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
 | Opening and listing sessions, and the trust question | Client | Nothing, or `ui.switch` |
 | Config, plugins, worktrees, and models, for slash commands | Host | Never offered |
 | Child sessions, hooks, plugin folders, redaction | Host | Never offered |
 
-- **Every call can name an agent** of the session, so `/agents` can open one, message it, and stop it. *Later*
-  (`F136`): agents exist (`F54`), and the connection does not carry them yet. It has to before the first host
-  ships, because an older host would take such a call for the session's own.
-- **Permission questions cannot be answered yet.** *Later* (`F136`): `permission.requested` arrives as any
-  event does and is in `waiting`, but `answer` cannot settle it, and `set` has no mode.
+- **A call can name an agent** of the session, at any depth, so `/agents` can list them, open several beside the
+  session, message one, and stop one. Each event says whose it is. A call that is not for an agent refuses the name, so
+  it is never taken for the session's own.
+- **The host writes what "always" allows** to the owner's config, whichever client answered. It checks the globs as the
+  terminal does, since they come from another process. A write that fails still answers the question, for the session.
 - **The host reads status lines and decorations**, and sends one only when it changes. A client animates
   by itself.
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,

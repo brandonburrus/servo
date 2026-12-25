@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::connection::{Aside, Print, ShowPage};
+use servo_agent_sdk::protocol::connection::{Aside, Print, Progress, ShowPage};
 use servo_agent_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, Page, PickItem,
     PickParams, PluginAdmin, Result, SessionControl, SessionSurfaces, Sessions, SubmitParams,
@@ -64,6 +64,10 @@ impl FrontendServices for Services {
 
     fn notice(&self, kind: NoticeKind, message: &str) {
         self.link.tell(&Print::new(message).with_notice(Some(kind)));
+    }
+
+    fn progress(&self, kind: NoticeKind, message: &str) {
+        self.link.tell(&Progress::new(kind, message));
     }
 
     fn submit(&self, text: String) -> Result<()> {

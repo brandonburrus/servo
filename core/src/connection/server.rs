@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -14,22 +15,24 @@ use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Attach, AttachmentId, Call, CancelSlash, CloseAside, Data, DeliveryKind, Hello,
-    History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR,
-    PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell, RunSlash, Running, SendInput, Sent,
-    Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop,
-    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Data,
+    DeliveryKind, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave,
+    NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, ReadData, ReadDetail, Reload, RunShell,
+    RunSlash, Running, SendInput, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile,
+    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
-    Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Result,
-    RpcError, SessionHandle, StreamItem, WatchFrom,
+    Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
+    Result, RpcError, SessionHandle, StreamItem, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 use tokio::sync::Semaphore;
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 
+use super::agents::{self, About, Followed, Listed};
 use super::link::Link;
+use super::permission::{self, Answered};
 use super::services::Services;
 use super::state::{Surfaces, Told};
 use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, encode_reply};
@@ -66,10 +69,32 @@ pub struct Server {
 
 /// What every client of one host shares.
 pub(super) struct Shared {
-    session: Arc<dyn SessionHandle>,
+    pub(super) session: Arc<dyn SessionHandle>,
     pub(super) frontend: FrontendHost,
     version: String,
     pub(super) surfaces: Surfaces,
+    pub(super) answered: Answered,
+    pub(super) listed: Listed,
+    /// How many clients are a person's screen.
+    screens: Arc<AtomicUsize>,
+    /// How many slash commands are running, whether or not their client is still there.
+    commands: Arc<AtomicUsize>,
+}
+
+/// One of the things a host counts, for as long as this is held.
+struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    fn among(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// How a client went.
@@ -111,6 +136,10 @@ impl Server {
                 frontend,
                 version: version.into(),
                 surfaces,
+                answered: Answered::default(),
+                listed: Listed::default(),
+                screens: Arc::default(),
+                commands: Arc::default(),
             }),
         }
     }
@@ -248,7 +277,8 @@ enum Then {
     Nothing,
     /// The answer was the welcome, and what follows it depends on how it went.
     Greeted(Greeting),
-    Follow(EventStream),
+    /// The events of an agent, or of the session.
+    Follow(Option<String>, EventStream),
     Finish,
 }
 
@@ -276,7 +306,11 @@ struct Served {
     files: Arc<Files>,
     /// Held by each message from its arrival until the session has taken it.
     turnstile: Arc<tokio::sync::Mutex<()>>,
+    /// The same, for the messages to agents.
+    agents_turnstile: Arc<tokio::sync::Mutex<()>>,
     greeting: Greeting,
+    /// Held by a client that is a person's screen.
+    screen: Option<Counted>,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
     /// What there was no room for yet, oldest first.
     due: VecDeque<Due>,
@@ -284,6 +318,8 @@ struct Served {
     closing: bool,
     /// The session's events, once the client has asked to be given them.
     events: Option<Fuse<EventStream>>,
+    /// The agents it has open beside it.
+    agents: Vec<Followed>,
     /// What the client knows of what surrounds the conversation.
     told: State,
     told_commands: Told,
@@ -321,11 +357,14 @@ impl Served {
             out,
             files: Arc::default(),
             turnstile: Arc::default(),
+            agents_turnstile: Arc::default(),
             greeting: Greeting::Awaited,
+            screen: None,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
             closing: false,
             events: None,
+            agents: Vec::new(),
             told: State::default(),
             told_commands: Told::default(),
             slash: None,
@@ -381,6 +420,11 @@ impl Served {
                     Some(item) => self.link.tell(&item),
                     None => return Stopped::Left(self.ended().await),
                 },
+                (agent, item) = agents::next(&mut self.agents),
+                    if !self.agents.is_empty() && !full => match item {
+                        Some(item) => self.link.tell(&ForAgent::new(agent, item)),
+                        None => self.closed(&agent),
+                    },
                 () = self.out.below(UNREAD_MOST), if full => {}
                 _ = look.tick() => {
                     if self.greeting == Greeting::Awaited {
@@ -389,6 +433,7 @@ impl Served {
                         }
                         continue;
                     }
+                    self.shared.look_at_agents();
                     self.tell_state();
                     // A client that follows the events is given the last of them first.
                     if self.events.is_none() && self.shared.session.activity().ended {
@@ -410,9 +455,20 @@ impl Served {
             }
         })
         .await;
+        self.tell_events(u64::MAX);
+        while let Some(followed) = self.agents.first() {
+            let agent = followed.agent.clone();
+            self.closed(&agent);
+        }
         self.owe(None, true);
         self.give_due();
         Left::Ended
+    }
+
+    /// The session of an agent the client has open closed, and was told whole.
+    fn closed(&mut self, agent: &str) {
+        self.agents.retain(|followed| followed.agent != agent);
+        self.link.tell(&AgentClosed::new(agent));
     }
 
     fn has_room(&self) -> bool {
@@ -462,7 +518,7 @@ impl Served {
                     phase => phase,
                 };
             }
-            state
+            state.with_surfaces(Some(self.shared.screens.load(Ordering::Relaxed)))
         });
         // After the state is read, so that it is never ahead of the events before it.
         let at = unix_us();
@@ -491,24 +547,21 @@ impl Served {
         None
     }
 
-    /// Tell the client the events made by `at`, and say whether there was room for all of
-    /// them.
+    /// Tell the client the events made by `at`, of the session and of each agent it has
+    /// open, and say whether there was room for all of them.
     fn tell_events(&mut self, at: u64) -> bool {
-        while self.has_room() {
-            let Some(events) = &mut self.events else {
-                return true;
-            };
-            // Not held to a task's share of work, which would look like the last event.
-            let Some(Some(item)) = unconstrained(events.next()).now_or_never() else {
-                return true;
-            };
-            self.link.tell(&item);
-            if matches!(item, StreamItem::Event { queued_at_unix_us: Some(made), .. } if made > at)
-            {
-                return true;
-            }
-        }
-        false
+        let (link, out, closing) = (&self.link, &self.out, self.closing);
+        let room = || closing || out.waiting() < UNREAD_MOST;
+        room()
+            && self
+                .events
+                .as_mut()
+                .is_none_or(|events| drain(events, at, room, |item| link.tell(&item)))
+            && self.agents.iter_mut().all(|Followed { agent, events }| {
+                drain(events, at, room, |item| {
+                    link.tell(&ForAgent::new(agent.clone(), item));
+                })
+            })
     }
 
     fn give(&mut self, done: Done) -> Option<Left> {
@@ -523,8 +576,15 @@ impl Served {
         self.out.push(lane, answer);
         match then {
             Then::Nothing => None,
-            Then::Follow(events) => {
-                self.events = Some(events.fuse());
+            Then::Follow(agent, events) => {
+                let events = events.fuse();
+                match agent {
+                    None => self.events = Some(events),
+                    Some(agent) => {
+                        self.agents.retain(|followed| followed.agent != agent);
+                        self.agents.push(Followed { agent, events });
+                    }
+                }
                 None
             }
             Then::Greeted(greeting) => {
@@ -570,6 +630,18 @@ impl Served {
             };
             return Some(refused(id, NOT_GREETED, problem));
         }
+        // These two are the same in every version, whatever is added to them.
+        if !matches!(method, Hello::METHOD | Stop::METHOD) {
+            match serde_json::from_str::<About>(params.get()) {
+                Ok(About { agent: Some(agent) }) => {
+                    return self.about(id, method, agent, params);
+                }
+                Ok(About { agent: None }) => {}
+                Err(error) => {
+                    return Some(refused(id, INVALID_PARAMS, format!("{method}: {error}")));
+                }
+            }
+        }
         let shared = Arc::clone(&self.shared);
         let session = Arc::clone(&shared.session);
         let files = Arc::clone(&self.files);
@@ -580,12 +652,8 @@ impl Served {
                 Ok(hello) => self.greet(id, &hello),
                 Err(error) => Some(answered::<Hello>(id, Err(error))),
             },
-            Open::METHOD => self.start(id, params, |open: Open| async move {
-                let from = match open.after {
-                    Some(seq) => WatchFrom::After(seq),
-                    None => WatchFrom::Newest(page(open.limit)),
-                };
-                session.watch(from).await
+            Open::METHOD => self.start(id, params, None, |open: Open| async move {
+                session.watch(from(open)).await
             }),
             History::METHOD => self.run(id, params, |asked: History| async move {
                 session.history(asked.before, page(asked.limit)).await
@@ -651,6 +719,7 @@ impl Served {
                     Set::Model(model) => drop(session.set_model(&model).await?),
                     Set::Effort(effort) => drop(session.set_reasoning(effort.as_deref()).await?),
                     Set::Name(name) => session.rename(&name).await?,
+                    Set::Mode(mode) => session.set_permission_mode(mode).await?,
                     _ => return Err(Error::Invalid("there is no such setting".to_owned())),
                 }
                 Ok(EmptyResult::new())
@@ -667,19 +736,26 @@ impl Served {
                     .await
                     .map_err(|error| Error::Other(format!("the reload was cut short: {error}")))?
             }),
-            Answer::METHOD => self.run(id, params, |answer: Answer| async move {
-                match answer {
-                    Answer::Approval {
-                        approval_id,
-                        decision,
-                    } => session.resolve_approval(&approval_id, decision).await?,
-                    Answer::Question { question_id, reply } => {
-                        session.resolve_question(&question_id, reply).await?;
+            Answer::METHOD => {
+                let link = Arc::clone(&self.link);
+                self.run(id, params, |answer: Answer| async move {
+                    match answer {
+                        Answer::Approval {
+                            approval_id,
+                            decision,
+                        } => session.resolve_approval(&approval_id, decision).await?,
+                        Answer::Question { question_id, reply } => {
+                            session.resolve_question(&question_id, reply).await?;
+                        }
+                        Answer::Permission {
+                            permission_id,
+                            answer,
+                        } => permission::answer(shared, link, permission_id, answer).await?,
+                        _ => return Err(Error::Invalid("that answers nothing".to_owned())),
                     }
-                    _ => return Err(Error::Invalid("that answers nothing".to_owned())),
-                }
-                Ok(EmptyResult::new())
-            }),
+                    Ok(EmptyResult::new())
+                })
+            }
             RunSlash::METHOD => match parsed::<RunSlash>(params) {
                 Ok(line) => self.slash(id, line),
                 Err(error) => Some(answered::<RunSlash>(id, Err(error))),
@@ -727,12 +803,56 @@ impl Served {
         }
     }
 
+    /// Take in a call about one of the session's agents.
+    fn about(&mut self, id: u64, method: &str, agent: String, params: &RawValue) -> Option<Done> {
+        let shared = Arc::clone(&self.shared);
+        let turnstile = Arc::clone(&self.agents_turnstile);
+        match method {
+            Open::METHOD => {
+                let whose = Some(agent.clone());
+                self.start(id, params, whose, |asked: ForAgent<Open>| async move {
+                    let agent = agents::find(shared, agent).await?;
+                    agent.watch(from(asked.call)).await
+                })
+            }
+            History::METHOD => self.run(id, params, |asked: ForAgent<History>| async move {
+                let agent = agents::find(shared, agent).await?;
+                let History { before, limit, .. } = asked.call;
+                agent.history(before, page(limit)).await
+            }),
+            SendInput::METHOD => self.run(id, params, |asked: ForAgent<SendInput>| {
+                let SendInput {
+                    text, attachments, ..
+                } = asked.call;
+                agents::tell(shared, turnstile, agent, text, attachments)
+            }),
+            SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
+                let SteerInput {
+                    text, attachments, ..
+                } = asked.call;
+                agents::tell(shared, turnstile, agent, text, attachments)
+            }),
+            Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
+                agents::stop(shared, agent)
+            }),
+            // Not done to the session instead, which is not what was asked.
+            _ => Some(refused(
+                id,
+                INVALID_PARAMS,
+                format!("{method} is not for an agent"),
+            )),
+        }
+    }
+
     fn greet(&mut self, id: u64, hello: &Hello) -> Option<Done> {
         let greeting = if hello.protocol == PROTOCOL {
             Greeting::Given
         } else {
             Greeting::Mismatched
         };
+        if greeting == Greeting::Given && hello.client == ClientKind::Surface {
+            self.screen = Some(Counted::among(&self.shared.screens));
+        }
         let shared = Arc::clone(&self.shared);
         self.go_on(Box::pin(async move {
             let session = &shared.session;
@@ -743,10 +863,13 @@ impl Served {
             let jobs = session
                 .background()
                 .map_or(0, |background| background.active_ids().len());
+            let agents = session.agent_load();
             let running = Running::default()
                 .with_turn(session.activity().busy)
                 .with_queued(queued)
-                .with_jobs(jobs);
+                .with_jobs(jobs)
+                .with_agents(agents.running + agents.queued)
+                .with_slash(shared.commands.load(Ordering::Relaxed));
             let welcome = Welcome::new(session.id(), shared.version.clone(), running);
             Done {
                 then: Then::Greeted(greeting),
@@ -772,24 +895,32 @@ impl Served {
         }))
     }
 
-    /// Run [`Open`], whose answer brings the events that follow it. The events of an
-    /// earlier one go on until then, and stay if this one is refused.
-    fn start<F>(&mut self, id: u64, params: &RawValue, work: impl FnOnce(Open) -> F) -> Option<Done>
+    /// Run [`Open`], whose answer brings the events that follow it, of `agent` or of the
+    /// session. The events of an earlier one go on until then, and stay if this one is
+    /// refused.
+    fn start<C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        agent: Option<String>,
+        work: impl FnOnce(C) -> F,
+    ) -> Option<Done>
     where
-        F: Future<Output = Result<servo_agent_sdk::Watched>> + Send + 'static,
+        C: Call<Reply = Moment>,
+        F: Future<Output = Result<Watched>> + Send + 'static,
     {
-        let open = match parsed::<Open>(params) {
+        let open = match parsed::<C>(params) {
             Ok(open) => open,
-            Err(error) => return Some(answered::<Open>(id, Err(error))),
+            Err(error) => return Some(answered::<C>(id, Err(error))),
         };
         let work = work(open);
         self.go_on(Box::pin(async move {
             match work.await {
                 Ok(watched) => Done {
-                    then: Then::Follow(watched.events),
-                    ..answered::<Open>(id, Ok(watched.moment))
+                    then: Then::Follow(agent, watched.events),
+                    ..answered::<C>(id, Ok(watched.moment))
                 },
-                Err(error) => answered::<Open>(id, Err(RpcError::failed(&error))),
+                Err(error) => answered::<C>(id, Err(RpcError::failed(&error))),
             }
         }))
     }
@@ -826,7 +957,9 @@ impl Served {
         let cancellable = command.cancellable();
         let shared = Arc::clone(&self.shared);
         let services = Services::new(Arc::clone(&self.link), Arc::clone(&shared));
+        let running = Counted::among(&shared.commands);
         let task = tokio::spawn(async move {
+            let _running = running;
             let session = Arc::clone(&shared.session);
             let ran = AssertUnwindSafe(command.run(&line.args, &services, session))
                 .catch_unwind()
@@ -879,6 +1012,35 @@ async fn next(events: &mut Option<Fuse<EventStream>>) -> Option<StreamItem> {
     match events {
         Some(events) => events.next().await,
         None => std::future::pending().await,
+    }
+}
+
+/// Tell what `events` holds that was made by `at`, and say whether there was room for it.
+fn drain(
+    events: &mut Fuse<EventStream>,
+    at: u64,
+    room: impl Fn() -> bool,
+    tell: impl Fn(StreamItem),
+) -> bool {
+    while room() {
+        // Not held to a task's share of work, which would look like the last event.
+        let Some(Some(item)) = unconstrained(events.next()).now_or_never() else {
+            return true;
+        };
+        let later =
+            matches!(item, StreamItem::Event { queued_at_unix_us: Some(made), .. } if made > at);
+        tell(item);
+        if later {
+            return true;
+        }
+    }
+    false
+}
+
+fn from(open: Open) -> WatchFrom {
+    match open.after {
+        Some(seq) => WatchFrom::After(seq),
+        None => WatchFrom::Newest(page(open.limit)),
     }
 }
 
