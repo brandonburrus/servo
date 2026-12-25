@@ -427,7 +427,9 @@ An agent follows the mode, the entries, and the session answers of the session t
   its index again, and would then count it as changed and commit nothing.
 
 An agent never prompts by itself. Its question goes to the surface that has its top session open,
-labelled with the agent and the folder the line runs in. Question and answer are recorded in the top
+labelled with the agent and the folder the line runs in. The model chose the agent's name and may have
+made the folder a link, so the name is cut as in [Servo's own messages](subagents.md#results),
+and the folder is the one the link leads to. Question and answer are recorded in the top
 session's log. What a hook settles stays in the agent's own log. A child that is not an agent asks
 nobody, and what would ask is refused in it.
 

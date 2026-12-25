@@ -589,7 +589,7 @@
       "description": "The agent a permission question comes from.",
       "properties": {
         "dir": {
-          "description": "The folder the line runs in.",
+          "description": "The folder the line runs in, as the one any link leads to.",
           "type": [
             "string",
             "null"
@@ -600,7 +600,7 @@
           "type": "string"
         },
         "label": {
-          "description": "What it is called.",
+          "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
         }
       },

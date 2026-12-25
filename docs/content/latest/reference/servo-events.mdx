@@ -177,8 +177,10 @@ running call, such as from a background job.
 
 A question from an agent is recorded in the log of the top session, where its owner
 answers it. `agent` then holds the agent's `id`, such as `2`, or `2.1` for an agent
-that agent 2 started, its `label`, and the `dir` the line runs in. `call_id` is absent,
-because the call is in the agent's own log. A question that a hook settles, or that
+that agent 2 started, and its `label`, cut to a name of at most 40 characters with
+dashes for anything but letters, digits, dots, and underscores. `dir` is the folder the
+line runs in, with links resolved. `call_id` is absent, because the call is in the
+agent's own log. A question that a hook settles, or that
 nobody is there to answer, stays in the agent's own log without `agent`.
 
 ```json

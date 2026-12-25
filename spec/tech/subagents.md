@@ -220,7 +220,8 @@ When an agent leaves `running` for any other state, its parent is told, once per
 - A stop the parent asked for is not reported back to it. An agent that had finished before the
   stop reached it still delivers its answer.
 - **No words a model chose are in the developer message.** The label is cut to a name of at most 40
-  letters, digits, dots, and underscores with dashes between them, and a message a session further
+  letters, digits, dots, and underscores with dashes between them, as it is in a
+  [permission question](permissions.md#questions-from-agents), and a message a session further
   up sent to the agent is mentioned and not quoted.
 
 **A headless run waits.** `servo run` follows the rule for `finished`: after a turn that

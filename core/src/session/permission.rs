@@ -430,11 +430,12 @@ impl Gate {
         let mut line = asked.line.to_owned();
         let mut items = asked.examined.items.clone();
         let mut unreadable = asked.examined.unreadable.clone();
-        let mut agent = self
-            .agent
-            .clone()
-            .filter(|_| above.is_some())
-            .map(|agent| agent.in_dir(asked.around.dir.display().to_string()));
+        let mut agent = self.agent.clone().filter(|_| above.is_some()).map(|agent| {
+            // Where a link leads, since whoever made it also chose its name.
+            let dir = &asked.around.dir;
+            let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+            agent.in_dir(dir.display().to_string())
+        });
         for redaction in std::iter::once(&self.desk.redaction).chain(above) {
             let scrub = |text: &mut String| *text = redaction.redact_text(text);
             let shown = redaction.redact_text(&line);

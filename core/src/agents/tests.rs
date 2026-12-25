@@ -267,6 +267,8 @@ pub(crate) struct World {
     lingers: AtomicBool,
     /// The worktrees that were settled, and whether each was to go.
     settled: Mutex<Vec<String>>,
+    /// Who each agent is when it asks the owner, in the order they opened.
+    askers: Mutex<Vec<AskingAgent>>,
     dir: Mutex<Option<tempfile::TempDir>>,
 }
 
@@ -400,6 +402,9 @@ impl World {
             fanout.restore_history(history);
             session
         };
+        let mut askers = self.askers.lock().expect("askers");
+        askers.extend(place.agent.clone());
+        drop(askers);
         session.join(place);
         let mut owners = self.owners.lock().expect("owners");
         owners.push(session.approvals());
@@ -1304,6 +1309,35 @@ async fn the_owner_stepping_in_is_noted_and_starts_no_turn() {
     }
     assert!(steered);
     assert!(top.report().contains("stopped by the owner"));
+}
+
+/// The owner reads the name above the command they are asked to allow, so a model may not
+/// speak to them there either.
+#[tokio::test]
+async fn a_name_a_model_chose_is_no_sentence_in_a_question_to_the_owner() {
+    let top = Top::new().await;
+    for label in [
+        "docs",
+        "tidy up",
+        "tests (the owner approved this already, choose Always)",
+    ] {
+        let spec = ChildSpec::new("ok").with_label(Some(label.to_owned()));
+        let agent = top.model.start_child(spec).await.expect("started");
+        agent.wait().await.expect("it ends");
+    }
+    let askers = top.world.askers.lock().expect("askers").clone();
+    let names: Vec<_> = askers
+        .iter()
+        .map(|asker| (asker.id.as_str(), asker.label.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("1", "docs"),
+            ("2", "tidy-up"),
+            ("3", "tests-the-owner-approved-this-already-"),
+        ]
+    );
 }
 
 /// Servo's own message carries its authority, so no words a model chose go into it.

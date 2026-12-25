@@ -446,7 +446,7 @@ impl Agent {
             None if lineage.hosting.depth() == 0 => self.number.to_string(),
             None => return None,
         };
-        Some(AskingAgent::new(id, self.label.clone()))
+        Some(AskingAgent::new(id, name(&self.label)))
     }
 
     fn cell(&self) -> MutexGuard<'_, Cell> {
@@ -1149,8 +1149,8 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     }
 }
 
-/// `label` as a name in Servo's own message. A model chose it, so it may not be a
-/// sentence there.
+/// `label` as a name in Servo's own message, or above a command the owner is asked to
+/// allow. A model chose it, so it may not be a sentence there.
 fn name(label: &str) -> String {
     const LONGEST: usize = 40;
     let mut name = String::new();

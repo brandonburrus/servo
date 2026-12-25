@@ -151,26 +151,22 @@ pub fn is_invisible(c: char) -> bool {
 /// reads: a joiner is part of an emoji there, and of no command.
 #[must_use]
 pub fn is_hidden(character: char) -> bool {
-    character.is_control()
+    is_invisible(character)
+        || character.is_control()
         || (character.is_whitespace() && character != ' ')
         || matches!(
             character,
-            '\u{ad}'
-                | '\u{34f}'
-                | '\u{61c}'
+            '\u{34f}'
                 | '\u{115f}'..='\u{1160}'
                 | '\u{17b4}'..='\u{17b5}'
                 | '\u{180b}'..='\u{180f}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
+                | '\u{200d}'
+                | '\u{2065}'
                 | '\u{2800}'
                 | '\u{3164}'
                 | '\u{fe00}'..='\u{fe0f}'
-                | '\u{feff}'
                 | '\u{ffa0}'
-                | '\u{fff0}'..='\u{fffb}'
-                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{fff0}'..='\u{fff8}'
                 | '\u{e0000}'..='\u{e0fff}'
         )
 }

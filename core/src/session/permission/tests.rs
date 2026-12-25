@@ -1300,6 +1300,44 @@ async fn an_agents_question_goes_to_the_owner_of_the_session_above_it() {
     );
 }
 
+/// A link has the name its maker gave it, and the owner decides by where the line runs.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agents_question_says_where_its_folder_leads() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path().canonicalize().expect("canonical");
+    let (work, link, gone) = (root.join("work"), root.join("scratch"), root.join("gone"));
+    std::fs::create_dir(&work).expect("a folder");
+    std::os::unix::fs::symlink(&work, &link).expect("a link");
+    let in_folder = |dir: &Path| {
+        serde_json::json!({"command": "touch made", "description": "try", "dir": dir}).to_string()
+    };
+    let calls = [&work, &link, &gone].map(|dir| in_folder(dir));
+    let calls: Vec<&str> = calls.iter().map(String::as_str).collect();
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let mut agent = above.agent("1", &calls, &Log::default()).await;
+
+    let answering = async {
+        for asked in 0..calls.len() {
+            let id = above.log.question(asked).await;
+            above.answer(&id, PermissionAnswer::deny(None));
+        }
+    };
+    tokio::join!(run(&mut agent), answering);
+
+    let folders: Vec<_> = above
+        .log
+        .payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::PermissionRequested { agent, .. } => agent?.dir,
+            _ => None,
+        })
+        .collect();
+    let shown = [&work, &work, &gone].map(|dir| dir.display().to_string());
+    assert_eq!(folders, shown, "one that is not there is shown as named");
+}
+
 /// Nobody is at the agent, so the session they have open is the one that calls them.
 #[tokio::test]
 async fn the_owner_is_told_once_that_an_agents_question_waits() {
