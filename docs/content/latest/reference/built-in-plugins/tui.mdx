@@ -107,12 +107,33 @@ prompt.
 Until the session opens, the slash commands, prompt adornments, and live statuses
 are those your user config enables. The project's own arrive with the session.
 
-### Lines sent early
+## While a command runs
 
-A line you send before the session is open is held under `Queued Messages`, as you
-typed it. Its `@` files are read, and its skills and commands are looked up, when
+The screen, the prompt, and the transcript keys go on working while a slash command
+runs, and while Servo opens another session or makes a worktree for your first
+prompt. One command runs at a time, and a line you send meanwhile
+[waits for it](#lines-that-wait).
+
+| Key | While a command runs |
+|---|---|
+| `Esc` / `Ctrl+C` | Cancel a command that can be cancelled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
+| `Esc` / `Ctrl+C`, while your first prompt waits for its worktree | Put the prompt back in the field, unsent. The worktree is still made, and your next prompt goes there. |
+
+A list, a question, or a page that the command opens takes the keys until it closes.
+`Enter` in one is ignored for the first half second, so a key meant for the prompt
+cannot answer it, and what you were writing is back afterwards.
+
+If you leave while a command that cannot be cancelled is at work, Servo asks first,
+gives the terminal back, and waits for the command. After a second it says what it is
+waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
+
+## Lines that wait
+
+A line you send before the session is open, or while a slash command runs, is held
+under `Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands are looked up, when
 it goes out. Held lines go out in the order you sent them, and a line you send
-while others are still held joins the end. `/quit` is not held: it leaves at once.
+while others are still held joins the end. `/quit` is not held.
+A line held behind `/new` or `/resume` goes to the session it opens.
 
 Each held line waits for the work ahead of it:
 
@@ -127,8 +148,11 @@ Held lines also come back when you decline to trust the project and
 
 A single line that comes back to an empty prompt is there as you typed it.
 Otherwise text returns to the prompt, ahead of what you have typed since, and each
-`!` or `/` line goes to the input history, where `Up` recalls it. A line still held
-when Servo exits is dropped.
+`!` or `/` line goes to the input history, where `Up` recalls it. A notice says what
+was not sent, why, and where it is.
+
+When Servo cannot start, or you decline to trust the project and it quits, the held
+lines are kept in the input history. When you leave on purpose they are dropped.
 
 ## Settings
 

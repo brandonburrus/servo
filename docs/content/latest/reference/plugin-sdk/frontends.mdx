@@ -53,14 +53,17 @@ method must only read: nothing it prints, asks, or switches through `services`
 happens. The default offers nothing.
 
 `cancellable` says a person may cancel the command with Esc or Ctrl-C while it
-runs. A frontend awaits a command, so one that waits on something slow would
-otherwise hold the surface until it is done.
+runs. What the person sends meanwhile waits for the command, so say `true` for one
+that can be slow.
 
 A command that answers `true` is dropped where it waits, so it must commit
 nothing until it has finished, and it must not read keys of its own (`ask` and
-`pick`). The terminal interface keeps drawing while it waits, drops the command
-on Esc or Ctrl-C, and ignores every other key typed meanwhile. The default is
-`false`: the command runs to the end, as before.
+`pick`). The default is `false`: the command runs to the end, and leaving waits
+for it.
+
+The terminal interface runs each command on a thread of its own, one at a time,
+and goes on drawing and taking keys. A command that blocks its thread does not
+stop the screen.
 
 A cancelled command is reported as `/name was cancelled; nothing was changed`.
 When it had already printed something, the report ends with
@@ -68,13 +71,15 @@ When it had already printed something, the report ends with
 `the session it had opened is shown`. When it had shown a compaction with
 `progress`, that line becomes `Compaction cancelled; nothing was changed.`
 
-A person can send lines before the session is open, and the terminal interface
-[holds them](/reference/built-in-plugins/tui/#lines-sent-early). `run` can return
+A person can send lines before the session is open or while a command runs, and the
+terminal interface
+[holds them](/reference/built-in-plugins/tui/#lines-that-wait). `run` can return
 `Ok` from a command that refused, so a line held behind a command goes out only
 when the command was seen to do its work:
 
-- It called `submit`, `switch_to`, `page`, or `quit`, gave a
-  `NoticeKind::Compaction` notice, or printed something without asking first.
+- It called `submit`, `switch_to`, or `quit`, or gave a
+  `NoticeKind::Compaction` notice.
+- It called `print` or `page`, and asked nothing with `ask` or `pick`.
 - It called `aside`, and the reply came back `Ok`.
 
 Otherwise the held lines come back unsent. A returned error, an `ask` or `pick`

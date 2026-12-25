@@ -888,15 +888,13 @@ pub trait SlashCommand: Send + Sync + 'static {
 
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
     ///
-    /// A frontend awaits a command, so one that waits on something slow (a child
-    /// session, a request) would otherwise hold the surface until it is done. A
-    /// command that answers `true` is dropped when the person cancels, mid-`await`:
+    /// One command runs at a time, so what the person sends waits until one that is slow
+    /// (a child session, a request) is done, and so does leaving. A command that answers `true` is dropped when the person cancels, mid-`await`:
     /// it must commit nothing until it has finished, so that being dropped leaves
     /// things as they were, and it must not read keys of its own (`ask` and `pick`
     /// are for commands that wait on the person). The frontend says the command was
     /// cancelled, and that nothing changed unless the command had already printed
-    /// something or opened a session. Defaults to `false`: the command runs to the end,
-    /// as every command did before this existed.
+    /// something or opened a session. Defaults to `false`: the command runs to the end.
     ///
     /// A command that answers `true` says that its work failed with
     /// [`warn`](FrontendServices::warn), so it must not warn when it did what was asked:

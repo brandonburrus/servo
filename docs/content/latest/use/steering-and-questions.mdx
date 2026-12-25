@@ -30,7 +30,7 @@ project and opening the session. A line you send then waits under
 
 Several lines go out in order, each when the work ahead of it has succeeded:
 
-- If that work fails or you cancel it, the lines behind it come back unsent.
+- If that work fails or you stop it, the lines behind it come back unsent.
 - If a `!` shell command exits with an error, the `!` and `/` lines behind it are
   not run and go to your input history. Your messages to the model still go out.
 - If you decline to trust the project and Servo carries on without its settings,
@@ -40,7 +40,13 @@ What comes back is in the prompt again, ready to edit and send. When there is mo
 than one line, or you have typed something since, the `!` and `/` lines go to your
 input history instead. Press `Up` to find them.
 
-If you quit before a waiting line goes out, it is not sent.
+If you quit before a waiting line goes out, it is not sent. If Servo could not
+start, or quit because you declined to trust the project, the line is in your
+input history the next time.
+
+The same goes for a line you send while a slash command runs: keep typing, and it
+goes out when the command has done its work. Behind `/new` or `/resume`, it goes to
+the session that opens.
 
 ## Interrupt or scroll
 

@@ -123,7 +123,7 @@ exits with status 2 and an error naming the root and keys, plus a hint to run
 `servo trust grant`.
 
 Bare `servo` asks before opening a session. A question box replaces the prompt
-and offers `Trust` and `Decline`. Mark one with the arrow keys and press `Enter`,
+and offers `Trust` and `Decline and quit`. Mark one with the arrow keys and press `Enter`,
 or press `Esc` to decline. Servo asks for any untrusted project workspace, even
 one whose config sets no gated keys.
 
@@ -137,7 +137,7 @@ which is back once you answer.
 
 Accepting records the project's current files and loads its settings. Declining
 follows `trust.deny_behavior`: `quit` is the default and exits without a session;
-`no_config` starts with the project's settings skipped and a notice that names
+with `no_config` the choice reads `Decline and open without its config`, and Servo starts with the project's settings skipped and a notice that names
 them the same way. A child session inherits its parent's choice. Trusting a
 project never unlocks the user-only keys above.
 
