@@ -20,8 +20,14 @@ pub(super) fn now() -> String {
     rfc3339_millis(SystemTime::now())
 }
 
-/// Keep `file`, which says `record`, right until `session` is over.
-pub(super) async fn keep(file: Kept, mut record: HostRecord, session: Arc<dyn SessionHandle>) {
+/// Keep `file`, which says `record`, right until `session` is over. `surfaces` says how many
+/// of them the host serves.
+pub(super) async fn keep(
+    file: Kept,
+    mut record: HostRecord,
+    session: Arc<dyn SessionHandle>,
+    surfaces: impl Fn() -> usize,
+) {
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut from = WatchFrom::Newest(1);
@@ -38,6 +44,7 @@ pub(super) async fn keep(file: Kept, mut record: HostRecord, session: Arc<dyn Se
         let mut next = HostRecord {
             title: session.title().map(|title| session.redact_text(&title)),
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
+            surfaces: u32::try_from(surfaces()).unwrap_or(u32::MAX),
             state: if activity.ended {
                 HostState::Ending
             } else if waits {

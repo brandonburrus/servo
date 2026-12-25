@@ -201,7 +201,8 @@ async fn announce(
         ..
     } = opened;
     let frontend = crate::served_by(manager);
-    let listener = Server::new(Arc::clone(&session), frontend, SERVO_VERSION)
+    let server = Server::new(Arc::clone(&session), frontend, SERVO_VERSION);
+    let listener = server
         .listen(&socket_path())
         .map_err(|error| failure("the session's process could not listen", &error))?;
     let record = HostRecord {
@@ -254,7 +255,7 @@ async fn announce(
         })
         .map_err(|error| failure("the session's process could not answer", &error))?;
     manager.log_panics(session.id());
-    tokio::spawn(keep::keep(file, record, session));
+    tokio::spawn(keep::keep(file, record, session, move || server.surfaces()));
     Ok(listener)
 }
 

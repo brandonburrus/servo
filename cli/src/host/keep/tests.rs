@@ -17,6 +17,7 @@ struct Told {
     ended: bool,
     title: Option<String>,
     agents: usize,
+    surfaces: usize,
     waiting: Vec<Event>,
     /// Where it was asked to be watched from.
     asked: Vec<WatchFrom>,
@@ -164,13 +165,24 @@ async fn looks() {
     tokio::time::sleep(LOOK * 2 + LOOK / 2).await;
 }
 
+/// What the host counts beside its session.
+fn surfaces(session: &Arc<Still>) -> impl Fn() -> usize + use<> {
+    let session = Arc::clone(session);
+    move || session.told(|told| told.surfaces)
+}
+
 #[tokio::test]
 async fn the_file_says_what_the_session_does_now() {
     let home = tempfile::tempdir().expect("a home");
     let file = HostFiles::new(home.path()).publish(&record());
     let file: Kept = Arc::new(Mutex::new(Some(file.expect("it is published"))));
     let session = Arc::new(Still::default());
-    let keeping = tokio::spawn(keep(Arc::clone(&file), record(), session.clone()));
+    let keeping = tokio::spawn(keep(
+        Arc::clone(&file),
+        record(),
+        session.clone(),
+        surfaces(&session),
+    ));
 
     // Nothing changed, so it says since when it was so before.
     looks().await;
@@ -179,12 +191,14 @@ async fn the_file_says_what_the_session_does_now() {
     session.set(|told| {
         told.busy = true;
         told.agents = 2;
+        told.surfaces = 1;
         told.title = Some("Use hunter2".to_owned());
     });
     looks().await;
     let working = read(home.path());
     assert_eq!(working.state, HostState::Working);
     assert_eq!(working.agents, 2);
+    assert_eq!(working.surfaces, 1);
     assert_eq!(working.title.as_deref(), Some("Use [redacted]"));
     assert_ne!(working.since, record().since);
 
@@ -228,7 +242,12 @@ async fn a_file_that_was_removed_is_not_written_again() {
     let file = HostFiles::new(home.path()).publish(&record());
     let file: Kept = Arc::new(Mutex::new(Some(file.expect("it is published"))));
     let session = Arc::new(Still::default());
-    let keeping = tokio::spawn(keep(Arc::clone(&file), record(), session.clone()));
+    let keeping = tokio::spawn(keep(
+        Arc::clone(&file),
+        record(),
+        session.clone(),
+        surfaces(&session),
+    ));
     let taken = file.lock().expect("one at a time").take();
     taken.expect("it is there").remove().expect("it goes");
     session.set(|told| told.busy = true);

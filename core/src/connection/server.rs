@@ -145,6 +145,12 @@ impl Server {
         }
     }
 
+    /// How many clients are a person's screen now.
+    #[must_use]
+    pub fn surfaces(&self) -> usize {
+        self.shared.screens.load(Ordering::Relaxed)
+    }
+
     /// Serve one client until it leaves or the session ends.
     pub async fn attach<S>(&self, stream: S) -> Left
     where
