@@ -47,8 +47,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
-    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
+    CacheRates, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets, FileRule,
+    HostPort, NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
     PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
     SystemRole, TranscriptVerbosity, redacted_url,
 };

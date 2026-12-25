@@ -213,6 +213,45 @@ impl fmt::Display for SubmitWhileRunning {
     }
 }
 
+/// How keys edit the line in the prompt field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EditingMode {
+    /// A plain character is always text.
+    #[default]
+    Default,
+    /// Vim-style modes: a plain character is text in INSERT and a command in NORMAL.
+    Vim,
+}
+
+impl EditingMode {
+    /// Every mode.
+    pub const ALL: [Self; 2] = [Self::Default, Self::Vim];
+
+    /// The mode a config value names, or `None` when it names no mode.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    /// The name config and an error message spell this mode with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Vim => "vim",
+        }
+    }
+}
+
+impl fmt::Display for EditingMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// How much of a session's working the terminal surface shows.
 ///
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure

@@ -525,6 +525,17 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["steer", "queue"]),
     ),
     entry(
+        "editing_mode",
+        UserOnly,
+        NextSession,
+        doc(
+            Json(r#""default""#),
+            "How keys edit the line in the prompt field. `vim` gives it an INSERT and a \
+             NORMAL mode, where plain characters are commands. Read when a session opens.",
+        ),
+        Node::OneOf(&["default", "vim"]),
+    ),
+    entry(
         "disabled",
         UserOnly,
         NextSession,
