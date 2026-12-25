@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::files::Index;
-use crate::held::{Ending, Held, Line, Work};
+use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -2162,18 +2162,23 @@ impl App {
 
     /// Turn a line into what it asks for, as the session it goes to now reads it.
     fn read_line(&mut self, line: Line) -> Action {
-        self.sending = Some(line.clone());
-        let Line { draft, alternate } = line;
+        let Line { draft, alternate } = line.clone();
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
         // text for the model, not a command that does not exist.
         let typed = draft.typed_at(0);
+        if typed && draft.text.starts_with('!') {
+            let action = self.shell(draft.text);
+            // One that is refused beside the command that runs did not take its place.
+            if action != Action::None {
+                self.sending = Some(line);
+            }
+            return action;
+        }
+        self.sending = Some(line);
         if typed && draft.text.starts_with('/') {
             return Action::Slash(draft.text);
-        }
-        if typed && draft.text.starts_with('!') {
-            return self.shell(draft.text);
         }
         // The files the line names are read now, while the person is looking, and
         // follow the line to the session. The line itself stays as typed: it is
@@ -2376,18 +2381,31 @@ impl App {
         self.take_back(failed, Some(why));
     }
 
+    /// Give back the lines sent since `position`, for `why`, and leave the ones that waited
+    /// then.
+    pub(crate) fn give_back_since(&mut self, position: Position, why: &str) {
+        let field_is_empty = self.input.is_empty();
+        let back = self.waiting.take_back_since(position, field_is_empty);
+        self.come_back(back, Some(why));
+    }
+
     /// Give back what will not be sent: `failed`, when a line did not go, and every line
-    /// waiting behind it. What goes to the field goes ahead of what has been typed since
-    /// ([`Held::take_back`]).
+    /// waiting behind it.
+    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
+        let back = self.waiting.take_back(failed, self.input.is_empty());
+        self.come_back(back, why);
+    }
+
+    /// Put `back` where the person finds it. What goes to the field goes ahead of what has
+    /// been typed since ([`Back::of`]).
     ///
     /// A line that left the dock looks sent, so each notice says that these were not, `why`,
     /// and where they are.
-    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
-        let back = self.waiting.take_back(failed, self.input.is_empty());
+    fn come_back(&mut self, back: Back, why: Option<&str>) {
         if let Some(draft) = back.field {
             // A walk through the history left armed would put its next entry over this.
             self.come_back_to_draft(true);
-            // Only a line alone comes back as a command: see [`Held::take_back`].
+            // Only a line alone comes back as a command: see [`Back::of`].
             let command = draft.typed_at(0) && draft.text.starts_with(['/', '!']);
             self.input.restore_ahead(draft);
             self.feedback(unsent_notice(back.lines, command, why, Place::Prompt));

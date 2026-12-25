@@ -11,6 +11,7 @@ use servo_agent_sdk::{
 
 use super::{Attended, panicked};
 use crate::calls::{Came, Kind};
+use crate::held::Position;
 
 /// Whether folding `item` can change what the status row says about the mode.
 pub(super) fn touches_mode(item: &StreamItem) -> bool {
@@ -138,20 +139,20 @@ impl Attended<'_> {
     /// The session is asked rather than the log: a mode set before the first turn is in
     /// no log yet, and an event names the mode without the one the project asks for.
     pub(super) fn refresh_permissions(&mut self) {
-        self.ask_for_mode(Kind::Refresh, false);
+        self.ask_for_mode(Kind::Refresh);
     }
 
     /// Move the session to the mode after the one it is on.
     pub(super) fn next_mode(&mut self) {
-        let ahead = self.shared.app().waiting.is_empty();
-        self.ask_for_mode(Kind::Mode, ahead);
+        self.ask_for_mode(Kind::Mode);
     }
 
     /// Ask for the mode, after moving on from it when that is what `kind` asks for.
     ///
     /// One at a time, in the order they were asked for: a press moves on from the mode the
     /// press before it chose, and the row ends on the last answer.
-    fn ask_for_mode(&mut self, kind: Kind, ahead: bool) {
+    fn ask_for_mode(&mut self, kind: Kind) {
+        let since = self.shared.app().waiting.position();
         let modes = Arc::clone(&self.monitor.modes);
         self.call(kind, |session| async move {
             let _turn = modes.lock().await;
@@ -162,18 +163,18 @@ impl Attended<'_> {
             Came::Mode {
                 changed,
                 report: session.permissions().await.ok(),
-                ahead,
+                since,
             }
         });
     }
 
     /// Show the mode the session is in, and say why it is not the one asked for. A line
-    /// sent after the key was meant for that mode, so it does not go in the old one.
+    /// sent since the key was meant for that mode, so it does not go in the old one.
     pub(super) fn mode_settled(
         &mut self,
         changed: Result<()>,
         report: Option<PermissionReport>,
-        ahead: bool,
+        since: Position,
     ) {
         let mut app = self.shared.app();
         if let Some(report) = report {
@@ -189,9 +190,7 @@ impl Attended<'_> {
                 format!("the permission mode could not be changed: {error}"),
                 hint,
             );
-            if ahead {
-                app.give_back_because(None, crate::app::ERROR_ABOVE);
-            }
+            app.give_back_since(since, crate::app::ERROR_ABOVE);
         }
     }
 

@@ -7,6 +7,7 @@ use servo_agent_sdk::{
 
 use crate::app::permission::Stage;
 use crate::app::{Action, App, Block, SETTLE, WHEEL};
+use crate::held::Ahead;
 use crate::history::History;
 use crate::leaving::{Going, Leaving};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -1560,7 +1561,7 @@ fn a_question_another_box_covered_takes_no_key_until_it_is_back_on_screen() {
 fn a_held_line_waits_while_a_question_is_up() {
     for line in ["/new", "!ls", "fix it"] {
         let mut app = app();
-        app.waiting.bar();
+        app.waiting.bar(Ahead::Answer(None));
         app.input.insert(line);
         assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
         app.waiting.unbar();
