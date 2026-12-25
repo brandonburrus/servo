@@ -219,7 +219,7 @@ impl Attended<'_> {
             Came::Mode {
                 changed,
                 skipped,
-                report: session.permissions().await.ok(),
+                report: session.permissions().await.ok().map(Box::new),
                 since,
             }
         });
@@ -231,7 +231,7 @@ impl Attended<'_> {
         &mut self,
         changed: Result<()>,
         skipped: Option<String>,
-        report: Option<PermissionReport>,
+        report: Option<Box<PermissionReport>>,
         since: Position,
     ) {
         let mut app = self.shared.app();

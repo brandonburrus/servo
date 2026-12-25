@@ -129,6 +129,28 @@ fn a_project_has_no_say_in_who_reviews() {
     assert_eq!(load(&manual.sources, None).expect("loads").reviewer, None);
 }
 
+/// What `servo doctor` reads says the same as a load.
+#[test]
+fn a_diagnosis_names_the_reviewer_and_its_key() {
+    let roles = |model: Value, mode: &str| {
+        let user = json!({"model": model, "permissions": {"mode": mode}});
+        let diagnosis = diagnose(&mut place(&user, None).sources);
+        assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
+        let mut roles = diagnosis.roles.into_iter();
+        roles
+            .find(|role| role.role == "permissions")
+            .map(|role| format!("{}/{} {:?}", role.provider, role.model, role.key))
+    };
+    let own = json!({"default": "main/big", "permissions": "jev/jev-1.13"});
+    let named = Some(r#"jev/jev-1.13 Some(Env("K"))"#.to_owned());
+    assert_eq!(roles(own.clone(), "auto"), named);
+    assert_eq!(roles(own, "all"), named, "its key is asked for");
+    let fallback = json!({"default": "main/big"});
+    let named = Some(r#"main/big Some(Env("K"))"#.to_owned());
+    assert_eq!(roles(fallback.clone(), "auto"), named);
+    assert_eq!(roles(fallback, "all"), None);
+}
+
 #[test]
 fn a_project_may_only_add_what_to_be_careful_about() {
     let mut user = auto(json!({"default": "main/big"}));
@@ -226,6 +248,16 @@ fn a_decision_model_holds_no_conversation() {
         assert!(error.problem().contains("a decision model"), "{error}");
         assert!(error.hint().contains("model.permissions"), "{error}");
     }
+    let diagnosis =
+        diagnose(&mut place(&json!({"model": {"default": "jev/jev-1.13"}}), None).sources);
+    assert!(
+        diagnosis
+            .errors
+            .iter()
+            .any(|error| error.problem().contains("a decision model")),
+        "{:?}",
+        diagnosis.errors
+    );
     let place = place(&json!({"model": {"default": "main/big"}}), None);
     load(&place.sources, Some("jev/jev-1.13")).expect_err("nor by -m");
 }

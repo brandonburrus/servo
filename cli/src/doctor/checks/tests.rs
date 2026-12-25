@@ -20,6 +20,7 @@ fn passing_diagnosis() -> ConfigDiagnosis {
                 key: Some(KeySource::Env("OPENAI_API_KEY".to_owned())),
             }],
             sandbox_mode: "macos".to_owned(),
+            reviewer: None,
             permissions: servo_agent_core::PermissionsConfig::default(),
         }),
         model: Some(ResolvedModel {
@@ -938,6 +939,26 @@ fn permissions_say_what_holds_and_warn_when_only_a_commands_words_are_checked() 
     assert_eq!(words_only.status, Status::Warn);
     assert!(words_only.summary.contains("checked in commands only"));
     assert!(words_only.hint.is_some());
+
+    let mut reviewed = passing_diagnosis();
+    let settings = reviewed.settings.as_mut().expect("settings");
+    settings.reviewer = Some(servo_agent_core::ReviewerModel {
+        model: servo_agent_core::ResolvedModel {
+            provider: "jev".to_owned(),
+            id: "jev-1.13".to_owned(),
+        },
+        chosen_by: "model.permissions".to_owned(),
+    });
+    let unused = permissions_check(&reviewed);
+    assert_eq!(unused.summary, "mode all, no entries");
+    let settings = reviewed.settings.as_mut().expect("settings");
+    settings.permissions.mode = servo_agent_sdk::PermissionMode::Auto;
+    let auto = permissions_check(&reviewed);
+    assert_eq!(
+        auto.summary,
+        "mode auto, no entries, reviewed by jev/jev-1.13 from model.permissions"
+    );
+    assert_eq!(auto.data["reviewer"]["model"], "jev/jev-1.13");
 
     let mut unread = passing_diagnosis();
     unread.settings = None;

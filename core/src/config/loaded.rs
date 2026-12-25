@@ -41,6 +41,72 @@ fn owner_extra_body(owners: &Value) -> OwnerExtraBody {
     OwnerExtraBody(bodies.collect())
 }
 
+/// The error of a config whose mode is `auto` and that has nobody to review.
+pub(super) fn no_reviewer() -> ConfigError {
+    ConfigError::global(
+        "permissions.mode is auto, and only a project file names a model, which may not \
+         review commands",
+        "set model.permissions in ~/.servo/config.json",
+    )
+}
+
+/// The owner's own files and flags as one, without any project's.
+pub(super) fn owners(layers: &[files::LayerSource]) -> (Value, Origins) {
+    let mut owners = Value::Object(serde_json::Map::new());
+    let mut origins = Origins::new();
+    for layer in layers {
+        if layer.scope == ConfigScope::User {
+            let mut from = Origins::new();
+            files::collect_origins(&layer.value, &mut Vec::new(), &layer.path, &mut from);
+            files::merge_origins(&mut owners, layer.value.clone(), &mut origins, &from);
+        }
+    }
+    (owners, origins)
+}
+
+/// Who reviews commands: the first of the owner's own `model.permissions`,
+/// `model.decision`, and default model. `merged` is where every key came from.
+pub(super) fn reviewer(
+    sources: &Sources,
+    (owners, origins): &(Value, Origins),
+    merged: &Origins,
+    providers: &BTreeMap<String, ProviderConfig>,
+) -> Result<Option<ReviewerModel>, ConfigError> {
+    let env_provides = env_provides(&sources.env);
+    let of_role = |name: &str| {
+        owners
+            .pointer(&format!("/model/{name}"))
+            .and_then(Value::as_str)
+            .map(|spec| {
+                resolve_file_role(name, spec, origins, providers, env_provides, None)
+                    .map(|model| (model, format!("model.{name}")))
+            })
+            .transpose()
+    };
+    // Not the model a session is on, which an agent's definition can choose.
+    let flag = sources.overrides.iter().rev();
+    let flag = flag
+        .filter(|item| item.key.is_empty())
+        .find_map(|item| item.value.as_str());
+    let chosen = if let Some(chosen) = of_role("permissions")? {
+        Some(chosen)
+    } else if let Some(chosen) = of_role("decision")? {
+        Some(chosen)
+    } else if let Some(spec) = flag {
+        let source = "--model";
+        let model = model::resolve(spec, providers, env_provides, source)?;
+        Some((model, source.to_owned()))
+    } else if let Some(spec) = env_model(&sources.env, merged) {
+        let source = "$SERVO_MODEL";
+        let model = model::resolve(spec, providers, env_provides, source)
+            .map_err(|error| error.with_source(source))?;
+        Some((model, source.to_owned()))
+    } else {
+        of_role("default")?
+    };
+    Ok(chosen.map(|(model, chosen_by)| ReviewerModel { model, chosen_by }))
+}
+
 /// Refuse a decision model for a role that holds a conversation or writes prose.
 pub(super) fn refuse_decision_model(
     role: &str,
@@ -285,14 +351,10 @@ impl LoadedConfig {
         ] {
             refuse_decision_model(name, model, &providers, origins)?;
         }
-        let (owners, owners_origins) = self.owners();
-        let reviewer = self.reviewer(&owners, &owners_origins, env_provides)?;
+        let owners = owners(&self.layers.sources);
+        let reviewer = reviewer(sources, &owners, origins, &settings.providers)?;
         if reviewer.is_none() && settings.permissions.mode == PermissionMode::Auto {
-            return Err(ConfigError::global(
-                "permissions.mode is auto, and only a project file names a model, which may \
-                 not review commands",
-                "set model.permissions in ~/.servo/config.json",
-            ));
+            return Err(no_reviewer());
         }
 
         // Completeness and credential checks cover the default plus every role whose
@@ -341,7 +403,7 @@ impl LoadedConfig {
             model: default,
             model_roles: roles,
             reviewer,
-            owner_extra_body: owner_extra_body(&owners),
+            owner_extra_body: owner_extra_body(&owners.0),
             endpoint,
             providers,
             sandbox: settings.sandbox.clone(),
@@ -362,63 +424,6 @@ impl LoadedConfig {
                 .filter(|name| !name.is_empty())
                 .cloned(),
         })
-    }
-
-    /// The owner's own files and flags as one, without any project's.
-    fn owners(&self) -> (Value, Origins) {
-        let mut owners = Value::Object(serde_json::Map::new());
-        let mut origins = Origins::new();
-        for layer in &self.layers.sources {
-            if layer.scope == ConfigScope::User {
-                let mut from = Origins::new();
-                files::collect_origins(&layer.value, &mut Vec::new(), &layer.path, &mut from);
-                files::merge_origins(&mut owners, layer.value.clone(), &mut origins, &from);
-            }
-        }
-        (owners, origins)
-    }
-
-    /// Who reviews commands: the first of the owner's own `model.permissions`,
-    /// `model.decision`, and default model.
-    fn reviewer(
-        &self,
-        owners: &Value,
-        origins: &Origins,
-        env_provides: bool,
-    ) -> Result<Option<ReviewerModel>, ConfigError> {
-        let providers = &self.settings.providers;
-        let of_role = |name: &str| {
-            owners
-                .pointer(&format!("/model/{name}"))
-                .and_then(Value::as_str)
-                .map(|spec| {
-                    resolve_file_role(name, spec, origins, providers, env_provides, None)
-                        .map(|model| (model, format!("model.{name}")))
-                })
-                .transpose()
-        };
-        // Not the model a session is on, which an agent's definition can choose.
-        let flag = self.sources.overrides.iter().rev();
-        let flag = flag
-            .filter(|item| item.key.is_empty())
-            .find_map(|item| item.value.as_str());
-        let chosen = if let Some(chosen) = of_role("permissions")? {
-            Some(chosen)
-        } else if let Some(chosen) = of_role("decision")? {
-            Some(chosen)
-        } else if let Some(spec) = flag {
-            let source = "--model";
-            let model = model::resolve(spec, providers, env_provides, source)?;
-            Some((model, source.to_owned()))
-        } else if let Some(spec) = env_model(&self.sources.env, &self.layers.origins) {
-            let source = "$SERVO_MODEL";
-            let model = model::resolve(spec, providers, env_provides, source)
-                .map_err(|error| error.with_source(source))?;
-            Some((model, source.to_owned()))
-        } else {
-            of_role("default")?
-        };
-        Ok(chosen.map(|(model, chosen_by)| ReviewerModel { model, chosen_by }))
     }
 
     /// Everything that needs no model or credential.

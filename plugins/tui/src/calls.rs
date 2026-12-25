@@ -88,7 +88,7 @@ pub(crate) enum Came {
         changed: Result<()>,
         /// Why `auto` was passed over, when it was.
         skipped: Option<String>,
-        report: Option<PermissionReport>,
+        report: Option<Box<PermissionReport>>,
         since: Position,
     },
     /// The command, or the skills, came to an end.

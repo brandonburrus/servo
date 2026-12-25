@@ -861,6 +861,17 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             entries(files, "file")
         )
     };
+    let reviewer = settings
+        .reviewer
+        .as_ref()
+        .filter(|_| permissions.mode == servo_agent_sdk::PermissionMode::Auto);
+    if let Some(reviewer) = reviewer {
+        let model = &reviewer.model;
+        summary.push_str(&format!(
+            ", reviewed by {}/{} from {}",
+            model.provider, model.id, reviewer.chosen_by
+        ));
+    }
     let words_only = files > 0 && !enforced;
     if words_only {
         summary.push_str(" checked in commands only, because no sandbox is on");
@@ -881,6 +892,10 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             "command_entries": commands,
             "file_entries": files,
             "files_enforced": files > 0 && enforced,
+            "reviewer": reviewer.map(|reviewer| json!({
+                "model": format!("{}/{}", reviewer.model.provider, reviewer.model.id),
+                "chosen_by": reviewer.chosen_by,
+            })),
         }),
     )
 }

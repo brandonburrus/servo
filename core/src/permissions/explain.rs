@@ -55,6 +55,11 @@ pub struct Explanation {
     /// Why the line could not be read, when it would be asked about for that.
     pub unreadable: Option<String>,
     pub mode: PermissionMode,
+    /// The mode is `auto` and no entry decides the line, so the reviewer would.
+    pub reviewed: bool,
+    /// All it does is edit the project's own files, which needs no review where a
+    /// checkpoint can take it back.
+    pub plain_edit: bool,
     pub parts: Vec<ExplainedPart>,
 }
 
@@ -205,6 +210,11 @@ pub async fn explain_permissions(
     }
     Explanation {
         verdict: examined.verdict(),
+        reviewed: examined.needs_review(),
+        plain_edit: examined
+            .review
+            .as_ref()
+            .is_some_and(|review| review.edits.is_some()),
         unreadable: examined.unreadable,
         mode: policy.mode,
         parts,

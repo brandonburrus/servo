@@ -121,6 +121,33 @@ fn a_model_switch_resolves_a_keychain_backed_provider() {
     assert_eq!(choice.model, "qwen3");
 }
 
+#[test]
+fn a_switch_to_a_decision_model_is_refused_by_what_it_is() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let user = dir.path().join("config.json");
+    std::fs::write(
+        &user,
+        r#"{"model": {"default": "main/big"}, "providers": {
+            "main": {"base_url": "http://127.0.0.1:1/v1", "api_key_env": "K"},
+            "jev": {"base_url": "http://127.0.0.1:1/v1", "api_key_env": "K",
+                    "api": "systemone"}}}"#,
+    )
+    .expect("write");
+    let sources = Sources::new(dir.path().to_owned())
+        .with_user_config(user)
+        .with_env("K", "sk-test");
+    let config = load(&sources, None).expect("loads");
+    let providers = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let refused = providers.resolve("jev/jev-1.13").err().expect("refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("jev/jev-1.13 is a decision model"),
+        "{refused}"
+    );
+}
+
 /// The levels come from config, so a switch reports them whichever factory
 /// serves the endpoint's api.
 #[test]

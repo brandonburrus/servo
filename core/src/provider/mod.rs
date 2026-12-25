@@ -669,6 +669,13 @@ impl ConfiguredProviders {
         model: &crate::config::ResolvedModel,
         endpoint: &Endpoint,
     ) -> Result<Arc<dyn ProviderFactory>> {
+        if endpoint.api == SYSTEMONE_API {
+            return Err(Error::Invalid(format!(
+                "{}/{} is a decision model, which answers questions and cannot hold a \
+                 conversation: use it for model.permissions or model.decision",
+                model.provider, model.id
+            )));
+        }
         if endpoint.api == crate::config::DEFAULT_API {
             chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
         }
