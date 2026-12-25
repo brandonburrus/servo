@@ -766,6 +766,7 @@ pub struct Presentation {
     pub commands: CommandLevel,            // how much of a command the surface shows
     pub transcript: TranscriptVerbosity,   // full or condensed working
     pub submit_while_running: SubmitWhileRunning, // what a line sent mid-turn does by default
+    pub editing_mode: EditingMode,         // default or vim editing of the prompt field
 }
 
 pub struct Opened {
