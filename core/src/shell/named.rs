@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use super::CHUNK;
+use crate::permissions::charset;
 
 /// How many shells a session holds.
 const MOST_SHELLS: usize = 8;
@@ -39,8 +40,9 @@ const LONGEST_REPORT: usize = 8 * 1024 * 1024;
 /// The end of a report. A command that was cut off while it wrote one has none.
 const END: &[u8] = b"end";
 
-/// Variables no shell keeps. The first group can run code before the checked
-/// command or change what it means; `bash` sets the second itself.
+/// Variables no shell keeps. The first group can run code before the checked command or
+/// change what it means; `bash` sets the second itself. A locale is kept only when its
+/// [character set](charset) is the one the command was checked in.
 const NEVER_KEPT: [&str; 11] = [
     "BASH_ENV",
     "ENV",
@@ -239,7 +241,7 @@ impl Given<'_> {
                 end = end.map(|path| self.without_bin(&path));
                 first = first.map(|path| self.without_bin(&path));
             }
-            if end != first {
+            if end != first && !charset::changes(name, end.as_deref().or(Some(""))) {
                 changed.insert(name.to_owned(), end);
             }
         }

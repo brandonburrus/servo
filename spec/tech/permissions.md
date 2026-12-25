@@ -108,6 +108,10 @@ question names the others. Beyond what the ADR lists, these make a line unreadab
   a script whose path is not fully known counts too.
 - **Anything that changes how the rest is read**: an alias definition, `shopt -s extglob` and
   `nullglob`, `set -o posix`, and `bash -i`.
+- **A locale with another character set.** In some, the second byte of a letter is that of a backslash
+  or a quote, so `bash` ends a string elsewhere. `LC_ALL`, `LC_CTYPE`, and `LANG` take only a known
+  value that is empty, `C`, `POSIX`, or one of UTF-8, so `LC_ALL=C sort` is an ordinary command.
+  `LOCPATH`, which says where the character sets are, takes none.
 - **`$'...'` in text for `sh`**, which is a smaller shell on some systems and ends that string
   elsewhere. The rest of such text is read as both shells would.
 - **A Servo command that starts another**, with an unknown word that could move where it begins, such

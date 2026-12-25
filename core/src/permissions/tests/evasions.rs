@@ -426,3 +426,46 @@ fn a_hostile_line_is_turned_away_and_not_the_end_of_the_process() {
     assert_eq!(commands(&nested("( ", " )", 150)), Ok(vec!["a".to_owned()]));
     assert!(commands(&nested("case a in a)", ";; esac", 5)).is_ok());
 }
+
+/// In some character sets the second byte of a letter is that of a backslash, so a quote ends
+/// elsewhere than it does here.
+#[test]
+fn a_line_that_can_change_the_character_set_is_unreadable() {
+    check_unreadable(&[
+        "LC_ALL=ja_JP.SJIS",
+        "LC_ALL=zh_TW.Big5 git log",
+        "LC_CTYPE=zh_CN.GB18030; a",
+        "LANG=zh_TW; a",
+        "export LANG=ja_JP.SJIS",
+        "declare -x LC_ALL=ja_JP.SJIS",
+        "env LC_ALL=ja_JP.SJIS bash -c a",
+        "LC_ALL=$x a",
+        "export LC_ALL=$x",
+        "env LC_ALL=$x a",
+        "LC_ALL+=.SJIS a",
+        "export LC_ALL+=.SJIS",
+        "read LC_ALL",
+        "printf -v LC_ALL a",
+        "for LC_ALL in C; do a; done",
+        ": ${LC_ALL:=C}",
+        "LC_ALL=(C)",
+        // It says where the character sets are, and one there can have any name.
+        "LOCPATH=x a",
+        "LOCPATH= a",
+    ]);
+}
+
+#[test]
+fn a_locale_that_reads_as_this_does_is_readable() {
+    check_commands(&[
+        ("LC_ALL=C sort x", &["sort x"]),
+        ("LC_ALL= sort x", &["sort x"]),
+        ("LC_ALL=POSIX LANG=C.UTF-8 sort x", &["sort x"]),
+        ("LC_CTYPE=en_US.utf8 sort x", &["sort x"]),
+        ("LANG='de_DE.UTF-8@euro' sort x", &["sort x"]),
+        ("env LC_ALL=C sort x", &["env LC_ALL=C sort x", "sort x"]),
+        ("export LC_ALL=C; sort x", &["export LC_ALL=C", "sort x"]),
+        // It says nothing of how text is read.
+        ("LC_MESSAGES=ja_JP.SJIS sort x", &["sort x"]),
+    ]);
+}

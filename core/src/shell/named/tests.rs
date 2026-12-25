@@ -374,6 +374,26 @@ async fn what_can_run_code_first_is_never_kept() {
     );
 }
 
+/// `bash` would read the next command by a character set that it was not checked in.
+#[tokio::test]
+async fn a_locale_is_kept_only_with_the_character_set_commands_are_checked_in() {
+    let mut world = World::new();
+    world
+        .run("export LC_ALL=ja_JP.SJIS LC_CTYPE=zh_TW LANG=zh_CN.GBK LOCPATH=/x 2>/dev/null")
+        .await;
+    assert!(world.changed().is_empty(), "{:?}", world.changed());
+
+    world
+        .run("export LC_ALL=C LC_CTYPE=en_US.UTF-8 LANG=; unset LOCPATH")
+        .await;
+    assert_eq!(world.changed(), ["LANG", "LC_ALL", "LC_CTYPE"]);
+    assert_eq!(world.says("echo $LC_ALL").await, "C\n");
+
+    // One that is not kept leaves none, rather than the one before it.
+    world.run("export LC_ALL=ja_JP.SJIS 2>/dev/null").await;
+    assert_eq!(world.changed(), ["LANG", "LC_CTYPE"]);
+}
+
 #[tokio::test]
 async fn the_sessions_commands_come_first_on_every_path() {
     let mut world = World::new();
