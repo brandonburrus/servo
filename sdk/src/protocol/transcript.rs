@@ -189,10 +189,7 @@ impl Transcript {
         let Some((from, to)) = self.moved.take() else {
             return;
         };
-        let content = format!(
-            "{FOLDER_MOVED_NOTE} from {from} to {to}. Files you knew under the old folder \
-             are under the new one."
-        );
+        let content = format!("{FOLDER_MOVED_NOTE} from {from} to {to}.");
         self.push_entry(None, Message::Developer { content });
         change.appended += 1;
     }
