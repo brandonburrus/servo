@@ -405,6 +405,7 @@ fn reply_of(fanout: &Fanout, turn: &TurnId) -> Option<String> {
             )),
             // What the last message asked was not answered.
             EventPayload::UserMessage { .. }
+            | EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::TurnStarted { .. } => Some(None),
             _ => None,
@@ -564,7 +565,8 @@ impl SessionDriver for RemoteSession {
         let sent = SendInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
-            .with_front(input.front);
+            .with_front(input.front)
+            .with_from(input.from);
         Ok(self.hand_over(first, sent).await?.turn_id)
     }
 
@@ -574,7 +576,8 @@ impl SessionDriver for RemoteSession {
         let files = self.upload(input.attachments).await?;
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
-            .with_expand(input.expand);
+            .with_expand(input.expand)
+            .with_from(input.from);
         let steered = self.hand_over(first, steered).await?;
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),

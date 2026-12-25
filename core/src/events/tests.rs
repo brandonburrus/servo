@@ -1245,6 +1245,28 @@ fn a_page_starts_where_a_turn_does() {
     assert!(page.more);
 }
 
+fn from_elsewhere(steered: bool) -> CommittedPayload {
+    CommittedPayload::OutsideMessage {
+        msg_id: "msg_1".into(),
+        content: Vec::new(),
+        from: "acme/app#7".to_owned(),
+        steered,
+        queue_id: None,
+    }
+}
+
+#[test]
+fn a_page_starts_where_a_turn_for_text_from_elsewhere_does() {
+    let fanout = fanout(8);
+    let emitter = emitter_over(&fanout);
+    commit_turns(&emitter, 1..=2);
+    emitter.commit(from_elsewhere(false));
+    emitter.commit(started(3));
+    emitter.commit(from_elsewhere(true));
+    emitter.commit(payload());
+    assert_eq!(seqs(&fanout.history(u64::MAX, 3).events), [9, 10, 11, 12]);
+}
+
 #[test]
 fn pages_read_backwards_cover_the_log_once() {
     let fanout = fanout(8);
@@ -1765,9 +1787,11 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
                 expand: Vec::new(),
                 steering: false,
                 front: false,
+                from: None,
             },
             true,
         ),
+        (from_elsewhere(false), true),
         // A resume and a change of model write it as well.
         (
             CommittedPayload::ReasoningChanged {

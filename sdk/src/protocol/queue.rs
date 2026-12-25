@@ -24,7 +24,8 @@ pub struct QueuedInput {
     /// round.
     #[serde(default)]
     pub steering: bool,
-    /// What it says, redacted. Taking it back gives the text as it was typed.
+    /// What it says, redacted. Taking it back gives the text as it was typed. One that came
+    /// from somewhere else says where first, and cannot be taken back.
     pub text: String,
     /// The names of the files attached to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -65,7 +66,7 @@ impl QueuedInput {
 #[non_exhaustive]
 pub struct UnsentInput {
     pub id: QueueId,
-    /// What it says, redacted.
+    /// What it says, redacted, as for [`QueuedInput::text`].
     pub text: String,
     /// The names of the files attached to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

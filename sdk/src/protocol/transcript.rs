@@ -387,6 +387,24 @@ impl Transcript {
                 );
                 change.appended += 1;
             }
+            EventPayload::OutsideMessage {
+                msg_id,
+                content,
+                from,
+                steered,
+                ..
+            } => {
+                if *steered {
+                    self.steered.insert(msg_id.clone());
+                }
+                change.first_changed = Some(self.entries.len());
+                self.tell_of_move(&mut change);
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::outside(safe_string(from.clone()), safe_content(content.clone())),
+                );
+                change.appended += 1;
+            }
             EventPayload::DeveloperMessage {
                 msg_id,
                 content,

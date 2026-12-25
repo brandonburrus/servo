@@ -1076,8 +1076,12 @@ fn a_length_is_measured_as_the_text_would_render() {
         content: Vec::new(),
         name: None,
     };
+    let words = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let outside = Message::outside("mail", vec![words("[begins]\n"), words("hello")]);
 
-    for message in [user, assistant, developer, empty] {
+    for message in [user, assistant, developer, empty, outside] {
         assert_eq!(text_len(&message), message.text().len(), "{message:?}");
     }
 }

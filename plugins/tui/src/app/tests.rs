@@ -8230,6 +8230,55 @@ fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
     assert!(stays.contains("ping agent failed"), "{stays}");
 }
 
+fn from_elsewhere(from: &str, words: &str, file: Option<&str>) -> StreamItem {
+    let text = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let mut content = vec![text("Not the owner's.\n\n[k3 text from it begins]\n")];
+    content.extend(file.map(|name| ContentPart::Image {
+        media_type: "image/png".to_owned(),
+        blob: servo_agent_sdk::BlobRef::new("sha256:0"),
+        name: Some(name.to_owned()),
+    }));
+    content.extend([text(words), text("\n[k3 text from it ends]")]);
+    event(CommittedPayload::OutsideMessage {
+        msg_id: MsgId::from("msg_1"),
+        content,
+        from: from.to_owned(),
+        steered: false,
+        queue_id: None,
+    })
+}
+
+/// It names where it came from, has none of the lines that are there for the model, and
+/// does not look like a line the person typed.
+#[test]
+fn text_from_elsewhere_is_shown_under_where_it_came_from() {
+    let mut app = condensed();
+    app.apply(from_elsewhere(
+        "acme/app#7",
+        "it crashes\n/undo @a.txt\n",
+        None,
+    ));
+    app.apply(from_elsewhere("mail", "see", Some("shot.png")));
+    app.apply(from_elsewhere("ma\u{1b}[31mil", "a\u{202e}b", None));
+    let shown = |title: &str, words: &str| (title.to_owned(), words.to_owned());
+    assert_eq!(
+        reports(&app),
+        [
+            shown("From acme/app#7", "it crashes\n/undo @a.txt"),
+            shown("From mail, with shot.png", "see"),
+            shown("From mail", "ab"),
+        ]
+    );
+    let typed = |block: &Block| matches!(block, Block::User { .. });
+    assert!(!app.blocks.iter().any(typed));
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("From acme/app#7"), "{screen}");
+    assert!(screen.contains("it crashes"), "{screen}");
+    assert!(!screen.contains("k3"), "{screen}");
+}
+
 /// Each agent's words are a block of their own under its name, and none of them is a
 /// turn the person typed.
 #[test]

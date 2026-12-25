@@ -2,7 +2,7 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
-    Transcript, split_mentions,
+    Transcript, outside_words, split_mentions,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -619,6 +619,12 @@ impl Conversation {
                     Self::safe_content(part);
                 }
             }
+            EventPayload::OutsideMessage { content, from, .. } => {
+                Self::safe(from);
+                for part in content {
+                    Self::safe_content(part);
+                }
+            }
             EventPayload::Transient(TransientPayload::ModelDelta {
                 reasoning,
                 text,
@@ -832,6 +838,9 @@ impl Conversation {
             EventPayload::UserMessage {
                 steered, queue_id, ..
             } => self.user_message(change, steered, queue_id.is_some()),
+            EventPayload::OutsideMessage { content, from, .. } => {
+                self.outside_message(&from, outside_words(&content))
+            }
             EventPayload::TurnStarted { turn_id } => {
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
@@ -1173,6 +1182,33 @@ impl Conversation {
                 expanded: false,
             });
         }
+        self.reply = None;
+        true
+    }
+
+    /// Text that came `from` somewhere else, under where that was. It has no mark of a line
+    /// of the person's, because it is none.
+    fn outside_message(&mut self, from: &str, content: &[ContentPart]) -> bool {
+        let words = content.iter().filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.trim()),
+            _ => None,
+        });
+        let words = words.collect::<Vec<_>>().join("\n");
+        let files = content.iter().filter_map(Attachment::of);
+        let files: Vec<String> = files
+            .map(|file| file.name.unwrap_or_else(|| "a file".to_owned()))
+            .collect();
+        let mut title = format!("From {from}");
+        if !files.is_empty() {
+            title.push_str(&format!(", with {}", files.join(", ")));
+        }
+        self.push_block(Block::Report {
+            title,
+            words,
+            state: None,
+            took_ms: None,
+            expanded: false,
+        });
         self.reply = None;
         true
     }

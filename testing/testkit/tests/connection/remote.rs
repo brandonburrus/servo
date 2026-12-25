@@ -473,6 +473,43 @@ async fn a_message_is_steered_into_the_running_turn_or_queued() {
     assert_eq!(opened, joined);
 }
 
+/// Whether it opens a turn, is steered into it, or waits behind it, and however it is
+/// decided about afterwards.
+#[tokio::test]
+async fn text_from_elsewhere_is_sent_as_that() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let from = |name: &str, text: &str| Input::new(text).with_from(Some(name.to_owned()));
+    session.send(from("mail", "one")).await.expect("it starts");
+    host.model.reply(0).await;
+    session.steer(from("chat", "two")).await.expect("it joins");
+    session
+        .send(from("issue/7", "three"))
+        .await
+        .expect("queued");
+    let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    let waits = watched.moment.queue.last().expect("it waits");
+    assert_eq!(waits.text, "from issue/7: three");
+    invalid(session.take_queued(&waits.id).await, "issue/7");
+    let refused = session.send(from("two words", "four")).await;
+    invalid(refused, "40 letters, digits, and -_./#:");
+
+    for n in 0..3 {
+        host.model.say(n, "done").await;
+    }
+    soon("the turns end", session.wait_idle()).await.unwrap();
+    let log = session.history(u64::MAX, 100).await.unwrap().events;
+    let came: Vec<_> = log
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::OutsideMessage { from, steered, .. } => Some((from.as_str(), *steered)),
+            EventPayload::UserMessage { .. } => panic!("the owner wrote nothing: {event:?}"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(came, [("mail", false), ("chat", true), ("issue/7", false)]);
+}
+
 #[tokio::test]
 async fn files_go_with_a_message_and_do_not_come_back() {
     let host = Host::start();

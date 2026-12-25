@@ -671,7 +671,8 @@ impl Served {
                 let input = files
                     .input(sent.text, &sent.attachments)?
                     .with_expand(sent.expand)
-                    .with_front(sent.front);
+                    .with_front(sent.front)
+                    .with_from(sent.from);
                 let turn = REMOTE
                     .scope(Some(first).into(), session.send(input))
                     .await?;
@@ -682,7 +683,8 @@ impl Served {
                 let first = turnstile.lock_owned().await;
                 let input = files
                     .input(sent.text, &sent.attachments)?
-                    .with_expand(sent.expand);
+                    .with_expand(sent.expand)
+                    .with_from(sent.from);
                 let delivery = REMOTE
                     .scope(Some(first).into(), session.steer(input))
                     .await?;
@@ -848,9 +850,10 @@ impl Served {
                     text,
                     attachments,
                     expand,
+                    from,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty() && expand.is_empty();
+                let alone = attachments.is_empty() && expand.is_empty() && from.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
@@ -858,9 +861,10 @@ impl Served {
                     text,
                     attachments,
                     expand,
+                    from,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty() && expand.is_empty();
+                let alone = attachments.is_empty() && expand.is_empty() && from.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {

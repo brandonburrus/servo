@@ -41,6 +41,7 @@ use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::names;
+use crate::outside::check_outside_name;
 use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
@@ -588,6 +589,21 @@ pub(crate) struct Answered {
     pub(crate) end: ReplyEnd,
 }
 
+/// Refuse input that says it came from somewhere no text comes from, or that names files or
+/// skills all the same: whoever wrote it is not to choose what the model reads.
+fn check_from(input: &Input) -> Result<()> {
+    let Some(from) = &input.from else {
+        return Ok(());
+    };
+    check_outside_name(from)?;
+    if input.expand.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Invalid(
+        "text from somewhere else names no files and no skills".to_owned(),
+    ))
+}
+
 impl Driven {
     /// Check the names an input marks, and check and store its files, here rather than in
     /// the task that owns the session: the turn that is running holds it, and the caller
@@ -773,6 +789,7 @@ impl SessionDriver for Driven {
     }
 
     async fn send(&self, input: Input) -> Result<TurnId> {
+        check_from(&input)?;
         self.queue_turn(input, None).await
     }
 
@@ -781,6 +798,7 @@ impl SessionDriver for Driven {
         // again by the task that owns the session when the input is steered, because
         // the turn it joins is already holding the one that keeps the session busy.
         reached_itself(&self.hosted.id())?;
+        check_from(&input)?;
         let message = self.accept(input).await?;
         self.idle.begin();
         let (reply, answer) = oneshot::channel();
@@ -920,6 +938,12 @@ impl SessionDriver for Driven {
     async fn take_queued(&self, id: &QueueId) -> Result<Input> {
         if self.idle.ended() {
             return Err(gone(&"the session"));
+        }
+        // Whoever takes a message back sends it again as their own words.
+        if let Some(from) = self.queue.board.outside(id) {
+            return Err(Error::Invalid(format!(
+                "the message came from {from}, so it cannot be taken back to edit; drop it instead"
+            )));
         }
         let why = Withdrawal::Taken;
         if let Some(input) = self.queue.withdraw(id, why, &self.idle) {

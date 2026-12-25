@@ -697,6 +697,11 @@ async fn a_message_to_an_agent_carries_no_files() {
     let typed = 4..10;
     let named = SteerInput::new("see @a.txt").with_expand(vec![typed]);
     invalid(surface.client.call(about("1", named)).await, "names none");
+    let outside = SendInput::new("hello").with_from(Some("mail".to_owned()));
+    invalid(
+        surface.client.call(about("1", outside)).await,
+        "your own words",
+    );
     // It is still there for the session.
     let sent = SendInput::new("see this").with_attachments(vec![staged]);
     surface.client.call(sent).await.expect("it is taken");

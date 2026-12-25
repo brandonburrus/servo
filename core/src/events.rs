@@ -808,6 +808,7 @@ fn opens_work(payload: &EventPayload) -> bool {
     matches!(
         payload,
         EventPayload::UserMessage { steered: false, .. }
+            | EventPayload::OutsideMessage { steered: false, .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::ShellStarted { .. }
     )

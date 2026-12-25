@@ -1260,11 +1260,29 @@ event_payload! {
         @serde(default, skip_serializing_if = "Option::is_none")
         queue_id: Option<QueueId>,
     },
+    /// Text that somebody handed to the session and said is not their own, such as an
+    /// issue or an email. It is not the owner speaking: it names no session title, and
+    /// nothing takes it for something they asked for.
+    OutsideMessage("outside.message") {
+        msg_id: MsgId,
+        /// As the model reads it. The first and the last part are Servo's: they say where
+        /// the text came from, and hold a token that it cannot know. Between them are the
+        /// files and the text, which [`outside_words`](crate::protocol::outside_words) reads.
+        content: Vec<ContentPart>,
+        /// What the sender calls the place it came from.
+        from: String,
+        /// Delivered into a turn that was already running, rather than opening one.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steered: bool,
+        /// What it was queued as, as in `user.message`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        queue_id: Option<QueueId>,
+    },
     /// A person's message that the model has not read. It is written before its sender
     /// is told that the session has it, so it outlives the process.
     ///
-    /// The message waits until a `user.message` names its `queue_id` or a
-    /// `message.withdrawn` does. When the log ends before that, it was never sent, and
+    /// The message waits until a `user.message` or an `outside.message` names its
+    /// `queue_id` or a `message.withdrawn` does. When the log ends before that, it was never sent, and
     /// opening the session again does not send it. Sending it then, while a turn runs,
     /// queues it again under the same id, which moves it to where it waits from now on.
     MessageQueued("message.queued") {
@@ -1286,6 +1304,10 @@ event_payload! {
         /// It went ahead of the turns that waited, rather than behind them.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         front: bool,
+        /// Where the text came from, when it is not the sender's own. The model then reads
+        /// it as an `outside.message`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        from: Option<String>,
     },
     /// A queued message left the queue without being sent.
     MessageWithdrawn("message.withdrawn") {

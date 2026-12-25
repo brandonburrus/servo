@@ -24,6 +24,13 @@ fn log(shape: &str) -> Vec<Event> {
                     steered: false,
                     queue_id: None,
                 },
+                'o' => CommittedPayload::OutsideMessage {
+                    msg_id: MsgId::from(format!("msg_{index}")),
+                    content: Vec::new(),
+                    from: "acme/app#7".to_owned(),
+                    steered: false,
+                    queue_id: None,
+                },
                 'd' => CommittedPayload::DeveloperMessage {
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: "wake".to_owned(),
@@ -92,6 +99,13 @@ fn a_developer_wake_is_the_next_turn_and_is_not_kept() {
     let events = log("usfdsf");
     let cut = cut(&events, Some(1)).expect("a cut");
     assert_eq!(cut.end, 3, "the wake is left to the fork's own turns");
+}
+
+#[test]
+fn a_message_from_elsewhere_is_the_next_turn_and_is_not_kept() {
+    let events = log("usfosf");
+    let cut = cut(&events, Some(1)).expect("a cut");
+    assert_eq!(cut.end, 3);
 }
 
 #[test]
@@ -295,6 +309,22 @@ fn an_audio_attachment_is_cited_like_the_other_files() {
     assert_eq!(cited_blobs(&message), vec![&blob("aud")]);
 }
 
+#[test]
+fn a_message_from_elsewhere_cites_every_file_attached_to_it() {
+    let message = EventPayload::OutsideMessage {
+        msg_id: MsgId::from("msg_1"),
+        content: vec![ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: blob("img"),
+            name: Some("shot.png".to_owned()),
+        }],
+        from: "acme/app#7".to_owned(),
+        steered: false,
+        queue_id: None,
+    };
+    assert_eq!(cited_blobs(&message), vec![&blob("img")]);
+}
+
 /// The message may be read only after a restart, and its files are nowhere else until
 /// then.
 #[test]
@@ -306,6 +336,7 @@ fn a_queued_message_cites_every_file_attached_to_it() {
         expand: Vec::new(),
         steering: false,
         front: false,
+        from: None,
     };
     let message = queued(vec![
         ContentPart::Image {
