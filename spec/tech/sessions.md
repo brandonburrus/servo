@@ -95,6 +95,11 @@ How later features map onto the API (validation of "zero loop changes"):
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
                                   # commands, or a session connection's; dir 0700,
                                   # socket 0600
+  run/hosts/<ulid>.json           # what the process of a running session is and does,
+                                  # locked while it lives (detached-sessions.md)
+  run/programs/<version>-<key>.lock  # held by whoever uses that copy of the program
+  programs/<version>-<key>/       # the copies of the program that hosts run from,
+                                  # removed once nothing uses them
   deleted/<ulid>/                 # a session on its way out, which nothing lists
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,

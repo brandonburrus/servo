@@ -177,6 +177,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::Stop { ids, all }) => {
+            match sessions::stopping::run(&ids, all) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -259,10 +265,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Session(SessionArgs::Ls { all, running, json }) => {
+            match sessions::ls(all, running, json, access) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
     }
 }
 
@@ -312,7 +320,7 @@ fn run_task(
 fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
     let resume = match &terminal.resume {
         None => None,
-        Some(Reopen::Latest) => Some(ResumeTarget::Latest),
+        Some(Reopen::Latest) => Some(sessions::resuming::unnamed()?),
         Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
     };
     Ok(FrontendStart::default()

@@ -4,20 +4,24 @@
 
 mod commands;
 mod ending;
+mod listing;
 mod opening;
 mod paging;
 mod relay;
+mod resuming;
+mod stopping;
 mod surviving;
 mod terminal;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, ProgramCopies};
 use servo_agent_e2e::common::harness;
-use servo_agent_e2e::common::scenario::Reply;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 
 /// How long anything may take before it counts as stuck.
@@ -52,6 +56,16 @@ impl Home {
         let list = HostFiles::new(&self.servo()).list().expect("a listing");
         assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
         list.hosts
+    }
+
+    /// Run a command of the shell here, as in the terminal's build.
+    fn servo_at(&self, folder: &Path, mock: &Mock, args: &[&str]) -> Output {
+        harness::command_for("servo-fixture", self.path(), &mock.base_url())
+            .env("FIXTURE_HOSTS", "1")
+            .current_dir(folder)
+            .args(args)
+            .output()
+            .expect("it runs")
     }
 
     /// The one host that runs here.
@@ -149,6 +163,24 @@ fn eventually(what: &str, so: impl Fn() -> bool) {
     while !so() {
         assert!(Instant::now() < give_up, "never so: {what}");
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What a command printed, once it is known that it did not fail.
+fn printed(output: &Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{output:?}");
+    String::from_utf8(output.stdout.clone()).expect("text")
+}
+
+/// A reply that runs `command`.
+fn calls(command: &str) -> Reply {
+    Reply {
+        tool_calls: vec![ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command, "description": "Do it" }),
+        }],
+        ..Reply::default()
     }
 }
 

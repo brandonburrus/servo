@@ -404,6 +404,23 @@ fn a_close_lets_go_of_the_frontend_it_drew_through() {
     drop(held);
 }
 
+/// Whoever takes what is there already does not learn that nothing more comes.
+#[tokio::test]
+async fn a_stream_that_has_ended_can_be_read_again() {
+    let fanout = Fanout::new(recorder(), recorder(), 8, Vec::new());
+    let watched = fanout.watch(WatchFrom::Newest(8)).expect("it is watched");
+    fanout.release();
+    for mut stream in [
+        fanout.subscribe(None),
+        fanout.subscribe(Some(0)),
+        watched.events,
+    ] {
+        for _ in 0..3 {
+            assert!(stream.next().await.is_none());
+        }
+    }
+}
+
 #[test]
 fn the_discarding_sink_keeps_nothing() {
     let emitter = Emitter::new(Arc::new(DiscardEvents));

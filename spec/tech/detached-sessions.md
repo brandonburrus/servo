@@ -73,17 +73,32 @@ servo session stop <id>... | --all
   saved, so nobody has to know which state it is in. Without an ID it takes the running session of this
   [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks when there are several, and falls
   back to the latest saved one.
+- **It asks before the terminal draws**, with a numbered list on standard output and the answer from
+  standard input. No answer opens nothing and exits `2`. So does a start whose input or output is no
+  terminal, and that one prints the list. An agent's session is opened by its ID alone.
+- **What the command line says is told to a session that runs**: its model, effort, and permission mode. One
+  that is at work takes the mode at once, and the other two when it is done, which a warning says. `-c`
+  belongs to a session's start, so it changes nothing and warns. `--permissions` is for the session the
+  command line names. One that the terminal goes to later keeps its mode, and a warning says so.
 - **[`/sessions`](sessions-screen.md)** shows every running session and this project's saved ones, and
   switches to the chosen one. The session that was left goes on, and nothing is asked. `/sessions` and
   `/new` look in the session's folder, not the one the terminal was opened in.
-- **`servo session ls`** changes its STATUS column. A running session is `working`, `needs you`, or
+- **`servo session ls`** has a STATUS column. A running session is `working`, `needs you`, or
   `idle`. A saved one keeps `interrupted` or `error` when its last turn ended that way, and is blank
-  otherwise.
+  otherwise. In a build whose terminals start no hosts it is `idle` or `active`, since a session that
+  such a terminal has open is in no [host file](#finding-and-starting-a-host). `--running` lists only what
+  runs, from every folder. The listing reads the files and asks no host, so one that hangs does not hold it up.
+- **`servo session ls --json`** keeps `status`, the word in the session's index. A session with a live host
+  also has `running`, with the values of the host file: `state`, `since`, `line` if there is one, `agents`,
+  and `surfaces`. From a `bash` call `line` is left out, since it can quote another session's command.
 - **`servo session stop`** interrupts the work, stops jobs and agents, and ends the host. The
-  session is saved, and [nothing starts again by itself](#queued-messages). If the host does not
-  answer within 10 seconds it is killed, and the next resume settles what it left, as after a
-  crash.
-- **Starting `servo`** says when other sessions are running, and how many need the owner.
+  session is saved, and [nothing starts again by itself](#queued-messages). If the host has not
+  ended after 10 seconds it is killed, and what it left running is stopped, as a resume does after a
+  crash. Several are ended at once. One that is not running says so and is no error. An unknown one is an
+  error, the others are still ended, and the exit code is `2`.
+- **Starting `servo`** says when other sessions are running, and how many need the owner. A session that
+  nobody has written in yet is not counted. The files are read beside the start, which does not wait for them
+  to draw.
 
 **What a client shows after attaching** is the conversation, the reply and the command output as far
 as they got, queued messages, and any question that waits.
@@ -460,9 +475,15 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 
 - **The socket is the owner's.** It has mode `0600` in a folder with mode `0700`, and the host checks
   that the other side is the same user.
+- **A client makes sure of the host** before it sends anything, because any program of the owner can write a
+  host file. The socket has to be in one of Servo's two folders for them, which nobody else may use, and the
+  process at the other end has to be the one the file names, as the system tells it.
+- **`servo session stop` kills only the process it was connected to**, by the number the system gave for it,
+  and only while the host file is still locked and still names it. A number that belongs to another program
+  by now is named in the error instead. Nothing runs the `program` of a host file.
 - **Whoever connects can approve commands**, so the model must not be able to. In every network mode
-  the `macos` sandbox denies every Unix socket but the dispatcher's and the one for DNS. A trial
-  confirmed that such a profile blocks the connection.
+  the `macos` sandbox denies every Unix socket but the dispatcher's and the one for DNS. A test
+  has a sandboxed command try to connect to a host in each mode.
 - **From a `bash` call**, `resume`, `send`, `wait`, `stop`, and `servo run --detach` are refused. A
   detached run would leave its session's limits and permissions behind. Agents are the way to start
   work from work.
@@ -492,7 +513,10 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 | The program goes on changing while a host starts | The start is refused after about 2 seconds, and says to try again when the update is done |
 | A process that removes a copy of the program is stopped in the middle | A start that needs that copy is refused after about 2 seconds. It names the lock's file and says to end that process |
 | A copy of the program is incomplete | The next start makes it again. While another process uses it, the start is refused and says to end that process |
-| The host does not answer | After 5 seconds the client says so and names `servo session stop` |
+| The host does not answer | After 5 seconds the client says so and names `servo session stop`. `servo session ls` answers as always |
+| The host ends while a client opens the session | The client opens it again, in a new host |
+| The host speaks another protocol | The client names the Servo version it is and `servo session stop`, which ends it |
+| Another process is where the host's file says it listens | Nothing is sent, and the client names the process |
 | A client crashes | As a lost terminal. The session is not affected |
 | The socket's path is too long | The shorter shared folder is used, as for the dispatcher |
 | The disk is full, or the log is lost | The host tells its clients and ends, as a session does today |

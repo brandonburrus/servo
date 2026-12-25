@@ -8,6 +8,10 @@
 - The terminal shows a session [from its newest messages back](tech/surfaces.md#a-long-session), and loads older ones as
   the person scrolls up to them, so joining one takes as long at 10,000 messages as at 100. `/copy` and `/new` read no more
   of it than they need.
+- [`servo session ls`](tech/detached-sessions.md#leaving-and-coming-back) says what each running session does, `servo session
+  stop` ends them, and `servo session resume` joins one that runs. A start says in a line what else runs. The program that ships
+  starts no session in a process of its own yet, so these find none there. Whoever connects to a session
+  [makes sure of its process](tech/detached-sessions.md#security) first.
 - No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
   included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
   wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,

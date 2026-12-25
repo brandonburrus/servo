@@ -1,6 +1,7 @@
 //! The sessions of a terminal, each in a process of its own.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
@@ -17,6 +18,7 @@ use super::open::{Hosts, Reached};
 use super::start::{Asked, Start};
 use crate::args::Resume;
 use crate::manager::{Manager, failed, workspace};
+use crate::sessions::running;
 use crate::{assemble, sessions};
 
 /// Opens every session in its host. Everything else is `manager`'s, which opens none.
@@ -27,6 +29,8 @@ pub(crate) struct Hosted {
     own: Vec<Arc<SlashCommandEntry>>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
+    /// Whether this terminal has opened the session that its command line asked for.
+    has_opened: AtomicBool,
 }
 
 impl Hosted {
@@ -43,6 +47,7 @@ impl Hosted {
             hosts,
             own: own.filter(|command| command.is_for_surface()).collect(),
             open: Mutex::default(),
+            has_opened: AtomicBool::new(false),
         }
     }
 
@@ -56,11 +61,22 @@ impl Hosted {
             permissions: self.manager.start_permissions().mode,
             effort,
         };
+        // Set once one has opened, so that a first one that is refused does not count.
+        let first = !self.has_opened.load(Ordering::Relaxed);
+        let others = async {
+            match first {
+                true => self.hosts.all().await,
+                false => Vec::new(),
+            }
+        };
+        let (reached, others) = tokio::join!(self.hosts.open(&start, first), others);
         let Reached {
             session,
             warnings,
-            notes,
-        } = self.hosts.open(&start).await?;
+            mut notes,
+        } = reached?;
+        self.has_opened.store(true, Ordering::Relaxed);
+        notes.extend(running::others(&others, &session.id()));
         let mut open = self.open();
         open.retain(|session| session.strong_count() > 0);
         open.push(Arc::downgrade(&session));

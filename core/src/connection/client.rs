@@ -196,7 +196,37 @@ impl<C: Call> Drop for Answering<C> {
 }
 
 impl Client {
-    /// Connect to the host that listens at `socket`, and greet it.
+    /// Reach the host that is said to be process `pid` of the Servo home `home` and to
+    /// listen at `socket`, and tell it nothing yet.
+    ///
+    /// Any program of the owner can write the file that says so. Whoever connects sends
+    /// what the owner types, so it makes sure first that this is where a host of that home
+    /// listens, and that this process does. When it is not, the error is
+    /// [`Error::Invalid`], and asking again changes nothing. Any other error is of a host
+    /// that may just have ended.
+    pub async fn dial(home: &Path, socket: &Path, pid: u32) -> Result<UnixStream> {
+        let lost = |error| {
+            Error::Other(format!(
+                "the session's process {pid} could not be reached: {error}"
+            ))
+        };
+        let folder = socket.parent().unwrap_or(Path::new("")).canonicalize();
+        socket::check_socket_dir(home, &folder.map_err(lost)?).map_err(|why| {
+            Error::Invalid(format!(
+                "its process {pid} is said to listen in a folder that is not Servo's own: {why}"
+            ))
+        })?;
+        let stream = UnixStream::connect(socket).await.map_err(lost)?;
+        let peer = stream.peer_cred().map_err(lost)?;
+        if peer.uid() != socket::uid() || peer.pid().map(i32::cast_unsigned) != Some(pid) {
+            return Err(Error::Invalid(format!(
+                "another process than its own, {pid}, listens at its socket"
+            )));
+        }
+        Ok(stream)
+    }
+
+    /// Connect to whoever listens at `socket`, and greet it.
     pub async fn connect(socket: &Path, hello: Hello) -> Result<Connected> {
         let stream = UnixStream::connect(socket).await.map_err(|error| {
             Error::Other(format!(
@@ -269,7 +299,8 @@ impl Client {
     }
 
     /// Whether the connection has ended.
-    pub(super) fn is_lost(&self) -> bool {
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
         self.inner.waiting().is_none()
     }
 

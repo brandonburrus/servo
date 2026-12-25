@@ -31,6 +31,7 @@ pub(crate) enum AgentAccess {
 pub(crate) enum Denial {
     Interactive,
     SessionResume,
+    SessionStop,
     Secret,
     Trust,
     WorktreeRm,
@@ -61,6 +62,10 @@ impl Denial {
                 "servo session resume opens the terminal frontend, which is not available from a \
                  bash tool call",
                 "use servo run --resume to continue a session headlessly",
+            ),
+            Self::SessionStop => Fail::new(
+                "servo session stop is not available from a bash tool call",
+                "ask a person to stop the session; servo session ls --running lists what runs",
             ),
             Self::Secret => Fail::new(
                 "servo secret is not available from a bash tool call",
@@ -366,7 +371,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "json"]),
+        parse: |line| args::group(line, "ls", &["all", "running", "json"]),
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
@@ -567,6 +572,17 @@ pub(crate) const VERBS: &[Verb] = &[
         parse: args::session_resume,
         help: args::SESSION_RESUME_HELP,
         needs: SURFACE,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "stop",
+        aliases: &[],
+        topic: HelpTopic::SessionStop,
+        access: denied(Denial::SessionStop),
+        parse: args::session_stop,
+        help: args::SESSION_STOP_HELP,
+        needs: NOTHING,
         plugin: None,
     },
     Verb {

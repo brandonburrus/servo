@@ -1,7 +1,7 @@
 use super::*;
 use servo_agent_sdk::SessionId;
 
-fn meta(id: &str, title: Option<&str>, updated_at: &str) -> SessionMeta {
+pub(super) fn meta(id: &str, title: Option<&str>, updated_at: &str) -> SessionMeta {
     SessionMeta::new(
         SessionId::from(id.to_owned()),
         "/work".to_owned(),
@@ -122,10 +122,14 @@ fn a_listing_names_the_branch_each_session_is_on() {
         Row {
             meta: &on_branch,
             branch: Some("servo/fix".to_owned()),
+            running: None,
+            status: "idle",
         },
         Row {
             meta: &off_branch,
             branch: None,
+            running: None,
+            status: "idle",
         },
     ];
     assert_eq!(
@@ -150,12 +154,16 @@ fn a_json_row_adds_the_branch_only_when_there_is_one() {
     let without = serde_json::to_string(&Row {
         meta: &session,
         branch: None,
+        running: None,
+        status: "idle",
     })
     .expect("json");
     assert_eq!(without, bare, "no branch, no key");
     let with = serde_json::to_string(&Row {
         meta: &session,
         branch: Some("servo/fix".to_owned()),
+        running: None,
+        status: "idle",
     })
     .expect("json");
     assert_eq!(
@@ -179,7 +187,8 @@ fn the_branch_is_read_live_from_the_sessions_directory() {
     gone.cwd = temp.path().join("gone").to_string_lossy().into_owned();
 
     let metas = [in_repo, gone];
-    let listed = rows(&metas);
+    let running = Running::default();
+    let listed = rows(&metas, &running);
     assert_eq!(listed[0].branch.as_deref(), Some("feature"));
     assert_eq!(listed[1].branch, None);
 }
@@ -202,7 +211,7 @@ fn a_fork_is_listed_as_forked() {
     untitled.title = None;
     let metas = [source, fork, untitled];
     assert_eq!(
-        table(&rows(&metas), false),
+        table(&rows(&metas, &Running::default()), false),
         "LAST-ACTIVITY     STATUS  BRANCH  TITLE                     ID\n\
              2026-01-02 03:04  idle    -       write the store           01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
              2026-01-01 00:00  idle    -       write the store (forked)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
@@ -273,10 +282,13 @@ fn a_listing_names_its_columns_when_it_is_empty() {
 #[test]
 fn a_listing_pads_to_the_widest_cell() {
     let text = table(
-        &rows(&[
-            meta("b", Some("do the thing"), "2026-01-02T03:04:05.000Z"),
-            meta("a", None, "2026-01-01T00:00:00.000Z"),
-        ]),
+        &rows(
+            &[
+                meta("b", Some("do the thing"), "2026-01-02T03:04:05.000Z"),
+                meta("a", None, "2026-01-01T00:00:00.000Z"),
+            ],
+            &Running::default(),
+        ),
         false,
     );
     assert_eq!(
@@ -301,7 +313,7 @@ fn a_listing_with_directories_keeps_its_columns_aligned() {
         "2026-01-01T00:00:00.000Z",
     );
     second.cwd = "/work/servo-with-a-longer-name".to_owned();
-    insta::assert_snapshot!(table(&rows(&[first, second]), true));
+    insta::assert_snapshot!(table(&rows(&[first, second], &Running::default()), true));
 }
 
 /// A title comes from task text, which can come from stdin, and a directory
@@ -311,11 +323,14 @@ fn a_listing_with_directories_keeps_its_columns_aligned() {
 #[test]
 fn a_cell_carries_no_control_character_to_the_terminal() {
     let text = table(
-        &rows(&[meta(
-            "a",
-            Some("\u{1b}[2J\n\t\u{9b}"),
-            "2026-01-01T00:00:00.000Z",
-        )]),
+        &rows(
+            &[meta(
+                "a",
+                Some("\u{1b}[2J\n\t\u{9b}"),
+                "2026-01-01T00:00:00.000Z",
+            )],
+            &Running::default(),
+        ),
         false,
     );
     assert_eq!(
@@ -339,7 +354,7 @@ fn an_escaped_cell_is_padded_by_what_it_prints() {
     let mut plain = meta("b", Some("second"), "2026-01-01T00:00:00.000Z");
     plain.cwd = "xxxxxx".to_owned();
 
-    let text = table(&rows(&[escaped, plain]), true);
+    let text = table(&rows(&[escaped, plain], &Running::default()), true);
     assert_eq!(
         text,
         "LAST-ACTIVITY     STATUS  DIR     BRANCH  TITLE   ID\n\
@@ -405,7 +420,7 @@ fn a_listing_names_every_status_a_session_can_be_in() {
     .collect();
 
     assert_eq!(
-        table(&rows(&listed), false),
+        table(&rows(&listed, &Running::default()), false),
         "LAST-ACTIVITY     STATUS       BRANCH  TITLE  ID\n\
              2026-01-01 00:00  active       -              active\n\
              2026-01-01 00:00  interrupted  -              interrupted\n\

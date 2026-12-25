@@ -2504,3 +2504,97 @@ async fn a_socket_is_not_opened_where_others_can_reach_it() {
     );
     assert_ne!(socket_path(), socket_path(), "each host gets its own");
 }
+
+/// A Servo home, and a way for a socket where its sessions keep theirs.
+fn socket_in_home() -> (PathBuf, PathBuf) {
+    let home = tempdir();
+    let of_user = socket_path();
+    let folder = of_user
+        .parent()
+        .and_then(Path::file_name)
+        .expect("a folder");
+    let socket = home.join("run").join(folder).join("s.sock");
+    (home, socket)
+}
+
+/// What a listener that the test holds was sent by whoever connected, or nothing when
+/// nobody did.
+fn heard(listener: &std::os::unix::net::UnixListener) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    listener.set_nonblocking(true).unwrap();
+    let (mut stream, _) = listener.accept().ok()?;
+    stream.set_nonblocking(false).unwrap();
+    let mut said = Vec::new();
+    stream.read_to_end(&mut said).unwrap();
+    Some(said)
+}
+
+#[tokio::test]
+async fn a_host_is_reached_where_its_file_says_it_is() {
+    let host = Host::start();
+    let (home, socket) = socket_in_home();
+    let listener = host.server.listen(&socket).expect("it listens");
+    let serving = tokio::spawn(listener.serve());
+
+    let dialed = Client::dial(&home, &socket, std::process::id()).await;
+    let hello = Hello::new(ClientKind::Script, "1.2.3");
+    let connected = Client::over(dialed.expect("it is ours"), hello).await;
+    let Ok(Connected::Ready { client, .. }) = connected else {
+        panic!("both ends are this build: {connected:?}");
+    };
+    client.call(Stop::default()).await.expect("it stops");
+    soon("the socket is taken away", serving).await.unwrap();
+
+    let gone = Client::dial(&home, &socket, std::process::id()).await;
+    assert!(
+        matches!(&gone, Err(Error::Other(why)) if why.contains("could not be reached")),
+        "{gone:?}"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_said_to_another_process_than_the_host() {
+    let (home, socket) = socket_in_home();
+    drop(Host::start().server.listen(&socket).expect("a folder"));
+    let other = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+    let refused = Client::dial(&home, &socket, std::process::id() + 1).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("another process")),
+        "{refused:?}"
+    );
+    assert_eq!(heard(&other).as_deref(), Some(&b""[..]));
+}
+
+/// Any program of the owner can write a host file, and name a socket of its own in it.
+#[tokio::test]
+async fn a_socket_that_is_not_in_servos_folder_is_not_connected_to() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (home, socket) = socket_in_home();
+    drop(Host::start().server.listen(&socket).expect("a folder"));
+    let folder = socket.parent().unwrap();
+    let elsewhere = tempdir().join("s.sock");
+    let ours = std::process::id();
+
+    for (named, bound) in [
+        (elsewhere.clone(), elsewhere),
+        (folder.join("../s.sock"), home.join("run/s.sock")),
+    ] {
+        let listener = std::os::unix::net::UnixListener::bind(&bound).unwrap();
+        let refused = Client::dial(&home, &named, ours).await;
+        assert!(
+            matches!(&refused, Err(Error::Invalid(why)) if why.contains("folder")),
+            "{refused:?}"
+        );
+        assert_eq!(heard(&listener), None, "{}", named.display());
+    }
+
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = Client::dial(&home, &socket, ours).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("755")),
+        "{refused:?}"
+    );
+    assert_eq!(heard(&listener), None);
+}

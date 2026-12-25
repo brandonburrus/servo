@@ -80,6 +80,11 @@ pub(super) enum Launched {
 pub(super) struct Starting(Option<Box<Child>>);
 
 impl Starting {
+    /// Its process, or `0`, which is none, once that has ended.
+    pub(super) fn pid(&self) -> u32 {
+        self.0.as_ref().and_then(|host| host.id()).unwrap_or(0)
+    }
+
     /// The host goes on by itself from here.
     pub(super) fn let_go(mut self) {
         // Once it ends, the runtime clears away what is left of it.

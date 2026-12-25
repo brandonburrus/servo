@@ -312,10 +312,17 @@ pub(crate) enum SessionArgs {
     },
     Ls {
         all: bool,
+        /// `--running`: only the sessions that run now, wherever they work.
+        running: bool,
         json: bool,
     },
     /// Bring a stored session back in the terminal, as `servo --resume` does.
     Resume(TerminalArgs),
+    /// End the running sessions that `ids` name, or with `all` every one.
+    Stop {
+        ids: Vec<String>,
+        all: bool,
+    },
     /// Copy a session up to a finished turn into a new one.
     Fork {
         id: String,
@@ -518,6 +525,7 @@ pub(crate) enum HelpTopic {
     Session,
     SessionLs,
     SessionResume,
+    SessionStop,
     SessionFork,
     SessionRename,
     SessionMove,
@@ -1502,16 +1510,18 @@ fn worktree_conflict() -> Fail {
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
+    let mut running = line.lead == Some("running");
     let mut json = line.lead == Some("json");
     while let Some(arg) = line.parser.next()? {
         match arg {
             Long("all") => all = true,
+            Long("running") => running = true,
             Long("json") => json = true,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Ls { all, json }))
+    Ok(Command::Session(SessionArgs::Ls { all, running, json }))
 }
 
 pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -1564,6 +1574,38 @@ fn first_prompt(prompt: &mut Option<String>, parser: &mut lexopt::Parser) -> Res
             "quote it, as in servo -p \"fix the failing test\"",
         )),
     }
+}
+
+/// `servo session stop <id>... | --all`.
+pub(crate) fn session_stop(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut ids = Vec::new();
+    let mut all = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("all") => all = true,
+            Value(value) => ids.push(value.into_string().map_err(|_| {
+                Fail::new(
+                    "a session id has to be text",
+                    "see servo session ls --running",
+                )
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if all && !ids.is_empty() {
+        return Err(Fail::new(
+            "--all stops every running session, so it takes no session id",
+            "pass the ids or --all",
+        ));
+    }
+    if !all && (ids.is_empty() || ids.iter().any(String::is_empty)) {
+        return Err(Fail::new(
+            "session stop needs the sessions to stop",
+            "servo session ls --running prints their ids, and --all stops every one",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Stop { ids, all }))
 }
 
 /// `servo session fork <id> [--at <turn>]`.
@@ -2610,6 +2652,7 @@ Work with stored sessions. Without a command, list them.
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)
   resume [session]   Resume a session in the terminal, keeping its transcript
+  stop <id>...       End running sessions
   fork <id> [--at <turn>]
                      Copy a session up to a finished turn into a new one
   rename <id> <name>
@@ -2627,8 +2670,9 @@ checkouts.
 Aliases: `list`.
 
 Options:
-  --all     List sessions from every directory
-  --json    Print one JSON object per session
+  --all      List sessions from every directory
+  --running  List only the sessions that are running, from every directory
+  --json     Print one JSON object per session
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\
@@ -2653,6 +2697,25 @@ Options:
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.
+";
+
+pub(crate) const SESSION_STOP_HELP: &str = "\
+Usage: servo session stop <id>...
+       servo session stop --all
+
+End running sessions. What each works on is interrupted, its jobs and agents are
+stopped, and the session is saved. One that has not ended after 10 seconds is
+killed.
+
+Arguments:
+  <id>    A session id, or enough of one to name it, as
+          `servo session ls --running` prints it
+
+Options:
+  --all   End every running session, from every directory
+
+A session that another command has open, such as `servo run`, is named and goes on:
+end it where it runs. Exits 2 when a session could not be ended.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\

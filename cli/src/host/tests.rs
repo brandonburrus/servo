@@ -14,7 +14,7 @@ use super::*;
 use crate::checkouts::{Checkouts, names_project_skill};
 use crate::tests::{ThrowawayHome, in_throwaway_home, store_session};
 
-pub(super) const SOON: Duration = Duration::from_secs(20);
+pub(crate) const SOON: Duration = Duration::from_secs(20);
 
 /// The provider is the one [`store_session`] says its session ran on.
 const CONFIG: &str = r#"{
@@ -28,7 +28,7 @@ const CONFIG: &str = r#"{
     }
 }"#;
 
-pub(super) const STORED: &str = "01JR0000000000000000000HST";
+pub(crate) const STORED: &str = "01JR0000000000000000000HST";
 
 /// The process [`program`] starts: a host whose answer goes where the script put its
 /// standard output, since the test harness writes to its own.
@@ -45,7 +45,7 @@ fn hosting_child() {
 }
 
 /// A program in `root` that is a host whatever it is started as.
-pub(super) fn program(root: &Path) -> PathBuf {
+pub(crate) fn program(root: &Path) -> PathBuf {
     let this = std::env::current_exe().expect("this binary");
     let script = format!(
         "exec 3>&1 >/dev/null\nSERVO_CLI_TEST_HOST=1 exec '{}' \
@@ -56,7 +56,7 @@ pub(super) fn program(root: &Path) -> PathBuf {
 }
 
 /// A program in `root` that does what `script` says.
-pub(super) fn scripted(root: &Path, script: &str) -> PathBuf {
+pub(crate) fn scripted(root: &Path, script: &str) -> PathBuf {
     let path = root.join("servo");
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("write");
     let mut mode = std::fs::metadata(&path).expect("it is there").permissions();
@@ -66,13 +66,30 @@ pub(super) fn scripted(root: &Path, script: &str) -> PathBuf {
 }
 
 /// Run `body` with a home of its own, a config that names a model, and a runtime.
-pub(super) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(PathBuf) -> F) {
-    in_throwaway_home(test, &[("SERVO_MODELS_DEV_URL", "")], |root| {
+pub(crate) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(PathBuf) -> F) {
+    at_home_with(test, &[], body);
+}
+
+/// [`at_home`] with `env` set beside what it sets itself.
+pub(super) fn at_home_with<F: Future<Output = ()>>(
+    test: &str,
+    env: &[(&str, &str)],
+    body: impl FnOnce(PathBuf) -> F,
+) {
+    let env = [&[("SERVO_MODELS_DEV_URL", "")], env].concat();
+    in_throwaway_home(test, &env, |root| {
         std::fs::write(root.join("home/.servo/config.json"), CONFIG).expect("write");
         crate::driving_runtime()
             .expect("a runtime")
             .block_on(body(root.to_path_buf()));
     });
+}
+
+/// Start a host for a new session in `cwd`, and let it go on by itself.
+pub(crate) async fn running(root: &Path, cwd: PathBuf) -> SessionId {
+    let (starting, ready) = ready(root, new_in(cwd)).await;
+    starting.let_go();
+    ready.session
 }
 
 pub(super) fn asked(session: Asked) -> Start {
@@ -114,11 +131,11 @@ async fn ready(root: &Path, session: Asked) -> (Starting, Ready) {
     }
 }
 
-pub(super) fn files(root: &Path) -> HostFiles {
+pub(crate) fn files(root: &Path) -> HostFiles {
     HostFiles::new(&root.join("home/.servo"))
 }
 
-pub(super) async fn eventually(what: &str, so: impl Fn() -> bool) {
+pub(crate) async fn eventually(what: &str, so: impl Fn() -> bool) {
     let give_up = Instant::now() + SOON;
     while !so() {
         assert!(Instant::now() < give_up, "{what}");
@@ -127,7 +144,7 @@ pub(super) async fn eventually(what: &str, so: impl Fn() -> bool) {
 }
 
 /// Whether the process `pid` is running, and not only waiting to be cleared away.
-pub(super) fn runs(pid: u32) -> bool {
+pub(crate) fn runs(pid: u32) -> bool {
     let listed = std::process::Command::new("/bin/ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
@@ -379,4 +396,41 @@ fn a_host_does_not_walk_what_was_walked_for_it() {
             assert!(changed.to_string().contains("trust"), "{changed}");
         },
     );
+}
+
+/// Each start looks for them, so what a crash or an update leaves does not stay.
+#[test]
+fn a_host_that_starts_clears_away_the_programs_that_nobody_uses() {
+    at_home(
+        "host::tests::a_host_that_starts_clears_away_the_programs_that_nobody_uses",
+        |root| async move {
+            let copies = ProgramCopies::new(&root.join("home/.servo"));
+            let old = {
+                let copy = copies.prepare(&program(&root), "0.0.1").expect("a copy");
+                copy.path().to_path_buf()
+            };
+            let used = copies.prepare(&program(&root), "0.0.2").expect("a copy");
+
+            let (_starting, ready) = ready(&root, new_in(root.join("project"))).await;
+            eventually("the old one is gone", || !old.exists()).await;
+            assert!(used.path().exists(), "somebody has it");
+            let record = files(&root).find(&ready.session).expect("it can be read");
+            let record = record.expect("it is published");
+            assert!(record.program.exists(), "it runs from it");
+            end(&record).await;
+        },
+    );
+}
+
+/// End the session of `host`, and wait until the process is gone.
+async fn end(host: &HostRecord) {
+    let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+    let connected = Client::connect(&host.socket, hello).await;
+    let session = RemoteSession::join(connected.expect("it answers")).await;
+    session
+        .expect("it is joined")
+        .stop()
+        .await
+        .expect("it ends");
+    eventually("the host is gone", || !runs(host.pid)).await;
 }

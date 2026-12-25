@@ -51,13 +51,18 @@ pub(crate) fn use_hosts() {
     HOSTS.store(true, Ordering::Relaxed);
 }
 
+/// Whether the terminals of this build open their sessions in hosts.
+pub(crate) fn in_use() -> bool {
+    HOSTS.load(Ordering::Relaxed)
+}
+
 /// What opens the sessions of a terminal whose build has `commands`, unless `manager` does
 /// that itself.
 pub(crate) fn hosted(
     manager: &Arc<Manager>,
     commands: Vec<Arc<SlashCommandEntry>>,
 ) -> Result<Option<Arc<Hosted>>, Fail> {
-    if !HOSTS.load(Ordering::Relaxed) {
+    if !in_use() {
         return Ok(None);
     }
     let program = std::env::current_exe()
@@ -111,8 +116,9 @@ fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
 async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let home = sessions::home()?;
     // Held to the end, so that no other process clears it away as unused.
+    let copies = ProgramCopies::new(&home);
     let program = {
-        let copies = ProgramCopies::new(&home);
+        let copies = copies.clone();
         let program = std::env::current_exe()
             .map_err(|error| failure("the session's process could not find its program", &error))?;
         blocking(
@@ -133,6 +139,8 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let served = announce(&home, program.path(), &manager, opened).await;
     let ended = match served {
         Ok(listener) => {
+            // Nobody waits for this one. What cannot be removed now is there for the next.
+            tokio::task::spawn_blocking(move || copies.remove_unused());
             listener.serve().await;
             Ok(None)
         }
@@ -196,7 +204,8 @@ async fn announce(
         ..
     } = opened;
     let frontend = crate::served_by(manager);
-    let listener = Server::new(Arc::clone(&session), frontend, SERVO_VERSION)
+    let server = Server::new(Arc::clone(&session), frontend, SERVO_VERSION);
+    let listener = server
         .listen(&socket_path())
         .map_err(|error| failure("the session's process could not listen", &error))?;
     let record = HostRecord {
@@ -249,7 +258,7 @@ async fn announce(
         })
         .map_err(|error| failure("the session's process could not answer", &error))?;
     manager.log_panics(session.id());
-    tokio::spawn(keep::keep(file, record, session));
+    tokio::spawn(keep::keep(file, record, session, move || server.surfaces()));
     Ok(listener)
 }
 
@@ -281,4 +290,4 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

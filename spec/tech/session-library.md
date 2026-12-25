@@ -69,7 +69,7 @@ Sessions                                                     All projects
   matching lines, and the list at most 50 sessions, or `--limit`.
 - **A fork repeats nothing.** It holds a copy of its source's messages, and those count only when the
   source is gone.
-- **`Enter` opens the session at the match.** A running one is attached to, and a match in an agent
+- **`Enter` opens the session at the match.** A running one is joined, and a match in an agent
   opens the agent's page.
 - Archived sessions are found too, and marked.
 - **What is shown is redacted again** and has control characters removed, as is everything exported.

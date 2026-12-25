@@ -1,9 +1,16 @@
-use servo_agent_core::LockedDir;
-use servo_agent_sdk::{SessionHandle, SessionRef as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::net::UnixListener;
+
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
+use servo_agent_core::host::HostFile;
+use servo_agent_core::{ConfigOverride, LockedDir};
+use servo_agent_sdk::{Input, PermissionMode, SessionHandle, SessionRef as _};
 
 use super::super::tests::{
-    SOON, STORED, asked, at_home, effort, eventually, files, new_in, program, runs, scripted,
-    stored,
+    SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, new_in, program, runs,
+    scripted, stored,
 };
 use super::*;
 use crate::tests::store_session;
@@ -44,7 +51,7 @@ fn a_session_that_has_a_host_is_joined_there() {
         |root| async move {
             let hosts = hosts(&root);
             let start = asked(new_in(root.join("project")));
-            let first = hosts.open(&start).await.expect("it opens");
+            let first = hosts.open(&start, true).await.expect("it opens");
             assert!(first.warnings.is_empty(), "{:?}", first.warnings);
             let first = first.session;
             let host = pid(&root, &*first);
@@ -53,7 +60,7 @@ fn a_session_that_has_a_host_is_joined_there() {
                 id: first.id(),
                 model: None,
             });
-            let second = hosts.open(&again).await.expect("it is joined");
+            let second = hosts.open(&again, true).await.expect("it is joined");
             assert!(second.warnings.is_empty(), "{:?}", second.warnings);
             let second = second.session;
             assert_eq!(pid(&root, &*second), host);
@@ -61,26 +68,123 @@ fn a_session_that_has_a_host_is_joined_there() {
             drop(first);
             assert!(!second.activity().ended);
 
-            // What a command line says is of the start of a session, except for the model
-            // and how much it thinks.
+            // What a command line says is of the start of a session, except for the model,
+            // how much it thinks, and how it asks.
             again.session = Asked::Stored {
                 id: second.id(),
                 model: Some("mock/other".to_owned()),
             };
             again.effort = effort("low");
-            again.permissions = Some(servo_agent_sdk::PermissionMode::Manual);
-            let third = hosts.open(&again).await.expect("it is joined");
-            let (third, warnings) = (third.session, third.warnings);
+            again.permissions = Some(PermissionMode::Manual);
+            let third = hosts.open(&again, true).await.expect("it is joined");
+            assert!(third.warnings.is_empty(), "{:?}", third.warnings);
+            let third = third.session;
             assert_eq!(third.model(), "mock/other");
             assert_eq!(third.reasoning().effort.as_deref(), Some("low"));
+            let permissions = third.permissions().await.expect("a report");
+            assert_eq!(permissions.mode, PermissionMode::Manual);
+
+            again.overrides = vec![ConfigOverride::parse("theme=dark").expect("an override")];
+            let warnings = hosts
+                .open(&again, true)
+                .await
+                .expect("it is joined")
+                .warnings;
             assert_eq!(warnings.len(), 1, "{warnings:?}");
-            assert!(warnings[0].message.contains("runs already"), "{warnings:?}");
+            assert!(warnings[0].message.contains("-c"), "{warnings:?}");
+            // One that the terminal goes to later keeps how it asks, however that started.
+            again.overrides.clear();
+            again.permissions = Some(PermissionMode::All);
+            let later = hosts.open(&again, false).await.expect("it is joined");
+            assert_eq!(later.warnings.len(), 1, "{:?}", later.warnings);
+            let permissions = later.session.permissions().await.expect("a report");
+            assert_eq!(permissions.mode, PermissionMode::Manual);
+            // One that is wrong is said, and not taken for a session that has ended.
+            again.session = Asked::Stored {
+                id: third.id(),
+                model: Some("nobody/knows".to_owned()),
+            };
+            let refused = hosts.open(&again, true).await.unwrap_err().to_string();
+            assert!(refused.contains("nobody"), "{refused}");
             end(&root, &third).await;
         },
     );
 }
 
 /// Each finds no host and starts one, and only one of those gets the session.
+/// It takes a model only between turns, and nobody waits for that.
+#[test]
+fn a_session_at_work_is_joined_at_once_and_told_the_rest_later() {
+    at_home(
+        "host::open::tests::a_session_at_work_is_joined_at_once_and_told_the_rest_later",
+        |root| async move {
+            // A model that never answers.
+            let model = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
+            let address = model.local_addr().expect("an address").to_string();
+            let config = root.join("home/.servo/config.json");
+            let text = std::fs::read_to_string(&config).expect("a config");
+            let text = text.replace("https://api.example.test", &format!("http://{address}"));
+            std::fs::write(&config, text).expect("written");
+
+            let hosts = hosts(&root);
+            let start = saved(&root);
+            let first = hosts.open(&start, true).await.expect("it opens").session;
+            first.send(Input::new("work")).await.expect("it is sent");
+            eventually("it is at work", || first.activity().busy).await;
+
+            let mut again = asked(Asked::Stored {
+                id: first.id(),
+                model: Some("mock/other".to_owned()),
+            });
+            again.effort = effort("low");
+            again.permissions = Some(PermissionMode::Manual);
+            let began = Instant::now();
+            let joined = hosts.open(&again, true).await.expect("it is joined");
+            assert!(
+                began.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                began.elapsed()
+            );
+            let [warning] = &joined.warnings[..] else {
+                panic!("{:?}", joined.warnings);
+            };
+            assert!(warning.message.contains("-m and --effort"), "{warning:?}");
+            let joined = joined.session;
+            let permissions = joined.permissions().await.expect("a report");
+            assert_eq!(permissions.mode, PermissionMode::Manual);
+            assert_eq!(joined.model(), "mock/scenario");
+
+            joined.interrupt().await.expect("it stops");
+            eventually("it has the model", || joined.model() == "mock/other").await;
+            eventually("it has the effort", || {
+                joined.reasoning().effort.as_deref() == Some("low")
+            })
+            .await;
+            end(&root, &joined).await;
+        },
+    );
+}
+
+/// The host moves to the folder of its session, and a relative home must not move with it.
+#[test]
+fn a_host_keeps_a_home_that_is_a_relative_path() {
+    at_home_with(
+        "host::open::tests::a_host_keeps_a_home_that_is_a_relative_path",
+        &[("SERVO_HOME", "../home/.servo")],
+        |root| async move {
+            let folder = root.join("far/away");
+            std::fs::create_dir_all(&folder).expect("a folder");
+            let hosts = Hosts::new("../home/.servo".into(), program(&root));
+            let start = asked(new_in(folder));
+            let session = hosts.open(&start, true).await.expect("it opens").session;
+            let record = files(&root).find(&session.id()).expect("it can be read");
+            let record = record.expect("it is where it was asked for");
+            assert!(record.socket.is_absolute(), "{:?}", record.socket);
+            end(&root, &session).await;
+        },
+    );
+}
+
 #[test]
 fn two_who_open_a_session_at_once_share_one_host() {
     at_home(
@@ -88,7 +192,7 @@ fn two_who_open_a_session_at_once_share_one_host() {
         |root| async move {
             let start = saved(&root);
             let (one, other) = (hosts(&root), hosts(&root));
-            let (one, other) = tokio::join!(one.open(&start), other.open(&start));
+            let (one, other) = tokio::join!(one.open(&start, true), other.open(&start, true));
             let one = one.expect("it opens").session;
             let other = other.expect("it opens").session;
             assert_eq!(files(&root).list().expect("read").hosts.len(), 1);
@@ -123,7 +227,7 @@ fn a_session_is_waited_for_after_a_host_that_was_slow_to_run() {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 drop(held);
             };
-            let (opened, ()) = tokio::join!(hosts.open(&start), freed);
+            let (opened, ()) = tokio::join!(hosts.open(&start, true), freed);
             end(&root, &opened.expect("it is free now").session).await;
         },
     );
@@ -139,7 +243,7 @@ fn a_session_that_another_process_has_is_waited_for_and_then_given_up() {
             let held = hold(&root);
 
             hosts.patience = Duration::from_millis(500);
-            let refused = hosts.open(&start).await.unwrap_err();
+            let refused = hosts.open(&start, true).await.unwrap_err();
             let Error::Locked(refused) = refused else {
                 panic!("it is held: {refused}");
             };
@@ -154,7 +258,7 @@ fn a_session_that_another_process_has_is_waited_for_and_then_given_up() {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 drop(held);
             };
-            let (opened, ()) = tokio::join!(hosts.open(&start), freed);
+            let (opened, ()) = tokio::join!(hosts.open(&start, true), freed);
             end(&root, &opened.expect("it is free now").session).await;
         },
     );
@@ -167,7 +271,11 @@ fn a_host_that_ends_is_waited_for() {
         "host::open::tests::a_host_that_ends_is_waited_for",
         |root| async move {
             let start = saved(&root);
-            let opened = hosts(&root).open(&start).await.expect("it opens").session;
+            let opened = hosts(&root)
+                .open(&start, true)
+                .await
+                .expect("it opens")
+                .session;
             let mut record = files(&root)
                 .find(&opened.id())
                 .expect("read")
@@ -186,7 +294,7 @@ fn a_host_that_ends_is_waited_for() {
                     drop(held);
                 };
                 let hosts = hosts(&root);
-                let (opened, ()) = tokio::join!(hosts.open(&start), gone);
+                let (opened, ()) = tokio::join!(hosts.open(&start, true), gone);
                 let opened = opened.expect("another host has it").session;
                 assert_ne!(pid(&root, &*opened), std::process::id());
                 end(&root, &opened).await;
@@ -202,7 +310,7 @@ fn a_session_that_cannot_be_opened_says_why() {
         |root| async move {
             let mut start = asked(new_in(root.join("project")));
             let absent = Hosts::new(root.join("home/.servo"), root.join("no/servo"));
-            let absent = absent.open(&start).await.unwrap_err();
+            let absent = absent.open(&start, true).await.unwrap_err();
             assert!(absent.to_string().contains("no/servo"), "{absent}");
 
             start.session = Asked::New {
@@ -211,12 +319,159 @@ fn a_session_that_cannot_be_opened_says_why() {
                 worktree: servo_agent_sdk::WorktreeChoice::Off,
                 unsaved: false,
             };
-            let refused = hosts(&root).open(&start).await.unwrap_err().to_string();
+            let refused = hosts(&root)
+                .open(&start, true)
+                .await
+                .unwrap_err()
+                .to_string();
             // Its own words, with what to do about it.
             assert!(
                 refused.contains("nobody") && refused.contains('('),
                 "{refused}"
             );
+        },
+    );
+}
+
+/// What a terminal says of a session that it could not open.
+async fn refused(hosts: &Hosts, start: &Start) -> String {
+    hosts.open(start, true).await.unwrap_err().to_string()
+}
+
+#[test]
+fn a_host_that_hangs_is_named_with_what_ends_it() {
+    at_home(
+        "host::open::tests::a_host_that_hangs_is_named_with_what_ends_it",
+        |root| async move {
+            let start = saved(&root);
+            let hosts = hosts(&root);
+            let first = hosts.open(&start, true).await.expect("it opens").session;
+            let host = pid(&root, &*first);
+            kill(Pid::from_raw(host.cast_signed()), Signal::SIGSTOP).expect("it is ours");
+
+            let asked = Instant::now();
+            let why = refused(&hosts, &start).await;
+            assert!(asked.elapsed() < SOON, "{:?}", asked.elapsed());
+            assert!(why.contains("does not answer"), "{why}");
+            assert!(why.contains(&host.to_string()), "{why}");
+            assert!(
+                why.contains(&format!("servo session stop {STORED}")),
+                "{why}"
+            );
+
+            kill(Pid::from_raw(host.cast_signed()), Signal::SIGCONT).expect("it is ours");
+            end(&root, &first).await;
+        },
+    );
+}
+
+/// Publish a host of the stored session that is this process, and listen where it says.
+fn posing(root: &Path, pid: u32) -> (HostFile, UnixListener) {
+    let folder = servo_agent_core::connection::socket_path();
+    let folder = folder.parent().and_then(Path::file_name);
+    let folder = root.join("home/.servo/run").join(folder.expect("a folder"));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .expect("made");
+    let mut record = crate::sessions::running::tests::host(STORED, HostState::Idle);
+    record.pid = pid;
+    record.socket = folder.join("0.sock");
+    // What one before it left there.
+    let _ = std::fs::remove_file(&record.socket);
+    let listener = UnixListener::bind(&record.socket).expect("bound");
+    let file = files(root).publish(&record).expect("published");
+    (file, listener)
+}
+
+#[test]
+fn a_host_of_another_protocol_is_named_with_its_version() {
+    at_home(
+        "host::open::tests::a_host_of_another_protocol_is_named_with_its_version",
+        |root| async move {
+            let start = saved(&root);
+            let held = hold(&root);
+            // An older one and a newer one.
+            for protocol in [0, 7] {
+                let (file, listener) = posing(&root, std::process::id());
+                let host = std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().expect("somebody connects");
+                    let mut lines = BufReader::new(stream.try_clone().expect("cloned")).lines();
+                    let hello = lines.next().expect("a line").expect("text");
+                    let hello: serde_json::Value = serde_json::from_str(&hello).expect("JSON");
+                    let welcome = serde_json::json!({
+                        "jsonrpc": "2.0", "id": hello["id"],
+                        "result": {
+                            "protocol": protocol, "version": "9.9.9", "session_id": STORED,
+                            "running": {"turn": true, "queued": 0, "jobs": 0},
+                        },
+                    });
+                    writeln!(stream, "{welcome}").expect("written");
+                    lines.next().is_none()
+                });
+                let why = refused(&hosts(&root), &start).await;
+                assert!(why.contains("Servo 9.9.9"), "{why}");
+                assert!(
+                    why.contains(&format!("servo session stop {STORED}")),
+                    "{why}"
+                );
+                assert!(
+                    host.join().expect("it answered"),
+                    "it is asked nothing more"
+                );
+                file.remove().expect("removed");
+            }
+            drop(held);
+        },
+    );
+}
+
+#[test]
+fn nothing_is_said_to_a_process_that_is_not_the_host() {
+    at_home(
+        "host::open::tests::nothing_is_said_to_a_process_that_is_not_the_host",
+        |root| async move {
+            let start = saved(&root);
+            let (file, listener) = posing(&root, std::os::unix::process::parent_id());
+            let why = refused(&hosts(&root), &start).await;
+            assert!(why.contains(STORED), "{why}");
+            assert!(why.contains("another process"), "{why}");
+            let (mut stream, _) = listener.accept().expect("somebody connected");
+            let mut heard = String::new();
+            stream.read_to_string(&mut heard).expect("it is closed");
+            assert_eq!(heard, "");
+            file.remove().expect("removed");
+        },
+    );
+}
+
+/// Both in the same moment, in either order, with something to set on the way. The session
+/// that is joined can end right after, and then the next one opens it.
+#[test]
+fn a_session_opens_at_the_very_moment_its_host_ends() {
+    at_home(
+        "host::open::tests::a_session_opens_at_the_very_moment_its_host_ends",
+        |root| async move {
+            let mut start = saved(&root);
+            start.effort = effort("low");
+            start.permissions = Some(PermissionMode::Manual);
+            let hosts = hosts(&root);
+            let mut session = hosts.open(&start, true).await.expect("it opens").session;
+            for round in 0..20_u64 {
+                let stop = async {
+                    tokio::time::sleep(Duration::from_millis(round % 10)).await;
+                    session.stop().await
+                };
+                let (stopped, opened) = tokio::join!(stop, hosts.open(&start, true));
+                stopped.unwrap_or_else(|error| panic!("round {round}: it ends: {error}"));
+                opened.unwrap_or_else(|error| panic!("round {round}: it opens: {error}"));
+                let next = hosts.open(&start, true).await;
+                session = next
+                    .unwrap_or_else(|error| panic!("round {round}: it opens again: {error}"))
+                    .session;
+            }
+            end(&root, &session).await;
         },
     );
 }

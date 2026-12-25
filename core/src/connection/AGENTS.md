@@ -4,8 +4,8 @@ Both ends of the session connection: how a surface in another process drives a
 session. The contract is `spec/tech/protocols.md#session-connection`, the reasons are
 `spec/tech/detached-sessions.md`, and the types are
 `sdk/src/protocol/connection.rs`. Nothing that ships opens a socket yet (`F136`): the
-only hosts and clients are the tests and the end-to-end fixture, whose terminal runs each
-session in a host (`cli/src/host.rs`).
+only hosts are the tests' and those of the end-to-end fixture, whose terminal runs each
+session in one (`cli/src/host.rs`).
 
 ## How it fits
 
@@ -38,6 +38,9 @@ session in a host (`cli/src/host.rs`).
 - **A command that completes its arguments runs plugin code for each key.** It is given
   services that read and do nothing else (`completing.rs`), and a panic in it is caught.
   What a surface may ask for and get is bounded there, not in the command.
+- **Connect to a host with `Client::dial`, not `Client::connect`.** It checks the folder and
+  the process at the other end before anything is sent. `connect` takes a path on trust, for
+  a socket that the caller made itself.
 - **`hello` and `stop` never change.** Two versions that agree on nothing else still
   use them.
 - **Calls are polled once in arrival order, then concurrently.** That first poll is what

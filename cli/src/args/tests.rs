@@ -518,6 +518,7 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         parse_args(&["session", "list", "--all"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: false
         })
     );
@@ -1207,6 +1208,7 @@ fn inspect_request_needs_a_session_and_a_number() {
 fn a_bare_session_lists_and_ls_says_the_same() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
+        running: false,
         json: false,
     });
     assert_eq!(parse_args(&["session"]).unwrap(), listed);
@@ -1215,6 +1217,7 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: true
         })
     );
@@ -1222,9 +1225,33 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "ls", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: true
         })
     );
+}
+
+#[test]
+fn the_running_sessions_are_asked_for_with_and_without_ls() {
+    let running = |json| {
+        Command::Session(SessionArgs::Ls {
+            all: false,
+            running: true,
+            json,
+        })
+    };
+    for args in [
+        &["session", "--running"][..],
+        &["session", "ls", "--running"],
+    ] {
+        assert_eq!(parse_args(args).unwrap(), running(false), "{args:?}");
+    }
+    assert_eq!(
+        parse_args(&["session", "ls", "--running", "--json"]).unwrap(),
+        running(true)
+    );
+    let refused = parse_args(&["session", "ls", "--running=yes"]).unwrap_err();
+    assert!(refused.to_string().contains("--running"), "{refused}");
 }
 
 #[test]
@@ -1965,6 +1992,7 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
         HelpTopic::Session,
         HelpTopic::SessionLs,
         HelpTopic::SessionResume,
+        HelpTopic::SessionStop,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
         HelpTopic::SessionInspect,
@@ -2074,7 +2102,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, fork, move, rename, and inspect"
+        "the sub-commands are ls, resume, stop, fork, move, rename, and inspect"
     );
 }
 
@@ -3054,4 +3082,36 @@ fn mcp_enable_and_disable_take_a_name_and_a_scope() {
     ] {
         assert!(parse_args(argv).is_err(), "{argv:?}");
     }
+}
+
+#[test]
+fn stop_takes_sessions_by_id_or_all_of_them() {
+    let stop = |ids: &[&str], all| {
+        let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+        Command::Session(SessionArgs::Stop { ids, all })
+    };
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB"]).unwrap(),
+        stop(&["01AB"], false)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB", "01CD"]).unwrap(),
+        stop(&["01AB", "01CD"], false)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "--all"]).unwrap(),
+        stop(&[], true)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionStop)
+    );
+    let none = parse_args(&["session", "stop"]).unwrap_err();
+    assert_eq!(none.problem, "session stop needs the sessions to stop");
+    assert!(none.hint.contains("--all"), "{none:?}");
+    let both = parse_args(&["session", "stop", "--all", "01AB"]).unwrap_err();
+    assert!(both.problem.contains("--all"), "{both:?}");
+    // It would name every session there is.
+    let empty = parse_args(&["session", "stop", ""]).unwrap_err();
+    assert_eq!(empty.problem, "session stop needs the sessions to stop");
 }

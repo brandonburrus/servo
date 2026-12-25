@@ -40,6 +40,12 @@ each surface does is in `spec/tech/surfaces.md`.
   terminal's own process would say (`SessionSurfaces`) is of no session, so commands,
   statuses, and decorations come from the `RemoteSession`. Only the commands marked
   `for_surface` stay the terminal's, first in the list, so that a name both have is its own.
+- **Look for running sessions in the files of their hosts** (`src/sessions/running.rs`), never by
+  asking each host: one that hangs would hold up everybody. A file can be written by any program
+  of the owner, so connect only through `Client::dial`, which checks who listens, and signal only
+  the process that it matched, after another look at the file (`src/sessions/stopping.rs`).
+- **A session can end at any moment while it is opened** (`src/host/open.rs`). An error of a
+  host that has ended is not an answer: look again, and join or start the next one.
 - **A host stands in its session's folder, a terminal where it was started.** So what a
   command in a host does to its process's folder says nothing about the terminal's, which
   `Hosted::close` moves out of one that is gone.

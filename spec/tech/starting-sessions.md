@@ -85,9 +85,9 @@ Trust finds a project's root the same way.
 - `servo session ls` covers the same folders, and lists agents' sessions too, which are never taken
   without an ID.
 - An [archived](session-library.md#archiving) session, once sessions can be archived, is passed over.
-- **Once sessions are [detached](detached-sessions.md#leaving-and-coming-back)**, a running one in this
-  checkout comes first in the terminal, which asks when there are several. `servo run -r` never asks. It
-  takes the latest, and is refused when that one is running, naming `servo session send`.
+- **A [running](detached-sessions.md#leaving-and-coming-back) session in this checkout comes first** in the
+  terminal, which asks when there are several. `servo run -r` never asks. It takes the latest, and is refused
+  when that one is running, naming `servo session resume` and `servo session stop`.
 - The session runs in its own stored folder, not in the one the command was typed in.
 
 ### When the folder is gone

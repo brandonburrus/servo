@@ -16,9 +16,10 @@ use servo_agent_sdk::{
     TurnReason, Warning,
 };
 
-use crate::args::Fail;
+use crate::args::{Access, Fail};
 use crate::out::Out;
 use crate::table::printable_json;
+use running::{Now, Running};
 
 /// Where sessions live, and the directory this process was started in.
 ///
@@ -249,19 +250,38 @@ fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
 
 /// Say on stderr that a listing left a session out.
 fn warn_skipped(skipped: &Skipped) {
-    eprintln!(
-        "{}",
-        crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
-    );
+    warn(format_args!("{}", skipped_message(skipped)));
 }
 
-/// Print the stored sessions, newest first.
+fn warn(what: std::fmt::Arguments<'_>) {
+    eprintln!("{}", crate::style::stderr(format_args!("warning: {what}")));
+}
+
+/// Print the stored sessions, newest first, or those of them that are running.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
 /// listing: the rest of the store is still what the person asked to see.
-pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
+pub(crate) fn ls(all: bool, only_running: bool, json: bool, access: Access) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
-    let listed = match all {
+    let mut running = match Running::read(&home()?) {
+        Ok(running) => running,
+        Err(error) if only_running => return Err(running::unread(&error)),
+        // The sessions are there to be listed all the same.
+        Err(error) => {
+            warn(format_args!("{}", running::unread(&error)));
+            Running::default()
+        }
+    };
+    if access == Access::AgentBash {
+        running = running.without_lines();
+    }
+    for (session, error) in &running.unreadable {
+        warn(format_args!(
+            "whether {session} is running is not known: {error}"
+        ));
+    }
+    let all = all || only_running;
+    let mut listed = match all {
         true => store.list(None),
         false => store.list_here(&cwd),
     }
@@ -269,7 +289,10 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     for skipped in &listed.skipped {
         warn_skipped(skipped);
     }
-    let rows = rows(&listed.entries);
+    if only_running {
+        listed.entries.retain(|meta| running.of(&meta.id).is_some());
+    }
+    let rows = rows(&listed.entries, &running);
     let mut out = Out::stdout();
     if json {
         for row in &rows {
@@ -302,19 +325,27 @@ struct Row<'a> {
     meta: &'a SessionMeta,
     #[serde(skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    running: Option<Now<'a>>,
+    /// The word for it, which `--json` says in keys of their own.
+    #[serde(skip)]
+    status: &'static str,
 }
 
-/// The rows for `metas`, each with the branch its directory is on now.
+/// The rows for `metas`, each with the branch its directory is on now, and what it does
+/// when it is one of `running`.
 ///
 /// Read live rather than recorded: the branch is git's state, and a checkout
 /// switched since the session started would otherwise be listed on a branch it
 /// has left. Detection reads files only, so a listing starts no process.
-fn rows(metas: &[SessionMeta]) -> Vec<Row<'_>> {
+fn rows<'a>(metas: &'a [SessionMeta], running: &'a Running) -> Vec<Row<'a>> {
     metas
         .iter()
         .map(|meta| Row {
             meta,
             branch: git::branch_at(Path::new(&meta.cwd)),
+            running: running.now(&meta.id),
+            status: running.status(meta),
         })
         .collect()
 }
@@ -431,8 +462,14 @@ fn table(rows: &[Row<'_>], all: bool) -> String {
 
     let rows: Vec<Vec<String>> = rows
         .iter()
-        .map(|Row { meta, branch }| {
-            let mut row = vec![stamp(&meta.updated_at), status_text(meta.status).to_owned()];
+        .map(|row| {
+            let Row {
+                meta,
+                branch,
+                status,
+                ..
+            } = row;
+            let mut row = vec![stamp(&meta.updated_at), (*status).to_owned()];
             if all {
                 row.push(meta.cwd.clone());
             }
@@ -467,5 +504,8 @@ fn status_text(status: SessionStatus) -> &'static str {
 }
 
 pub(crate) mod moving;
+pub(crate) mod resuming;
+pub(crate) mod running;
+pub(crate) mod stopping;
 #[cfg(test)]
 mod tests;
