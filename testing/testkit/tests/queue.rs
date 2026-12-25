@@ -474,6 +474,38 @@ async fn a_session_that_ends_while_the_key_is_fetched_leaves_the_message() {
     assert_eq!(log, ["- read: one", "queue_1 queued: two"]);
 }
 
+/// The hooks of a session that starts run before its first turn has read anything.
+#[tokio::test]
+async fn a_message_interrupted_while_the_session_starts_says_so() {
+    for ends in [false, true] {
+        let log = stopped_with_three(&Disk::default()).await;
+        let before = messages(&log).len();
+        let starts = Holding::at(HookPoint::SessionStart);
+        let disk = Disk {
+            hooks: vec![starts.hook()],
+            ..Disk::default()
+        };
+        let open = disk.open(log, [says("done")]);
+        let session = Arc::clone(&open.session);
+        tokio::spawn(async move { session.send_unsent(&QueueId::new("queue_2")).await });
+        starts.reached().await;
+        let log = if ends {
+            let after_it = async {
+                tokio::task::yield_now().await;
+                starts.let_go();
+            };
+            tokio::join!(open.stop(), after_it).0
+        } else {
+            open.session.interrupt().await.expect("a turn is running");
+            starts.let_go();
+            open.idle().await;
+            open.stop().await
+        };
+        let said: &[&str] = if ends { &[] } else { &["queue_2 interrupted"] };
+        assert_eq!(messages(&log)[before..], *said);
+    }
+}
+
 /// Never answers about a message that says `slow`, or about the turn that opens with it.
 #[derive(Default)]
 struct Slow {

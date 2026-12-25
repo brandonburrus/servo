@@ -14,7 +14,8 @@
   key that is still in the keychain cannot reach the log in it. An interrupt ends that wait and gives the message back. What is
   [still not covered](tech/quality.md#security) is a key that could not be read or that nothing has used yet.
 - The order of [messages that wait](tech/sessions.md#messages-that-wait) is the same in the log as on screen while a turn's last
-  hooks run: its inbox shuts before `turn.finished`, and a message to the front goes ahead of what the turn left unread.
+  hooks run: its inbox shuts before `turn.finished`, and a message to the front goes ahead of what the turn left unread. A message
+  whose turn is interrupted while the session starts is [not recorded](tech/providers.md), because nobody has read the key yet.
 - `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
   [lines held behind it](tech/surfaces.md#held-lines) go out.
 

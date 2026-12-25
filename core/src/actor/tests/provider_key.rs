@@ -11,10 +11,12 @@ use futures::stream::BoxStream;
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, ContentPart, Contributions, Delivery, EndReason, Event,
     EventPayload, FinishReason, Input, ModelDelta, ModelRequest, OwnerNeed, PromptEnv, Provider,
-    ProviderEndpoint, ProviderFactory, QueueId, Redaction, Redactor, Result, SessionHandle,
-    SessionId, StatusContribution, TextDelta, TransientPayload, TurnId, TurnReason, Usage,
-    WatchFrom, WireRequest,
+    ProviderEndpoint, ProviderFactory, QueueId, Redaction, Redactor, RegisteredHook, Result,
+    SessionCtx, SessionHandle, SessionId, SessionStartAnswer, SessionStartHook, SessionStartInput,
+    StatusContribution, TextDelta, TransientPayload, TurnId, TurnReason, Usage, WatchFrom,
+    WireRequest,
 };
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -146,6 +148,10 @@ fn open(model: &str) -> Opened {
 }
 
 fn reopen(model: &str, log: Vec<Event>) -> Opened {
+    open_with(model, log, Vec::new())
+}
+
+fn open_with(model: &str, log: Vec<Event>, hooks: Vec<RegisteredHook>) -> Opened {
     let cwd = tempfile::tempdir().expect("a directory");
     let user = cwd.path().join("config.json");
     let config = serde_json::json!({"providers": {
@@ -181,7 +187,7 @@ fn reopen(model: &str, log: Vec<Event>) -> Opened {
         blobs: None,
         providers: Some(Arc::new(providers)),
         dispatcher: None,
-        hooks: Vec::new(),
+        hooks,
         hook_timeouts: BTreeMap::new(),
         session_dir: None,
         reasoning: ReasoningProfile::default(),
@@ -608,6 +614,35 @@ async fn an_interrupt_stops_the_turn_and_gives_back_what_waits_with_it() {
     let ended = soon(open.session.wait_idle()).await.expect("a turn ran");
     assert_eq!(ended.reason, TurnReason::Interrupted);
     assert_eq!(open.log(), ["Interrupted"], "no other turn took its place");
+}
+
+/// Holds the start of a session until it is told.
+#[derive(Default)]
+struct SlowStart(Notify);
+
+#[async_trait]
+impl SessionStartHook for SlowStart {
+    async fn call(&self, _: SessionStartInput, _: &SessionCtx) -> Result<SessionStartAnswer> {
+        self.0.notified().await;
+        Ok(SessionStartAnswer::Continue)
+    }
+}
+
+/// The turn is over before it asked for the key, so nobody knows what to keep out of the
+/// log.
+#[tokio::test]
+async fn a_message_interrupted_before_its_turn_asked_for_the_key_is_not_written_down() {
+    let start = Arc::new(SlowStart::default());
+    let hook = RegisteredHook::session_start("slow", start.clone());
+    let open = open_with(STORED, Vec::new(), vec![hook]);
+    let sent = open.send(secret().as_str()).await;
+    soon(open.session.interrupt()).await.expect("it stops");
+    start.0.notify_one();
+    taken(sent).await;
+    let ended = soon(open.session.wait_idle()).await.expect("a turn ran");
+    assert_eq!(ended.reason, TurnReason::Interrupted);
+    assert_eq!(open.log(), ["Interrupted"]);
+    assert_eq!(open.keychain.prompts(), 0);
 }
 
 #[tokio::test]

@@ -255,8 +255,8 @@ list and writes the records.
   `take_queued` and `drop_queued` work on a queued message as well. A message whose file can no longer be
   read stays unsent and can still be dropped. Its text is the redacted text of the log.
 - **Interrupting is a decision, and ending is not.** A turn that the owner interrupts before its message is
-  recorded, while the provider's key is fetched or its hooks run, withdraws the message. A session
-  that ends at that moment leaves it unsent.
+  recorded, while the session starts, the provider's key is fetched, or its hooks run, withdraws the message.
+  A session that ends at that moment leaves it unsent.
 - **An [ephemeral fork](#ephemeral-forks) has none.** They belong to the session it was made from.
 
 ## Forks
