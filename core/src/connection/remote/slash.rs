@@ -16,13 +16,13 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_sdk::protocol::connection::{
-    Aside, CancelSlash, CloseAside, Print, ReadDetail, RunSlash, ShowPage, ShownContent,
+    Aside, CancelSlash, CloseAside, Complete, Print, ReadDetail, RunSlash, ShowPage, ShownContent,
     SlashEnded, SlashOutcome, SlashState,
 };
 use servo_agent_sdk::{
-    AskResult, CommandDoc, CommandSpec, EmptyResult, Error, FrontendServices, Page, PageRow,
-    PickResult, Result, SessionHandle, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    Warning,
+    AskResult, CommandDoc, CommandSpec, Completion, EmptyResult, Error, FrontendServices, Page,
+    PageRow, PickResult, Result, SessionHandle, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, Warning,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
@@ -209,6 +209,21 @@ impl SlashCommand for StandIn {
 
     fn echoed(&self) -> bool {
         self.slash.echoed
+    }
+
+    /// The host asks the command itself. One that it cannot ask offers nothing.
+    async fn completions(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let Some(session) = self.session.upgrade() else {
+            return Vec::new();
+        };
+        let asked = Complete::arguments(self.name(), args);
+        let offered = session.call(asked).await;
+        offered.map(|offered| offered.rows).unwrap_or_default()
     }
 
     /// The host runs it against its own session, which is the one this stands in for.

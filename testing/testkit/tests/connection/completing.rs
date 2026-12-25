@@ -4,6 +4,8 @@ use servo_agent_sdk::protocol::connection::Complete;
 use servo_agent_sdk::{Completion, Completions};
 use tokio::sync::Notify;
 
+use super::remote::joined;
+use super::remote_commands::Person;
 use super::*;
 
 /// `/pick`, or `/p`, which does what the test types after it.
@@ -213,4 +215,30 @@ async fn a_slow_answer_holds_up_nothing_and_ends_with_its_client() {
     soon("the work ends", dropped.notified()).await;
     let next = other.client.call(Complete::arguments("pick", "it")).await;
     assert_eq!(values(&next.expect("it goes on")), ["it!"]);
+}
+
+/// A surface asks the command it has, which only stands in for the one in the host.
+#[tokio::test]
+async fn a_command_of_the_host_offers_a_surface_what_the_host_offers() {
+    let (host, ..) = picking();
+    let (session, left) = joined(&host).await;
+    let commands = session.slash_commands();
+    let [pick] = commands.as_slice() else {
+        panic!("the host has one command");
+    };
+    let person = Person::default();
+    let offered = async |typed: &str| {
+        let session: Arc<dyn SessionHandle> = session.clone();
+        soon(
+            "it answers",
+            pick.command().completions(typed, &person, session),
+        )
+        .await
+    };
+    let detail = format!("{} knows pick", host.session.id());
+    let row = Completion::new("it!", detail).with_label("Yes");
+    assert_eq!(offered("it").await, [row]);
+    assert_eq!(offered("panic").await, []);
+    left.abort();
+    assert_eq!(offered("it").await, [], "the host is gone");
 }

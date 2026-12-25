@@ -20,7 +20,7 @@ use super::*;
 /// A person at a surface. They do what the test wrote down, one thing after the other,
 /// and then nothing more.
 #[derive(Default)]
-struct Person {
+pub(super) struct Person {
     saw: Mutex<Vec<String>>,
     does: Mutex<VecDeque<&'static str>>,
     asides: Mutex<Vec<BoxFuture<'static, Result<String>>>>,
