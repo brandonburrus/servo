@@ -11,8 +11,9 @@ as `/theme`, are in `plugins/tui/src/commands.rs`.
   only sign of success is a notice calls `services.done()`, and one that refused does not.
   Without it a surface gives back the lines a person sent behind the command.
 - **Small helpers are copied from the terminal's crate** (`cell`, `running`, `plain`,
-  `plain_feedback`, `say_warnings`, `install_surfaces`), because a plugin links the SDK
-  and nothing else of Servo's. A change to one is a change to its twin.
+  `plain_feedback`, `say_warnings`, `install_surfaces`, `here`, and the hint for a busy
+  session in `permissions.rs`), because a plugin links the SDK and nothing else of
+  Servo's. A change to one is a change to its twin.
 - **A new command is known to the terminal by name.** Give it a place in `LISTED` and
   `OFFERED` in `plugins/tui/src/commands.rs`, and a stand-in in
   `plugins/tui/src/commands/testing.rs`, whose tests hold the order of `/help`.

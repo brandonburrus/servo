@@ -87,8 +87,8 @@ the person backed out of, and a `NoticeKind::Feedback` notice on its own all do
 that. So does a `warn` from a command whose `cancellable` is `true`, which reads
 as its work having failed.
 
-A command that says it worked with a `NoticeKind::Feedback` notice therefore calls
-`done` as well, as `/rename` does.
+A command that says it worked with a `NoticeKind::Feedback` notice gives the held
+lines back unless it calls `done` as well, as `/rename` does.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
