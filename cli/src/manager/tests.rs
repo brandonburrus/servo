@@ -6,6 +6,7 @@ use servo_agent_sdk::EventPayload;
 use super::*;
 use crate::checkouts::{Checkouts, has_project_skill};
 
+pub(crate) mod moving;
 mod off_loop;
 mod startup;
 
@@ -321,7 +322,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
         deferred: None,
         open: OpenOptions::default(),
         notes: Vec::new(),
-        first: None,
+        before: None,
     };
 
     let opened = sessions
@@ -406,7 +407,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
             deferred: None,
             open: OpenOptions::default(),
             notes: Vec::new(),
-            first: None,
+            before: None,
         };
         opened.push(
             sessions
@@ -806,7 +807,7 @@ pub(crate) fn fresh(worktree: WorktreeChoice) -> Fresh {
     Fresh {
         worktree,
         unsaved: false,
-        first: None,
+        before: None,
     }
 }
 
@@ -844,7 +845,7 @@ async fn open_with(
         deferred,
         open: OpenOptions::default(),
         notes: Vec::new(),
-        first: None,
+        before: None,
     };
     sessions
         .build(

@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Aside, Call, CancelSlash, CloseAside, ForAgent, Hello, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, ShowPage, State, Stop, Tell,
+    INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, RunSlash, ShowPage, State, Stop, Tell,
     UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
@@ -51,8 +51,14 @@ struct Inner {
     out: Outbound,
     next: AtomicU64,
     /// Calls the host has not answered, or `None` once the connection is lost.
-    waiting: Mutex<Option<HashMap<u64, oneshot::Sender<Answered>>>>,
+    waiting: Mutex<Option<HashMap<u64, Waiting>>>,
     unread: Arc<Unread>,
+}
+
+/// A call the host has not answered.
+struct Waiting {
+    method: &'static str,
+    answer: oneshot::Sender<Answered>,
 }
 
 /// What the host said and the surface has not taken.
@@ -152,7 +158,11 @@ pub enum HostSaid {
     Ask(AskParams, Answering<AskParams>),
     Pick(PickParams, Answering<PickParams>),
     Page(ShowPage, Answering<ShowPage>),
+    /// The slash command this surface runs asks it to show another session.
     Switch(SwitchTo, Answering<SwitchTo>),
+    /// Another session took the place of this one, and the surface is to go to that. The
+    /// host asks for it as a command does, and only while this surface runs none.
+    Moved(SwitchTo, Answering<SwitchTo>),
 }
 
 /// The host's wait for one answer. Dropping it tells the host there will be none.
@@ -278,9 +288,14 @@ impl Client {
             futures::pin_mut!(reading, writing);
             tokio::select! {
                 () = &mut reading => {}
-                // Closed by the last clone of the client: the host is told by the
-                // stream ending, once what was queued has been written.
-                _ = &mut writing => {}
+                written = &mut writing => {
+                    // Closed by the last clone of the client: the host is told by the
+                    // stream ending, once what was queued has been written. A host that
+                    // takes nothing any more is gone, and what it said last is still there.
+                    if written.is_err() {
+                        reading.await;
+                    }
+                }
             }
         });
         let client = Self { inner };
@@ -331,8 +346,9 @@ impl Client {
         })?;
         drop(call);
         let (answer, answered) = oneshot::channel();
+        let method = C::METHOD;
         match self.inner.waiting().as_mut() {
-            Some(waiting) => waiting.insert(id, answer),
+            Some(waiting) => waiting.insert(id, Waiting { method, answer }),
             None => return Err(lost()),
         };
         self.inner.unread.read_on.notify_waiters();
@@ -384,8 +400,14 @@ pub(super) fn lost() -> Error {
 }
 
 impl Inner {
-    fn waiting(&self) -> MutexGuard<'_, Option<HashMap<u64, oneshot::Sender<Answered>>>> {
+    fn waiting(&self) -> MutexGuard<'_, Option<HashMap<u64, Waiting>>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn runs_a_command(&self) -> bool {
+        let waiting = self.waiting();
+        let mut waiting = waiting.iter().flat_map(HashMap::values);
+        waiting.any(|call| call.method == RunSlash::METHOD)
     }
 }
 
@@ -427,7 +449,7 @@ impl Reading {
                     };
                     let waiting = inner.waiting().as_mut().and_then(|all| all.remove(&id));
                     if let Some(waiting) = waiting {
-                        let _ = waiting.send((self.said, result));
+                        let _ = waiting.answer.send((self.said, result));
                     }
                 }
                 wire::Incoming::Tell { method, params } => self.told(&method, &params),
@@ -516,7 +538,12 @@ impl Reading {
             AskParams::METHOD => self.asking(id, params, HostSaid::Ask),
             PickParams::METHOD => self.asking(id, params, HostSaid::Pick),
             ShowPage::METHOD => self.asking(id, params, HostSaid::Page),
-            SwitchTo::METHOD => self.asking(id, params, HostSaid::Switch),
+            // By what was read before this, not by what the surface has taken: the answer to
+            // the command and this can be here before it has looked at either.
+            SwitchTo::METHOD => match self.inner.upgrade() {
+                Some(inner) if inner.runs_a_command() => self.asking(id, params, HostSaid::Switch),
+                _ => self.asking(id, params, HostSaid::Moved),
+            },
             _ => {
                 let problem = format!("this surface has no method {method}");
                 return self.refuse(id, UNKNOWN_METHOD, &problem);

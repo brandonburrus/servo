@@ -4,8 +4,10 @@
 
 mod commands;
 mod ending;
+mod environment;
 mod keychain;
 mod listing;
+mod moving;
 mod opening;
 mod paging;
 mod relay;

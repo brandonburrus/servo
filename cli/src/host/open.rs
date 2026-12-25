@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy};
 use servo_agent_core::{SessionStore, StoreError};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
+use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
 use servo_agent_sdk::{
     Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
     Warning,
@@ -109,6 +109,14 @@ impl Hosts {
             }
             looked = true;
             tokio::time::sleep(NEXT_LOOK).await;
+        }
+    }
+
+    /// Join the session `id` in the host that has it, and change nothing in it.
+    pub(super) async fn join_as_is(&self, id: &SessionId) -> Result<Arc<RemoteSession>> {
+        match self.host_of(id).await? {
+            Some(host) => self.reach(id, &host.socket, host.pid).await?,
+            None => Err(Error::Other(format!("session {id} is over already"))),
         }
     }
 
@@ -241,7 +249,8 @@ impl Hosts {
             }
             Err(error) => return Ok(Err(error)),
         };
-        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+        let env = SurfaceEnv::of(|name| std::env::var(name).ok());
+        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION).with_env(Some(env));
         let joining = async {
             let connected = Client::over(stream, hello).await?;
             let other = matches!(connected, Connected::Incompatible { .. });

@@ -4846,6 +4846,39 @@ async fn a_reload_keeps_hook_state_and_pairs_each_plugins_start_with_an_end() {
     assert_eq!(said(&heard), ["kept session_end 2", "new session_end 2"]);
 }
 
+/// A reload makes a new shell, and the person is still where they were.
+#[tokio::test]
+async fn a_reload_leaves_commands_on_the_screen_of_whoever_is_attached() {
+    use servo_agent_sdk::protocol::connection::SurfaceEnv;
+
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = session_with_settings(
+        cwd.path(),
+        &Keeps::default(),
+        settings(cwd.path()),
+        Arc::new(UnusedProvider),
+    );
+    session.join(crate::child::Place::default());
+    let folder = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&folder, reload_prompt("after"));
+        let mut commands = ShellSettings::new(&folder);
+        commands.env_allow = vec!["DISPLAY".to_owned()];
+        let own = [("DISPLAY".to_owned(), "own".to_owned())];
+        fresh.shell = Shell::with_env(Arc::new(LocalExecutor::new()), commands, own);
+        Ok(fresh)
+    })));
+    let theirs = |name: &str| (name == "DISPLAY").then(|| "theirs".to_owned());
+    let attached = session.place().tree.attached_env();
+    let _surface = attached.attach(SurfaceEnv::of(theirs));
+    session.reload().await.expect("the reload succeeds");
+
+    let show = super::ShellCall::new("call_test", "printf \"[$DISPLAY]\"");
+    let ran = session.shell.run(show, &CancellationToken::new()).await;
+    let output = ran.expect("the command runs").output;
+    assert!(output.contains("[theirs]"), "{output}");
+}
+
 #[tokio::test]
 async fn a_reload_before_the_session_starts_announces_nothing() {
     let cwd = tempfile::tempdir().expect("temp dir");

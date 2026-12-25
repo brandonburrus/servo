@@ -34,6 +34,11 @@ gotcha there unless it spans files.
 - **The session can end before the surface does.** A command closes it before it shows
   the next, so a stream that is over (`Attended::over`) ends the loop only when no
   command runs, and is never polled again.
+- **A session can also go on somewhere else**, when another terminal sent its first message.
+  So a stream that is over is asked about once, with the call that places a session
+  (`Attended::follows`): it says where to go, that there is nowhere to go, or fails, and that
+  is how a session whose process died is told from one that ended. What was typed is kept in
+  each case.
 - **A close outlives the switch.** `Calls::close` runs on its own task and is the one
   answer still heard after a switch. A session holds its log until it is closed, so a
   slash command waits for it first (`until_closed`), or `/resume` finds the log taken.

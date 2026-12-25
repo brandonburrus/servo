@@ -6149,18 +6149,26 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         .to_string_lossy()
         .into_owned();
     surface.wait_for(&format!("agents/{first}"));
-    let sessions = std::fs::read_dir(home.join(".servo/sessions"))
-        .expect("the session store")
-        .filter_map(|entry| {
-            let meta = entry.expect("an entry").path().join("meta.json");
-            std::fs::read_to_string(meta).ok()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        sessions.len(),
-        1,
-        "the unused session left nothing: {sessions:?}"
-    );
+    let stored = || {
+        std::fs::read_dir(home.join(".servo/sessions"))
+            .expect("the session store")
+            .filter_map(|entry| {
+                let meta = entry.expect("an entry").path().join("meta.json");
+                std::fs::read_to_string(meta).ok()
+            })
+            .collect::<Vec<_>>()
+    };
+    // It is closed behind the one that took its place.
+    let deadline = Instant::now() + PATIENCE;
+    let mut sessions = stored();
+    while sessions.len() > 1 {
+        assert!(
+            Instant::now() < deadline,
+            "the unused one is kept: {sessions:?}"
+        );
+        surface.settle(Duration::from_millis(10));
+        sessions = stored();
+    }
     assert!(
         sessions[0].contains(&*made[0].to_string_lossy()),
         "{}",

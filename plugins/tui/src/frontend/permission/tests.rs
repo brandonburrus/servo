@@ -137,6 +137,7 @@ async fn attended<'a>(
         signals: Arc::new(Signals::raised()),
         stream,
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor: Monitor::default(),

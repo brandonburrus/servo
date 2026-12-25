@@ -385,7 +385,7 @@ pub(super) fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
 /// With `worktree.auto` on, the first prompt moves to another session, and a mode
 /// chosen before it goes along.
 #[test]
-fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
+pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
     let config = json!({"sandbox": {"mode": "none"}, "worktree": {"auto": true}});
     let world = World::new(
         &config.to_string(),

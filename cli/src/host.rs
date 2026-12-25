@@ -6,13 +6,14 @@
 
 mod hosted;
 mod keep;
+mod moving;
 mod open;
 mod start;
 
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,8 +23,9 @@ use servo_agent_core::connection::{Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
 use servo_agent_sdk::protocol::connection::PROTOCOL;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, OpenOptions, Opened, Sessions as _, SlashCommandEntry,
+    CreateOpts, EndReason, OpenOptions, Opened, SessionHandle, Sessions as _, SlashCommandEntry,
 };
+use tokio::task::JoinHandle;
 
 use crate::args::{Access, Fail, Resume};
 use crate::assemble::{self, OpenError, StartPermissions};
@@ -32,6 +34,7 @@ use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 use keep::Kept;
+use moving::{Mover, Next};
 pub(crate) use open::CHECK_IT;
 use open::Hosts;
 use start::{Answer, Asked, Ready, Start};
@@ -132,25 +135,37 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         return Ok(Some(Answer::Locked));
     };
     let session = Arc::clone(&opened.session);
-    // Its commands resolve paths and read the config from where they run. The folder the
-    // terminal was started in can be another one, and can be removed.
-    if let Some(folder) = session.cwd() {
-        let _ = std::env::set_current_dir(folder);
-    }
-    let served = announce(&home, program.path(), &manager, opened).await;
-    let ended = match served {
-        Ok(listener) => {
-            // Nobody waits for this one. What cannot be removed now is there for the next.
-            tokio::task::spawn_blocking(move || copies.remove_unused());
-            listener.serve().await;
-            Ok(None)
+    let host = Arc::new(Host {
+        home,
+        program: program.path().to_path_buf(),
+        manager,
+    });
+    let mut serving = match host.announce(opened).await {
+        Ok(serving) => serving,
+        Err(fail) => {
+            // It has no client that could end it.
+            let _ = host.manager.close(session, EndReason::Completed).await;
+            return Err(fail);
         }
-        Err(fail) => Err(fail),
     };
-    // The clients are told of the end before the session is done with it. One that could
-    // not be announced has no client that could end it, so it ends here.
-    let _ = manager.close(session, EndReason::Completed).await;
-    ended
+    // Nobody waits for this one. What cannot be removed now is there for the next.
+    tokio::task::spawn_blocking(move || copies.remove_unused());
+    loop {
+        // One that panicked has served all it will.
+        let _ = serving.served.await;
+        // The clients are told of the end before the session is done with it.
+        let ended = host.manager.close(serving.session, EndReason::Completed);
+        let _ = ended.await;
+        let next = serving
+            .next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        match next {
+            Some(next) => serving = next,
+            None => return Ok(None),
+        }
+    }
 }
 
 /// Open the session `start` asks for, or `None` when another process has it.
@@ -191,76 +206,141 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened)>, Fail> {
     Ok(Some((Arc::new(manager), opened.into())))
 }
 
-/// Let clients find the session, and tell whoever started this process that they can.
-async fn announce(
-    home: &Path,
-    program: &Path,
-    manager: &Arc<Manager>,
-    opened: Opened,
-) -> Result<Listener, Fail> {
-    let Opened {
-        session,
-        warnings,
-        notes,
-        ..
-    } = opened;
-    let frontend = crate::served_by(manager);
-    let server = Server::new(Arc::clone(&session), frontend, SERVO_VERSION);
-    let listener = server
-        .listen(&socket_path())
-        .map_err(|error| failure("the session's process could not listen", &error))?;
-    let record = HostRecord {
-        session: session.id(),
-        pid: std::process::id(),
-        protocol: PROTOCOL,
-        version: SERVO_VERSION.to_owned(),
-        program: program.to_path_buf(),
-        socket: listener.path().to_path_buf(),
-        cwd: session.cwd().unwrap_or_default(),
-        title: session.title().map(|title| session.redact_text(&title)),
-        state: HostState::Idle,
-        since: keep::now(),
-        line: None,
-        agents: 0,
-        surfaces: 0,
-        news: None,
-    };
-    let file = {
-        let (files, record) = (HostFiles::new(home), record.clone());
-        blocking(
-            "the session's process could not say where it is",
-            move || files.publish(&record),
-        )
-        .await?
-    };
-    let file: Kept = Arc::new(Mutex::new(Some(file)));
-    let kept = Arc::clone(&file);
-    // The next host of this session may publish as soon as the session is free, so this
-    // file has to be gone before that.
-    manager.before_release(&session, move || {
-        let file = kept.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let _ = file.map(HostFile::remove);
-    });
-    let ready = Answer::Ready(Ready {
-        session: session.id(),
-        socket: listener.path().to_path_buf(),
-        warnings,
-        notes,
-    });
-    let nowhere = File::options().read(true).write(true).open("/dev/null");
-    nowhere
-        .and_then(|nowhere| {
-            // Whoever started it closes its ends once it has the answer, and a write to one
-            // of those would fail.
-            dup2_stdin(&nowhere)?;
-            dup2_stderr(&nowhere)?;
-            answer_with(&ready)?;
-            Ok(dup2_stdout(&nowhere)?)
+/// What every session of this process is served with.
+struct Host {
+    home: PathBuf,
+    /// The copy of the program that this process keeps.
+    program: PathBuf,
+    manager: Arc<Manager>,
+}
+
+/// A session that clients can find, and nobody answers yet.
+struct Published {
+    session: Arc<dyn SessionHandle>,
+    listener: Listener,
+    file: Kept,
+    record: HostRecord,
+    next: Next,
+}
+
+/// A session that is being served.
+struct Serving {
+    session: Arc<dyn SessionHandle>,
+    /// Over once the session has ended and its clients are told.
+    served: JoinHandle<()>,
+    next: Next,
+}
+
+impl Published {
+    fn server(&self) -> Server {
+        self.listener.server()
+    }
+}
+
+impl Host {
+    /// Let clients find the session that was `opened`, tell whoever started this process
+    /// that they can, and serve it.
+    async fn announce(self: &Arc<Self>, opened: Opened) -> Result<Serving, Fail> {
+        let published = self.publish(&opened.session).await?;
+        let ready = Answer::Ready(Ready {
+            session: opened.session.id(),
+            socket: published.listener.path().to_path_buf(),
+            warnings: opened.warnings,
+            notes: opened.notes,
+        });
+        let nowhere = File::options().read(true).write(true).open("/dev/null");
+        nowhere
+            .and_then(|nowhere| {
+                // Whoever started it closes its ends once it has the answer, and a write to
+                // one of those would fail.
+                dup2_stdin(&nowhere)?;
+                dup2_stderr(&nowhere)?;
+                answer_with(&ready)?;
+                Ok(dup2_stdout(&nowhere)?)
+            })
+            .map_err(|error| failure("the session's process could not answer", &error))?;
+        Ok(self.serve(published))
+    }
+
+    /// Open a socket for `session`, and say in a file where that is.
+    async fn publish(
+        self: &Arc<Self>,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Published, Fail> {
+        let next = Next::default();
+        let mover = Mover::new(Arc::clone(self), Arc::clone(&next));
+        let frontend = crate::served_by(&self.manager);
+        let listener = Server::new(Arc::clone(session), frontend, SERVO_VERSION)
+            .placed_by(Arc::new(mover))
+            .lending(self.manager.attached_env(session))
+            .listen(&socket_path())
+            .map_err(|error| failure("the session's process could not listen", &error))?;
+        let record = HostRecord {
+            session: session.id(),
+            pid: std::process::id(),
+            protocol: PROTOCOL,
+            version: SERVO_VERSION.to_owned(),
+            program: self.program.clone(),
+            socket: listener.path().to_path_buf(),
+            cwd: session.cwd().unwrap_or_default(),
+            title: session.title().map(|title| session.redact_text(&title)),
+            state: HostState::Idle,
+            since: keep::now(),
+            line: None,
+            agents: 0,
+            surfaces: 0,
+            news: None,
+        };
+        let file = {
+            let (files, record) = (HostFiles::new(&self.home), record.clone());
+            blocking(
+                "the session's process could not say where it is",
+                move || files.publish(&record),
+            )
+            .await?
+        };
+        let file: Kept = Arc::new(Mutex::new(Some(file)));
+        let kept = Arc::clone(&file);
+        // The next host of this session may publish as soon as the session is free, so this
+        // file has to be gone before that.
+        self.manager.before_release(session, move || {
+            let file = kept.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let _ = file.map(HostFile::remove);
+        });
+        Ok(Published {
+            session: Arc::clone(session),
+            listener,
+            file,
+            record,
+            next,
         })
-        .map_err(|error| failure("the session's process could not answer", &error))?;
-    manager.log_panics(session.id());
-    tokio::spawn(keep::keep(file, record, session, move || server.surfaces()));
-    Ok(listener)
+    }
+
+    /// Serve a session that clients can find, which is the one this process is for now.
+    fn serve(&self, published: Published) -> Serving {
+        let Published {
+            session,
+            listener,
+            file,
+            record,
+            next,
+        } = published;
+        // Its commands resolve paths and read the config from where they run. The folder the
+        // terminal was started in can be another one, and can be removed.
+        if let Some(folder) = session.cwd() {
+            let _ = std::env::set_current_dir(folder);
+        }
+        self.manager.log_panics(session.id());
+        let server = listener.server();
+        tokio::spawn(keep::keep(file, record, Arc::clone(&session), move || {
+            server.surfaces()
+        }));
+        Serving {
+            session,
+            served: tokio::spawn(listener.serve()),
+            next,
+        }
+    }
 }
 
 /// Answer whoever started this process.

@@ -15,6 +15,7 @@ pub mod admin;
 mod agents;
 mod aside;
 mod ask_user;
+mod attached_env;
 mod attachment;
 mod attention;
 mod background;
@@ -66,8 +67,9 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
-pub use actor::{Closer, Started, start};
+pub use actor::{Closer, Held, Started, start};
 pub use agents::{AgentTable, AgentWork};
+pub use attached_env::AttachedEnv;
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{

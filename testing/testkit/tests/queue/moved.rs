@@ -28,6 +28,7 @@ impl Moved {
     fn disk(&self) -> Disk {
         let (typed_in, _) = with(Disk::default(), &[("local", Does::Loads)]);
         let first = FirstNames {
+            session: "sess_checkout".into(),
             folder: self.checkout.0.clone(),
             protected: vec![self.checkout.0.join("b.txt")],
             commands: typed_in.commands,

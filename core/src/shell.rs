@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::dispatch::Root;
 
+use crate::attached_env::{AttachedEnv, Lent};
 use crate::background::Background;
 use crate::config::{BashConfig, Config};
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
@@ -619,6 +620,8 @@ pub struct Shell {
     executor: Arc<dyn Executor>,
     settings: ShellSettings,
     env: Vec<(String, String)>,
+    /// What each command has of a surface's environment instead.
+    lent: Lent,
     /// The session's background process service, when this shell belongs to a session.
     background: Option<Arc<Background>>,
 }
@@ -643,6 +646,7 @@ impl Shell {
             executor: Arc::clone(&self.executor),
             settings: self.settings.clone(),
             env,
+            lent: self.lent.clone(),
             background: self.background.clone(),
         }
     }
@@ -657,6 +661,7 @@ impl Shell {
     pub(crate) fn withhold(&mut self, names: Vec<String>) {
         // The environment is already built, so it is what has to lose them.
         self.env.retain(|(name, _)| !names.contains(name));
+        self.lent.withhold(&names);
         if let Some(background) = &self.background {
             background.withhold(&names);
         }
@@ -692,6 +697,11 @@ impl Shell {
         }
         extra.push((BASH_ENV.to_owned(), "1".to_owned()));
         let env = command_env(base, &settings.env_allow, &settings.strip, &extra);
+        let lent = Lent::of(|name| {
+            servo_agent_sdk::env_allowed(name, &settings.env_allow)
+                && !settings.strip.iter().any(|stripped| stripped == name)
+                && !extra.iter().any(|(set, _)| set == name)
+        });
         let background = settings
             .session_dir
             .as_deref()
@@ -700,7 +710,17 @@ impl Shell {
             executor,
             settings,
             env,
+            lent,
             background,
+        }
+    }
+
+    /// Have the commands and jobs that start from now on reach the person where the surfaces
+    /// of `attached` are.
+    pub(crate) fn lent_by(&mut self, attached: AttachedEnv) {
+        self.lent.lent_by(attached);
+        if let Some(background) = &self.background {
+            background.lend(self.lent.clone());
         }
     }
 
@@ -725,6 +745,7 @@ impl Shell {
     pub(crate) fn adopt_background(&mut self, existing: Option<Arc<Background>>) {
         if let Some(background) = existing {
             background.reconfigure(self.executor.clone(), self.env.clone(), self.settings.grace);
+            background.lend(self.lent.clone());
             self.background = Some(background);
         }
     }
@@ -897,7 +918,7 @@ impl Shell {
 
     /// The shell's environment, with `own` in place of the variables it names.
     fn env_for(&self, own: &[(String, String)]) -> Vec<(String, String)> {
-        let mut env = self.env.clone();
+        let mut env = self.lent.over(self.env.clone());
         env.retain(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name));
         env.extend(own.iter().cloned());
         env
