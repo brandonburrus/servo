@@ -111,11 +111,11 @@ resolved, as one started after `cd` does.
   and trust from inside the other project.
 - A path that is missing, or is not a folder, exits `2`.
 - **There is no short form.** `-C` would be one key away from `-c`, which sets config.
-- **From a `bash` call it is taken only after `run`.** An entry such as `"servo run": "deny"` matches the
-  words a command starts with, so `servo --cwd ../api run` would pass it by. The form before a command is
-  refused as `-c` is, before anything else is read, for every command and for the model of a session and its agents alike.
-  The permission check also reads it as `servo run` in that folder, since a command can unset `SERVO_BASH`. After `run`, the [permission check](permissions.md)
-  holds the path against `read` rules, as any argument.
+- **It is refused from a `bash` call**, before a command and after `run`, for the model of a session and its agents alike.
+  As for `-c`, nothing else is read first. It is left out of the agent's help. An agent that has to work elsewhere uses `cd`,
+  which the [permission check](permissions.md) follows.
+- **Permission entries hold with it too**, since a command can unset `SERVO_BASH`. The check reads `servo --cwd DIR run` as
+  `servo run` in that folder, so `"servo run": "deny"` is not passed by, and it holds the folder against `read` rules.
 
 ## Choosing at the start
 
@@ -253,7 +253,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | `-r` on `run` | Each row of the table; an ID in lower case; a one-word task that is no ID; a task from standard input; the latest one running |
 | Latest | From the top of a checkout and a subfolder; a session in another worktree, in one inside this checkout, and in a submodule; outside Git; only agents' sessions; an archived one; a newer one that cannot be read, and one whose folder is gone |
 | Flags | Each one on a new and on a resumed session, and what a later resume has; `--worktree` with `-r`; `--no-worktree` with `worktree.auto`; `/new` after each |
-| `--cwd` | Before several commands and after `run`; a folder with other config, not trusted, missing, and a file; a relative path, and a link, which is stored resolved; twice; with `-r` alone, an ID, and a title; `--attach`, `--output-schema`, and a relative `SERVO_HOME` beside it; from a `bash` call before a command, which is refused, and after `run`, with a `deny` for `servo run` and with a `read` rule on the folder, which both hold |
+| `--cwd` | Before several commands and after `run`; a folder with other config, not trusted, missing, and a file; a relative path, and a link, which is stored resolved; twice; with `-r` alone, an ID, and a title; `--attach`, `--output-schema`, and a relative `SERVO_HOME` beside it; from a `bash` call before a command and after `run`, both refused; without `SERVO_BASH`, a `deny` for `servo run` and a `read` rule on the folder, which hold in both places |
 | Folder gone | By ID in the terminal and headless, with no request sent; without an ID; from `/resume` and `/sessions` |
 | Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
 
@@ -264,7 +264,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | The checkout, not the folder or the repository | A subfolder is the same work, and another worktree is not ([ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md)) |
 | Titles only where a person is looking | A script should not act on a near match |
 | A forgotten task is an error | It costs a request and puts a stray message in the session |
-| `--cwd` only after `run` from `bash` | A permission entry must not be passed by with a flag in front |
+| No `--cwd` from `bash` | One rule for both places. `cd` does the same, where the permission check already follows it |
 | `--simple` keeps the sandbox, permission rules, redaction, and budgets | A flag for finding problems must not be a way around them. Hooks go, since they are often the problem |
 | `--cwd` is global | Trust, skills, the sandbox, and `servo doctor` all answer for a folder |
 

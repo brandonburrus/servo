@@ -23,7 +23,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo [--read-only] [--fork] [--base REF] [--agent NAME] [--attach PATH]... [--name TITLE] [--simple]` | Planned: further start options, the first three and `--simple` also on `servo run`, which has `--agent` and `--attach` today ([starting and resuming](starting-sessions.md#further-options)) |
 | `servo run [--trust] [--allow GLOB]... [--deny GLOB]... <task>` | Planned: trust the project, and add permission entries, for this run only ([`--trust`](starting-sessions.md#--trust), [`--allow` and `--deny`](starting-sessions.md#--allow-and---deny)). Under `SERVO_BASH` only `--deny` is taken |
 | `… \| servo run <task>` | Planned: what is piped in goes to the model with the task ([piped input](starting-sessions.md#piped-input)). Today it is ignored |
-| `servo --cwd DIR [command]`, `servo run --cwd DIR` | Planned: act as if Servo had been started in that folder ([starting and resuming](starting-sessions.md#--cwd)). Under `SERVO_BASH` only the form after `run` is taken |
+| `servo --cwd DIR [command]`, `servo run --cwd DIR` | Planned: act as if Servo had been started in that folder ([starting and resuming](starting-sessions.md#--cwd)). Refused under `SERVO_BASH` |
 | `servo -s\|--sessions [--cwd DIR]` | Planned: open the [sessions screen](sessions-screen.md#getting-there). Refused under `SERVO_BASH` |
 | `servo app` | Planned: open the [Mac app](mac-app.md) or the [Linux app](linux-app.md) on the current folder, or say where to get it. Refused under `SERVO_BASH` |
 | `servo rpc` | Planned: serve an app over standard input and output, for every session ([servo rpc](rpc.md)). Refused under `SERVO_BASH` |

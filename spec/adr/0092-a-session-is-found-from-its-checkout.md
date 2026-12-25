@@ -27,8 +27,8 @@ nothing from a subfolder of the project. `/resume` covers the whole repository w
   ADR-0027 said "in the directory"; that agents' sessions are never the latest still holds.
 - **`servo -r`, `servo session resume`, and `servo session attach` are one operation.**
 - **`--cwd DIR` is a global option** that makes Servo act as if it had started in that folder. It is
-  refused when it would continue a named session, because a session keeps its own. From a `bash` call it
-  is taken only after `run`, so it cannot hide a command from a permission entry.
+  refused when it would continue a named session, because a session keeps its own. It is
+  refused from a `bash` call, so it cannot hide a command from a permission entry.
 
 [Starting and resuming sessions](../tech/starting-sessions.md) has the contract.
 

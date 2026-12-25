@@ -15,7 +15,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S766** — Resume in the terminal with `servo -r|--resume [SESSION]`, by ID or title, as the same operation as `servo session resume`.
   - [ ] **S767** — Take the ID after a space in `servo run -r ID <task>`, and refuse with exit `2` a lone word that looks like an ID.
   - [ ] **S768** — Find the latest session, and list sessions, from anywhere in the checkout and never from another worktree. It changes what [sessions](../../tech/sessions.md), the [requirements](../../product/requirements.md), and the [journeys](../../product/journeys.md) say of "this directory".
-  - [ ] **S769** — Act as if started in another folder with `--cwd DIR`, before any command and after `run`, refused when it would continue a named session, and from a `bash` call taken only after `run`.
+  - [ ] **S769** — Act as if started in another folder with `--cwd DIR`, before any command and after `run`, refused when it would continue a named session, and from a `bash` call.
   - [ ] **S770** — Take `-m`, `--effort`, `--worktree`, and `--no-worktree` on plain `servo`, and `-m`, `--effort`, and `--permissions` when resuming in the terminal.
   - [ ] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and point it at a new place with `servo session move <id> <dir>` (contract open).
   - [ ] **S772** — Open the terminal with a first message with `servo --prompt` (contract open).

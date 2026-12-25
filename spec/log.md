@@ -2,7 +2,7 @@
 
 ## 2026-12-24
 
-- The owner kept `servo --cwd` before a command refused from a `bash` call, and approved [what the SDK gains](tech/starting-sessions.md#what-the-sdk-gains) for `F169`.
+- The owner refused `--cwd` from a `bash` call, before a command and after `run`, and approved [what the SDK gains](tech/starting-sessions.md#what-the-sdk-gains) for `F169`.
 - [Starting and resuming](tech/starting-sessions.md#resuming): how many matching titles are listed, an empty session, and how to
   send a word that looks like an ID.
 - Dropped a `servo skill add` command: `npx skills` already installs into folders that Servo reads.
