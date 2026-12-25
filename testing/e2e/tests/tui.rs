@@ -3197,6 +3197,39 @@ fn a_turn_blocked_on_the_keychain_says_it_is_waiting() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// The keychain can be held up by the prompt of another servo, whose lock is waited for.
+/// That is a wait for the person all the same.
+#[test]
+fn a_turn_behind_the_keychain_prompt_of_another_servo_says_it_is_waiting() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![Reply {
+        text: Some("my turn now".to_owned()),
+        ..Reply::default()
+    }]);
+    let backend = locked_keychain(scratch.path(), &mock);
+    // The keychain itself is open. Only the turn at it is not this one's yet.
+    std::fs::remove_file(&backend).expect("no pipe");
+    std::fs::write(
+        &backend,
+        r#"{"servo-agent/provider/mock":"sk-surface-e2e"}"#,
+    )
+    .expect("an open keychain");
+    let lock = std::fs::File::create(scratch.path().join(".servo/secrets-index.lock"))
+        .expect("a lock file");
+    lock.lock().expect("a free lock");
+    let mut surface = start_locked(scratch.path(), &mock, &backend);
+    surface.wait_for(SETTLED);
+    surface.type_at("hello\r");
+    surface.wait_for(KEYCHAIN_WAIT);
+
+    drop(lock);
+    surface.wait_for("my turn now");
+    surface.wait_until_gone(KEYCHAIN_WAIT);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// The surface still reads keys while the keychain is locked: what is typed shows in
 /// the field, and Ctrl-C stops the turn without a request being made.
 #[test]

@@ -18,7 +18,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use keyring_core::Error as KeyringError;
@@ -107,6 +108,15 @@ fn index_path_for_home(home: Option<&OsStr>) -> Result<PathBuf> {
     }
 }
 
+/// How long an operation waits for its turn at the keychain.
+///
+/// Whoever has it can be at the system's prompt, which waits for a person and has no limit
+/// of its own. A person who is there has answered by then, and a process that never lets go
+/// costs no more than this.
+const LOCK_PATIENCE: Duration = Duration::from_secs(10 * 60);
+/// How long a wait for that turn sleeps before it looks again.
+const NEXT_LOOK: Duration = Duration::from_millis(10);
+
 /// Serializes index transactions among threads in this process, while the lock
 /// file serializes them across processes.
 static INDEX_MUTEX: Mutex<()> = Mutex::new(());
@@ -144,6 +154,8 @@ pub(crate) struct StoreInner {
     /// In-flight backend operations, shared across stores in the process. One that
     /// blocks is waiting for the user, such as for an OS keychain unlock prompt.
     waiting: Waits,
+    /// How long an operation waits for its turn: [`LOCK_PATIENCE`] but in tests.
+    patience: Duration,
 }
 
 pub(crate) struct KeychainStore {
@@ -174,8 +186,16 @@ impl KeychainStore {
                 index_path: Some(index_path),
                 resolved: Mutex::new(BTreeMap::new()),
                 waiting: Waits::default(),
+                patience: LOCK_PATIENCE,
             }),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_patience(mut self, patience: Duration) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("a store nobody shares yet");
+        inner.patience = patience;
+        self
     }
 
     #[cfg(test)]
@@ -198,6 +218,7 @@ impl KeychainStore {
                 index_path,
                 resolved: Mutex::new(BTreeMap::new()),
                 waiting,
+                patience: LOCK_PATIENCE,
             }),
         }
     }
@@ -260,10 +281,10 @@ impl StoreInner {
         }
     }
 
+    /// Take the turn at the keychain and its index, blocking the thread for no longer than
+    /// the store's patience. Whoever has it can be at the system's prompt, so a wait is one
+    /// for a person, and is announced as such.
     fn lock_index(&self) -> Result<IndexLock> {
-        let guard = INDEX_MUTEX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let index_path = self.index_path()?;
         if let Some(parent) = index_path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
@@ -281,12 +302,47 @@ impl StoreInner {
         let file = options
             .open(&lock_path)
             .map_err(|error| self.index_error_at(&index_path, "could not be locked", &error))?;
-        file.lock()
-            .map_err(|error| self.index_error_at(&index_path, "could not be locked", &error))?;
-        Ok(IndexLock {
-            _file: file,
-            _guard: guard,
-        })
+        let began = Instant::now();
+        let mut waiting = None;
+        loop {
+            let guard = match INDEX_MUTEX.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(TryLockError::Poisoned(poison)) => Some(poison.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
+            };
+            if let Some(guard) = guard {
+                match file.try_lock() {
+                    Ok(()) => {
+                        return Ok(IndexLock {
+                            _file: file,
+                            _guard: guard,
+                        });
+                    }
+                    Err(fs::TryLockError::WouldBlock) => {}
+                    Err(fs::TryLockError::Error(error)) => {
+                        return Err(self.index_error_at(
+                            &index_path,
+                            "could not be locked",
+                            &error,
+                        ));
+                    }
+                }
+            }
+            if began.elapsed() >= self.patience {
+                return Err(SecretError::new(
+                    format!(
+                        "the secret names index at {} could not be locked: {} is still in use",
+                        index_path.display(),
+                        lock_path.display()
+                    ),
+                    "answer the keychain prompt that is open, or end the process that lsof \
+                     shows for the lock, and try again; the keychain values are unaffected",
+                )
+                .into());
+            }
+            waiting.get_or_insert_with(|| self.waiting.begin_at(began));
+            std::thread::sleep(NEXT_LOOK);
+        }
     }
 
     fn with_index_lock<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
