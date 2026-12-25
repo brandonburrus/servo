@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{
@@ -133,7 +134,9 @@ async fn attended<'a>(
         caps: Capabilities::of(&host(config)),
         signals: Arc::new(Signals::raised()),
         stream,
+        over: false,
         monitor: Monitor::default(),
+        running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
@@ -440,7 +443,7 @@ async fn a_switch_shows_the_mode_of_the_session_it_opened() {
         &shared,
         &mut session,
         next.clone(),
-        Vec::new(),
+        Vec::new,
         &caps,
         &mut Monitor::default(),
     )

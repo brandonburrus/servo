@@ -525,6 +525,7 @@ fn an_approval_comes_first_then_a_permission_then_an_owner_question() {
         multiple: false,
         allow_blank: false,
     }));
+    drawn(&mut app, 80, 24);
     type_in(&mut app, "servo");
     app.apply(Asking::push().event());
     drawn(&mut app, 80, 24);

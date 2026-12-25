@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     CommittedPayload, Escalation, FrontendHost, FrontendStart, Result, SessionControl,
     SessionSurfaces, Sessions,
 };
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::command::commands;
@@ -21,6 +21,7 @@ use crate::frontend::{Capabilities, TICK, show};
 use crate::history::History;
 use crate::keymap::Keymap;
 use crate::opening::blank;
+use crate::opening::tests::a_millisecond;
 use crate::surface::{Shared, Signals};
 use crate::terminal::Keyboard;
 
@@ -58,47 +59,30 @@ pub(super) struct Desk {
 
 /// What time a test goes by.
 enum Clock {
-    /// It moves on when nothing is left to do, which is never while a call sits on the
-    /// blocking pool. The beats, one for each millisecond that really passes, move it then.
-    Paused(Arc<Notify>),
+    /// It is moved by [`a_millisecond`].
+    Paused,
     Real,
 }
 
 impl Clock {
-    fn paused() -> Self {
-        let beats = Arc::new(Notify::new());
-        let heard = Arc::downgrade(&beats);
-        std::thread::spawn(move || {
-            while let Some(beats) = heard.upgrade() {
-                beats.notify_one();
-                drop(beats);
-                std::thread::sleep(STEP);
-            }
-        });
-        Self::Paused(beats)
-    }
-
     /// Let a [`STEP`] pass.
     async fn step(&self) {
         match self {
-            Self::Paused(beats) => tokio::select! {
-                () = tokio::time::sleep(STEP) => {}
-                () = beats.notified() => tokio::time::advance(STEP).await,
-            },
+            Self::Paused => a_millisecond().await,
             Self::Real => tokio::time::sleep(STEP).await,
         }
     }
 
     fn window(&self) -> Duration {
         match self {
-            Self::Paused(_) => WINDOW,
+            Self::Paused => WINDOW,
             Self::Real => REAL,
         }
     }
 
     fn patience(&self) -> Duration {
         match self {
-            Self::Paused(_) => PATIENCE,
+            Self::Paused => PATIENCE,
             Self::Real => REAL,
         }
     }
@@ -125,7 +109,7 @@ impl Desk {
 
     /// A surface whose first session has still to come: its [`Call::Open`] is held.
     pub(super) fn opening() -> Self {
-        Self::start(Clock::paused())
+        Self::start(Clock::Paused)
     }
 
     /// Let the first session come up.
@@ -264,10 +248,7 @@ impl Desk {
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),
         }
-        desk.until(&format!("{call:?} asked for"), |desk| {
-            desk.gates.made(call) > 0
-        })
-        .await;
+        desk.until_stuck(call).await;
         desk
     }
 
@@ -351,12 +332,17 @@ impl Desk {
             .await;
     }
 
-    /// Wait until `call` is out, and hold the surface to the rule while it is.
-    pub(super) async fn stays_up_during(&self, call: Call) {
+    /// Wait until `call` is out.
+    pub(super) async fn until_stuck(&self, call: Call) {
         self.until(&format!("{call:?} asked for"), |desk| {
             desk.gates.made(call) > 0
         })
         .await;
+    }
+
+    /// Wait until `call` is out, and hold the surface to the rule while it is.
+    pub(super) async fn stays_up_during(&self, call: Call) {
+        self.until_stuck(call).await;
         self.stays_up(&format!("a stuck {call:?}")).await;
     }
 

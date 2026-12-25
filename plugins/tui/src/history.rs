@@ -47,6 +47,13 @@ pub(crate) struct History {
     last_sent: Option<String>,
 }
 
+/// Where a walk through the history has got to, kept while the field is something else's.
+#[derive(Debug, Default)]
+pub(crate) struct Walk {
+    recalled: Option<String>,
+    draft: String,
+}
+
 impl History {
     /// The history in this process's servo home.
     pub(crate) fn load() -> Self {
@@ -238,6 +245,16 @@ impl History {
                 .rposition(|kept| *kept == entry)
                 .or_else(|| (!self.entries.is_empty()).then_some(0))
         });
+    }
+
+    /// Go on with `walk`, and answer with the one that was under way.
+    pub(crate) fn walk_on(&mut self, walk: Walk) -> Walk {
+        let left = Walk {
+            recalled: self.recalled().map(str::to_owned),
+            draft: std::mem::replace(&mut self.draft, walk.draft),
+        };
+        self.reseat(walk.recalled);
+        left
     }
 
     /// Whether a walk is under way: the line holds a recalled prompt and not the

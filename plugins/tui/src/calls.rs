@@ -20,8 +20,10 @@ use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     Delivery, EndReason, Error, PermissionReport, Result, SessionHandle, Sessions, Warning,
 };
+use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::frontend::command::Ran;
 use crate::held::{Ahead, Position, Work};
 
 /// What a call is for, which decides what waits for it.
@@ -35,6 +37,9 @@ pub(crate) enum Kind {
     Mode,
     /// Starting a command for the person's shell, which a line sent after it comes after.
     Shell,
+    /// A `/` command, or the skills of a line, at work beside the loop. A line sent
+    /// meanwhile waits for it.
+    Command,
     /// Closing the session, which is not on screen any more. Only leaving waits for it, and
     /// a command that could want what it still holds.
     Close,
@@ -48,6 +53,7 @@ impl Kind {
             Self::Refresh | Self::Ask | Self::Close => None,
             Self::Mode => Some(Ahead::Answer(beside)),
             Self::Shell => Some(Ahead::Work(Work::Shell)),
+            Self::Command => Some(Ahead::Work(Work::Command)),
         }
     }
 }
@@ -83,6 +89,8 @@ pub(crate) enum Came {
         report: Option<PermissionReport>,
         since: Position,
     },
+    /// The command, or the skills, came to an end.
+    Ran(Ran),
 }
 
 /// A call that was answered.
@@ -114,6 +122,17 @@ impl Future for Call {
 #[derive(Default)]
 pub(crate) struct Calls {
     out: FuturesUnordered<Call>,
+    /// How many sessions are being closed.
+    closing: watch::Sender<usize>,
+}
+
+/// One session less to be closed, once this is dropped.
+struct OneLess(watch::Sender<usize>);
+
+impl Drop for OneLess {
+    fn drop(&mut self) {
+        self.0.send_modify(|closing| *closing -= 1);
+    }
 }
 
 impl Calls {
@@ -151,9 +170,14 @@ impl Calls {
         sessions: Arc<dyn Sessions>,
         ended: impl Future<Output = EndReason> + Send + 'static,
     ) {
+        self.closing.send_modify(|closing| *closing += 1);
+        let closed = OneLess(self.closing.clone());
         let closing = tokio::spawn({
             let session = Arc::clone(&session);
-            async move { sessions.close(session, ended.await).await }
+            async move {
+                let _closed = closed;
+                sessions.close(session, ended.await).await
+            }
         });
         let answer = async {
             let closed = closing.await;
@@ -171,6 +195,15 @@ impl Calls {
     pub(crate) fn closing(&self) -> Option<Instant> {
         let closing = self.out.iter().filter(|call| call.kind == Kind::Close);
         closing.map(|call| call.made).min()
+    }
+
+    /// What waits until no session is being closed any more.
+    pub(crate) fn all_closed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut closing = self.closing.subscribe();
+        async move {
+            // With nobody left to say so, there is none either.
+            let _ = closing.wait_for(|closing| *closing == 0).await;
+        }
     }
 
     /// The next call to be answered, or none when none is out.

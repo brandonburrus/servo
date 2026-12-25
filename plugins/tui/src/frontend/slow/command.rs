@@ -23,6 +23,7 @@ pub(super) fn commands(gates: &Arc<Gates>) -> Vec<Arc<SlashCommandEntry>> {
         ("work", Manner::Plain),
         ("compute", Manner::Cancellable),
         ("block", Manner::Blocking),
+        ("grind", Manner::Grinding),
         ("okf", Manner::Skill),
     ]
     .map(|(name, manner)| {
@@ -48,6 +49,8 @@ enum Manner {
     Cancellable,
     /// It holds the thread it runs on.
     Blocking,
+    /// The same, and it can be cancelled as far as anyone is told.
+    Grinding,
     /// It loads a skill, which is a turn to send.
     Skill,
 }
@@ -70,7 +73,7 @@ impl SlashCommand for Works {
     }
 
     fn cancellable(&self) -> bool {
-        self.manner == Manner::Cancellable
+        matches!(self.manner, Manner::Cancellable | Manner::Grinding)
     }
 
     async fn completions(
@@ -92,7 +95,7 @@ impl SlashCommand for Works {
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         match self.manner {
-            Manner::Blocking => {
+            Manner::Blocking | Manner::Grinding => {
                 // What it says wakes the loop, which must not then wait for this thread.
                 services.print("one moment");
                 self.gates.block(Call::Command);

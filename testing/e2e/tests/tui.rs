@@ -30,6 +30,13 @@ const SETTLED: &str = "Shift+Enter Newline";
 /// How long the surface has to reach a state before the test calls it stuck.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// How long after something came on screen the next key is typed.
+///
+/// A box takes no key that was typed before it was on screen, and the surface knows that
+/// it is only once it has drawn the frame and found no key left to read. A test sees the
+/// frame before that, and types faster than anyone can.
+const REACTION: Duration = Duration::from_millis(30);
+
 /// What a terminal says to the query the surface makes once its first frame is up.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Terminal {
@@ -54,6 +61,8 @@ struct Surface {
     /// Everything the surface wrote, unread: the screen keeps what a person sees,
     /// and a sequence that draws nothing, such as a clipboard request, is only here.
     raw: String,
+    /// When it wrote last, as far as the test has read.
+    wrote: Instant,
 }
 
 impl Surface {
@@ -198,6 +207,7 @@ impl Surface {
             seen,
             screen: Screen::new(80, 24),
             raw: String::new(),
+            wrote: Instant::now(),
         }
     }
 
@@ -226,10 +236,12 @@ impl Surface {
     fn take(&mut self, chunk: &str) {
         self.raw.push_str(chunk);
         self.screen.feed(chunk);
+        self.wrote = Instant::now();
     }
 
     /// Type at the surface, the way a keyboard does.
     fn type_at(&mut self, text: &str) {
+        std::thread::sleep(REACTION.saturating_sub(self.wrote.elapsed()));
         let mut keys = self.keys.lock().expect("the key writer");
         keys.write_all(text.as_bytes())
             .expect("the pty takes the keys");
@@ -4649,9 +4661,10 @@ fn cancelling_compact_with(cancel: &str) {
         assert!(Instant::now() < deadline, "the summarizer was never asked");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Other keys typed while it waits are ignored: they neither cancel it nor end up
-    // in the prompt of the next turn.
+    // Other keys typed while it waits do not cancel it. They are the draft of the next
+    // prompt, and cancelling leaves that alone.
     surface.type_at("xyz");
+    surface.wait_for("\u{2502} xyz");
     surface.type_at(cancel);
     surface.wait_for("Compaction cancelled; nothing was changed.");
     assert!(
@@ -4665,6 +4678,9 @@ fn cancelling_compact_with(cancel: &str) {
         "a cancelled compaction commits nothing"
     );
 
+    surface.wait_for("\u{2502} xyz");
+    surface.type_at("\u{7f}\u{7f}\u{7f}");
+    surface.wait_until_gone("xyz");
     turn(&mut surface, "third question", "third answer");
     surface.type_at("/compact\r");
     wait_for_edits(&mut surface, scratch.path(), 1);
@@ -5684,10 +5700,10 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     );
 
     surface.type_at("/worktree rm ahead\r");
-    surface.wait_for("ahead of main");
     surface.wait_for("Remove worktree");
     surface.type_at("\u{1b}[B");
     surface.press_until_gone("\r", "Remove worktree");
+    surface.wait_for("ahead of main");
     surface.wait_for("branch agents/ahead is kept");
     assert!(!ahead.exists(), "the worktree itself was still removed");
     assert!(
@@ -7377,7 +7393,7 @@ fn the_theme_list_previews_a_row_and_backing_out_restores_the_page() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = start_truecolor(scratch.path(), &mock);
-    surface.wait_for(SETTLED);
+    surface.wait_until_ready();
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
 
@@ -7402,7 +7418,7 @@ fn a_theme_taken_from_the_list_is_the_one_the_next_start_opens_in() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = start_truecolor(scratch.path(), &mock);
-    surface.wait_for(SETTLED);
+    surface.wait_until_ready();
     surface.type_at("/theme\r");
     surface.wait_for("Enter Choose");
     surface.type_at("j\r");
@@ -7731,7 +7747,7 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.type_at("\u{1b}[13;2u");
     surface.type_at("before release");
     surface.wait_for("before release");
-    surface.type_at("\r");
+    surface.press_until_gone("\r", "Which target?");
 
     surface.wait_for("╭─ Checks");
     surface.wait_for("Which checks should run?");
@@ -7746,7 +7762,7 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.wait_for("› [ ] Lint");
     surface.type_at(" ");
     surface.wait_for("› [x] Lint");
-    surface.type_at("\r");
+    surface.press_until_gone("\r", "╭─ Checks");
 
     surface.wait_for("╭─ Banner text");
     surface.wait_for("What should the banner say?");
@@ -7755,7 +7771,8 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.type_at("first line");
     surface.type_at("\u{1b}[13;2u");
     surface.type_at("second line");
-    surface.type_at("\r");
+    surface.wait_for("second line");
+    surface.press_until_gone("\r", "╭─ Banner text");
     surface.wait_for("recorded your answers");
     surface.wait_until_idle();
     let screen = surface.screen.text();

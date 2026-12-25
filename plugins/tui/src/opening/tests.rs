@@ -280,7 +280,7 @@ impl Desk {
             if done(self) {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            a_millisecond().await;
         }
         panic!("never {what}; the screen:\n{}", self.screen());
     }
@@ -1199,10 +1199,54 @@ async fn released(lines: &[&str], set_up: impl FnOnce(&FakeTree)) -> Desk {
 
 /// Give the surface time to send more than it should.
 pub(crate) async fn settled() {
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    for _ in 0..2000 {
+        a_millisecond().await;
+    }
+}
+
+/// Let a box stand until it takes an answer, which goes by the clock on the wall.
+async fn stood() {
+    let since = std::time::Instant::now();
+    while since.elapsed() < SETTLE + Duration::from_millis(100) {
+        std::thread::sleep(Duration::from_millis(1));
+        a_millisecond().await;
+    }
+}
+
+/// Let a millisecond go by on a paused clock.
+///
+/// The clock moves on by itself when nothing is left to do, which is never while a command
+/// sits on the blocking pool. A beat for each millisecond that really passes moves it then.
+pub(crate) async fn a_millisecond() {
+    const STEP: Duration = Duration::from_millis(1);
+    thread_local!(static BEATS: Arc<Notify> = {
+        let beats = Arc::new(Notify::new());
+        let heard = Arc::downgrade(&beats);
+        std::thread::spawn(move || {
+            while let Some(beats) = heard.upgrade() {
+                beats.notify_one();
+                drop(beats);
+                std::thread::sleep(STEP);
+            }
+        });
+        beats
+    });
+    let beats = BEATS.with(Arc::clone);
+    tokio::select! {
+        () = tokio::time::sleep(STEP) => {}
+        () = beats.notified() => tokio::time::advance(STEP).await,
+    }
 }
 
 impl Desk {
+    /// Take the first row of a list that came up while the person could be writing: it has
+    /// none marked, and takes no key until it has stood for a while.
+    async fn takes_the_first_row(&self) {
+        stood().await;
+        self.press(KeyCode::Down, KeyModifiers::NONE);
+        self.press(KeyCode::Enter, KeyModifiers::NONE);
+    }
+
     pub(crate) fn recall(&self) -> Vec<String> {
         self.shared.app().history.entries().to_vec()
     }
@@ -1491,7 +1535,10 @@ async fn what_waits_behind_a_question_comes_back_unless_something_was_done() {
     for key in [KeyCode::Esc, KeyCode::Enter] {
         let desk = behind_does(Did::AsksAndPrints);
         desk.shows("Remove it?").await;
-        desk.press(key, KeyModifiers::NONE);
+        match key {
+            KeyCode::Enter => desk.takes_the_first_row().await,
+            _ => desk.press(key, KeyModifiers::NONE),
+        }
         desk.draft_is("then this").await;
         settled().await;
         assert!(desk.host.took().is_empty(), "{key:?}");
@@ -1521,7 +1568,10 @@ async fn what_waits_behind_a_page_and_a_question_comes_back() {
         let desk = behind_does(did);
         for (shown, key) in steps {
             desk.shows(shown).await;
-            desk.press(key, KeyModifiers::NONE);
+            match key {
+                KeyCode::Enter => desk.takes_the_first_row().await,
+                _ => desk.press(key, KeyModifiers::NONE),
+            }
         }
         desk.draft_is("then this").await;
         settled().await;
@@ -1843,7 +1893,7 @@ async fn a_key_waits_for_the_terminals_answer_and_leaving_does_not_wait_for_ever
 /// No key is read until the terminal says what it can do, which can be long after the
 /// question came up: what was typed meanwhile was typed at something else, and however
 /// late it is read it grants nothing.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     let mut desk = Desk::new();
     let (answer, answered) = oneshot::channel::<bool>();
@@ -1857,7 +1907,7 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.writes("x");
 
-    tokio::time::sleep(SETTLE + Duration::from_millis(100)).await;
+    stood().await;
     answer.send(false).expect("it is waited for");
     // Keys are read in order, so the last one says the others were.
     desk.draft_is("x").await;
@@ -1865,7 +1915,7 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     assert_eq!(desk.shared.app().startup_pick, None);
 
     // Typed at the question, the same keys answer it.
-    tokio::time::sleep(SETTLE + Duration::from_millis(100)).await;
+    stood().await;
     desk.press(KeyCode::Down, KeyModifiers::NONE);
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.until("answered", |desk| desk.host.answered.asked())

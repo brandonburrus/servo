@@ -38,7 +38,9 @@ use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
+use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
+use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -836,6 +838,8 @@ pub(crate) enum Action {
     Edit,
     /// Stop the turn that is running.
     Interrupt,
+    /// Stop the command that is running.
+    Cancel,
     /// Leave, or ask first when that would end something.
     Quit,
     /// Answer the approval request on screen.
@@ -870,10 +874,11 @@ const FILES_FRESH: Duration = Duration::from_secs(5);
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 
 /// What has the keyboard: the first of these that is up. One that another is in front of
-/// is off the screen.
+/// is off the screen, so what a command waits at hides everything that grants something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Front {
+pub(crate) enum Front {
     Startup,
+    Modal,
     Approval,
     Leaving,
     Permission,
@@ -1292,8 +1297,13 @@ pub(crate) struct App {
     /// The lines handed to the running turn that the session has not said it took,
     /// oldest first.
     pub(crate) handed: Vec<Line>,
-    /// A command that can be cancelled is running, and takes every other key.
+    /// Whether a command, or the skills of a line, are at work beside the loop.
+    pub(crate) running: bool,
+    /// Whether that is a command that `Esc` cancels, and has not been asked to stop yet.
     pub(crate) cancellable: bool,
+    /// Whether the line read last was let go from the ones that waited, so that the person
+    /// may be writing another when what it asks for comes up.
+    pub(crate) released: bool,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1328,8 +1338,6 @@ pub(crate) struct App {
     /// The keys the surface answers, which a person's `keybinds.json` laid over the
     /// defaults. The surface that owns this app hands it the one it loaded.
     pub(crate) keymap: Arc<Keymap>,
-    /// The `/keybinds` screen, while it has the keyboard.
-    pub(crate) keybinds: Option<crate::keybinds::Editor>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
@@ -1379,12 +1387,13 @@ pub(crate) struct App {
     /// walk and a deletion alike, without any of them knowing about the list. It is
     /// closed for the one mention it was closed on, so the next one still offers.
     closed: Option<(u64, usize)>,
-    /// The list a command is asking the person to choose from, while it waits.
-    pub(crate) picker: Option<crate::picker::Picker>,
+    /// What a command waits for the person at. Nothing else is drawn that takes a key
+    /// while it is up, so an `Enter` meant for a list never grants anything.
+    modal: Option<Modal>,
+    /// Whether the person has left, so that nobody answers a command any more.
+    unattended: bool,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<crate::aside::Aside>,
-    /// The page a command is showing until the person closes it, while it waits.
-    pub(crate) page: Option<crate::pager::Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// Which startup choice is marked. None is until an arrow marks one: the question
@@ -1503,7 +1512,9 @@ impl App {
             plugin_status: None,
             activity: None,
             handed: Vec::new(),
+            running: false,
             cancellable: false,
+            released: false,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1514,7 +1525,6 @@ impl App {
             waiting: Held::default(),
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
-            keybinds: None,
             commands: CommandLevel::default(),
             candidates: Vec::new(),
             offered: Offered::default(),
@@ -1530,9 +1540,9 @@ impl App {
             scanned: None,
             walk: None,
             closed: None,
-            picker: None,
+            modal: None,
+            unattended: false,
             aside: None,
-            page: None,
             startup: None,
             startup_pick: None,
             startup_standing: Standing::default(),
@@ -1889,9 +1899,10 @@ impl App {
     }
 
     /// What has the keyboard, which is what the view draws in front.
-    fn front(&self) -> Front {
+    pub(crate) fn front(&self) -> Front {
         match () {
             () if self.startup.is_some() => Front::Startup,
+            () if self.modal.is_some() => Front::Modal,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -1912,9 +1923,11 @@ impl App {
             ..
         } = &mut self.conversation;
         let startup = self.startup.is_some().then_some(&mut self.startup_standing);
+        let modal = self.modal.as_mut().map(|up| &mut up.standing);
         let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
         [
             (Front::Startup, startup),
+            (Front::Modal, modal),
             (
                 Front::Approval,
                 approval.as_mut().map(|open| &mut open.standing),
@@ -2004,15 +2017,24 @@ impl App {
         let Some(down) = notch(event) else {
             return false;
         };
+        if self.modal_seen() == Some(false) {
+            return self.beneath_modal(|app| app.wheel(event));
+        }
+        if let Some(moved) = self.modal_wheel(event) {
+            return moved;
+        }
         // A question goes over the `/agents` screen and gives the place back.
-        let asked = self.approval.is_some()
+        let asked = self.modal.is_some()
+            || self.approval.is_some()
             || self.leaving.is_some()
             || !self.permissions.is_empty()
             || self.question.is_some();
         if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
             return screen.wheel(event);
         }
-        if let Some(moved) = self.wheel_box(event.row, down) {
+        if self.modal.is_none()
+            && let Some(moved) = self.wheel_box(event.row, down)
+        {
             return moved;
         }
         let before = (self.scroll, self.follow);
@@ -2112,6 +2134,13 @@ impl App {
     /// The editor shares the surface's process group, so a turn that is running
     /// would be sent the Ctrl+C the person types into it.
     fn edit(&mut self) -> Action {
+        if self.running {
+            self.warning(
+                "A command is running",
+                "wait for the command to end, then open the editor",
+            );
+            return Action::None;
+        }
         if self.status.busy() {
             self.warning(
                 "A turn is running",
@@ -2137,6 +2166,11 @@ impl App {
     /// answer alone is modal in the same way as approval, and a paste is no more a key it
     /// answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
+        match self.modal_seen() {
+            Some(true) => return self.modal_paste(text),
+            Some(false) => return self.beneath_modal(|app| app.paste(text)),
+            None => {}
+        }
         if self.approval.is_some() || self.leaving.is_some() {
             return;
         }
@@ -2192,6 +2226,7 @@ impl App {
         if !self.waiting.takes() {
             // Nothing waits, so whatever is sent from here on they sent themselves.
             self.seen = true;
+            self.released = false;
             let action = self.read_line(line);
             // A line handed back to the field was not sent, and its walk goes on.
             if self.input.is_empty() {
@@ -2222,6 +2257,7 @@ impl App {
             return Some(Action::None);
         }
         let line = self.waiting.next(idle)?;
+        self.released = true;
         Some(self.read_line(line))
     }
 
@@ -2361,6 +2397,23 @@ impl App {
         self.steering.push(SteeredLine { turn, text: line });
     }
 
+    /// A command begins, whose line is the block at `line` when it is shown.
+    pub(crate) fn begin_command(&mut self, line: Option<usize>) {
+        self.own = Own {
+            line,
+            said: Vec::new(),
+        };
+    }
+
+    /// Do `say` for the running command, whose own the blocks that it adds are.
+    pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
+        let from = self.blocks.len();
+        let out = say(self);
+        let to = self.blocks.len();
+        self.own.said.extend(from..to);
+        out
+    }
+
     /// Take what the session opened with off the screen as a line goes to it, once the
     /// person has had it in front of them.
     fn put_startup_warnings_away(&mut self) {
@@ -2371,7 +2424,29 @@ impl App {
 
     /// A block a command printed.
     pub(crate) fn said(&mut self, markdown: &str) {
-        self.push_block(Block::Output(markdown.to_owned()));
+        self.by_command(|app| app.push_block(Block::Output(markdown.to_owned())));
+    }
+
+    /// The running command failed: its line says so too, when it is shown.
+    pub(crate) fn command_failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
+        let line = self.own.line.or_else(|| self.last_line());
+        self.unmark(line);
+        self.by_command(|app| app.report(problem, hint));
+    }
+
+    /// Whether the running command has put anything in the transcript.
+    pub(crate) fn said_something(&self) -> bool {
+        !self.own.said.is_empty()
+    }
+
+    /// Take what the command said off the transcript, for the session it moves to.
+    pub(crate) fn take_own(&mut self) -> Vec<Block> {
+        let said = std::mem::take(&mut self.own.said);
+        // The last one first, so that the others stay where they are said to be.
+        let own = said.into_iter().rev().map(|at| self.remove_block(at));
+        let mut own: Vec<Block> = own.collect();
+        own.reverse();
+        own
     }
 
     /// A line the surface could not send, given back to be tried again, with the reason
@@ -2449,6 +2524,9 @@ impl App {
     /// Give back the lines sent since `position`, for `why`, and leave the ones that waited
     /// then.
     pub(crate) fn give_back_since(&mut self, position: Position, why: &str) {
+        if self.modal.is_some() {
+            return self.beneath_modal(|app| app.give_back_since(position, why));
+        }
         let field_is_empty = self.input.is_empty();
         let back = self.waiting.take_back_since(position, field_is_empty);
         self.come_back(back, Some(why));
@@ -2457,6 +2535,9 @@ impl App {
     /// Give back what will not be sent: `failed`, when a line did not go, and every line
     /// waiting behind it.
     fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
+        if self.modal.is_some() {
+            return self.beneath_modal(|app| app.take_back(failed, why));
+        }
         let back = self.waiting.take_back(failed, self.input.is_empty());
         self.come_back(back, why);
     }
@@ -2539,6 +2620,9 @@ impl App {
     fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
         if commands.is_empty() {
             return;
+        }
+        if self.modal.is_some() {
+            return self.beneath_modal(|app| app.keep_to_recall(commands, why));
         }
         self.come_back_to_draft(false);
         for command in commands {
@@ -2820,11 +2904,17 @@ impl App {
         }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
-        // Approval takes precedence over the question about leaving, that over a
-        // permission question, that over an owner question (see [`permission`]), and a
-        // question over the `/agents` screen or a floated answer: whichever modal is on
-        // top is the one that answers, and what it does not take is dropped rather than
-        // passed to the view behind it.
+        match self.modal_seen() {
+            Some(true) => {
+                self.modal_key(&keymap, &key);
+                return Action::None;
+            }
+            // It was typed at what was there before.
+            Some(false) => return self.beneath_modal(|app| app.handle(key)),
+            None => {}
+        }
+        // In the order of [`Front`]: whichever box is on top is the one that answers, and
+        // what it does not take is dropped rather than passed to the view behind it.
         if let Some(approval) = &self.approval {
             // The end of the command counts as read once the box is paged there, so only by
             // a key that was typed at the box.
@@ -3310,6 +3400,32 @@ impl App {
 
     /// Do what a key of the field or the transcript is bound to.
     fn perform(&mut self, action: KeyAction) -> Action {
+        if self.running && matches!(action, KeyAction::Interrupt | KeyAction::Cancel) {
+            return self.stop_command(action);
+        }
+        self.do_key(action)
+    }
+
+    /// `Esc` or `Ctrl+C` while a command runs: it is what is stopped when that is possible.
+    /// Otherwise the key does what it always does, and none of what waits behind the
+    /// command goes.
+    fn stop_command(&mut self, key: KeyAction) -> Action {
+        if std::mem::take(&mut self.cancellable) {
+            return Action::Cancel;
+        }
+        let asked = self.do_key(key);
+        // After the key, which clears the draft that the lines come back to.
+        self.give_back_because(
+            None,
+            match asked {
+                Action::Quit => "you asked to quit",
+                _ => "you asked to stop",
+            },
+        );
+        asked
+    }
+
+    fn do_key(&mut self, action: KeyAction) -> Action {
         match action {
             KeyAction::Newline => self.input.insert("\n"),
             // The alternate submit: with a turn running, the other of steering and
@@ -3812,6 +3928,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod conversation;
+pub(crate) mod modal;
 pub(crate) mod permission;
 
 #[cfg(test)]
