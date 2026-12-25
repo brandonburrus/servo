@@ -2,6 +2,10 @@
 
 ## 2026-12-24
 
+- The owner approved `servo session move` ([ADR-0094](adr/0094-a-closed-session-can-be-moved.md)), `servo -p`, `servo run --max-time`, and the
+  [commands of `F170`](tech/surfaces.md#cli-surface). `-p` acts as if typed, slash commands and `!` included.
+- A review of those contracts changed how agents, forks, and `/undo` follow a [move](tech/starting-sessions.md#moving-a-session), and how a run
+  that hits `--max-time` ends. The owner approved `FrontendStart.prompt`, and hooks outside a session for later (`F174`).
 - The owner refused `--cwd` from a `bash` call, before a command and after `run`, and approved [what the SDK gains](tech/starting-sessions.md#what-the-sdk-gains) for `F169`.
 - [Starting and resuming](tech/starting-sessions.md#resuming): how many matching titles are listed, an empty session, and how to
   send a word that looks like an ID.

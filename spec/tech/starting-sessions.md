@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Starting and resuming sessions
 
 **Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); not on `main` yet · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0093](../adr/0093-a-run-can-be-trusted-without-saving-it.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0093](../adr/0093-a-run-can-be-trusted-without-saving-it.md), [ADR-0094](../adr/0094-a-closed-session-can-be-moved.md)
 
 `servo run` can continue a session, choose a model, and make a worktree. Plain `servo` can do none
 of these when it starts, and neither can work in a folder other than the one it was typed in. This
@@ -20,10 +20,12 @@ spec gives both the same start options.
 
 ```
 servo [-r|--resume [SESSION]] [-m|--model M] [--effort LEVEL] [--permissions MODE]
-      [--worktree[=NAME] | --no-worktree]
+      [--worktree[=NAME] | --no-worktree] [-p|--prompt TEXT]
 servo run -r|--resume [ID] <task|->
 servo --cwd DIR [command]
 servo run --cwd DIR <task|->
+servo run --max-time TIME <task|->
+servo session move ID DIR
 ```
 
 ```sh
@@ -32,6 +34,9 @@ servo -r 01MAN5                           # one session, by the start of its ID
 servo -r "rate limiter" -m openai/gpt-5   # by its title, on another model
 servo run -r 01MAN5 "now run the tests"
 servo --cwd ../api doctor
+servo -p "/review the last commit"         # opens the terminal and sends it
+servo run --max-time 30m "fix the flaky test"
+servo session move 01MAN5 ~/code/new-name
 ```
 
 ## Resuming
@@ -40,6 +45,7 @@ servo --cwd ../api doctor
 [`servo session attach`](detached-sessions.md#leaving-and-coming-back) take the same argument, find the
 same session, and take the same flags. `resume` is the documented name, and `attach` is its alias.
 
+- **An ID or the start of one matches in either case**, here and in every other command that takes one.
 - **On plain `servo`** the word after `-r` is always the session, since no command can follow it. It is
   an ID, the start of one, or words from a title, matched as `/resume` matches them and in the same
   sessions: those of the repository with all of its worktrees. Words that fit several exit `2` and list
@@ -88,11 +94,40 @@ Trust finds a project's root the same way.
 
 A session whose folder no longer exists cannot be continued, and no request is sent for it.
 
-- **By ID or title** it is refused with exit code `2`, naming the folder.
+- **By ID or title** it is refused with exit code `2`, naming the folder. The hint says to put it back, or to use
+  [`servo session move`](#moving-a-session).
 - **Without an ID** it is not considered, since it belongs to no checkout. When nothing is left, the hint
   names `servo session ls --all`, which still lists it.
 - **In the terminal**, `/resume` and `/sessions` say the same in a line and stay where they are. A
   [preview](sessions-screen.md#preview) shows its last messages and takes none.
+
+### Moving a session
+
+`servo session move <id> <dir>` gives a stored session another folder, for a project that was renamed or moved
+([ADR-0094](../adr/0094-a-closed-session-can-be-moved.md)). It prints `Moved <id> from <old> to <new>`.
+
+- **`<id>`** is an ID or the start of one, never a title. **`<dir>`** is any folder that exists, stored with its links
+  resolved. It need not be the same repository, because a new clone is a common case. The same folder says so and exits `0`.
+- **It is refused with exit code `2`** when a process has the session or one of its agents open, for an agent's own session, and when
+  commands that a killed Servo left behind cannot be settled.
+- **No file is moved.** Config, trust, and the sandbox of the new folder apply from the next resume.
+- **Agents move with it.** Each one whose folder is the old one or inside it gets `session.moved` in its own log, for the same place under
+  the new one. One whose place does not exist there stays as it is and is named in the output.
+- **An agent is continued in the new place too.** Where it works is in its parent's `agent.queued`, which is not rewritten, so a `cwd` or
+  `worktree.source` there that is at or below the `from` of a later move of the parent is read as the same place under its `to`. An agent with
+  a worktree then goes on from its branch. A new clone that does not have the branch refuses it, naming the branch.
+- **The locks of the session and its agents are held until the last write.** Agents are written first and the session last, so after a crash
+  the same command finishes the move. It passes over an agent whose last move is already this one.
+- **The session's permission answers are dropped**, as for a [fork](permissions.md#what-a-session-remembers), since they were given for other
+  files. Its mode stays.
+- **The model is told once**, with the next message, that its folder changed from one to the other. Instruction files that it was
+  shown before the move are shown again.
+- **`/undo` starts over in the new folder**, or it could write the old folder's files over the new ones. The `checkpoints` plugin records which
+  checkout its history is of, and in any other one the first snapshot is a new baseline, with no restore point. A history that names none is of
+  the folder in `session.created`.
+- **A fork works in the present folder of its source**, also one made at a turn from before the move, and its model is told as well.
+- **A move is not activity**, as a rename is not, so it does not make an old session the latest one.
+- **Refused from a `bash` call**, and left out of the agent's help.
 
 ## `--cwd`
 
@@ -128,10 +163,40 @@ as it does for `--permissions`.
 These carry the choices to a frontend, and all of them add to what is there:
 
 - `FrontendStart.effort` and `FrontendStart.worktree`, beside the `model` it has.
+- `FrontendStart.prompt`, an `Option<String>`: a line for the surface to submit as if typed, for [`--prompt`](#--prompt). `task` stays what it is, text
+  that goes to the model as it stands.
 - `Opened.notes`: what to tell the owner about where a session works, such as the worktree made for it. Nothing is wrong,
   so they are not `warnings`.
 - The module `resume`, with the title matcher and the search for a checkout. The CLI and `/resume` both use it, so the
   same words name the same session in both.
+
+## `--prompt`
+
+`servo -p TEXT`, or `--prompt TEXT`, opens the terminal and sends the text.
+
+- **It is as if the owner had typed it in the prompt field and pressed `Enter`.** So `/name` runs a slash command, `!command` runs a
+  command, and `@` files and skills work. A command that opens a picker opens it.
+- It is sent once the terminal is ready and the trust question is answered. Leaving at that question sends nothing.
+- `worktree.auto` acts when it would for a typed line: before a message or a `!` command, and not before a slash command, so
+  `servo -p /help` makes no worktree. `--worktree` makes its own at the start, as always.
+- It goes with every option above. With `-r` it is the next message of that session.
+- Empty text, and giving it twice, exit `2`.
+- **It is not a headless run.** Other agents use `-p` for one, so without a terminal, and before a command, it exits `2`
+  and the hint names `servo run`.
+- **Refused from a `bash` call**, as plain `servo` is. That also matters for `!`, whose commands are never
+  [checked](permissions.md).
+
+## `--max-time`
+
+`servo run --max-time TIME` stops a run that takes too long. No other limit stops one that hangs.
+
+- **A whole number with `s`, `m`, or `h`**, at least `1s`: `90s`, `30m`, `2h`. Anything else, or giving it twice, exits `2`.
+- It is the time on the clock from the start of the first turn, with commands, agents, and waiting for the provider.
+- **At the limit** the run stops as `Ctrl+C` stops it, agents and commands included, also while it waits between turns. The session can be
+  resumed. Stderr says `Error: time limit reached: 30m, the limit on this run`.
+- **It exits `4`**, as for the other limits, and not `3`, because the run knows that the limit stopped it. In the log and in `--json` the turn
+  ends as `interrupted`, so no wire type changes and a script tells the two apart by the exit code.
+- It works with the `budgeting` plugin off, since it counts nothing. It is allowed from a `bash` call.
 
 ## Further options
 
@@ -235,14 +300,6 @@ CI job or a one-time look at a repository does not want.
 **The event that records `--read-only`** goes to the owner before it is built. Today only an agent's record can say that
 it is read-only. A nested run of such a session has to be read-only too.
 
-The owner accepted these commands as ideas. Each contract goes to the owner before it is built.
-
-| Command | For | To settle |
-|---|---|---|
-| `servo session move <id> <dir>` | A session whose folder was moved or renamed | A new event, since `session.created` holds the folder today; whether the new folder has to be the same repository |
-| `servo --prompt <text>` | Opening the terminal with a first message | Whether `@` files, skills, and slash commands are read from it; with `-r` |
-| `servo run --max-time <time>` | A run that hangs, which no other limit stops | The form of the time, and whether the exit code is `4` |
-
 ## Testing
 
 End-to-end tests must cover every row. They are the acceptance test for `F169`, and the last row for `F172`.
@@ -255,6 +312,9 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | Flags | Each one on a new and on a resumed session, and what a later resume has; `--worktree` with `-r`; `--no-worktree` with `worktree.auto`; `/new` after each |
 | `--cwd` | Before several commands and after `run`; a folder with other config, not trusted, missing, and a file; a relative path, and a link, which is stored resolved; twice; with `-r` alone, an ID, and a title; `--attach`, `--output-schema`, and a relative `SERVO_HOME` beside it; from a `bash` call before a command and after `run`, both refused; without `SERVO_BASH`, a `deny` for `servo run` and a `read` rule on the folder, which hold in both places |
 | Folder gone | By ID in the terminal and headless, with no request sent; without an ID; from `/resume` and `/sessions` |
+| Move | To a renamed folder, another clone, a link, the same folder, a missing one, and a file; a session that is open, one with an open agent, an agent's own, and an unknown ID; twice; a crash between two logs; agents in the folder, inside it, in a worktree, and in a place that is gone; then listing, resuming, continuing an agent with and without a worktree, forking at a turn before the move, inspecting, usage, and `/undo` with changed files in another clone; which session is the latest; an answer given before; into a folder inside the old one, twice; from a `bash` call |
+| `--prompt` | Text, a slash command, one with a picker, `!`, an `@` file, and a skill; with each other option; in a project that is not trusted, with yes and no; with `worktree.auto`, for a message, `!`, and a slash command; empty, twice, without a terminal, before a command, and from a `bash` call |
+| `--max-time` | During a request, a command, an agent, and a wait between turns; `Ctrl+C` before the limit, which exits `3`; one that ends just before; a resume afterwards; with `budgeting` off; each wrong form |
 | Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call; `--trust` with an unchanged trust store afterwards, in an agent and a worktree, with an MCP server that is not approved, and from a `bash` call; `--allow` against a `deny` of the owner and of the project, the same glob in both, and each from a `bash` call |
 
 ## Decisions
