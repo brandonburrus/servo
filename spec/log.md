@@ -2,6 +2,23 @@
 
 ## 2026-12-24
 
+- The owner approved `servo session move` ([ADR-0094](adr/0094-a-closed-session-can-be-moved.md)), `servo -p`, `servo run --max-time`, and the
+  [commands of `F170`](tech/surfaces.md#cli-surface). `-p` acts as if typed, slash commands and `!` included.
+- A review of those contracts changed how agents, forks, and `/undo` follow a [move](tech/starting-sessions.md#moving-a-session), and how a run
+  that hits `--max-time` ends. The owner approved `FrontendStart.prompt`, and hooks outside a session for later (`F174`).
+- The owner refused `--cwd` from a `bash` call, before a command and after `run`, and approved [what the SDK gains](tech/starting-sessions.md#what-the-sdk-gains) for `F169`.
+- [Starting and resuming](tech/starting-sessions.md#resuming): how many matching titles are listed, an empty session, and how to
+  send a word that looks like an ID.
+- Dropped a `servo skill add` command: `npx skills` already installs into folders that Servo reads.
+- The owner compared Servo's commands with those of six other agents and approved thirteen additions:
+  [further start options](tech/starting-sessions.md#further-options) (`F172`, [ADR-0093](adr/0093-a-run-can-be-trusted-without-saving-it.md)), `config ls --resolved`,
+  `mcp logout`, `mcp add-json`, and `session ls --limit` (`F170`), and [`servo uninstall`](tech/distribution.md#servo-uninstall) (`F173`).
+- The owner reviewed every command. Approved [start and resume options](tech/starting-sessions.md) (`F169`) with
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md): `servo -r`, `--cwd`, and sessions found from anywhere in a
+  checkout. Added small administration commands (`F170`), whose contracts are still open. For planned commands, `session attach`
+  is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
+  `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
+  commands it had left out.
 - Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
   tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
   owner decision. In `manual`, a tool that a read-only agent may not call is refused

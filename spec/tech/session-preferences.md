@@ -224,6 +224,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F94` (`
 
 - **Saving a level or model as the default from a picker**, and a source for a backup model. Both
   belong to provider setup (`F103`), and `ValueSource` can gain a variant then.
-- **A source for `-m`.** Only `servo run` takes it, and no terminal shows that run until a detached
-  one can be attached to (`S575`), which adds the source then.
+- **A source for `-m`.** Only `servo run` takes it today, and no terminal shows that run. Whichever comes
+  first adds the source: `-m` on plain `servo` ([starting sessions](starting-sessions.md#choosing-at-the-start),
+  `S770`), or attaching to a detached run (`S575`).
 - **Applying `tui.submit_while_running` on `/reload`.** Its timing stays `next session`.

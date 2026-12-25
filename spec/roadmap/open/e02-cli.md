@@ -11,6 +11,39 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
+- [ ] **F169 — Start and resume options** (M12) (P1) ([ADR-0092](../../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0094](../../adr/0094-a-closed-session-can-be-moved.md), [spec](../../tech/starting-sessions.md))
+  - [ ] **S766** — Resume in the terminal with `servo -r|--resume [SESSION]`, by ID or title, as the same operation as `servo session resume`.
+  - [ ] **S767** — Take the ID after a space in `servo run -r ID <task>`, and refuse with exit `2` a lone word that looks like an ID.
+  - [ ] **S768** — Find the latest session, and list sessions, from anywhere in the checkout and never from another worktree. It changes what [sessions](../../tech/sessions.md), the [requirements](../../product/requirements.md), and the [journeys](../../product/journeys.md) say of "this directory".
+  - [ ] **S769** — Act as if started in another folder with `--cwd DIR`, before any command and after `run`, refused when it would continue a named session, and from a `bash` call.
+  - [ ] **S770** — Take `-m`, `--effort`, `--worktree`, and `--no-worktree` on plain `servo`, and `-m`, `--effort`, and `--permissions` when resuming in the terminal.
+  - [ ] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and give a closed session and its agents another folder with `servo session move <id> <dir>`.
+  - [ ] **S772** — Open the terminal and send a message as if typed there, slash commands and `!` included, with `servo -p|--prompt`.
+  - [ ] **S773** — Stop a headless run after a time with `servo run --max-time`.
+- [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
+  - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
+  - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
+  - [ ] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
+  - [ ] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
+  - [ ] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.
+  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping the sandbox, permission rules, redaction, and budgets.
+  - [ ] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
+  - [ ] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
+- [ ] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface))
+  - [ ] **S774** — List and remove worktrees with `servo worktree ls|rm`.
+  - [ ] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>`.
+  - [ ] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>`.
+  - [ ] **S777** — Report one project's usage with `servo usage --here`.
+  - [ ] **S778** — Say what decides a command with `servo permissions check`.
+  - [ ] **S788** — Show every setting in force and where it came from with `servo config ls --resolved`.
+  - [ ] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
+  - [ ] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.
+  - [ ] **S794** — Show only the newest sessions with `servo session ls --limit N`.
+- [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
+  - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
+- [ ] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#cli-surface))
+  - [ ] **S780** — Print a completion script for zsh, bash, or fish with `servo completions <shell>`, covering every command, alias, and flag, made from the table of verbs so that it cannot fall behind (contract open).
+  - [ ] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret (contract open).
 - [ ] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))
   - [ ] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
   - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
@@ -26,7 +59,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.
   - [ ] **S60** — Export a session as Markdown, or as its events with `--json`, without changing it, with the secrets Servo knows removed.
   - [ ] **S61** — Archive a session with its agents, hiding it from lists until it is used again.
-  - [ ] **S283** — Delete a session with its agents for good after a yes or no that names what is lost, keeping any worktree or branch that holds something, and finishing after a crash. Automatic trimming is defined separately by `F135`.
+  - [ ] **S283** — Delete a session and its agents for good with `servo session rm`, after a yes or no that names what is lost, keeping any worktree or branch that holds something, and finishing after a crash. Automatic trimming is defined separately by `F135`.
 - [ ] **F135 — Storage and memory limits** (M12) (P2) ([ADR-0061](../../adr/0061-storage-is-trimmed-before-sessions.md), [spec](../../tech/storage.md))
   - [ ] **S443** — Keep stored sessions under `session.storage.limit`, `16GiB` by default, by trimming the extras the owner allows from the least recently used sessions, deleting whole sessions only when set to, and never touching one that is open or kept.
   - [ ] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.
@@ -41,6 +74,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S340** — Hold every run to the owner's rules and to limits for a run and a day, and wait or refuse when it asks, as the automation says.
   - [ ] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
   - [ ] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
+  - [ ] **S779** — Run an automation's check once with `servo automation test`, showing what it finds, starting nothing, and marking nothing as seen.
 - [ ] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))
   - [ ] **S717** — Serve a whole app over standard input and output with `servo rpc`: find, watch, open, and end sessions, ask about trust first, and pass each session's own messages on.
   - [ ] **S718** — Make the conversation in the session's host, as blocks that every surface draws, and use them in the terminal.
