@@ -139,10 +139,12 @@ fn spellings_parse_back_and_the_stricter_one_is_greater() {
     for mode in PermissionMode::MODES {
         assert_eq!(PermissionMode::parse(mode.as_str()), Some(mode));
     }
-    assert_eq!(PermissionMode::parse("auto"), None);
-    assert_eq!(PermissionMode::All.next(), PermissionMode::Manual);
+    assert_eq!(PermissionMode::parse("sometimes"), None);
+    assert_eq!(PermissionMode::All.next(), PermissionMode::Auto);
+    assert_eq!(PermissionMode::Auto.next(), PermissionMode::Manual);
     assert_eq!(PermissionMode::Manual.next(), PermissionMode::All);
-    assert!(PermissionMode::Manual > PermissionMode::All);
+    assert!(PermissionMode::Manual > PermissionMode::Auto);
+    assert!(PermissionMode::Auto > PermissionMode::All);
 
     for verdict in [
         PermissionVerdict::Allow,
