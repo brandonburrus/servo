@@ -11,13 +11,14 @@ gen_ai.chat kind=Client parent=servo.turn status=Error { description: "model req
   request.id=req-1
   servo.api=chat
   servo.body_len=12
+  servo.content.error_message=C_RETRY
   servo.encoder_version=2
   servo.outcome=retry
   servo.provider=provider-a
   servo.reasoning_effort=low
   session.id=sess-1
   turn.id=turn-1
-  event model.retry [error.kind=rate_limit, http.response.status_code=429, servo.outcome=retry]
+  event model.retry [error.kind=rate_limit, http.response.status_code=429, servo.content.error_message=C_RETRY, servo.outcome=retry]
 gen_ai.chat kind=Client parent=servo.turn status=Error { description: "model request failed" }
   error.kind=server
   gen_ai.request.attempt=1

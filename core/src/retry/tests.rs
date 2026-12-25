@@ -43,7 +43,7 @@ fn a_retry_after_is_a_floor_and_the_ceiling_still_wins() {
     assert_eq!(
         policy.delay_with(1, Some(Duration::from_secs(600)), |_| 0),
         Duration::from_secs(60),
-        "waiting ten minutes is worse than failing the turn"
+        "no single wait passes the ceiling"
     );
     // A hint shorter than the backoff does not shorten it.
     assert_eq!(
@@ -53,22 +53,94 @@ fn a_retry_after_is_a_floor_and_the_ceiling_still_wins() {
 }
 
 /// The endpoint's hint reaches here as a `Duration` built from whatever
-/// the provider parsed, so the largest one it can send is the case that
-/// shows the ceiling is a clamp and not a refusal.
-#[test]
-fn a_hint_of_any_size_waits_one_ceiling_and_is_not_a_refusal() {
-    let policy = RetryPolicy::default();
-    let hinted = Error::Status {
-        status: 429,
-        message: String::new(),
-        retry_after_ms: Some(u64::MAX),
-        api_error: None,
-    };
-    assert!(hinted.is_retryable());
-    assert_eq!(
-        policy.delay_with(1, hinted.retry_after(), |_| 0),
-        Duration::from_secs(60)
+/// the provider parsed, so the largest one it can send must not overflow the
+/// arithmetic that compares it with the waits left.
+#[tokio::test(start_paused = true)]
+async fn a_wait_the_attempts_left_cannot_reach_fails_at_once_and_says_so() {
+    for (hint, said) in [
+        (1_463_171_000, "16d 22h"),
+        (300_001, "5m"),
+        (u64::MAX, "213503982334d 14h"),
+    ] {
+        let trip = Trip::new(vec![limited("usage limit reached.", hint)]);
+        let started = tokio::time::Instant::now();
+        let outcome = attempt_with_retry(
+            &RetryPolicy::default(),
+            &CancellationToken::new(),
+            || trip.attempt(),
+            |notice| trip.notice(notice),
+        )
+        .await;
+        let error = outcome.expect_err("no attempt left would be late enough");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "HTTP 429: usage limit reached. Not retried: the endpoint asked for a wait of {said}."
+            )
+        );
+        assert_eq!(error.retry_after(), Some(Duration::from_millis(hint)));
+        assert_eq!(trip.attempts.get(), 1);
+        assert!(trip.notices().is_empty());
+        assert_eq!(started.elapsed(), Duration::ZERO, "nothing was waited for");
+    }
+}
+
+/// A limit that resets inside the waits still ahead is ridden out, one ceiling
+/// at a time.
+#[tokio::test(start_paused = true)]
+async fn a_wait_the_attempts_left_can_reach_is_cut_to_the_ceiling_and_retried() {
+    let trip = Trip::new(vec![limited("slow down", 300_000)]);
+    let outcome = attempt_with_retry(
+        &RetryPolicy::default(),
+        &CancellationToken::new(),
+        || trip.attempt(),
+        |notice| trip.notice(notice),
+    )
+    .await;
+    assert!(matches!(outcome, Ok(Some("reply"))));
+    assert_eq!(trip.notices()[0].retry_in, Duration::from_secs(60));
+}
+
+/// An endpoint that names the same wait every time is given up on when the
+/// attempts left stop covering it, not after a last one that had no chance.
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_never_shrinks_is_given_up_on_when_it_is_out_of_reach() {
+    let trip = Trip::new(vec![limited("slow down", 120_000); 10]);
+    let outcome = attempt_with_retry(
+        &RetryPolicy::default(),
+        &CancellationToken::new(),
+        || trip.attempt(),
+        |notice| trip.notice(notice),
+    )
+    .await;
+    let error = outcome.expect_err("the limit never lifts");
+    assert!(
+        error
+            .to_string()
+            .contains("Not retried again: the endpoint asked for a wait of 2m."),
+        "{error}"
     );
+    assert_eq!(
+        trip.attempts.get(),
+        5,
+        "a sixth would come a minute too early"
+    );
+}
+
+#[test]
+fn a_wait_is_said_in_its_two_largest_units() {
+    for (seconds, said) in [
+        (0, "0s"),
+        (59, "59s"),
+        (60, "1m"),
+        (61, "1m 1s"),
+        (3_600, "1h"),
+        (3_661, "1h 1m"),
+        (90_061, "1d 1h"),
+        (86_460, "1d"),
+    ] {
+        assert_eq!(wait_label(Duration::from_secs(seconds)), said);
+    }
 }
 
 #[test]
@@ -139,6 +211,16 @@ fn status(status: u16) -> Error {
         status,
         message: "no".to_owned(),
         retry_after_ms: None,
+        api_error: None,
+    }
+}
+
+/// A 429 whose endpoint named the wait it wants.
+fn limited(message: &str, retry_after_ms: u64) -> Error {
+    Error::Status {
+        status: 429,
+        message: message.to_owned(),
+        retry_after_ms: Some(retry_after_ms),
         api_error: None,
     }
 }

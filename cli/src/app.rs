@@ -612,7 +612,7 @@ impl Prepared {
         hint::Context {
             provider,
             api: self.config.endpoint.api.clone(),
-            base_url: self.config.endpoint.base_url.clone(),
+            base_url: servo_agent_sdk::redacted_url(&self.config.endpoint.base_url),
             key,
         }
     }

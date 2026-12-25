@@ -2,6 +2,13 @@
 
 ## 2026-12-24
 
+- A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
+  connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
+  The hint under it no longer prints a password or query key written into `base_url`.
+- A request whose endpoint asks for a longer wait than every retry left fails at once and names the wait, where it used to
+  be tried six times ([ADR-0096](adr/0096-a-wait-past-every-retry-is-not-retried.md)). `model.retry` carries the reason and the
+  attempt limit, so the [activity line](tech/surfaces.md) counts down and says why, and the terminal no longer draws one
+  failed request as both an error and a warning.
 - The owner approved `servo session move` ([ADR-0094](adr/0094-a-closed-session-can-be-moved.md)), `servo -p`, `servo run --max-time`, and the
   [commands of `F170`](tech/surfaces.md#cli-surface). `-p` acts as if typed, slash commands and `!` included.
 - A review of those contracts changed how agents, forks, and `/undo` follow a [move](tech/starting-sessions.md#moving-a-session), and how a run

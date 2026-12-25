@@ -537,6 +537,57 @@ fn a_quit_straight_after_a_send_names_the_session_it_kept() {
     );
 }
 
+/// A rate limit is waited out with a countdown and the endpoint's reason on the
+/// activity row, and leaves nothing behind when the next attempt answers. A limit
+/// that no attempt can outlast is one error, at once, and not a warning as well.
+#[test]
+fn a_rate_limit_counts_down_and_a_spent_limit_is_one_error() {
+    let limited = |retry_after_s: u64, message: &str| Reply {
+        status: Some(429),
+        retry_after_s: Some(retry_after_s),
+        error_body: Some(serde_json::json!({"error": {"message": message}})),
+        ..Reply::default()
+    };
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        limited(3, "slow down"),
+        Reply {
+            text: Some("the second attempt answered".to_owned()),
+            ..Reply::default()
+        },
+        limited(1_463_171, "monthly limit reached"),
+        Reply {
+            text: Some("the limit was raised".to_owned()),
+            ..Reply::default()
+        },
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("first\r");
+    surface.wait_for_row("Retrying in ", &["s, attempt 2 of 6: slow down"]);
+    surface.wait_for("the second attempt answered");
+    surface.wait_until_idle();
+    let screen = surface.screen.text();
+    assert!(!screen.contains("Retrying"), "{screen}");
+    assert!(!screen.contains("Error:"), "{screen}");
+
+    surface.type_at("second\r");
+    surface.wait_for("a wait of 16d 22h.");
+    surface.wait_until_idle();
+    // The answer to one more line is drawn after all the failed turn had to say.
+    surface.type_at("third\r");
+    surface.wait_for("the limit was raised");
+    let screen = surface.screen.text();
+    assert_eq!(
+        screen.matches("monthly limit reached").count(),
+        1,
+        "{screen}"
+    );
+    assert_eq!(screen.matches("Error:").count(), 1, "{screen}");
+    assert!(!screen.contains("Warning:"), "{screen}");
+}
+
 #[test]
 fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
