@@ -111,7 +111,7 @@ This config sets mcp.servers. Project /path/to/project is not trusted.
 Trust this project and load its config?
 
   Trust
-  Decline
+  Decline and quit
 ```
 
 With no gated keys it reads `Project /path/to/project is not trusted.` and
@@ -127,10 +127,13 @@ config. The answer checks the content again and refuses the grant if it changed
 while the question was open. Declining follows the user-only
 `trust.deny_behavior`:
 
-- `quit` (default): exit without starting a session.
+- `quit` (default): exit without starting a session, and print a line that names
+  `servo trust grant`. The choice reads `Decline and quit`. Lines you sent before
+  you declined are kept in your input history.
 - `no_config`: start with every layer of the untrusted project's config skipped
-  and a visible notice naming its keys. Lines you sent before you declined
-  [come back unsent](/reference/built-in-plugins/tui/#lines-sent-early).
+  and a warning naming its keys. The choice reads
+  `Decline and open without its config`. Lines you sent before you declined
+  [come back unsent](/reference/built-in-plugins/tui/#lines-that-wait).
 
 ### How gated keys are named
 
