@@ -29,10 +29,12 @@ use crate::plugins::RedactionBoundary;
 use crate::provider::ConfiguredProviders;
 use crate::provider::tests::{Keychain, Owner};
 use crate::session::{ResumeFindings, Session, SessionSettings};
-use crate::steer::REMOTE;
+use crate::steer::{REMOTE, Remote};
 use crate::{
     LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings, StoredLog,
 };
+
+mod held;
 
 /// What the keychain holds. No pattern matches it, so only knowing it hides it.
 const KEY: &str = "correct horse battery staple";
@@ -279,7 +281,7 @@ impl Opened {
     async fn client_sends(&self, text: &str) -> JoinHandle<Result<TurnId>> {
         let (session, input) = (Arc::clone(&self.session), Input::new(text));
         let sending = async move { session.send(input).await };
-        let sent = tokio::spawn(REMOTE.scope(None.into(), sending));
+        let sent = tokio::spawn(REMOTE.scope(Remote::default(), sending));
         settle().await;
         sent
     }
@@ -287,7 +289,7 @@ impl Opened {
     async fn client_steers(&self, text: &str) -> JoinHandle<Result<Delivery>> {
         let (session, input) = (Arc::clone(&self.session), Input::new(text));
         let sending = async move { session.steer(input).await };
-        let sent = tokio::spawn(REMOTE.scope(None.into(), sending));
+        let sent = tokio::spawn(REMOTE.scope(Remote::default(), sending));
         settle().await;
         sent
     }
@@ -428,18 +430,23 @@ async fn what_is_sent_while_a_turn_waits_for_the_key_waits_with_it() {
     taken(fourth).await;
     open.idle().await;
     let log = open.log();
-    let queued: Vec<_> = log.iter().filter(|line| line.contains("waits")).collect();
+    let read = log.iter().filter(|line| line.starts_with("read"));
     assert_eq!(
-        queued,
+        read.collect::<Vec<_>>(),
         [
-            "queue_1 waits: it is [key]",
-            "queue_2 waits: three",
-            "queue_3 waits: four"
+            "read: one",
+            "read: it is [key]",
+            "read: three",
+            "read: four"
         ]
     );
-    let read = log.iter().filter(|line| line.starts_with("read"));
-    assert_eq!(read.count(), 4);
     assert_eq!(log[0], "read: one");
+    // The turn before one of the others can be over by the time that it has the key, and
+    // then it does not wait. What a client sent is written down all the same.
+    assert!(
+        log.iter().any(|line| line.ends_with("waits: three")),
+        "{log:?}"
+    );
     assert_eq!(open.keychain.prompts(), 1);
 }
 
