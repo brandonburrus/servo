@@ -48,7 +48,7 @@ flowchart LR
 Two words are used the same way everywhere below:
 
 - **Finished**: no turn, no queued message, no live agent, no armed `job wake`, and every agent's result
-  has been read. [Agents](subagents.md), `servo run`, and
+  has been read. The planned [workflows](workflows.md#the-graph) (`F58`) add: no run that is at work or waits with an `ask` step. [Agents](subagents.md), `servo run`, and
   [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
   turn or an agent, so a session with one is not finished.
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development

@@ -159,7 +159,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Publish the TypeScript SDK under the version-compatibility policy.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
-  Workflows, auto-merge, and web search each need a design before they are built.
+  Auto-merge and web search each need a design before they are built.
   Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
