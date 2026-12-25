@@ -295,6 +295,9 @@ impl Attended<'_> {
         );
         drop(app);
         self.fell = None;
+        if !matches!(job, Job::Open { .. } | Job::Place(_)) {
+            self.chosen = None;
+        }
         self.running = Some(Running {
             job,
             since: Instant::now(),
@@ -339,7 +342,8 @@ impl Attended<'_> {
         };
         if let Some(outgoing) = outgoing.take() {
             let mut app = self.shared.app();
-            app.taken_back(outgoing.typed(), "you asked to stop");
+            // Said again in the session that is shown next, if there is one.
+            app.by_command(|app| app.taken_back(outgoing.typed(), "you asked to stop"));
             self.dirty = true;
         }
     }

@@ -1,15 +1,17 @@
 //! Permission answers and the mode, between the surface and the session.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::FutureExt;
 use servo_agent_sdk::{
     ConfigAdmin, Error, EventPayload, FrontendServices, PermissionAnswer, PermissionId,
-    PermissionPattern, PermissionReport, Result, SessionHandle, StreamItem, Warning,
+    PermissionMode, PermissionPattern, PermissionReport, Result, SessionHandle, StreamItem,
+    Warning,
 };
 
 use super::{Attended, panicked};
+use crate::app::App;
 use crate::calls::{Came, Kind};
 use crate::held::Position;
 
@@ -28,10 +30,31 @@ pub(super) fn touches_mode(item: &StreamItem) -> bool {
     )
 }
 
-/// Move `session` to the mode after the one it is on.
-async fn cycle(session: &dyn SessionHandle) -> Result<()> {
-    let report = session.permissions().await?;
-    session.set_permission_mode(report.mode.next()).await
+/// Move `session` to the mode after the one it is on, and answer with that.
+async fn cycle(session: &dyn SessionHandle) -> Result<PermissionMode> {
+    let next = session.permissions().await?.mode.next();
+    session.set_permission_mode(next).await?;
+    Ok(next)
+}
+
+/// The mode the person moved a session to while the one that takes its place was on the
+/// way, once the session has taken it.
+#[derive(Clone, Default)]
+pub(super) struct Chosen(Arc<Mutex<Option<PermissionMode>>>);
+
+impl Chosen {
+    fn is(&self, mode: PermissionMode) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(mode);
+    }
+
+    /// Put `next` in that mode too.
+    pub(super) async fn carry(&self, next: &dyn SessionHandle) -> Result<()> {
+        let mode = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match mode {
+            Some(mode) => next.set_permission_mode(mode).await,
+            None => Ok(()),
+        }
+    }
 }
 
 /// Give the session `answer`.
@@ -133,6 +156,19 @@ fn unwritten(patterns: &[PermissionPattern], added: usize, error: &Error) -> War
     )
 }
 
+/// Say that the session is not in the mode that was asked for.
+pub(super) fn mode_refused(app: &mut App, error: &Error) {
+    let hint = crate::error_hint::hint(
+        error,
+        "/permissions shows the mode in force; set permissions.mode in your config to choose \
+         one for new sessions",
+    );
+    app.report(
+        format!("the permission mode could not be changed: {error}"),
+        hint,
+    );
+}
+
 impl Attended<'_> {
     /// Keep the status row's permission mode in step with the session.
     ///
@@ -144,6 +180,12 @@ impl Attended<'_> {
 
     /// Move the session to the mode after the one it is on.
     pub(super) fn next_mode(&mut self) {
+        // What is at work can put another session up, which has to be in the mode that
+        // the person last saw.
+        self.chosen = self
+            .running
+            .is_some()
+            .then(|| self.chosen.take().unwrap_or_default());
         self.ask_for_mode(Kind::Mode);
     }
 
@@ -154,10 +196,15 @@ impl Attended<'_> {
     fn ask_for_mode(&mut self, kind: Kind) {
         let since = self.shared.app().waiting.position();
         let modes = Arc::clone(&self.monitor.modes);
+        let chosen = self.chosen.clone();
         self.call(kind, |session| async move {
             let _turn = modes.lock().await;
             let changed = match kind {
-                Kind::Mode => cycle(&*session).await,
+                Kind::Mode => cycle(&*session).await.map(|mode| {
+                    if let Some(chosen) = chosen {
+                        chosen.is(mode);
+                    }
+                }),
                 _ => Ok(()),
             };
             Came::Mode {
@@ -181,15 +228,7 @@ impl Attended<'_> {
             app.permitted(&report);
         }
         if let Err(error) = changed {
-            let hint = crate::error_hint::hint(
-                &error,
-                "/permissions shows the mode in force; set permissions.mode in your config to choose \
-                 one for new sessions",
-            );
-            app.report(
-                format!("the permission mode could not be changed: {error}"),
-                hint,
-            );
+            mode_refused(&mut app, &error);
             app.give_back_since(since, crate::app::ERROR_ABOVE);
         }
     }

@@ -515,15 +515,18 @@ session is placed, opened, or closed.
   later.
 - **A prompt can be taken back while its session is placed.** It shows under `Queued Messages`, and
   `Esc` or `Ctrl+C` returns it to the field. Placing goes on, and the next prompt goes where it ends.
+- **A permission mode chosen while another session is on its way** goes with the person: that session
+  takes the mode before it is shown or sent anything. If it refuses, the error is shown and what was
+  to be sent comes back instead.
 - **`Esc` and `Ctrl+C` while a command runs** cancel it when the command allows that. Otherwise the
   key does what it does without one: `Ctrl+C` clears the draft or asks to leave, and `Esc` stops the
   turn. Either way the lines behind the command come back, whatever it comes to.
 - **Leaving asks about a command that cannot be cancelled, and then waits for it**, because one
   dropped halfway, such as `/reload` or `/config set`, would leave its work half done. It waits for a
   placement too, closes the session that made, and keeps the prompt in the input history.
-- **A command that closes the session and then fails** ends the surface with exit code `1`. The
-  failure is printed after the terminal is given back, and the draft and the held lines go to the
-  input history.
+- **A command that closes the session and then fails** ends the surface with exit code `1`, and so
+  does a next session that cannot be read. The failure is printed after the terminal is given back,
+  and the draft, the held lines, and the prompt that was to be sent go to the input history.
 - **A picker, an ask, a page, and the keybindings screen** get their keys from the loop, and only
   those typed [after a frame has shown them](#keys-typed-before-a-box). An ask takes the field and
   gives the draft back when it closes.

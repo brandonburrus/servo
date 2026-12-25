@@ -249,6 +249,12 @@ impl Held {
         self.lines.push_back(Waiting { position, line });
     }
 
+    /// Put `line` ahead of every other, to be drained with them.
+    pub(crate) fn push_first(&mut self, line: Line) {
+        let position = self.lines.front().map_or(self.next, |first| first.position);
+        self.lines.push_front(Waiting { position, line });
+    }
+
     /// The line whose turn it is, if it can go. `idle` is whether the session is at rest,
     /// which a command for the shell has to wait for, and everything behind it with it.
     /// Behind work, the first line waits for that to have gone well too.

@@ -202,9 +202,10 @@ impl App {
                     }
                     Some(KeyAction::PickerCancel) => {}
                     Some(_) if *typing => return,
-                    // From an Enter on, the next key is one that is bound.
-                    Some(KeyAction::ApprovalChoose) if !settled => return,
                     _ => {}
+                }
+                if !settled && Editor::changes_a_row(key) {
+                    return;
                 }
                 match editor.key(key) {
                     Outcome::Close => self.close_read(),

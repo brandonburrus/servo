@@ -246,6 +246,7 @@ async fn attend(
         stream,
         over: false,
         fell: None,
+        chosen: None,
         monitor,
         running: None,
         reply: Reply::default(),
@@ -276,6 +277,8 @@ struct Attended<'a> {
     over: bool,
     /// Why the last command failed, for whoever finds that the session went with it.
     fell: Option<command::Refused>,
+    /// The mode chosen while a command, or what puts another session up, was at work.
+    chosen: Option<permission::Chosen>,
     /// Watching the session go idle is what lets the surface leave a turn whose
     /// finish event it will never see: a log write that fails once is latched,
     /// and the actor stays silent about the turn it could not record. The probe
@@ -336,14 +339,7 @@ impl Attended<'_> {
             if self.shared.app().quit {
                 break;
             }
-            self.follow_turn();
-            // Ahead of the release, which waits for the answer a box was floated for.
-            self.reply.follow(&self.shared);
-            if self.release().await? {
-                continue;
-            }
-            // What was answered on the way here comes before the next key.
-            if self.running.as_ref().is_some_and(Running::is_over) {
+            if self.catch_up().await? {
                 continue;
             }
             self.agents.follow(&self.shared.app(), self.session);
@@ -555,6 +551,19 @@ impl Attended<'_> {
             self.refresh_permissions();
         }
         self.arrived |= changed || refresh || mode;
+    }
+
+    /// Take in what ended and send what waited for that. Says whether that is to be acted on
+    /// before the next key.
+    async fn catch_up(&mut self) -> Result<bool> {
+        self.follow_turn();
+        // Ahead of the release, which waits for the answer a box was floated for.
+        self.reply.follow(&self.shared);
+        if self.release().await? {
+            return Ok(true);
+        }
+        // Answered on the way here.
+        Ok(self.running.as_ref().is_some_and(Running::is_over))
     }
 
     /// Move the clocks, and draw when something on screen changed.
@@ -912,7 +921,9 @@ impl Attended<'_> {
         let refused = self.see_command_out(&mut again, &mut unclosed_before).await;
         // The session went with a command that failed, and nobody asked to leave.
         let fell = self.fell.take().filter(|_| self.over);
-        let kept = fell.as_ref().and_then(|_| self.shared.app().keep_all());
+        let kept = (fell.is_some() || failure.is_some())
+            .then(|| self.shared.app().keep_all())
+            .flatten();
         // A turn that ended just now can be in the stream and not in the app, because
         // nothing was reading. Folded before the close reason is
         // chosen: `/quit` straight after such a turn must not close the turn

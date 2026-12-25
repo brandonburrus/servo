@@ -2418,6 +2418,11 @@ impl App {
         };
     }
 
+    /// The session is about to be placed, and has said nothing of that yet.
+    pub(crate) fn begin_placing(&mut self) {
+        self.own.said.clear();
+    }
+
     /// Do `say` for the running command, whose own the blocks that it adds are.
     pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
         let from = self.blocks.len();
@@ -2700,6 +2705,12 @@ impl App {
             });
         }
         self.keep_queued()
+    }
+
+    /// Keep `line`, which was about to be sent, ahead of what waits behind it.
+    pub(crate) fn stays_unsent(&mut self, line: String) {
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.waiting.push_first(typed);
     }
 
     /// Store what waits in the input history, for there will be no session to send it to and
@@ -3442,13 +3453,15 @@ impl App {
         }
         let asked = self.do_key(key);
         // After the key, which clears the draft that the lines come back to.
-        self.give_back_because(
-            None,
-            match asked {
-                Action::Quit => "you asked to quit",
-                _ => "you asked to stop",
-            },
-        );
+        let why = match asked {
+            Action::Quit => "you asked to quit",
+            _ => "you asked to stop",
+        };
+        match self.running {
+            // It can put another session up, where this is said again.
+            true => self.by_command(|app| app.give_back_because(None, why)),
+            false => self.give_back_because(None, why),
+        }
         asked
     }
 

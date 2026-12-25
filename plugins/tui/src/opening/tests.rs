@@ -1205,7 +1205,7 @@ pub(crate) async fn settled() {
 }
 
 /// Let a box stand until it takes an answer, which goes by the clock on the wall.
-async fn stood() {
+pub(crate) async fn stood() {
     let since = std::time::Instant::now();
     while since.elapsed() < SETTLE + Duration::from_millis(100) {
         std::thread::sleep(Duration::from_millis(1));

@@ -19,7 +19,7 @@ use super::{
     Attended, apply_presentation, asked, beside, drain, ended_as, failed, install_surfaces,
     protected,
 };
-use crate::app::{App, Block, NoteKind};
+use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::held::Work;
 use crate::history::History;
@@ -75,6 +75,8 @@ pub(crate) struct Next {
     app: App,
     /// What it says from where its log had got to.
     stream: EventStream,
+    /// Whether it took the mode that was chosen while it was on its way.
+    carried: Result<()>,
 }
 
 impl Next {
@@ -106,7 +108,11 @@ impl Next {
         if let Ok(report) = permissions {
             app.permitted(&report);
         }
-        Ok(Self { app, stream })
+        Ok(Self {
+            app,
+            stream,
+            carried: Ok(()),
+        })
     }
 }
 
@@ -124,6 +130,8 @@ impl Attended<'_> {
             self.shared.app().placed = true;
             return self.send_now(outgoing);
         };
+        // What was said before this stays with the session that is left.
+        self.shared.app().begin_placing();
         self.begins(Job::Place(Some(outgoing)), None);
         self.on_a_thread(
             |died| Ran::Placed(Err(Error::Other(died))),
@@ -136,14 +144,14 @@ impl Attended<'_> {
     pub(super) fn is_placed(&mut self, outgoing: Option<Outgoing>, placed: Result<Placed>) {
         let (opened, note) = match placed {
             Err(error) => {
-                let Some(outgoing) = outgoing else {
-                    return;
-                };
                 let hint = crate::error_hint::hint(
                     &error,
                     "nothing was sent; press Enter to try placing the session again",
                 );
                 let mut app = self.shared.app();
+                let Some(outgoing) = outgoing else {
+                    return app.report(error.to_string(), hint);
+                };
                 return app.unsent(outgoing.typed(), error.to_string(), hint);
             }
             Ok(Placed::Moved { opened, note }) => (Some(opened), Some(note)),
@@ -185,6 +193,8 @@ impl Attended<'_> {
     ) {
         let surfaces = self.caps.surfaces.clone();
         let session = Arc::clone(&next);
+        let chosen = self.chosen.take();
+        let modes = Arc::clone(&self.monitor.modes);
         self.begins(
             Job::Open {
                 next,
@@ -196,11 +206,16 @@ impl Attended<'_> {
         self.on_a_thread(
             |died| Ran::Read(Err(Error::Other(died))),
             |_, _| async move {
-                Ran::Read(
-                    Next::read(&session, surfaces.as_deref())
-                        .await
-                        .map(Box::new),
-                )
+                let carried = match chosen {
+                    Some(chosen) => {
+                        // After the presses that are still on their way.
+                        let _turn = modes.lock().await;
+                        chosen.carry(&*session).await
+                    }
+                    None => Ok(()),
+                };
+                let read = Next::read(&session, surfaces.as_deref()).await;
+                Ran::Read(read.map(|next| Box::new(Next { carried, ..next })))
             },
         );
     }
@@ -214,14 +229,27 @@ impl Attended<'_> {
         outgoing: Option<Outgoing>,
         read: Result<Box<Next>>,
     ) -> Result<()> {
-        let Next { mut app, stream } = match read {
+        let Next {
+            mut app,
+            stream,
+            carried,
+        } = match read {
             Ok(read) => *read,
             Err(error) => {
                 // Whoever leaves closes it with the rest.
                 self.shared.keep_unshown(next);
+                if let Some(outgoing) = outgoing {
+                    self.shared.app().stays_unsent(outgoing.typed());
+                }
                 return Err(error);
             }
         };
+        // Chosen since that session was asked for its own, and what is sent to it must not
+        // run in another.
+        if self.chosen.is_some() {
+            self.open(next, said, outgoing);
+            return Ok(());
+        }
         let moved = said.is_some();
         let notes = outgoing.as_ref().map(|outgoing| {
             let line = outgoing.typed();
@@ -229,8 +257,8 @@ impl Attended<'_> {
             (line, notes)
         });
         // Taken off the old session now that nothing can keep the new one from the screen.
-        app.blocks
-            .extend(said.unwrap_or_else(|| self.shared.app().take_own()));
+        app.blocks.extend(said.into_iter().flatten());
+        app.blocks.extend(self.shared.app().take_own());
         let (jobs, agents) = beside(&*next);
         app.set_background_jobs(jobs);
         app.set_live_agents(agents);
@@ -244,7 +272,14 @@ impl Attended<'_> {
         if let Some((line, notes)) = notes {
             self.shared.app().restore_mention_notes(&line, notes);
         }
-        if let Some(outgoing) = outgoing {
+        if let Err(error) = carried {
+            let mut app = self.shared.app();
+            super::permission::mode_refused(&mut app, &error);
+            match outgoing {
+                Some(outgoing) => app.taken_back(outgoing.typed(), ERROR_ABOVE),
+                None => app.give_back_because(None, ERROR_ABOVE),
+            }
+        } else if let Some(outgoing) = outgoing {
             self.send_placed(outgoing);
         }
         Ok(())
@@ -292,6 +327,8 @@ impl Attended<'_> {
     /// Send `outgoing` to the session on screen, which is where it belongs.
     fn send_now(&mut self, outgoing: Outgoing) {
         self.dirty = true;
+        // The session took more since, so it did not go with that command.
+        self.fell = None;
         match outgoing {
             Outgoing::Prompt { line, wire } => {
                 self.shared.app().sent(line.clone());

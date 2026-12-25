@@ -11,7 +11,7 @@ use crate::frontend::tests::{
     Compacts, Dropped, Goes, Quiet, Taking, Unloadable, Where, attended, attended_on, checkout,
     ends, entry, skill, slash, surface, within,
 };
-use crate::opening::tests::{Desk, settled, unrun};
+use crate::opening::tests::{Desk, settled, stood, unrun};
 use crate::surface::Signals;
 use tokio::sync::Notify;
 
@@ -899,8 +899,11 @@ async fn a_command_that_lands_as_a_turn_settles_is_not_run_over() {
             until: Instant::now(),
         },
     });
-    attended.follow_turn();
-    attended.release().await.expect("goes on");
+    assert!(
+        attended.catch_up().await.expect("goes on"),
+        "what the command came to goes before a key"
+    );
+    attended.finish().expect("goes on");
     // The key that is there by now.
     for c in "/next".chars() {
         attended.shared.app().input.insert(&c.to_string());
@@ -970,11 +973,121 @@ async fn keybinds_opened_by_a_queued_line_does_not_take_the_enter_of_the_next() 
         )
     })
     .await;
-    milliseconds(100).await;
+    // What is written goes to the prompt for as long as nobody has turned to the screen.
+    stood().await;
     desk.sends("page");
+    desk.draft_is("page").await;
+    desk.shared.app().paste("d in");
     milliseconds(100).await;
     let screen = desk.screen();
     assert!(!screen.contains("Press the new key"), "{screen}");
+    assert_eq!(desk.shared.app().input.text(), "paged in");
+    // An arrow turns to it.
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("Press the new key").await;
+    assert_eq!(desk.shared.app().input.text(), "paged in");
+}
+
+/// Enter goes by its name there, whatever is held beside it, and Ctrl+R writes a file.
+#[tokio::test(start_paused = true)]
+async fn keybinds_changes_no_row_before_it_has_stood() {
+    let keys = [
+        (KeyCode::Enter, KeyModifiers::NONE, "Press the new key"),
+        (KeyCode::Enter, KeyModifiers::ALT, "Press the new key"),
+        (KeyCode::Enter, KeyModifiers::CONTROL, "Press the new key"),
+        (KeyCode::Enter, KeyModifiers::SHIFT, "Press the new key"),
+        (
+            KeyCode::Char('r'),
+            KeyModifiers::CONTROL,
+            "is already on its own keys",
+        ),
+    ];
+    for (key, held, taken) in keys {
+        let desk = ready().await;
+        desk.shared
+            .replace_slash_commands(vec![entry(Quiet("next"))]);
+        desk.sends("/keybinds");
+        desk.until("the screen", |desk| {
+            matches!(
+                desk.shared.app().shown(),
+                Some(crate::app::modal::Shown::Keybinds { .. })
+            )
+        })
+        .await;
+        milliseconds(100).await;
+        desk.press(key, held);
+        milliseconds(100).await;
+        let screen = desk.screen();
+        assert!(!screen.contains(taken), "{held:?} {key:?}: {screen}");
+        stood().await;
+        desk.press(key, held);
+        desk.shows(taken).await;
+        desk.signals.raise();
+        let _ = within(desk.ends()).await;
+    }
+}
+
+/// A session that ends long after a command failed did not go with that command.
+#[tokio::test(start_paused = true)]
+async fn an_old_failure_is_not_why_the_session_ended() {
+    let (desk, go) = doing(&[Step::Fail], true).await;
+    go.notify_one();
+    desk.until("over", |desk| !desk.shared.app().running).await;
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("over", |desk| !desk.shared.app().status.busy())
+        .await;
+    desk.sends("go on");
+    desk.until("a turn", |desk| desk.shared.app().status.busy())
+        .await;
+    desk.host.session().finish_turn(TurnReason::Completed);
+    desk.until("over", |desk| !desk.shared.app().status.busy())
+        .await;
+    settled().await;
+    desk.host.session().falls_silent();
+    assert_eq!(within(desk.ends()).await, Ok(0));
+}
+
+/// Whoever leaves takes in what is left on the way out, and that starts nothing.
+#[tokio::test]
+async fn what_ends_as_the_person_leaves_is_left_for_the_way_out() {
+    for signalled in [false, true] {
+        let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+        let mut attended = attended(&mut session, Signals::none());
+        attended
+            .shared
+            .replace_slash_commands(vec![entry(Quiet("next"))]);
+        attended.run_slash("/next".to_owned());
+        if attended.running.as_ref().is_some_and(|it| !it.is_over()) {
+            let landed = within(attended.monitor.calls.next()).await;
+            attended.land(landed.expect("the command is out"));
+        }
+        match signalled {
+            true => attended.signals.raise(),
+            false => attended.shared.app().quit = true,
+        }
+        attended.finish().expect("goes on");
+        assert!(attended.running.is_some(), "signalled: {signalled}");
+    }
+}
+
+/// The turns after one that was refused were written to follow it.
+#[tokio::test]
+async fn a_commands_turns_stop_at_the_one_that_is_refused() {
+    let tree = crate::agents::fake::FakeTree::of([]);
+    *tree.refuses.lock().expect("ok") = Some("no".to_owned());
+    let mut session: Arc<dyn SessionHandle> = tree;
+    let mut attended = attended(&mut session, Signals::none());
+    attended.shared.app().placed = true;
+    attended.send_placed(Outgoing::Turns {
+        turns: vec!["one".to_owned(), "two".to_owned()],
+        line: "/both".to_owned(),
+    });
+    let refused = texts(&attended.shared)
+        .iter()
+        .filter(|text| text.contains("no"))
+        .count();
+    assert_eq!(refused, 1, "{:?}", texts(&attended.shared));
 }
 
 /// Nobody answers, so the command hears so and the surface ends.
