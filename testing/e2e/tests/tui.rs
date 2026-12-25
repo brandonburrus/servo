@@ -19,6 +19,8 @@ use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
 
+#[path = "tui/hosted.rs"]
+mod hosted;
 #[path = "tui/permissions.rs"]
 mod permissions;
 
@@ -63,6 +65,8 @@ struct Surface {
     raw: String,
     /// When it wrote last, as far as the test has read.
     wrote: Instant,
+    /// The processes that its sessions run in, if they do not run in its own.
+    _hosts: Option<hosted::Hosts>,
 }
 
 impl Surface {
@@ -132,6 +136,7 @@ impl Surface {
             })
             .expect("a pty");
 
+        let binary = hosted::binary(binary);
         let mut command = CommandBuilder::new(harness::binary(binary));
         command.cwd(cwd);
         command.env_clear();
@@ -145,6 +150,7 @@ impl Surface {
         // No test reaches models.dev: a model the config gives no window is unknown.
         command.env("SERVO_MODELS_DEV_URL", "");
         env(&mut command);
+        let hosts = hosted::Hosts::of(&mut command);
         for arg in args {
             command.arg(*arg);
         }
@@ -208,6 +214,7 @@ impl Surface {
             screen: Screen::new(80, 24),
             raw: String::new(),
             wrote: Instant::now(),
+            _hosts: hosts,
         }
     }
 
@@ -7107,6 +7114,9 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     assert!(!worktree.exists());
     surface.type_at("/config\r");
     surface.wait_for("The user config sets nothing");
+    // The surface writes this one itself.
+    surface.type_at("/theme light\r");
+    surface.wait_for("The theme is now light");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use servo_agent_core::connection::Server;
 use servo_agent_core::{ChatCompletionsFactory, LocalExecutor};
+use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
     ContentPart, ContextPolicy, CreateOpts, Executor, ExecutorContext, ExecutorFactory, Frontend,
-    FrontendHost, FrontendStart, Manifest, Message, Plugin, PluginConfig, Registry, Result,
-    ResumeOpts, SessionSnapshot,
+    FrontendHost, FrontendStart, Manifest, Message, Plugin, PluginConfig, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, Registry, Result, ResumeOpts,
+    SessionSnapshot, StatusContribution,
 };
 
 fn main() -> std::process::ExitCode {
@@ -21,6 +23,9 @@ fn main() -> std::process::ExitCode {
     ];
     if std::env::var_os("FIXTURE_CUSTOM_CORE").is_some() {
         plugins.push(Arc::new(CustomCore));
+    }
+    if std::env::var_os("FIXTURE_DRAWS").is_some() {
+        plugins.push(Arc::new(Draws));
     }
     if let Some(socket) = std::env::var_os("FIXTURE_CONNECTION") {
         plugins.push(Arc::new(Served(socket.into())));
@@ -71,6 +76,47 @@ impl Frontend for Served {
         println!("listening");
         listener.serve().await;
         Ok(0)
+    }
+}
+
+/// Says which process it is in, as a status and beside the prompt.
+struct Draws;
+
+#[async_trait::async_trait]
+impl Plugin for Draws {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("draws", "0.0.0", "a plugin with something to draw")
+    }
+
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+        registry.status(Arc::new(Self));
+        registry.prompt_adornment(Arc::new(Self));
+        Ok(())
+    }
+}
+
+impl StatusContribution for Draws {
+    fn id(&self) -> &str {
+        "draws"
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(format!("status of {}", std::process::id()))
+    }
+}
+
+impl PromptAdornment for Draws {
+    fn id(&self) -> &str {
+        "draws"
+    }
+
+    fn slot(&self) -> PromptAdornmentSlot {
+        PromptAdornmentSlot::BelowLeft
+    }
+
+    fn render(&self, _: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
+        let text = format!("drawn by {}", std::process::id());
+        Some(vec![PromptAdornmentSpan::new(text, Role::Dim)])
     }
 }
 

@@ -2,6 +2,7 @@
 
 #![cfg(unix)]
 
+mod commands;
 mod ending;
 mod opening;
 mod surviving;
@@ -32,17 +33,8 @@ impl Home {
     }
 
     /// Make this a home that `program` was used in before.
-    ///
-    /// macOS checks a program that it has not run yet for some seconds, one at a time, when
-    /// the program is as large as a debug build. The copy that a host runs from is new in
-    /// each home, so tests that start together would wait for each other's.
     fn has_run(&self, program: &Path) {
-        let copies = ProgramCopies::new(&self.servo());
-        let copy = copies.prepare(program, env!("CARGO_PKG_VERSION"));
-        let ran = Command::new(copy.expect("a copy").path())
-            .arg("--version")
-            .output();
-        assert!(ran.expect("it runs").status.success());
+        harness::used_before(&self.servo(), program);
     }
 
     fn path(&self) -> &Path {
