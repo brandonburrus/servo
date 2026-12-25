@@ -100,6 +100,14 @@ struct WakeState {
     tasks: Vec<JoinHandle<()>>,
 }
 
+impl WakeState {
+    fn call_off(&mut self) {
+        for task in self.tasks.drain(..) {
+            task.abort();
+        }
+    }
+}
+
 /// The developer message input a background wake sends the model.
 #[must_use]
 pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
@@ -1001,6 +1009,12 @@ impl Background {
         self.has_pending_wake() || agents.live() > 0 || agents.has_unread()
     }
 
+    /// Have no job wake the session that was to. One can be told to again.
+    pub(crate) fn call_off_wakes(&self) {
+        let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        state.call_off();
+    }
+
     /// Whether a wake this session armed is still waiting for its jobs.
     #[must_use]
     pub fn has_pending_wake(&self) -> bool {
@@ -1156,9 +1170,7 @@ impl BackgroundProcesses for Background {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         state.listener = listener;
         if state.listener.is_none() {
-            for task in state.tasks.drain(..) {
-                task.abort();
-            }
+            state.call_off();
         }
     }
 

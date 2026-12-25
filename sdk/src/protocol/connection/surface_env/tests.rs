@@ -39,11 +39,7 @@ fn a_surface_sends_the_five_variables_that_it_has() {
         serde_json::to_value(&some).unwrap(),
         json!({"DISPLAY": ":0"})
     );
-    let named: Vec<_> = some
-        .vars()
-        .into_iter()
-        .filter(|(_, value)| value.is_some())
-        .collect();
+    let named: Vec<_> = some.vars().filter(|(_, value)| value.is_some()).collect();
     assert_eq!(named, [("DISPLAY", Some(":0"))]);
 }
 
@@ -92,7 +88,7 @@ fn a_value_that_no_command_can_be_given_is_refused_without_repeating_it() {
     let env = read(&json!({"XAUTHORITY": most}))
         .unwrap()
         .expect("there is one");
-    assert_eq!(env.vars()[4], ("XAUTHORITY", Some(&*most)));
+    assert_eq!(env.vars().last(), Some(("XAUTHORITY", Some(&*most))));
 }
 
 /// So that nobody is kept from their session by a variable.

@@ -71,6 +71,10 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
   the session from `Shared::turn` or `Shared::ready`, never from `Shared::session`: that
   waits while it is being settled. Take the turnstile first and the gate second, as `turn`
   does, or a later call of the client gets through ahead of an earlier one.
+- **Never wait in line for the gate to write.** A command and a setting hold it to read for as
+  long as they take, which can be a turn, and whoever comes behind a writer that waits is stuck
+  with it, an interrupt too. `settle` tries again and again instead, and a session with a turn
+  stays without it.
 - **What moves a session is undone when nobody wants it** (`Placing`, `Asker::is_gone`), in
   a task that outlives the client. The gate stays shut until that is done.
 - **The first session does not end when it moved, for its surfaces.** `RemoteSession` reads

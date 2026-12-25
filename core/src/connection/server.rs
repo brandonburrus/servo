@@ -61,9 +61,9 @@ const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// goes around it.
 const MESSAGE_MOST: usize = 64 * 1024 * 1024;
 /// How much a client may upload without sending it.
-const STAGED_MOST: usize = 128 * 1024 * 1024;
+pub(super) const STAGED_MOST: usize = 128 * 1024 * 1024;
 /// How often what surrounds the conversation is read. Plugins say it only when asked.
-const STATE_EVERY: Duration = Duration::from_millis(100);
+pub(super) const STATE_EVERY: Duration = Duration::from_millis(100);
 /// How long a client has to say hello, and to take what it is still owed at the end.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long a slash command may go on after its session has ended, which one that removes a
@@ -889,6 +889,7 @@ impl Served {
             SendInput::METHOD => {
                 let typed_in = self.typed_in.take();
                 self.run(id, params, |sent: SendInput| async move {
+                    let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
                     let input = files
                         .input(sent.text, &sent.attachments)?
@@ -898,13 +899,13 @@ impl Served {
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
-                    files.used(&sent.attachments);
                     Ok(Sent::new(turn))
                 })
             }
             SteerInput::METHOD => {
                 let typed_in = self.typed_in.take();
                 self.run(id, params, |sent: SteerInput| async move {
+                    let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
                     let input = files
                         .input(sent.text, &sent.attachments)?
@@ -913,7 +914,6 @@ impl Served {
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
-                    files.used(&sent.attachments);
                     Ok(match delivery {
                         Delivery::Steered(turn) => Steered::new(DeliveryKind::Steered, turn),
                         Delivery::Queued(turn) => Steered::new(DeliveryKind::Queued, turn),
@@ -946,6 +946,7 @@ impl Served {
                         session.send_unsent(&asked.queue_id),
                     )
                     .await?;
+                shared.place.begun();
                 Ok(Sent::new(turn))
             }),
             Attach::METHOD => self.run(
@@ -1523,18 +1524,31 @@ impl Files {
         Ok(Input::new(text).with_attachments(files))
     }
 
-    /// The session has these now.
-    fn used(&self, ids: &[AttachmentId]) {
-        let mut held = self.held();
-        for id in ids {
-            if let Some(file) = held.files.remove(id) {
-                held.bytes -= file.bytes().len();
-            }
-        }
+    /// The files `ids` name, which are gone from here once this is dropped.
+    fn named<'a>(&'a self, ids: &'a [AttachmentId]) -> NamedFiles<'a> {
+        NamedFiles { files: self, ids }
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The files of one message, for as long as it takes to hand it to the session. They go with it
+/// whatever comes of that: a client that sends it again uploads them again.
+struct NamedFiles<'a> {
+    files: &'a Files,
+    ids: &'a [AttachmentId],
+}
+
+impl Drop for NamedFiles<'_> {
+    fn drop(&mut self) {
+        let mut held = self.files.held();
+        for id in self.ids {
+            if let Some(file) = held.files.remove(id) {
+                held.bytes -= file.bytes().len();
+            }
+        }
     }
 }
 

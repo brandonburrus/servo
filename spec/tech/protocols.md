@@ -300,14 +300,14 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `open` | `limit?` (400, at most 4,000) or `after?` (a `seq`) | `page` {`events`, `more`}, `live` [event], `waiting` [event], `queue`, `unsent?`, `position`. Events follow from there. A `seq` past the log's end is refused |
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
 | `place` | `from?`: the ID of the session that what follows was typed in, when that is another one | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}. [Where the session goes on](#where-a-session-goes-on), which a client asks right before the first message |
-| `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}], `front?`, `from?` | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. The files then stay uploaded. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well. `front: true` puts the message ahead of the ones that wait, which is how one that was next goes back after an edit. `from` names [where the text came from](detached-sessions.md#sending-from-a-script) when it is not the sender's own. A name that is none, one with an `expand`, and one to an agent are refused |
+| `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}], `front?`, `from?` | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. Its files are gone all the same, so a client that sends it again uploads them again. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well. `front: true` puts the message ahead of the ones that wait, which is how one that was next goes back after an edit. `from` names [where the text came from](detached-sessions.md#sending-from-a-script) when it is not the sender's own. A name that is none, one with an `expand`, and one to an agent are refused |
 | `steer` | as `send`, without `front` | `delivery` (`steered`\|`queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
 | `queue.drop` | `queue_id` | `{}`. Refused as `queue.take` is |
 | `queue.send` | `queue_id` | `turn_id`, as for `send`. For one that was not sent only |
 | `complete` | `kind: "file"`, `typed`: what follows the `@`, as far as it goes | `rows` [{`value`, `label?`, `detail?`}], `reading`. A folder ends in `/`. Best first, at most 100 rows and 64 KiB. `reading` says that the session still reads its folder and may have more to a later question, and the answer never waits for that. A file that the sandbox protects is not among them |
 | `complete` | `kind: "arguments"`, `command`, `typed` | The same, from the command itself, with the same limits. Nothing the command would show or send comes of it, and one that fails has no rows. Refused for a command the session does not have |
-| `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message takes it, 128 MiB in all |
+| `attachment` | `name`, `data_b64` | `attachment_id`, `name`. The file is checked here, and kept for this client until a message names it, 128 MiB in all |
 | `interrupt` | `jobs?` | `{}` |
 | `shell` | `command` | `shell_id` |
 | `set` | `{"model": …}`, `{"effort": …}` (null clears it), `{"name": …}`, or `{"mode": …}` (a [permission mode](permissions.md#modes)) | `{}` |
@@ -389,6 +389,7 @@ there is to warn of. By then the new session has
 connects to it and sends the message there. When the question cannot be settled, the call fails, the session is as it was,
 and the next `place` asks again. Once it is settled, everybody who asks is told the same. A session that has begun stays.
 
+- **Settling begins once no slash command and no setting is at work in the session.** Only whoever asked waits for that, and a session with a turn stays at once.
 - **While it is being settled**, every client's `send`, `steer`, `shell`, `slash.run`, `set`, `reload`, `interrupt`, and
   `stop` wait. Then they are done to the session that is left, in the order they came. What a client says to the first
   session afterwards is done to the new one too, so nobody has to say anything twice.

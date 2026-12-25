@@ -74,10 +74,11 @@ pub(crate) struct Lent {
 impl Lent {
     /// The variables that `may_have` says a command can have. No surface is attached yet.
     pub(crate) fn of(may_have: impl Fn(&str) -> bool) -> Self {
-        let names = SurfaceEnv::default().vars().map(|(name, _)| name);
+        let none = SurfaceEnv::default();
+        let names = none.vars().map(|(name, _)| name);
         Self {
             by: AttachedEnv::default(),
-            names: names.into_iter().filter(|name| may_have(name)).collect(),
+            names: names.filter(|name| may_have(name)).collect(),
         }
     }
 

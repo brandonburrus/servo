@@ -386,7 +386,7 @@ turn ends as `interrupted`. The exit code tells a time limit (`4`) from a `Ctrl+
 (`3`).
 
 In a [detached run](#leave-it-running) the session goes on after the limit, without the run's
-agents. `run.ended` has the reason `stopped`. `servo session wait` prints the same `Error:` line with
+agents and background jobs. `run.ended` has the reason `stopped`. `servo session wait` prints the same `Error:` line with
 the hint `send a message to go on`, and exits `4`.
 
 ## Get the answer as JSON

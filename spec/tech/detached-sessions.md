@@ -261,8 +261,9 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   session, and with `--no-session` it is refused.
 - **The run ends** at the first turn that fails or is stopped by a limit or a hook fault, or when
   the session is first finished. Its outcome is recorded then. Agents that still work after a
-  failure go on, since the owner may come back to them. When the time of `--max-time` is up, they are
-  stopped too, since nothing else would hold them to it.
+  failure go on, since the owner may come back to them. When the time of `--max-time` is up, they
+  and the background jobs are stopped too, since nothing else would hold them to it. A job that is
+  stopped that way does not wake the session.
 - **Limits, the schema, `--approve`, and `--on-ask` hold until the run ends**, and are in the log, so a
   session that is opened again after a crash still has them. After that it is an ordinary session, with
   the limits of its config. What it started before a failure is still held to the spend limits, until

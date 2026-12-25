@@ -490,8 +490,8 @@ impl Moved {
 #[non_exhaustive]
 pub struct SendInput {
     pub text: String,
-    /// Files uploaded with [`Attach`]. They are used up when the message is taken,
-    /// and kept when it is refused.
+    /// Files uploaded with [`Attach`]. They go with the message, also when it is refused: one
+    /// that is sent again needs them uploaded again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
     /// Where in `text` the person typed the name of a file or a skill, in bytes: see

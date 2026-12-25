@@ -1341,62 +1341,66 @@ async fn a_file_is_refused_when_it_is_uploaded() {
     assert!(host.logged().is_empty(), "a refused message starts nothing");
 }
 
+/// Give the host a picture, and say what it is called there.
+async fn uploaded(surface: &Surface) -> AttachmentId {
+    let file = Attach::new("a.png", STANDARD.encode(PNG));
+    let staged = surface.client.call(file).await;
+    staged.expect("a picture").attachment_id
+}
+
 #[tokio::test]
-async fn a_file_is_kept_until_a_message_takes_it() {
+async fn a_file_is_kept_until_a_message_names_it() {
     let host = Host::start();
     let mut surface = host.join().await;
     surface.open().await;
-    let file = surface
-        .client
-        .call(Attach::new("a.png", STANDARD.encode(PNG)))
-        .await
-        .expect("a picture");
-    let missing = AttachmentId::new("file_7");
-    let send = |ids: Vec<AttachmentId>| {
-        surface
-            .client
-            .call(SendInput::new("look").with_attachments(ids))
-    };
-    let kept = file.attachment_id;
-    invalid(send(vec![kept.clone(), missing]).await, "file_7");
-    send(vec![kept.clone()]).await.expect("it is still there");
+    let (file, other) = (uploaded(&surface).await, uploaded(&surface).await);
+    let look = |file: &AttachmentId| SendInput::new("look").with_attachments(vec![file.clone()]);
+    surface.client.call(look(&file)).await.expect("it is taken");
     host.model.say(0, "nice").await;
     surface.turn().await;
     let content = host.model.seen.lock().unwrap()[0].messages[0].clone();
     assert!(format!("{content:?}").contains("a.png"), "{content:?}");
-    invalid(
-        surface
-            .client
-            .call(SendInput::new("again").with_attachments(vec![kept.clone()]))
-            .await,
-        kept.as_str(),
-    );
+    invalid(surface.client.call(look(&file)).await, file.as_str());
+    let taken = surface.client.call(look(&other)).await;
+    taken.expect("the other one is still there");
 }
 
-/// A small message could otherwise have the host copy one large file many times over.
+/// Naming one twice would have the host copy one large file many times over for a small
+/// message.
 #[tokio::test]
-async fn a_file_goes_with_a_message_once() {
+async fn a_message_that_names_no_file_or_one_twice_is_refused_with_its_files() {
     let host = Host::start();
     let surface = host.join().await;
-    let file = surface
-        .client
-        .call(Attach::new("a.png", STANDARD.encode(PNG)))
-        .await
-        .expect("a picture")
-        .attachment_id;
-    let twice = vec![file.clone(), file.clone()];
-    let send = SendInput::new("look").with_attachments(twice.clone());
-    invalid(surface.client.call(send).await, "twice");
-    let steer = SteerInput::new("look").with_attachments(twice);
-    invalid(surface.client.call(steer).await, "twice");
+    let client = &surface.client;
+    let wrong = |file: &AttachmentId| {
+        let missing = AttachmentId::new("file_7");
+        [
+            (vec![file.clone(), missing], "file_7"),
+            (vec![file.clone(), file.clone()], "twice"),
+        ]
+    };
+    for at in 0..2 {
+        let sent = uploaded(&surface).await;
+        let (files, says) = wrong(&sent)[at].clone();
+        let send = SendInput::new("look").with_attachments(files);
+        invalid(client.call(send).await, says);
+        let again = SendInput::new("look").with_attachments(vec![sent.clone()]);
+        invalid(client.call(again).await, sent.as_str());
+
+        let steered = uploaded(&surface).await;
+        let (files, says) = wrong(&steered)[at].clone();
+        let steer = SteerInput::new("look").with_attachments(files);
+        invalid(client.call(steer).await, says);
+        let again = SteerInput::new("look").with_attachments(vec![steered.clone()]);
+        invalid(client.call(again).await, steered.as_str());
+    }
     assert!(host.logged().is_empty(), "a refused message starts nothing");
-    let once = SendInput::new("look").with_attachments(vec![file]);
-    surface.client.call(once).await.expect("it is still there");
 }
 
-/// The person can take the message somewhere else with the file still attached.
+/// The person still has the message with its files, and sends them again with it. What stayed
+/// here would only take up the room of what they send next.
 #[tokio::test]
-async fn a_file_is_kept_when_the_message_it_goes_with_cannot_be_queued() {
+async fn a_message_that_the_session_refuses_leaves_no_file_behind() {
     let host = Host::with(Contributed {
         reasoning: servo_agent_core::ReasoningProfile {
             parts: Some(Default::default()),
@@ -1407,16 +1411,14 @@ async fn a_file_is_kept_when_the_message_it_goes_with_cannot_be_queued() {
     let surface = host.join().await;
     surface.send("go").await;
     host.model.reply(0).await;
-    let file = surface
-        .client
-        .call(Attach::new("a.png", STANDARD.encode(PNG)))
-        .await
-        .expect("a picture")
-        .attachment_id;
-    for _ in 0..2 {
-        let look = SendInput::new("look").with_attachments(vec![file.clone()]);
-        invalid(surface.client.call(look).await, "image");
-    }
+    let client = &surface.client;
+    let (sent, steered) = (uploaded(&surface).await, uploaded(&surface).await);
+    let look = SendInput::new("look").with_attachments(vec![sent.clone()]);
+    invalid(client.call(look.clone()).await, "image");
+    invalid(client.call(look).await, sent.as_str());
+    let look = SteerInput::new("look").with_attachments(vec![steered.clone()]);
+    invalid(client.call(look.clone()).await, "image");
+    invalid(client.call(look).await, steered.as_str());
     assert!(surface.open().await.queue.is_empty());
 }
 

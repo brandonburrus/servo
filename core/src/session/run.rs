@@ -249,7 +249,27 @@ impl Session {
             stopped_by: Some(out_of_time(most)),
         });
         self.place.agents.ask_all_to_stop(StopAgents::Owner);
+        self.stop_jobs();
         self.end_run();
+    }
+
+    /// Stop the jobs of a session that goes on, without a turn to tell the model of it.
+    fn stop_jobs(&self) {
+        let Some(background) = self.shell.background() else {
+            return;
+        };
+        background.call_off_wakes();
+        let emitter = self.emitter.clone();
+        // A job is given time to end by itself, which nobody has to wait for.
+        tokio::spawn(async move {
+            if let Err(error) = background.stop_all().await {
+                emitter.commit(CommittedPayload::Warning {
+                    code: "background_jobs".to_owned(),
+                    message: format!("the time of the run is up, but {error}"),
+                    hint: Some("stop the jobs that /jobs still lists yourself".to_owned()),
+                });
+            }
+        });
     }
 
     /// The session ends with `reason`, and so does a run that is still at work. `quiet` is

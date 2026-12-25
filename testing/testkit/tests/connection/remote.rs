@@ -554,6 +554,31 @@ async fn files_go_with_a_message_and_do_not_come_back() {
     assert_eq!(watched.moment.queue.len(), 1, "it still waits");
 }
 
+/// The host would keep the files before the one that it refuses, and nothing says that they
+/// are still attached.
+#[tokio::test]
+async fn no_file_of_a_message_is_uploaded_when_one_cannot_be() {
+    let (mut host, session) = Scripted::join().await;
+    let look = |files| Input::new("look").with_attachments(files);
+    let picture = |bytes| {
+        let mut file = PNG.to_vec();
+        file.resize(bytes, 0);
+        Attachment::new("a.png", file)
+    };
+    let words = Attachment::new("a.txt", b"words".to_vec());
+    let refused = session.send(look(vec![picture(16), words]));
+    invalid(soon("it is refused", refused).await, "a.txt is not");
+    // Four of these are as much as a host keeps for one client.
+    let five = (0..5).map(|_| picture(32 * 1024 * 1024)).collect();
+    let refused = session.steer(look(five));
+    invalid(soon("it is refused", refused).await, "128 MiB");
+
+    let sending = tokio::spawn(async move { session.send(look(vec![picture(16)])).await });
+    let file = host.asked("attachment").await;
+    assert_eq!(file["params"]["name"], "a.png");
+    sending.abort();
+}
+
 /// The texts that wait to be read by a turn of their own, the next one first.
 async fn in_order(session: &RemoteSession) -> Vec<String> {
     let moment = session.watch(WatchFrom::Newest(1)).await.unwrap().moment;

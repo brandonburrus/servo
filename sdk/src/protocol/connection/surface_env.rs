@@ -40,8 +40,7 @@ impl SurfaceEnv {
     }
 
     /// Each variable by its name, with its value if the surface has it.
-    #[must_use]
-    pub fn vars(&self) -> [(&'static str, Option<&str>); 5] {
+    pub fn vars(&self) -> impl Iterator<Item = (&'static str, Option<&str>)> {
         [
             ("SSH_AUTH_SOCK", self.ssh_auth_sock.as_deref()),
             ("SSH_CONNECTION", self.ssh_connection.as_deref()),
@@ -49,6 +48,7 @@ impl SurfaceEnv {
             ("WAYLAND_DISPLAY", self.wayland_display.as_deref()),
             ("XAUTHORITY", self.xauthority.as_deref()),
         ]
+        .into_iter()
     }
 
     fn slots(&mut self) -> [(&'static str, &mut Option<String>); 5] {
@@ -69,7 +69,7 @@ fn is_usable(value: &str) -> bool {
 /// A value can say where the person is, so no output shows one.
 impl fmt::Debug for SurfaceEnv {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let set = self.vars().into_iter().filter(|(_, value)| value.is_some());
+        let set = self.vars().filter(|(_, value)| value.is_some());
         f.write_str("SurfaceEnv ")?;
         f.debug_set().entries(set.map(|(name, _)| name)).finish()
     }
