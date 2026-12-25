@@ -51,6 +51,10 @@ Checks always run in this fixed order:
 | `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
 | `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
 
+On Linux, doctor also looks at what happens to your sessions when you log out. It warns when the
+system would end them. See
+[Leaving a Session Running](/docs/use/detach/#when-a-session-ends-without-you).
+
 ## Human output
 
 The default output starts with the overall status and the same version line as
@@ -154,4 +158,5 @@ credentials.
 - [`servo plugin`](/reference/commands/plugin/)
 - [`servo secret`](/reference/commands/secret/)
 - [`servo trust`](/reference/commands/trust/)
+- [Leaving a Session Running](/docs/use/detach/)
 - [`/changelog`](/reference/slash-commands/changelog/)
