@@ -591,6 +591,15 @@ impl Shared {
             .take()
     }
 
+    /// Keep `session`, which was opened and that nobody will see, for whoever leaves to
+    /// close.
+    pub(crate) fn keep_unshown(&self, session: Arc<dyn SessionHandle>) {
+        *self
+            .switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(session);
+    }
+
     /// Whether a session is being opened for a command. The manager may be
     /// creating a worktree off this thread, which dropping the command would not
     /// stop, so nothing cancels it until the manager answers.

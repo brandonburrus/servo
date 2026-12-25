@@ -16,25 +16,25 @@ use std::task::Poll;
 
 use futures::FutureExt;
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{Error, EventStream, FrontendServices, Result, SessionHandle};
+use servo_agent_sdk::{Error, FrontendServices, Placed, Result, SessionHandle};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use super::placing::{Next, OPENING, Outgoing, PLACING};
 use super::{
-    Attended, CLOSING, InlineSkillTurn, NOTICE, asked, panicked, protected, refresh_branch,
-    refresh_reasoning, route, send_command_turns, send_inline_skill_turn, switch,
+    Attended, CLOSING, NOTICE, asked, panicked, protected, refresh_branch, refresh_reasoning, route,
 };
-use crate::app::{Compactor, ERROR_ABOVE};
+use crate::app::{Block, Compactor, ERROR_ABOVE};
 use crate::calls::{Came, Kind};
 use crate::commands;
-use crate::held::{Ending, Work};
+use crate::held::{Ahead, Ending, Work};
 use crate::mention::Mentioned;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
 use crate::surface::Shared;
 
-/// The command that is at work.
+/// The command that is at work, or what takes the place of one.
 pub(super) struct Running {
     job: Job,
     since: Instant,
@@ -45,7 +45,7 @@ pub(super) struct Running {
 }
 
 /// What was asked for, and what the loop has to know of it at the end.
-enum Job {
+pub(super) enum Job {
     Command {
         line: String,
         name: String,
@@ -59,6 +59,15 @@ enum Job {
         suffix: String,
         files: Vec<Mentioned>,
         steer: bool,
+    },
+    /// Asking where the session belongs, for what is to be sent to it. The person can take
+    /// that back meanwhile.
+    Place(Option<Outgoing>),
+    /// Reading the session that is shown next, and what is sent to it then.
+    Open {
+        next: Arc<dyn SessionHandle>,
+        said: Option<Vec<Block>>,
+        outgoing: Option<Outgoing>,
     },
 }
 
@@ -74,9 +83,20 @@ pub(crate) enum Ran {
     Loaded(std::result::Result<Vec<String>, Refused>),
     /// It was stopped, or told to before it had begun.
     Stopped,
+    /// The manager said where the session belongs.
+    Placed(Result<Placed>),
+    /// The session that is shown next was read.
+    Read(Result<Box<Next>>),
 }
 
 impl Ran {
+    fn died(why: String) -> Self {
+        Self::refused(Refused {
+            problem: format!("the command did not finish: {why}"),
+            hint: "reload the plugin or try the command again".to_owned(),
+        })
+    }
+
     fn refused(failure: Refused) -> Self {
         Self::Finished {
             failure: Some(failure),
@@ -87,11 +107,37 @@ impl Ran {
 }
 
 impl Running {
-    /// What it is, for a person.
-    pub(super) fn label(&self) -> String {
+    /// What it does, for a person.
+    fn label(&self) -> String {
         match &self.job {
-            Job::Command { name, .. } => format!("/{name}"),
-            Job::Skills { names, .. } => names.clone(),
+            Job::Command { name, .. } => format!("Running /{name}"),
+            Job::Skills { names, .. } => format!("Running {names}"),
+            Job::Place(_) => PLACING.to_owned(),
+            Job::Open { .. } => OPENING.to_owned(),
+        }
+    }
+
+    fn outgoing(&self) -> Option<&Outgoing> {
+        match &self.job {
+            Job::Place(outgoing) | Job::Open { outgoing, .. } => outgoing.as_ref(),
+            Job::Command { .. } | Job::Skills { .. } => None,
+        }
+    }
+
+    /// The work that starts once the session is where it belongs.
+    pub(super) fn sends(&self) -> Option<Work> {
+        self.outgoing().map(Outgoing::work)
+    }
+
+    /// What a line that is sent now has to wait for.
+    pub(super) fn ahead(&self) -> Ahead {
+        match (&self.job, self.sends()) {
+            (Job::Command { .. } | Job::Skills { .. }, _) => Ahead::Work(Work::Command),
+            // Words join a turn that is about to start as they join one that runs.
+            (_, Some(Work::Turn)) => Ahead::Answer(Some(Work::Turn)),
+            (_, Some(work)) => Ahead::Work(work),
+            // It goes to the session that is shown next, whatever this one still does.
+            (_, None) => Ahead::Answer(None),
         }
     }
 
@@ -105,6 +151,11 @@ impl Running {
                 ..
             }
         ) && self.stop.is_some()
+    }
+
+    /// Whether it came to something that has not been acted on.
+    pub(super) fn is_over(&self) -> bool {
+        self.ran.is_some()
     }
 
     fn stop(&mut self) {
@@ -169,7 +220,7 @@ impl Attended<'_> {
         let cancellable = command.cancellable();
         let (stop, stopped) = oneshot::channel();
         self.begins(Job::command(line, name.clone(), cancellable), Some(stop));
-        self.on_a_thread(move |shared, session| async move {
+        self.on_a_thread(Ran::died, move |shared, session| async move {
             let mut stopped = pin!(told(stopped));
             if let Some(closed) = closed
                 && race(closed, stopped.as_mut()).await.is_none()
@@ -221,14 +272,20 @@ impl Attended<'_> {
             steer,
         };
         self.begins(job, None);
-        self.on_a_thread(|shared, session| async move {
+        self.on_a_thread(Ran::died, |shared, session| async move {
             Ran::Loaded(skills_loaded(&shared, &session, &skills).await)
         });
     }
 
-    fn begins(&mut self, job: Job, stop: Option<oneshot::Sender<()>>) {
+    pub(super) fn begins(&mut self, job: Job, stop: Option<oneshot::Sender<()>>) {
         let mut app = self.shared.app();
         app.running = true;
+        app.placing = match &job {
+            Job::Place(outgoing) | Job::Open { outgoing, .. } => {
+                outgoing.as_ref().map(Outgoing::typed)
+            }
+            Job::Command { .. } | Job::Skills { .. } => None,
+        };
         app.cancellable = matches!(
             job,
             Job::Command {
@@ -237,6 +294,7 @@ impl Attended<'_> {
             }
         );
         drop(app);
+        self.fell = None;
         self.running = Some(Running {
             job,
             since: Instant::now(),
@@ -245,9 +303,10 @@ impl Attended<'_> {
         });
     }
 
-    /// Do `work` on a thread of its own.
-    fn on_a_thread<F>(
+    /// Do `work` on a thread of its own. `died` is what it comes to when it panics.
+    pub(super) fn on_a_thread<F>(
         &mut self,
+        died: impl FnOnce(String) -> Ran + Send + 'static,
         work: impl FnOnce(Arc<Shared>, Arc<dyn SessionHandle>) -> F + Send + 'static,
     ) where
         F: Future<Output = Ran>,
@@ -257,24 +316,31 @@ impl Attended<'_> {
             let ran = tokio::task::spawn_blocking(move || {
                 Handle::current().block_on(work(shared, session))
             });
-            async {
-                // What a command does is caught where it is called. This is for what it
-                // is asked before and after.
-                let ran = ran.await.unwrap_or_else(|died| {
-                    Ran::refused(Refused {
-                        problem: format!("the command did not finish: {died}"),
-                        hint: "reload the plugin or try the command again".to_owned(),
-                    })
-                });
-                Came::Ran(ran)
-            }
+            // What a command does is caught where it is called. This is for what it is
+            // asked before and after, and for the rest.
+            async { Came::Ran(ran.await.unwrap_or_else(|error| died(error.to_string()))) }
         });
     }
 
-    /// Stop the command, which the person cancelled.
+    /// Stop the command, which the person cancelled, or take back what waits for the
+    /// session: placing goes on, because the manager may be making a worktree.
     pub(super) fn cancel(&mut self) {
-        if let Some(running) = &mut self.running {
-            running.stop();
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        running.stop();
+        if let Job::Command { .. } = running.job {
+            // It can be done all the same by the time that it is told.
+            let mut app = self.shared.app();
+            app.by_command(|app| app.give_back_after(Work::Command, Ending::Cancelled));
+        }
+        let (Job::Place(outgoing) | Job::Open { outgoing, .. }) = &mut running.job else {
+            return;
+        };
+        if let Some(outgoing) = outgoing.take() {
+            let mut app = self.shared.app();
+            app.taken_back(outgoing.typed(), "you asked to stop");
+            self.dirty = true;
         }
     }
 
@@ -293,7 +359,7 @@ impl Attended<'_> {
             }) if closing.is_some() => Some(CLOSING.to_owned()),
             // The hint says how to cancel it, and it says itself what it does.
             Some(running) if running.ends_by_leaving() => None,
-            Some(running) => Some(format!("Running {}", running.label())),
+            Some(running) => Some(running.label()),
             None => closing
                 .is_some_and(|since| since.elapsed() >= NOTICE && !app.status.busy())
                 .then(|| CLOSING.to_owned()),
@@ -304,67 +370,70 @@ impl Attended<'_> {
     }
 
     /// Act on what a command came to, once it has ended.
-    pub(super) async fn finish(&mut self) -> Result<()> {
-        // Whoever leaves takes in what is left, and shows nothing any more.
-        if self.shared.app().quit || self.signals.shutdown_requested() {
-            return Ok(());
+    pub(super) fn finish(&mut self) -> Result<()> {
+        // What one comes to can start the next, which can be over at once.
+        loop {
+            // Whoever leaves takes in what is left, and shows nothing any more.
+            if self.shared.app().quit || self.signals.shutdown_requested() {
+                return Ok(());
+            }
+            let Some(mut running) = self.running.take_if(|running| running.ran.is_some()) else {
+                return Ok(());
+            };
+            if let Some(ran) = running.ran.take() {
+                self.act_on(running.job, ran)?;
+            }
         }
-        let Some(running) = self.running.take_if(|running| running.ran.is_some()) else {
-            return Ok(());
-        };
-        let Some(ran) = running.ran else {
-            return Ok(());
-        };
+    }
+
+    fn act_on(&mut self, job: Job, ran: Ran) -> Result<()> {
         {
             let mut app = self.shared.app();
             app.running = false;
             app.cancellable = false;
+            app.placing = None;
             app.activity = None;
         }
         self.dirty = true;
-        let ended = match running.job {
-            Job::Command { line, name, .. } => self.command_ended(&line, &name, ran).await?,
-            Job::Skills {
-                line,
-                suffix,
-                files,
-                steer,
-                ..
-            } => {
-                let Some(turns) = self.skills_ended(&line, ran) else {
-                    return Ok(());
-                };
-                let turn = format!("{}{suffix}", crate::app::inline_skill_turn(&turns, &line));
-                let inline = InlineSkillTurn {
-                    turn,
-                    line: &line,
+        match (job, ran) {
+            (Job::Command { line, name, .. }, ran) => self.command_ended(line, &name, ran),
+            (
+                Job::Skills {
+                    line,
+                    suffix,
                     files,
                     steer,
-                };
-                send_inline_skill_turn(
-                    &self.shared,
-                    self.session,
-                    &self.caps,
-                    &mut self.monitor,
-                    inline,
-                )
-                .await?
+                    ..
+                },
+                ran,
+            ) => {
+                if let Some(turns) = self.skills_ended(&line, ran) {
+                    let turn = crate::app::inline_skill_turn(&turns, &line);
+                    self.send_placed(Outgoing::Skills {
+                        turn: format!("{turn}{suffix}"),
+                        line,
+                        files,
+                        steer,
+                    });
+                }
             }
-        };
-        if let Some(next) = ended {
-            self.reads(next);
+            (Job::Place(outgoing), Ran::Placed(placed)) => self.is_placed(outgoing, placed),
+            (
+                Job::Open {
+                    next,
+                    said,
+                    outgoing,
+                },
+                Ran::Read(read),
+            ) => self.is_read(next, said, outgoing, read)?,
+            // Each comes to its own.
+            (Job::Place(_) | Job::Open { .. }, _) => {}
         }
         Ok(())
     }
 
-    /// Show what `/name` came to, and send what it asked to send. Answers with the stream
-    /// when that is another session's now.
-    async fn command_ended(
-        &mut self,
-        line: &str,
-        name: &str,
-        ran: Ran,
-    ) -> Result<Option<EventStream>> {
+    /// Show what `/name` came to, and send what it asked to send.
+    fn command_ended(&mut self, line: String, name: &str, ran: Ran) {
         let opened = self.shared.take_switch();
         match ran {
             Ran::Finished {
@@ -376,12 +445,14 @@ impl Attended<'_> {
                 app.compaction_abandoned();
                 let failed = failure.is_some() || warned;
                 if let Some(said) = failure {
+                    self.fell = opened.is_none().then(|| said.clone());
                     app.command_failed(said.problem, said.hint);
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
                 }
                 if failed {
-                    app.give_back_after(Work::Command, Ending::Failed);
+                    // The command's own, to go with the lines to the session it opened.
+                    app.by_command(|app| app.give_back_after(Work::Command, Ending::Failed));
                 } else if !saw.waits_for_an_answer() {
                     let ending = match saw.did_its_work() {
                         true => Ending::Done,
@@ -390,45 +461,26 @@ impl Attended<'_> {
                     app.ended(Work::Command, ending);
                 }
             }
-            Ran::Stopped | Ran::Loaded(_) => self.cancelled(name, opened.is_some()),
+            _ => self.cancelled(name, opened.is_some()),
         }
         self.refresh_after_command();
-        let mut moved = None;
+        // What the command asked to send goes to the session that is shown after it, the way
+        // a typed line would.
+        let turns = self.shared.take_submitted();
+        let outgoing = (!turns.is_empty()).then(|| {
+            self.shared.app().waiting.sends_a_turn();
+            Outgoing::Turns { turns, line }
+        });
         if let Some(next) = opened {
-            // The app is about to be replaced, so what the command said in it goes with
-            // it unless it is taken off here and put up again in the new one.
-            let said = || self.shared.app().take_own();
-            let shown = switch(
-                &self.shared,
-                &mut *self.session,
-                next,
-                said,
-                &self.caps,
-                &mut self.monitor,
-            );
-            moved = Some(shown.await?);
-        } else {
-            self.refresh_permissions();
+            return self.open(next, None, outgoing);
         }
-        // A `/reload` can change what the sandbox protects, and a
-        // mention is kept from what it protects.
+        self.refresh_permissions();
+        // A `/reload` can change what the sandbox protects, and a mention is kept from what
+        // it protects.
         self.shared.app().protected = protected(&**self.session);
-        // What the command asked to send goes to the session
-        // now on screen, the way a typed line would, placement
-        // included: a skill submitted as the first thing typed
-        // must settle where the session belongs too, or the
-        // next typed prompt would ask again and could move the
-        // session out from under the turn just sent.
-        let submitted = self.shared.take_submitted();
-        let placed = send_command_turns(
-            &self.shared,
-            self.session,
-            &self.caps,
-            &mut self.monitor,
-            submitted,
-            line,
-        );
-        Ok(placed.await?.or(moved))
+        if let Some(outgoing) = outgoing {
+            self.send_placed(outgoing);
+        }
     }
 
     /// Say that `/name` was cancelled. A session it had opened is shown: it is stored, and
@@ -445,7 +497,7 @@ impl Attended<'_> {
             };
             app.by_command(|app| app.feedback(format!("/{name} was cancelled; {outcome}")));
         }
-        app.give_back_after(Work::Command, Ending::Cancelled);
+        app.by_command(|app| app.give_back_after(Work::Command, Ending::Cancelled));
     }
 
     /// Ask the session what a command can have changed.
@@ -473,7 +525,7 @@ impl Attended<'_> {
             }
             Ran::Loaded(Err(failure)) => Some(failure),
             Ran::Finished { failure, .. } => failure,
-            Ran::Stopped => None,
+            _ => None,
         };
         let mut app = self.shared.app();
         if let Some(said) = failure {
@@ -495,8 +547,8 @@ impl Attended<'_> {
     ) -> Option<Refused> {
         let running = self.running.as_mut()?;
         running.stop();
-        let what = format!("running {}", running.label());
-        let ran = see_out(&what, again, async {
+        let what = running.label();
+        let ran = see_out(&lowered(&what), again, async {
             while running.ran.is_none() {
                 match self.monitor.calls.next().await?.came {
                     Came::Ran(ran) => running.ran = Some(ran),
@@ -507,12 +559,33 @@ impl Attended<'_> {
             running.ran.take()
         })
         .await;
+        let running = self.running.take()?;
+        if let Some(Outgoing::Prompt { line, .. }) = running.outgoing() {
+            self.shared.app().recall(line);
+        }
+        // A session that nobody will see is closed with the rest.
+        match running.job {
+            Job::Open { next, .. } => self.shared.keep_unshown(next),
+            Job::Place(_) => {
+                if let Some(Ran::Placed(Ok(Placed::Moved { opened, .. }))) = &ran {
+                    self.shared.keep_unshown(Arc::clone(&opened.session));
+                }
+            }
+            Job::Command { .. } | Job::Skills { .. } => {}
+        }
         match ran {
             Some(Ran::Finished { failure, .. }) => failure,
             Some(Ran::Loaded(loaded)) => loaded.err(),
-            Some(Ran::Stopped) | None => None,
+            _ => None,
         }
     }
+}
+
+/// `label` as it goes into the middle of a sentence.
+fn lowered(label: &str) -> String {
+    let mut rest = label.chars();
+    let first = rest.next().into_iter().flat_map(char::to_lowercase);
+    first.chain(rest).collect()
 }
 
 impl Job {
@@ -634,7 +707,7 @@ async fn caught(name: &str, ran: impl Future<Output = Result<()>>) -> Option<Ref
 }
 
 /// A command that failed, with the specific next step for its cause.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Refused {
     pub(super) problem: String,
     pub(super) hint: String,

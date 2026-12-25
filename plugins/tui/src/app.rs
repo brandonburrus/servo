@@ -1301,6 +1301,8 @@ pub(crate) struct App {
     pub(crate) running: bool,
     /// Whether that is a command that `Esc` cancels, and has not been asked to stop yet.
     pub(crate) cancellable: bool,
+    /// The line that is sent once the session is where it belongs, which `Esc` takes back.
+    pub(crate) placing: Option<String>,
     /// Whether the line read last was let go from the ones that waited, so that the person
     /// may be writing another when what it asks for comes up.
     pub(crate) released: bool,
@@ -1514,6 +1516,7 @@ impl App {
             handed: Vec::new(),
             running: false,
             cancellable: false,
+            placing: None,
             released: false,
             scroll: 0,
             bottom: 0,
@@ -1614,6 +1617,9 @@ impl App {
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
         self.closed = from.closed;
+        // Whoever is asked whether to leave is asked still.
+        self.leave = from.leave;
+        self.leaving = from.leaving.take();
         self.waiting = std::mem::take(&mut from.waiting);
         self.held = std::mem::take(&mut from.held);
         self.adornment_ticks = from.adornment_ticks;
@@ -2134,6 +2140,13 @@ impl App {
     /// The editor shares the surface's process group, so a turn that is running
     /// would be sent the Ctrl+C the person types into it.
     fn edit(&mut self) -> Action {
+        if self.placing.is_some() {
+            self.warning(
+                "The session is being prepared",
+                "wait until the message is sent and its turn ends, then open the editor",
+            );
+            return Action::None;
+        }
         if self.running {
             self.warning(
                 "A command is running",
@@ -2465,6 +2478,14 @@ impl App {
         self.not_taken(typed, line, problem, hint);
     }
 
+    /// Give back `line`, which the person took back before it was sent, with what waits
+    /// behind it.
+    pub(crate) fn taken_back(&mut self, line: String, why: &str) {
+        self.discard_mention_notes(&line);
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.give_back_because(Some(typed), why);
+    }
+
     /// [`App::unsent`], for a line that was handed to the running turn and that the session
     /// says it did not take. Others can have been read since.
     pub(crate) fn refused(
@@ -2493,13 +2514,7 @@ impl App {
         });
         // As it was typed, with what was pasted into it still marked, where `line` is
         // only the words made of it.
-        let failed = typed.unwrap_or_else(|| Line {
-            draft: Draft {
-                text: line,
-                pasted: Vec::new(),
-            },
-            alternate: false,
-        });
+        let failed = typed.unwrap_or_else(|| Line::plain(line));
         self.give_back_because(Some(failed), ERROR_ABOVE);
     }
 
@@ -2673,6 +2688,18 @@ impl App {
     pub(crate) fn drop_answer(&mut self) {
         self.input.clear();
         self.history.reset();
+    }
+
+    /// [`App::keep_queued`], with the draft: the surface goes down under the person.
+    pub(crate) fn keep_all(&mut self) -> Option<String> {
+        let draft = self.input.draft();
+        if !draft.text.trim().is_empty() {
+            self.waiting.push(Line {
+                draft,
+                alternate: false,
+            });
+        }
+        self.keep_queued()
     }
 
     /// Store what waits in the input history, for there will be no session to send it to and
@@ -3410,7 +3437,7 @@ impl App {
     /// Otherwise the key does what it always does, and none of what waits behind the
     /// command goes.
     fn stop_command(&mut self, key: KeyAction) -> Action {
-        if std::mem::take(&mut self.cancellable) {
+        if std::mem::take(&mut self.cancellable) || self.placing.take().is_some() {
             return Action::Cancel;
         }
         let asked = self.do_key(key);

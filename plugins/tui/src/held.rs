@@ -101,6 +101,17 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    /// `text`, as if it had been typed.
+    pub(crate) fn plain(text: String) -> Self {
+        Self {
+            draft: Draft {
+                text,
+                pasted: Vec::new(),
+            },
+            alternate: false,
+        }
+    }
+
     /// Whether it is a command for the person's shell, which only runs between turns.
     pub(crate) fn runs_a_command(&self) -> bool {
         self.draft.typed_at(0) && self.draft.text.starts_with('!')

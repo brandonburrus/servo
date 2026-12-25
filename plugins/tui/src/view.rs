@@ -296,7 +296,8 @@ impl<'a> From<&'a App> for View<'a> {
             plugin_status: app.plugin_status.as_deref(),
             // A command that waits for the person is not something to report as busy.
             activity: app.activity.as_deref().filter(|_| up.is_none()),
-            cancellable: app.cancellable,
+            // Said of a line only once it is slow to go: most are gone within a frame.
+            cancellable: app.cancellable || (app.placing.is_some() && app.activity.is_some()),
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
@@ -305,6 +306,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .queued
                 .iter()
                 .map(String::as_str)
+                .chain(app.placing.as_deref())
                 .chain(app.waiting.texts())
                 .collect(),
             steering: app
