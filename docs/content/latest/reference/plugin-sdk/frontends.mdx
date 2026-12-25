@@ -103,7 +103,9 @@ written to the shell.
 
 `FrontendStart` carries `resume`, `model`, `effort`, `worktree` (a
 `WorktreeChoice` for a new session), `task` (text to send as the first turn), `prompt` (a
-line to submit as if the person had typed it), `presentation` (the `commands`
+line to submit as if the person had typed it), `attachments` (files for the prompt
+field, which wait there with nothing sent), `notice` (a line to show for as long as
+the frontend is open, whichever session it shows), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`, and
 `submit_while_running`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the

@@ -27,6 +27,7 @@ Servo when the schema is newer.
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
+| `session.read_only` | Yes | No fields. The sandbox keeps this session from writing to its project, from here on and in every resume. Written once; a fork does not take it over |
 | `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
 | `session.moved` | Yes | `from`, `to`: absolute folders. [`servo session move`](/reference/commands/session/#servo-session-move-id-dir) gave the session another folder. Its folder is the `to` of the last one, else the `cwd` of `session.created`, which is not rewritten. It does not date the session |
 | `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
@@ -363,7 +364,7 @@ The default `identity` view builds the next request in log order:
 
 | Event | Message |
 |---|---|
-| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
+| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.read_only`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, whether the session may write to its project, and title. |
 | `session.moved` | Nothing at its own place. Before the next `user.message` or `developer.message`, one `{role:"developer", content}` says that the folder changed and from where to where. Moves with no message between them read as one, and a move back reads as nothing. |
 | `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
 | `developer.message` | `{role:"developer", content}`; a wake trigger stays metadata on the event and adds no user message |
