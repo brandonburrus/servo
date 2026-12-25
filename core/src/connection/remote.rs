@@ -11,7 +11,7 @@ use std::fmt;
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::Poll;
 
 use async_trait::async_trait;
@@ -70,6 +70,9 @@ pub struct RemoteSession {
     /// next message must not overtake it meanwhile.
     turnstile: Mutex<()>,
     following: JoinHandle<()>,
+    /// Whether the session goes on, once this surface has let go of it. How the connection
+    /// ends says nothing about that then.
+    goes_on: OnceLock<bool>,
 }
 
 /// What the host has said besides the events, as far as it was taken.
@@ -206,12 +209,14 @@ impl RemoteSession {
             seen,
             turnstile: Mutex::new(()),
             following,
+            goes_on: OnceLock::new(),
         }))
     }
 
     /// End the session and its host, and wait until both are over. One that has ended
     /// already is no error.
     pub async fn stop(&self) -> Result<()> {
+        self.slash.leaves();
         let stopped = self.client.call(Stop::default()).await;
         if stopped.is_err() && !self.client.is_lost() {
             return stopped.map(drop);
@@ -228,7 +233,25 @@ impl RemoteSession {
         if self.client.is_lost() {
             return Ok(());
         }
-        self.client.call(Leave::default()).await.map(drop)
+        self.slash.leaves();
+        self.client.call(Leave::default()).await?;
+        let _ = self.goes_on.set(true);
+        Ok(())
+    }
+
+    /// Let go of the session without a word, as a terminal that is lost does. `goes_on` is
+    /// what comes of that, since the host will not say: from here on the session has ended
+    /// unless it does.
+    pub fn hang_up(&self, goes_on: bool) {
+        let _ = self.goes_on.set(goes_on);
+        self.slash.leaves();
+        self.client.hang_up();
+    }
+
+    /// Whether this surface has let go of the session, by leaving it or by hanging up.
+    #[must_use]
+    pub fn was_let_go(&self) -> bool {
+        self.goes_on.get().is_some()
     }
 
     /// The slash commands of the session's plugins. Each runs in the host, and does what it
@@ -458,12 +481,17 @@ impl SessionRef for RemoteSession {
 
     fn activity(&self) -> Activity {
         let seen = self.seen.borrow();
-        let ended = seen.over || seen.phase() == Some(Phase::Ended);
+        let gone = match self.goes_on.get() {
+            Some(goes_on) => !goes_on,
+            None => seen.over,
+        };
+        let ended = gone || seen.phase() == Some(Phase::Ended);
         Activity::default()
             .with_busy(!ended && seen.busy())
             .with_ended(ended)
             .with_turn_ms(self.log.fanout.turn_ms())
             .with_last(seen.last.clone())
+            .with_surfaces(Some(seen.state.surfaces.unwrap_or(1)))
     }
 
     fn standing(&self) -> Standing {

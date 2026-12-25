@@ -7,7 +7,7 @@ use super::permissions::asking;
 use super::*;
 
 impl Host {
-    fn closer(&self) -> &Closer {
+    pub(super) fn closer(&self) -> &Closer {
         &self.owner.closer
     }
 

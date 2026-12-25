@@ -562,7 +562,7 @@ async fn a_question_that_waits_holds_up_neither_events_nor_calls_nor_leaving() {
     assert!(!asked.is_finished());
     soon("it leaves", session.leave()).await.expect("it can");
     let ended = soon("the command ends with it", asked).await.unwrap();
-    assert!(ended.unwrap_err().to_string().contains("was lost"));
+    ended.expect("what it comes to is no news to a surface that left");
 }
 
 #[tokio::test]

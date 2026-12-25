@@ -1062,3 +1062,54 @@ async fn whatever_waits_for_a_host_that_is_lost_ends_with_an_error() {
         Some("stop"), s => s.stop();
     }
 }
+
+#[tokio::test]
+async fn a_surface_knows_how_many_show_the_session() {
+    let host = Host::start();
+    assert_eq!(host.session.activity().surfaces, None, "it needs this one");
+    let (first, _) = joined(&host).await;
+    assert_eq!(first.activity().surfaces, Some(1));
+    let (second, serving) = joined(&host).await;
+    eventually("it is told", || first.activity().surfaces == Some(2)).await;
+    assert_eq!(second.activity().surfaces, Some(2));
+    second.leave().await.expect("it leaves");
+    assert_eq!(serving.await.unwrap(), Left::Deliberately);
+    eventually("it is told", || first.activity().surfaces == Some(1)).await;
+}
+
+/// How the connection ends says nothing of a session that was let go of.
+#[tokio::test]
+async fn a_session_that_was_let_go_has_ended_only_if_it_does_not_go_on() {
+    let host = Host::start();
+    let (left, serving) = joined(&host).await;
+    left.leave().await.expect("it leaves");
+    assert_eq!(
+        soon("the host sees it go", serving).await.unwrap(),
+        Left::Deliberately
+    );
+    soon("its connection is over", async {
+        while left.interrupt().await.is_ok() {}
+    })
+    .await;
+    assert!(!left.activity().ended);
+
+    for goes_on in [true, false] {
+        let (lost, serving) = joined(&host).await;
+        lost.hang_up(goes_on);
+        assert_eq!(lost.activity().ended, !goes_on);
+        let how = soon("the host sees it go", serving).await.unwrap();
+        assert_eq!(how, Left::Lost);
+        assert_eq!(lost.activity().ended, !goes_on);
+    }
+    assert!(!host.session.activity().ended);
+
+    // One that is lost, and that nobody let go of, is over for its surface.
+    let (surface, _) = joined(&host).await;
+    host.closer()
+        .close(EndReason::Completed)
+        .await
+        .expect("it ends");
+    eventually("it is told", || surface.activity().ended).await;
+    surface.leave().await.expect("there is nothing to leave");
+    assert!(surface.activity().ended);
+}
