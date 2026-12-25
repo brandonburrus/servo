@@ -83,7 +83,7 @@ pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         store,
         redaction,
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        overrides: Vec::new(),
+        overrides: crate::app::Given::default(),
     }
 }
 
@@ -120,8 +120,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         telemetry: crate::telemetry::TelemetryCell::new(),
         logging: crate::logging::LoggingCell::new(),
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        run_as: None,
-        permissions: super::StartPermissions::default(),
+        first: super::First::default(),
     }
 }
 
@@ -2365,7 +2364,7 @@ fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
         store,
         redaction,
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
-        overrides: Vec::new(),
+        overrides: crate::app::Given::default(),
     }
 }
 

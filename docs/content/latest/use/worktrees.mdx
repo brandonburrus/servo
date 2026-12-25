@@ -51,6 +51,14 @@ Name it yourself with `/worktree new fix-login` or
 branch goes under `agents/`, and it appears in `git worktree list` and
 `servo session ls`.
 
+To start from another commit than the one you are on, add `--base` with a branch, a
+tag, or a commit. Servo does not fetch, so run `git fetch` first when you want the
+latest:
+
+```sh
+servo --worktree=hotfix --base origin/main
+```
+
 Set `worktree.default_prefix` to change the `agents` prefix, or to `""` for
 none. See the
 [worktree plugin reference](/reference/built-in-plugins/worktree/) for naming

@@ -246,8 +246,9 @@ fn warn_skipped(skipped: &Skipped) {
 /// Print the stored sessions, newest first.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
-/// listing: the rest of the store is still what the person asked to see.
-pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
+/// listing: the rest of the store is still what the person asked to see. `limit`
+/// keeps that many of the newest.
+pub(crate) fn ls(all: bool, json: bool, limit: Option<usize>) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
     let listed = match all {
         true => store.list(None),
@@ -257,7 +258,10 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     for skipped in &listed.skipped {
         warn_skipped(skipped);
     }
-    let rows = rows(&listed.entries);
+    let newest = limit.map_or(listed.entries.len(), |limit| {
+        limit.min(listed.entries.len())
+    });
+    let rows = rows(&listed.entries[..newest]);
     let mut out = Out::stdout();
     if json {
         for row in &rows {
@@ -329,6 +333,55 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
         forked.id
     )))?;
     Ok(0)
+}
+
+/// A copy of the session `named` is, or of the newest one of this checkout, for `--fork` to
+/// go on in. The original is read without its lock, so it can be running.
+///
+/// What was copied is said on stderr, since the copy is the session the caller drives.
+pub(crate) fn fork_to_resume(named: Option<&str>) -> Result<SessionId, Fail> {
+    let (store, cwd) = store()?;
+    let source = match named {
+        Some(id) => store.resolve(id).map_err(fail)?,
+        None => {
+            let (id, bypassed) = store.latest_in(&cwd).map_err(fail)?;
+            for skipped in &bypassed {
+                let warning = skipped_warning(skipped);
+                eprintln!(
+                    "{}",
+                    crate::style::stderr(format_args!("warning: {}", warning.message))
+                );
+            }
+            id
+        }
+    };
+    let forked = store.fork(&source, None).map_err(fail)?;
+    eprintln!(
+        "{}",
+        crate::style::stderr(format_args!(
+            "servo: forked {source} at turn {}{} into {}",
+            forked.from.turn,
+            ended(forked.reason),
+            forked.id
+        ))
+    );
+    Ok(forked.id)
+}
+
+/// Delete the copy `--fork` made for a start that did not come to open it.
+pub(crate) fn drop_fork(id: &SessionId) {
+    let dropped = store().and_then(|(store, _)| {
+        let locked = store.lock_only(id).map_err(fail)?;
+        store.remove(locked).map_err(fail)
+    });
+    if dropped.is_err() {
+        eprintln!(
+            "{}",
+            crate::style::stderr(format_args!(
+                "warning: the copy {id} was not opened and could not be deleted"
+            ))
+        );
+    }
 }
 
 /// `servo session rename <id> <name>`: put a name on a stored session.

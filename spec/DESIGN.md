@@ -568,7 +568,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   arrow in `Enter`'s tone with no word: it could not follow the key, and a word is
   a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
-  and it stays in the field while a turn runs.
+  and it stays in the field while a turn runs. Its shape is the terminal's own. With
+  [vim editing](tech/vim-editing.md#showing-the-mode) on it is a steady block in NORMAL
+  and a steady bar in INSERT, and the status row says `NORMAL` or `INSERT` in `DIM`
+  after the effort.
 - **A paste too large to read in the field is one purple word.** It stands as
   `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
   `PASTE`, so it reads as a stand-in rather than as typed text. The caret crosses it
@@ -876,7 +879,8 @@ inferred from the words, and the kinds never trade places.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
-- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`). Nothing else.
+- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`), and the
+  [scroll keys](tech/surfaces.md#scroll-keys). Nothing else.
   The wheel moves the cursor a row a notch and stops at the ends, where the keys
   wrap.
   These are the `picker` context's defaults and the only context where a plain
@@ -917,7 +921,8 @@ inferred from the words, and the kinds never trade places.
 - **Keys:** these are the defaults of the `aside` context's actions, and they move
   like any binding. `Esc` and `Ctrl+C` (`aside.cancel`, fixed) and `Enter` and
   `Space` (`aside.close`) close; Up/Down and `j`/`k` scroll a row; PgUp/PgDn a page;
-  Home/End the ends. Nothing else is taken, and nothing else reaches the field.
+  Home/End the ends. The [scroll keys](tech/surfaces.md#scroll-keys) scroll it too.
+  Nothing else is taken, and nothing else reaches the field.
   Ctrl+C closes the box and nothing more: it does not interrupt the turn running
   behind it, and the field's caret is not drawn while the box is up.
 - **The status row teaches the box's key, not the field's.** While it is up the

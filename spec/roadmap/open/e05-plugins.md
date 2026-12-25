@@ -32,9 +32,20 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
   - [ ] **S247** — Restrict `session.send`, `session.wait_idle`, `session.snapshot`, and `session.interrupt` to children the plugin created.
   - [ ] **S248** — Route `session.request_approval` through the normal approval mechanism without granting approval to the plugin (after `F36`).
-- [ ] **F58 — Dynamic workflows** (M20) (P3) (after `F5`, `F6`, `F36`)
-  - [ ] **S156** — Run a configured sequence of standard sessions and record which work produced each result.
-  - [ ] **S157** — Surface progress, failure, and cancellation without widening session permissions.
+- [ ] **F58 — Dynamic workflows** (M20) (P3) (after `F5`, `F6`, `F36`, `F54`, `F38`) ([ADR-0098](../../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [spec](../../tech/workflows.md))
+  - [ ] **S802** — Read a workflow folder and check all of it, with `workflow list|check|guide`, `servo workflow ls|show|check`, the prompt block, and trust that covers every file in it.
+  - [ ] **S156** — Run agent and command steps in order, together, for each entry, and only if a condition holds, one run at a time in a session, with every start and end in the log.
+  - [ ] **S810** — Ask the owner before the model starts a workflow, in every permission mode, until an `allow` entry for `workflow start` turns it off.
+  - [ ] **S803** — Hand typed results on with `workflow finish`, a fixed choice among them, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
+  - [ ] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
+  - [ ] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.
+  - [ ] **S806** — Run sub-workflows, and agents, skills, and workflows from outside the folder, to the depth of three.
+  - [ ] **S807** — Prepare a workflow with `setup` once for each content and Servo version, at the first start or ahead of it with `servo workflow setup`.
+  - [ ] **S157** — Tell the coordinator what failed, and let it redo, give, or skip a step, change what has not started, save, and stop, without widening session permissions.
+  - [ ] **S812** — Tell the coordinator how a run is going after every so many steps, from `wake` in the file or `workflow wake`, and not at all without one.
+  - [ ] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
+  - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
+  - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
 - [ ] **F59 — Auto-merge plugin** (M20) (P3) (after `F58`)
   - [ ] **S159** — Ship the PR review and merge workflow as a removable `auto-merge` plugin with scoped feedback access.
@@ -50,3 +61,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
 - [ ] **F131 — Cross-session memory (proposed)** (M19) (P4)
   - [ ] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.
+- [ ] **F177 — Trust covers whole skills** (M13) (P3) (after `F37`, `F49`)
+  - [ ] **S801** — Include every file in the `scripts/`, `references/`, and `assets/` folders of a project's skills in the content that trust covers, so that changing one asks for trust again, as changing `SKILL.md` does. It extends the digest of [ADR-0043](../../adr/0043-content-bound-trust-and-host-enforced-narrowing.md), so it needs an ADR.
+- [ ] **F175 — Goals (proposed)** (M20) (P4)
+  - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.
+- [ ] **F176 — Loops (proposed)** (M20) (P4)
+  - [ ] **S800** — Decide how a session repeats a prompt, at an interval or when the model chooses: how it ends, what bounds its spending and a conversation that grows with each round, what a restart does to it, and what it is for beside an automation that continues a session (`F100`).

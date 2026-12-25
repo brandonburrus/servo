@@ -106,7 +106,7 @@ impl Line {
         Self {
             draft: Draft {
                 text,
-                pasted: Vec::new(),
+                ..Draft::default()
             },
             alternate: false,
         }

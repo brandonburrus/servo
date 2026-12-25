@@ -2186,7 +2186,7 @@ impl Conversation {
         let at = self
             .steering
             .iter()
-            .position(|line| mine(line) && line.text == text)
+            .position(|line| mine(line) && line.words == text)
             .or_else(|| self.steering.iter().position(mine));
         if let Some(at) = at {
             self.steering.remove(at);

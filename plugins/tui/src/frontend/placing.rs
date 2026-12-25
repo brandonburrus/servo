@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, EventStream, Opened, PermissionReport, Placed, Result, SessionHandle, SessionSurfaces,
+    Attachment, Error, EventStream, Input, Opened, PermissionReport, Placed, Result, SessionHandle,
+    SessionSurfaces,
 };
 
 use super::command::{Job, Ran};
@@ -35,8 +36,12 @@ pub(super) const OPENING: &str = "Opening the session";
 #[derive(Debug)]
 pub(super) enum Outgoing {
     /// A prompt that was typed. `wire` is what goes to the session for it: the line and the
-    /// files it names.
-    Prompt { line: String, wire: String },
+    /// text of the files it names. `files` are the ones attached to it.
+    Prompt {
+        line: String,
+        wire: String,
+        files: Vec<Attachment>,
+    },
     /// A command for the person's shell. One that ran before the session was moved would
     /// leave its output in a session that the prompt after it is not sent to.
     Shell(String),
@@ -330,9 +335,9 @@ impl Attended<'_> {
         // The session took more since, so it did not go with that command.
         self.fell = None;
         match outgoing {
-            Outgoing::Prompt { line, wire } => {
+            Outgoing::Prompt { line, wire, files } => {
                 self.shared.app().sent(line.clone());
-                self.starts(wire, &line);
+                self.starts(Input::new(wire).with_attachments(files), &line);
             }
             Outgoing::Shell(command) => self.call(Kind::Shell, |session| async move {
                 Came::Shell(session.run_shell(&command).await.map(drop))
@@ -360,7 +365,7 @@ impl Attended<'_> {
 
     /// Start a turn on `wire`, which the screen shows as `line`. Says whether it was handed
     /// to the session.
-    fn starts(&mut self, wire: String, line: &str) -> bool {
+    fn starts(&mut self, wire: impl Into<Input>, line: &str) -> bool {
         match self.monitor.send(self.session, wire, line) {
             Ok(()) => {
                 self.monitor.watch(Arc::clone(self.session));

@@ -154,8 +154,10 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         cursor: "run the tests".len(),
         marks: Vec::new(),
         shell: false,
+        notice: None,
         model: "claude-sonnet-5",
         effort: None,
+        editing: None,
         mode: None,
         agents_asking: 0,
         agents_held: false,
@@ -3091,14 +3093,20 @@ fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
     let blocks = vec![turn("/inspect")];
     let status = Status::Idle;
     drawn_at(&reading(&blocks, &status, &open), 80, 24);
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Down,
-        crossterm::event::KeyModifiers::NONE,
-    ));
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Down,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
     insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
 }
 
@@ -3170,10 +3178,13 @@ fn a_page_teaches_the_keys_it_answers_to() {
         "the field's keys step back: {row}"
     );
 
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
     let row = status_row(&open);
     for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
@@ -5366,6 +5377,7 @@ fn what_came_back_is_said_whole_at_every_width() {
                 draft: crate::input::Draft {
                     text: line.to_owned(),
                     pasted: Vec::new(),
+                    files: Vec::new(),
                 },
                 alternate: false,
             });
@@ -5603,6 +5615,7 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        files: Vec::new(),
     };
     assert_eq!(
         prompt_marks(&draft("/help jobs", Vec::new()), &[]),
@@ -5634,6 +5647,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        files: Vec::new(),
     };
     let candidates = vec![
         Candidate {

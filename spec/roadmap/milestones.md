@@ -107,7 +107,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Stay under a storage limit with no conversation lost, and see what takes the space.
   - [x] Activate a virtual environment once in a named shell and use it in later commands. ([E2E](../../testing/e2e/tests/named_shells.rs))
 - [ ] **M13 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
-  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`) and `servo uninstall` (`F173`) are assigned here and do not gate the milestone.
+  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`), `servo uninstall` (`F173`), and trust that covers whole skills (`F177`) are assigned here and do not gate the milestone.
   **Exit gate:**
   - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
   - [x] Publish the versioned documentation site at getservo.dev.
@@ -159,7 +159,8 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Publish the TypeScript SDK under the version-compatibility policy.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
-  Workflows, auto-merge, and web search each need a design before they are built.
+  Auto-merge and web search each need a design before they are built.
+  Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
   - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.

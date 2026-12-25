@@ -1645,17 +1645,17 @@ impl Server {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         match checkpoint {
-            Some(checkpoint) => Frame::Inherited(Box::new(Response {
-                jsonrpc: VERSION.to_owned(),
-                id,
-                result: Some(
-                    checkpoint
-                        .gate
-                        .permissions
-                        .inherited(&checkpoint.around.workspace),
-                ),
-                error: None,
-            })),
+            Some(checkpoint) => {
+                let gate = &checkpoint.gate;
+                let mut inherited = gate.permissions.inherited(&checkpoint.around.workspace);
+                inherited.read_only = gate.read_only;
+                Frame::Inherited(Box::new(Response {
+                    jsonrpc: VERSION.to_owned(),
+                    id,
+                    result: Some(inherited),
+                    error: None,
+                }))
+            }
             None => refuse(id, Refusal::Failed, "the session holds no permissions yet"),
         }
     }

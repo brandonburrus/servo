@@ -37,6 +37,7 @@ impl Fixture {
                 auto,
                 ..Settings::default()
             }),
+            run_trust: None,
             home: Some(self.base.clone()),
             servo_home: self.base.join("home"),
             trust: self.trust.clone(),

@@ -16,11 +16,19 @@ servo session [ls|resume|fork|move|rename|inspect]
 
 Without a subcommand it lists sessions, newest first.
 
-## `servo session ls [--all] [--json]`
+## `servo session ls [--all] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
 [here](#which-sessions-are-here), including the ones a plugin spawned. `--all`
 includes every directory.
+
+`--limit N` lists only the `N` newest of the sessions the other flags choose. `N`
+is a whole number of at least 1, and anything else exits 2:
+
+```sh
+servo session ls --limit 10
+servo session ls --all --limit 1 --json
+```
 
 A session whose log cannot be read, or whose `session.created` names a schema
 newer than this build reads, is skipped with a warning on stderr and the
@@ -128,6 +136,11 @@ These options change how the session continues, through `servo -r` as well:
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
 | `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+| `--fork` | Continue in a copy, up to the latest finished turn, and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
+| `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
+| `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh

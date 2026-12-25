@@ -586,6 +586,8 @@ pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,      // None: start a new session
     pub model: Option<String>,             // resolved the way `run -m` resolves it
     pub task: Option<String>,              // sent as the session's first turn
+    pub attachments: Vec<Attachment>,      // files for the prompt field; nothing is sent
+    pub notice: Option<String>,            // a line shown for as long as the surface is open
     pub presentation: Presentation,        // how the person has a session shown; a project's comes from startup()
     pub theme: Theme,                      // the colours the surface draws in; user-only, read once at start
 }
@@ -766,6 +768,7 @@ pub struct Presentation {
     pub commands: CommandLevel,            // how much of a command the surface shows
     pub transcript: TranscriptVerbosity,   // full or condensed working
     pub submit_while_running: SubmitWhileRunning, // what a line sent mid-turn does by default
+    pub editing_mode: EditingMode,         // default or vim editing of the prompt field
 }
 
 pub struct Opened {
@@ -1060,6 +1063,10 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `commands` (planned, `F136`) | servo-agent-plugin-commands | The slash commands that act on a session, moved out of the terminal's crate so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)) |
 | `browser` (planned, `F164`) | servo-agent-plugin-browser | `browser` command, which drives the Chromium of the Mac app ([browser canvas](browser.md)) |
+| `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
+| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
+| `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
+| `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `external` (planned, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

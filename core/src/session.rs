@@ -78,6 +78,7 @@ use crate::shell::{
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
 use crate::steer::Steering;
+use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
 
@@ -828,6 +829,8 @@ pub struct Session {
     /// Whether the first message of this session is sent to the summarizer for a
     /// title. See [`Session::set_auto_title`].
     auto_title: bool,
+    /// What the first commit writes besides what the settings say.
+    beside_identity: Vec<CommittedPayload>,
     /// The best-effort title request started for the first message, kept so a
     /// session that ends or drops first cancels it before the emitter is released.
     title_task: Option<tokio::task::JoinHandle<()>>,
@@ -954,6 +957,7 @@ impl Session {
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
+            beside_identity: Vec::new(),
             title_task: None,
             aside: AsideSeed::default(),
         }
@@ -1731,7 +1735,41 @@ impl Session {
         let current = (self.settings.provider.clone(), self.settings.model.clone());
         let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         records.extend(self.reasoning.records(&self.settings, &current));
+        records.extend(self.beside_identity.iter().cloned());
         records
+    }
+
+    /// Record that this session may not write to its project, which a resume
+    /// reads back with [`recorded_read_only`].
+    ///
+    /// Only the record: what holds the session to it is its [`Place`] and its executor.
+    pub fn record_read_only(&mut self) {
+        self.record_beside_identity(CommittedPayload::SessionReadOnly {});
+    }
+
+    /// Give this session the name a person chose for it before its first message,
+    /// which no generated title then replaces. Answers the name as it is shown.
+    pub fn name(&mut self, name: &str) -> std::result::Result<String, NameRefusal> {
+        let title = chosen_title(&self.redaction.redact_text(name))?;
+        self.auto_title = false;
+        self.record_beside_identity(CommittedPayload::SessionRenamed {
+            title: title.clone(),
+            generated: false,
+        });
+        Ok(title)
+    }
+
+    /// Write `record` right after the record that names the session, or now when the
+    /// log already has that one.
+    fn record_beside_identity(&mut self, record: CommittedPayload) {
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
+        if identity.written() {
+            self.emitter.commit(record);
+            return;
+        }
+        self.beside_identity.push(record);
+        identity.seal(self.identity_records());
     }
 
     /// Refuse an effort the current model does not declare.
@@ -1823,6 +1861,7 @@ impl Session {
         if let Some(background) = self.shell.background() {
             background.set_passes(Arc::new(permission::JobPasses {
                 permissions: Arc::clone(&self.permissions),
+                read_only: self.place.read_only,
                 dispatcher: Arc::downgrade(dispatcher),
             }));
         }
@@ -3754,6 +3793,7 @@ impl Session {
         });
         let mut env = permission::command_env(
             &self.permissions,
+            self.place.read_only,
             scope.as_ref().map(CallScope::env).unwrap_or_default(),
         );
         if hardened_git {
@@ -4418,6 +4458,31 @@ pub(crate) fn identity_of(
         reasoning_effort: settings.reasoning_effort.clone(),
         forked_from: None,
     }
+}
+
+/// Whether the log of a session says that it may not write to its project.
+///
+/// A record that a fork copied from its source is about the source.
+#[must_use]
+pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
+    let copied_through = copied_through(events);
+    events.iter().any(|event| {
+        matches!(event.payload, EventPayload::SessionReadOnly {})
+            && event.seq().is_some_and(|seq| seq > copied_through)
+    })
+}
+
+/// The last record a fork copied from its source, or 0 for a session that is none.
+pub(crate) fn copied_through(events: &[servo_agent_sdk::Event]) -> u64 {
+    events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::SessionCreated { forked_from, .. } => {
+                Some(forked_from.as_ref().map_or(0, |from| from.seq))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// Why an effort the model does not declare was refused.

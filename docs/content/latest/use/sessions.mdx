@@ -43,6 +43,15 @@ used. Name others to change them:
 servo -r "login test" -m openai/gpt-6.2-sol --effort high
 ```
 
+To try something else from where a session is, add `--fork`. Servo opens a copy and
+leaves the original as it was:
+
+```sh
+servo -r "login test" --fork
+```
+
+Give a new session its name up front with `servo --name "Login page"`.
+
 ## Switch sessions inside Servo
 
 You do not have to leave Servo to change sessions. `/resume` opens a picker of
@@ -107,7 +116,10 @@ List sessions for the project you are in, or for every directory:
 ```sh
 servo session ls
 servo session ls --all
+servo session ls --limit 10
 ```
+
+The newest come first, so `--limit 10` lists the ten you used last.
 
 In a git repository, the project is the whole checkout, so it does not matter
 which of its folders you are in. Each [worktree](/docs/use/worktrees/) is a

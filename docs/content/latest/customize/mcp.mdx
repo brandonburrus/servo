@@ -45,8 +45,8 @@ Trust alone does not start the server, and any change to its definition cancels
 the approval. Approving lets that program run on your machine outside the
 sandbox, so read the definition before you trust or approve it.
 
-The model cannot add or approve a server. `servo mcp add`, `rm`, `login`, and
-`approve` are refused inside commands the model runs.
+The model cannot add or approve a server. `servo mcp add`, `add-json`, `rm`,
+`login`, `logout`, and `approve` are refused inside commands the model runs.
 
 On macOS the sandbox also write-protects `.servo.json`, so a confined command
 cannot plant a server. That protection has a known gap: a command can build a
@@ -95,6 +95,19 @@ A stdio server from your user config starts in your Servo home, `~/.servo` by
 default, and not in your project. Give it absolute paths in its arguments, or
 set `cwd` on its entry. A project's server starts in the session's folder.
 
+## Add a server from its documentation
+
+Many servers document their setup as a block of JSON with an `mcpServers` key.
+Paste it whole, in single quotes, in place of writing out the flags:
+
+```sh
+servo mcp add-json '{ "mcpServers": { "docs": { "url": "https://docs.example.com/mcp" } } }'
+```
+
+If the block has a token in it, store the token with `servo secret set` first and
+write `{ "secret": "<name>" }` in its place. A field Servo does not have is
+refused by name, so remove it and run the command again.
+
 ## Add a remote server
 
 Add a remote server by its URL. It is `http` (Streamable HTTP) unless you pass
@@ -116,6 +129,10 @@ A remote server that asks for authorization shows `needs login`. Run
 `servo mcp login linear` in a terminal. Servo prints an authorization URL, opens
 it in your browser, waits for the redirect on `127.0.0.1`, and stores the
 credentials in the secret store as `mcp/linear`.
+
+To use another account, run `servo mcp logout linear` and log in again. Logging
+out deletes the login from your computer. To end the access itself, revoke it in
+the service's own settings.
 
 Add `--scope project` to `servo mcp add` to write a trusted project's
 `.servo.json` instead of your user config. That changes the file, so trust the
@@ -140,7 +157,7 @@ transcript. If a call fails, the model reads the error and a hint, and can
 adjust.
 
 Inside a session, `/mcp` lists your servers and their status. `/mcp add`, `rm`,
-`login`, and `tools` work like their `servo mcp` forms. See the
+`login`, `logout`, and `tools` work like their `servo mcp` forms. See the
 [`/mcp` reference](/reference/slash-commands/mcp/).
 
 ## Give a slow tool more time
