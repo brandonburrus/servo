@@ -38,6 +38,54 @@ fn quitting_ends_the_host_and_keeps_the_session() {
     assert!(asked.contains("The first answer."), "{asked}");
 }
 
+/// The sockets of the process that `host` ran in, the ones for its commands among them.
+fn sockets(host: &HostRecord) -> usize {
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let own = name(&host.socket).expect("a name");
+    let (process, _) = own.split_once('-').expect("the process and a number");
+    std::fs::read_dir(host.socket.parent().expect("a folder"))
+        .expect("the folder of the sockets")
+        .filter(|entry| {
+            let path = entry.as_ref().expect("an entry").path();
+            name(&path).is_some_and(|name| name.starts_with(process))
+        })
+        .count()
+}
+
+#[test]
+fn the_next_host_of_a_session_clears_the_sockets_of_one_that_was_killed() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer.")]);
+    let mut terminal = Terminal::open(home.path(), &mock, &[]);
+    terminal.wait_until_ready();
+    terminal.type_at("say something\r");
+    terminal.wait_for("The first answer.");
+    terminal.wait_until_idle();
+    let killed = home.host();
+    signal(killed.pid, "KILL");
+    eventually("the host is gone", || !runs(killed.pid));
+    terminal.signal("KILL");
+    let left = sockets(&killed);
+    assert!(
+        left >= 2,
+        "one for its clients and one for its commands: {left}"
+    );
+
+    let resume = ["session", "resume", killed.session.as_str()];
+    let mut next = Terminal::open(home.path(), &mock, &resume);
+    next.wait_for("The first answer.");
+    next.wait_until_ready();
+
+    assert_eq!(sockets(&killed), 0);
+    let host = home.host();
+    assert!(sockets(&host) >= 2);
+    home.stop_all();
+    assert_eq!(sockets(&host), 0);
+}
+
 /// A session in the terminal's own process has nowhere to go on, so it is closed as it was
 /// always: the turn is written down as cut short.
 #[test]

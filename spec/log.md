@@ -58,6 +58,8 @@
 - Servo does not stay for the [keychain](tech/quality.md#failure-modes) when it ends. A read of a secret that still
   waits, for another Servo or at the system's own prompt, is given up. A change of one, like everything else that is
   being written, is still seen through, and `servo run` then says so and ends at a second signal.
+- A host that was killed leaves its [sockets](tech/detached-sessions.md#finding-and-starting-a-host), and the next
+  host that starts clears them. All sockets of a process now share the first part of their name.
 
 ## 2026-12-24
 

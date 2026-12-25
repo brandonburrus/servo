@@ -3,9 +3,12 @@
 //! A socket is a way into a session, so it is bound in a folder nobody else can
 //! look into or write to, and is itself closed to everyone else.
 
+use std::collections::BTreeSet;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::net::{UnixListener, UnixStream};
 
@@ -15,6 +18,9 @@ use crate::id;
 /// NUL. A path over this is refused by the kernel, so it is what picks the
 /// fallback directory.
 pub(crate) const SUN_PATH_MAX: usize = 100;
+
+/// What the name of every socket ends in.
+const SUFFIX: &str = ".sock";
 
 /// The step that kept a socket from being bound, and why it failed.
 #[derive(Debug)]
@@ -60,19 +66,54 @@ pub(crate) fn same_user(stream: &UnixStream) -> io::Result<bool> {
     Ok(stream.peer_cred()?.uid() == uid())
 }
 
-/// Where the socket goes: a per-user directory under the host-owned servo home,
-/// or under `/tmp` when that path is too long for a socket.
+/// Where a socket of this process goes: a per-user directory under the host-owned servo
+/// home, or under `/tmp` when that path is too long for a socket.
+///
+/// Every one is named after the process, so that whoever knows one of a process that is
+/// gone knows them all, and can [take them away](remove_sockets_of).
 pub(crate) fn socket_path() -> PathBuf {
-    let name = format!("{}.sock", id::new_id_string());
+    static PROCESS: LazyLock<String> = LazyLock::new(id::new_id_string);
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+    let name = format!("{}-{serial}{SUFFIX}", *PROCESS);
     let primary = socket_dir().join(&name);
     if primary.as_os_str().len() <= SUN_PATH_MAX {
         return primary;
     }
-    // `sun_path` is 104 bytes and every socket path here ends in a 26-character
+    // `sun_path` is 104 bytes and every socket path here holds a 26-character
     // id, so a deep servo home has to be shortened rather than guessed at.
-    Path::new("/tmp")
-        .join(format!("servo-{}", uid()))
-        .join(name)
+    shared_socket_dir().join(name)
+}
+
+/// The process whose socket is named `socket`, as [`socket_path`] names one.
+pub(crate) fn owner(socket: &Path) -> Option<&str> {
+    let name = socket.file_name()?.to_str()?.strip_suffix(SUFFIX)?;
+    let (process, serial) = name.rsplit_once('-')?;
+    serial.parse::<u64>().is_ok().then_some(process)
+}
+
+/// Remove the sockets of `processes` that listened for the servo home `servo_home`. Each of
+/// them has to be certainly gone.
+///
+/// Nothing is lost when that fails: nobody listens at one, and none of its name comes again.
+pub(crate) fn remove_sockets_of(processes: &BTreeSet<String>, servo_home: &Path) {
+    let own = socket_dir_from(Some(servo_home.as_os_str()), None);
+    for folder in [own, shared_socket_dir()] {
+        if check_private_dir(&folder).is_err() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_socket())
+                && owner(&path).is_some_and(|process| processes.contains(process))
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
 }
 
 /// The directory the per-user socket lives in.
@@ -105,8 +146,13 @@ pub(crate) fn socket_dir_from(
         Some(root) => root
             .join(servo_agent_sdk::RUN_DIR)
             .join(format!("servo-{}", uid())),
-        None => PathBuf::from("/tmp").join(format!("servo-{}", uid())),
+        None => shared_socket_dir(),
     }
+}
+
+/// The directory for the sockets of every servo home whose own path is too long.
+fn shared_socket_dir() -> PathBuf {
+    PathBuf::from("/tmp").join(format!("servo-{}", uid()))
 }
 
 pub(crate) fn uid() -> u32 {

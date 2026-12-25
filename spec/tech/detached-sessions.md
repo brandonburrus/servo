@@ -363,6 +363,10 @@ session's lock.
 
 - **A reader tests that lock** and never the session's, so looking cannot disturb a start. Readers
   never delete the file. The next host of that session replaces it.
+- **The next host clears what a killed one left**: its sockets, for clients and for commands. It
+  reads which process they are of from the dead one's file, whose lock is free. A socket no file
+  names is left alone, since a host listens before it has a file, and so is every process that a
+  running host's file names.
 - **The file appears complete and already locked**: it is written under another name, locked, and
   renamed. Every update does the same.
 - **A free lock counts only on the file that is still there.** An update replaces the file, so a reader
@@ -488,7 +492,7 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 | Failure | What happens |
 |---|---|
 | The host cannot start | The client shows its error. Nothing is left behind |
-| The host crashes | Each client says so and offers to open the session again, which recovers as after any crash |
+| The host crashes | Each client says so and offers to open the session again, which recovers as after any crash. The next host clears its sockets |
 | The program goes on changing while a host starts | The start is refused after about 2 seconds, and says to try again when the update is done |
 | A process that removes a copy of the program is stopped in the middle | A start that needs that copy is refused after about 2 seconds. It names the lock's file and says to end that process |
 | A copy of the program is incomplete | The next start makes it again. While another process uses it, the start is refused and says to end that process |

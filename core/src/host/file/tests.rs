@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::net::UnixListener;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -55,6 +56,29 @@ impl Home {
     /// Make the folder of the host files as a host does.
     fn make_folder(&self) {
         crate::store::create_dir_private(&self.folder()).expect("folder");
+    }
+
+    /// The folder of the sockets.
+    fn sockets(&self) -> PathBuf {
+        socket::socket_dir_from(Some(self.dir.path().as_os_str()), None)
+    }
+
+    /// A socket named `name`, as the process that had it leaves it when it is killed.
+    fn socket(&self, name: &str) -> PathBuf {
+        crate::store::create_dir_private(&self.sockets()).expect("folder");
+        let socket = self.sockets().join(name);
+        drop(UnixListener::bind(&socket).expect("bound"));
+        socket
+    }
+
+    /// The host of `session`, listening at a socket named `name`.
+    fn host_at(&self, session: &str, name: &str) -> (HostRecord, HostFile) {
+        let host = HostRecord {
+            socket: self.socket(name),
+            ..record(session)
+        };
+        let file = self.files.publish(&host).expect("published");
+        (host, file)
     }
 
     /// A file named `name` with `content` in it, locked as a running host's is.
@@ -619,6 +643,120 @@ fn a_leftover_that_another_host_is_just_clearing_is_no_hindrance() {
     let _file = home.files.publish(&record("01JF")).expect("published");
 
     assert_eq!(home.names(), ["01JF.json"]);
+}
+
+#[test]
+fn the_sockets_of_a_host_that_was_killed_go_when_the_next_one_starts() {
+    for next in ["01JA", "01JF"] {
+        let home = Home::new();
+        let (_, killed) = home.host_at("01JA", "killed-0.sock");
+        // The ones its session and an agent of that one run their commands over.
+        let (commands, agents) = (home.socket("killed-1.sock"), home.socket("killed-12.sock"));
+        let first = home.sockets().join("killed-0.sock");
+        drop(killed);
+        let left = [first, commands, agents];
+        assert!(left.iter().all(|socket| socket.exists()));
+
+        let (host, _file) = home.host_at(next, "next-0.sock");
+
+        assert!(left.iter().all(|socket| !socket.exists()), "{next}");
+        assert!(host.socket.exists(), "{next}");
+        assert_eq!(home.find(next), Some(host));
+    }
+}
+
+/// A host listens before it says where it is, and a session of a process that is no host
+/// has a socket that no file names.
+#[test]
+fn the_sockets_of_a_process_that_may_still_run_stay() {
+    let home = Home::new();
+    drop(home.host_at("01JA", "killed-0.sock"));
+    let (_, _running) = home.host_at("01JB", "running-0.sock");
+    let stay = [
+        home.socket("running-1.sock"),
+        home.socket("starting-0.sock"),
+        home.socket("killed.sock"),
+        home.socket("killed-by-another-0.sock"),
+        home.sockets().join("running-0.sock"),
+    ];
+
+    let (_, _next) = home.host_at("01JC", "next-0.sock");
+
+    for socket in stay {
+        assert!(socket.exists(), "{}", socket.display());
+    }
+}
+
+/// The host of a session that gets another id says so in a second file, and may fail to
+/// take the first one away.
+#[test]
+fn a_file_that_a_running_host_let_go_of_costs_it_no_socket() {
+    let home = Home::new();
+    let (host, before) = home.host_at("01JA", "running-0.sock");
+    let renamed = HostRecord {
+        session: SessionId::from("01JB"),
+        ..host.clone()
+    };
+    let _after = home.files.publish(&renamed).expect("published");
+    drop(before);
+
+    let (_, _next) = home.host_at("01JC", "next-0.sock");
+
+    assert!(host.socket.exists());
+}
+
+/// Any program of the same user can write such a file.
+#[test]
+fn a_host_file_has_nothing_removed_but_sockets_from_their_folder() {
+    let home = Home::new();
+    let elsewhere = home.dir.path().join("killed-0.sock");
+    drop(UnixListener::bind(&elsewhere).expect("bound"));
+    let host = HostRecord {
+        socket: elsewhere.clone(),
+        ..record("01JA")
+    };
+    drop(home.files.publish(&host).expect("published"));
+    let file = home.socket("killed-1.sock");
+    fs::remove_file(&file).expect("removed");
+    fs::write(&file, "not a socket").expect("written");
+
+    let (_, _next) = home.host_at("01JB", "next-0.sock");
+
+    assert!(elsewhere.exists());
+    assert!(file.exists());
+}
+
+/// Every host clears as it starts, while others listen already and have no file yet.
+#[test]
+fn hosts_that_start_together_leave_each_other_their_sockets() {
+    const HOSTS: usize = 4;
+    let home = Home::new();
+    let start = Barrier::new(HOSTS);
+
+    let starts: u32 = thread::scope(|scope| {
+        let hosts: Vec<_> = (0..HOSTS)
+            .map(|number| {
+                let (home, start) = (&home, &start);
+                scope.spawn(move || {
+                    let mut starts = 0;
+                    race(start, || {
+                        let name = format!("host{number}x{starts}-0.sock");
+                        let (host, file) = home.host_at(&format!("01J{number}"), &name);
+                        assert!(host.socket.exists(), "{}", host.socket.display());
+                        drop(file); // As when it is killed.
+                        starts += 1;
+                    });
+                    starts
+                })
+            })
+            .collect();
+        let starts = hosts.into_iter().map(|host| host.join().expect("no panic"));
+        starts.sum()
+    });
+
+    assert!(starts > 0);
+    let left = fs::read_dir(home.sockets()).expect("list").count();
+    assert!(left <= HOSTS * 2, "{left} sockets are left");
 }
 
 /// A host clears leftovers as it starts, and must not take what another one is writing for
