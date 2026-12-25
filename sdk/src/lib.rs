@@ -195,7 +195,7 @@ pub use manager::{
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
-    API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
+    API_VERSION, ApiVersionError, Extra, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "palette")]
@@ -206,9 +206,9 @@ pub use paths::{
     DROPPED_FILE, EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR,
     META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE,
     RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE,
-    UNSAVED_FILE, WORKTREES_DIR, default_read_deny, follow_links, network_denials_path,
-    resolve_links, resolve_read_deny,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
+    THEMES_DIR, TRUST_FILE, UNSAVED_FILE, WORKTREES_DIR, default_read_deny, follow_links,
+    network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{

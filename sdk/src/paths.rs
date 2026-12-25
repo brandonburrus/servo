@@ -66,6 +66,9 @@ pub const REAPED_FILE: &str = "reaped";
 /// Marks a session of a run that is not saved, and names the run's top session.
 pub const UNSAVED_FILE: &str = "unsaved";
 
+/// What was trimmed from a session, and whether the person keeps it.
+pub const STORAGE_FILE: &str = "storage.json";
+
 /// Host-owned entries under the servo home that are protected from sandboxed
 /// reads and writes. The whole servo home is write-denied; this list is the
 /// never-grant and read-protection set shared by core and plugins.
@@ -107,6 +110,7 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     REAPED_FILE,
     "reaped.tmp",
     UNSAVED_FILE,
+    STORAGE_FILE,
 ];
 
 /// Relative paths under the user's home that hold credentials or shell history
