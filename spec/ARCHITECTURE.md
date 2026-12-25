@@ -92,6 +92,7 @@ flowchart LR
   - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a token for each call, job, and command a person typed.
   - Compiled-in plugins are fully trusted.
   - MCP servers the `mcp` plugin starts run on the host, outside the executor and its sandbox. User config is the user's own; a project's server runs only when the project is trusted for its current content and that server's exact effective definition is approved in the trust store. Secret references starting `mcp/` are reserved for logins, and `SERVO_BASH` refuses `servo mcp add|rm|login|approve` ([ADR-0025](adr/0025-mcp-client.md), [MCP client](tech/mcp.md#containment)).
+  - The `github` plugin runs `gh` on the host, with the owner's own login, to read an issue or PR that a typed `#<number>` names. That login is not readable by sandboxed commands, so this is a deliberate host-side use of it, only in a trusted project; the plugin reads only, and the text reaches the model as untrusted data ([GitHub references](tech/github.md)).
 
 ### Workspace and crates
 
@@ -134,7 +135,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; async fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
 - Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a top-level `<id>` config object. A plugin is enabled unless `<id>.disabled` is `true`; a project layer may set plugin/built-in entries only when the canonical project root is trusted for its current content digest in `$SERVO_HOME/trust.json` (untrusted projects are refused headlessly or asked about in the TUI's startup question box, per [ADR-0017](adr/0017-project-trust-store.md)), while TUI presentation keys remain project-settable and security-owned keys stay user-only even for a trusted project. A build marks the plugins it cannot start without (`core`) and setting `disabled` for one of those is an error.
-- Registry contributions: commands, hooks, slash commands, prompt contributions, prompt adornments, providers, executor factories, context policies, frontends.
+- Registry contributions: commands, hooks, slash commands, prompt contributions, prompt adornments, providers, executor factories, context policies, frontends, and, planned with `F95`, reference sources ([GitHub references](tech/github.md)).
 - Hook points are 21 non-exhaustive points: `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, `tool_after`, `headless`, `instructions_loaded`, `turn_end`, `interrupt`, `pre_compaction`, `post_compaction`, `permission_request`, `worktree_create`, `worktree_remove`, `pre_model_switch`, `post_model_switch`, `mcp_elicitation`, and `mcp_elicitation_result`.
   - Plugin hooks are typed per point, for the first eight points. They run in ascending phase, then plugin id, followed by configured `hooks.handlers` in merged config order; handlers are sequential per event.
   - A plugin hook returns `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`); a configured handler may also `Allow`, `Ask`, or `Block` where its point permits. The first blocking verdict wins.

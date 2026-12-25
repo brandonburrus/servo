@@ -2,6 +2,11 @@
 
 ## 2026-12-25
 
+- Drafted [GitHub references](tech/github.md) (`F95`, [ADR-0099](adr/0099-github-references-resolve-through-gh.md)). The owner approved a removable
+  `github` plugin, active only in a trusted project, that resolves a typed `#<number>` at send through the owner's `gh` login
+  into a bounded `<github-reference>` block treated as data, with a cached completion list that ranks open issues and PRs
+  first, the project-only `github.repo` and user-only `github.include_body` settings, a `ReferenceSource` SDK contribution,
+  and a `ProjectOnly` narrowing check. `F95` moves ahead of `F59`.
 - Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
   approved the design. The model may start one only with their yes, until an `allow` entry turns that off. It also has fixed
   choices, one agent for every round of a loop, past runs, `wake` to look in on a run, and a start from an [automation](tech/automations.md#starting-a-workflow). A second review

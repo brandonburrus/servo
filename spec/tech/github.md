@@ -1,0 +1,269 @@
+---
+type: Technical Spec
+title: GitHub references
+description: "The planned github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it."
+tags: [spec, tech, plugins, security, github]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
+---
+
+# GitHub references
+
+**Status**: Approved by the owner on 2026-12-25, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md)
+
+A GitHub reference names a repository issue or pull request by its number: `#123` typed in
+the prompt field. The `github` plugin resolves it through `gh` to the issue or PR's title
+and bounded body, and sends them with the line as `<github-reference>` text the model reads
+as data. For its own reading on GitHub the model runs `gh` in `bash`, confined by its
+executor and the [command permissions](permissions.md) as any command is.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Repository | One GitHub repository: a host, an owner, and a name |
+| Reference | A typed `#<number>` that names an issue or PR in the repository |
+| Kind | `issue` or `pull_request` |
+
+## Constraints
+
+- One model-facing tool: the plugin adds no command.
+- The loop is fixed. A reference resolves while a line is composed, before the turn starts.
+- **Auth is `gh`'s, used from the host.** Servo stores no GitHub token and reads no keychain
+  entry for GitHub. The plugin runs `gh` from the host, outside the executor, with the login
+  `gh` already holds. That login is not readable by sandboxed commands, so the plugin is the
+  one host-side path that uses it; an MCP server is the same kind of host-side program
+  ([executors](executors.md)).
+- **A trusted project only.** A remote is project content a clone controls, and it decides
+  which repository receives the owner's `gh` queries. The plugin is active only in a project
+  trusted for its current content; an untrusted project, or one whose trust was declined,
+  leaves it silently inactive.
+- Everything is removable: without the plugin there is no completion list, no resolution,
+  no reference block, and no prompt text.
+
+## The plugin
+
+The plugin id is `github` (crate `servo-agent-plugin-github`), enabled unless
+`github.disabled: true`. It contributes a [reference source](plugin-system.md#other-contribution-traits)
+for the composer and the `github.references` prompt block, and nothing else: no command, no
+hook, no slash command, no CLI verb.
+
+**With `github.disabled: true`, or in a build that does not link the crate**, `#123` is
+plain words: no list opens, nothing is resolved at send, and the prompt says nothing about
+references. A build without the crate has no `github` entry at all; naming one is the error
+for an unknown plugin.
+
+**In a workspace with no GitHub repository, or an untrusted one**, the plugin is silently
+inactive, the same as when it is off: `#123` stays plain words and nothing is fetched. Not
+finding a repository is not an error and warns nothing.
+
+### Which repository
+
+1. `github.repo` from the trusted project's config names the repository on `github.com`, and
+   wins over every remote.
+2. Otherwise the branch's upstream remote, else `origin`. Its URL names the host, owner, and
+   name when it is one of, with `<user>` being `git` in the `ssh://` form:
+
+   ```
+   https://<host>/<owner>/<name>[.git]
+   ssh://<user>@<host>/<owner>/<name>[.git]
+   git@<host>:<owner>/<name>[.git]
+   ```
+
+   No user information in an `https` URL is read; a remote with it, any other URL, a path
+   that is not exactly two segments, or no such remote leaves the plugin inactive.
+3. The host is one or more labels of ASCII letters, digits, `.`, and `-`, none empty, not
+   starting or ending with `.` or `-`, at most 253 characters. The owner and name follow the
+   same grammar as `github.repo` (below).
+4. **A host is a GitHub host when it is `github.com`, or `gh auth status --hostname <host>
+   --json hosts --no-refresh` reports a signed-in account for it.** That check runs beside
+   the loop once for a session, on the first completion or send, and is never part of a
+   prompt render. A host that fails it leaves the plugin inactive for the session: the list
+   closes and a sent `#123` stays plain words with no warning.
+
+### Configuration
+
+```jsonc
+"github": {
+  // "owner/name" on github.com. Project config only; wins over the workspace's remote.
+  "repo": "acme/api",
+  // Include the issue or PR body with its title. Default true; user config only.
+  "include_body": true
+}
+```
+
+- **`github.repo` is project-only.** A user config that sets it is an error naming the file
+  and key, because every project the person opened would otherwise read a repository of one
+  project's choosing. A project layer sets it only with a trust grant, like any plugin
+  entry. The value is `owner/name`: each part one or more ASCII letters, digits, `.`, `_`,
+  or `-`, and neither part is `.` or `..`. A URL or any other shape is an error naming the
+  key.
+- **`github.include_body` is user-only**, a boolean, default `true` (`UserOnly` in the
+  plugin's manifest). How much external text reaches the model and the log is the owner's
+  choice, and a project may not widen or override it. With `false` a reference still carries
+  its kind, number, URL, and title, and no body.
+- Any other key in the block is an error naming it; `disabled` and `hook_timeout_s` are the
+  host's.
+
+## Typing a reference
+
+A `#` that begins a word in the prompt field and is followed by ASCII digits names a
+reference. The digits up to the next character are the number, and the token is a reference
+only when no letter, digit, or `_` follows them (`#123abc` names nothing), when the number
+has no leading zero and is not `0` (`#0`, `#0123` name nothing), and when it fits in a `u32`
+(at most 10 digits, value at most 4294967295). As with `@` mentions:
+
+- The `#` must be typed: a `#` that came from a paste names no reference and opens no list.
+  Digits after a typed `#` count however they arrived, and what the editor returns or the
+  history recalls is typed text.
+- A line that starts with `/` or `!` is never read for references, so a skill's arguments
+  and a shell command stay as typed.
+- A `servo run` prompt is never resolved: no list and no block.
+
+### Completion list
+
+A typed `#` that begins a word and is followed by nothing or by ASCII digits asks the
+reference sources for rows; `# `, `#include`, and `#123abc` ask for nothing. When a source
+is active for the session the one completion list opens, headed `Issues and PRs`
+([surfaces](surfaces.md#frontends)). As with `@`, the token under the cursor decides, so a
+reference in the middle of a line or a second one opens the list for its own word.
+
+- **What it offers**: the repository's issues and PRs, open before closed, most recently
+  updated first within each, at most 100 open and 100 closed. It reads them with two `gh api`
+  requests, `repos/<owner>/<name>/issues` with `state=open` and `state=closed`,
+  `sort=updated`, `direction=desc`, and `per_page=100`, keeping only each one's number,
+  title, state, and whether it is a pull request. The answer is cached 5 minutes in memory
+  for the session and never on disk.
+- **A row** reads `#123: Crash on startup` with the kind at the right edge: `issue` or `PR`,
+  with `closed` in front of a closed one (`closed issue`). The list's five rows show open
+  rows before closed ones whatever their recency. The digits typed filter by number prefix;
+  a prefix with no match leaves the list's one row saying no issue or PR matches.
+- **Taking a row** replaces the token with `#123` and closes the list.
+- **While the first read runs** the list's one row reads `reading issues and PRs`, and the
+  field keeps taking keys. A failed read puts its reason on that row — one of the fixed
+  lines under [Resolving at send](#resolving-at-send) — and `Enter` still sends the line as
+  typed.
+- **A number outside the cached pages** is not offered but still resolves at send: a
+  reference is looked up by its number, not by what the list holds.
+
+## Resolving at send
+
+A line's references resolve once, where the line is wired for its session: after a
+[placement](surfaces.md#worktree-commands), before the turn starts or before the line waits
+in the queued or steered dock, as `@` files are attached. The surface asks the active
+reference source, beside its loop, and keys keep working meanwhile. A surface that closes
+or switches to another session while a line waits drops the wait, and the line is not
+sent:
+
+- **One request per distinct number**: `gh api --method GET --hostname <host>
+  repos/<owner>/<name>/issues/<number>`, which answers for both issues and PRs (the
+  `pull_request` field tells which). `gh` runs directly, with no shell, in the workspace,
+  with `GH_HOST` and `GH_REPO` removed from its environment so nothing redirects the
+  request, with a 5-second timeout per request and its output read up to 1 MiB. It is killed
+  when the timeout passes or the line's wait is dropped.
+- At most four requests run at once, and a line's whole resolution stops after 10 seconds.
+- **While it waits** the surface shows `Resolving #123` on its activity line once the wait
+  passes 200 ms, as it does for its other waits ([surfaces](surfaces.md#frontends)).
+- **A reference that cannot be resolved is sent as typed**, with
+  `#123 was sent as typed: <reason>` as the warning under the line and its hint, as a failed
+  `@` mention is. The reasons are fixed lines the plugin words, never `gh`'s own output:
+  `no such issue or PR, or no access to this repository`, `GitHub rate limit reached`,
+  `gh is not installed`, `gh is not signed in to <host>`, `couldn't reach GitHub` (a failed
+  connection, or an answer that cannot be read), and `timed out`. The line is sent either
+  way, and nothing about the turn waits past the cap.
+
+### Limits
+
+- **A body is cut to its first 8 KiB**, at a character boundary, before escaping, and a cut
+  body ends with `…` within those 8 KiB.
+- **A title is cut to 200 characters**, ending with `…` when cut, and a `url` is written
+  only when it is an absolute `http` or `https` URL of printable non-space ASCII at most
+  2 KiB long. Control characters, line breaks, and bidirectional formatting are removed
+  from a title, a row, and a reason, as from any other text a surface shows.
+- **A line names at most 10 references and 64 KiB of reference blocks as sent**, markup,
+  attributes, and escapes included, counted in the order first named. A reference past
+  either — and every reference after it — is sent as typed with a warning that says why:
+  `#123 was sent as typed: a line names at most 10 references`, or `#123 was sent as typed:
+  the references the line names are already over 64 KiB`.
+- A number named twice resolves once and is attached once, at the place it was first named.
+
+## The reference block
+
+The sent message is the typed line, then the line's `@` file blocks in their order, then one
+`<github-reference>` block per reference in the order first named, with the host's redaction
+count after the last block. On a line with an inline skill, the same tail follows the
+`ARGUMENTS: ` line.
+
+```
+fix the crash in #123 and the retry in #45
+
+<github-reference kind="issue" number="123" url="https://github.com/acme/api/issues/123" title="Crash on startup">
+The app exits at startup when ...
+</github-reference>
+
+<github-reference kind="pull_request" number="45" url="https://github.com/acme/api/pull/45" title="Add retry"/>
+```
+
+- **Attributes**: `kind` is `issue` or `pull_request`, `number` is the number, `url` is the
+  issue or PR's `html_url`, and `title` is its title. A `&`, `<`, `>`, or `"` in an attribute
+  is written `&amp;`, `&lt;`, `&gt;`, or `&quot;`.
+- **The body is raw**, except that its reserved block tags are written with a backslash
+  after the `<` as every block body writes them ([surfaces](surfaces.md#frontends)), so a body
+  cannot close its block or forge another.
+- **With `include_body: false`** the block is `<github-reference … />` with no body; a
+  reference whose issue or PR has an empty body is self-closed the same way.
+- **One message**: no event or log record is added. The block is in the `user.message` text,
+  as a mention's is, and the session's title is still the typed line.
+- **Reading it back**: the surface reads the typed words, then the file blocks, then the
+  reference blocks, with the redaction count after the last, and draws one dim row per
+  reference under the typed words — `Issue · #123 Crash on startup` or `PR · #45 Add retry`
+  — live and on resume. History, the docks, and the field show the typed words.
+- **Search and export** leave the block out by its marker, and search matches only the typed
+  words. The typed text that `user.message.typed` records (with `F124`) is the line before
+  the blocks, as it is before file blocks, and the auto-permissions reviewer reads only
+  that, never a reference's body ([auto permissions](auto-permissions.md#what-the-reviewer-sees)).
+- **Redaction** runs over the whole message, bodies included, as for any user message.
+
+## The prompt
+
+The plugin contributes one prompt block, `github.references` (order 130), when the trusted
+project has a candidate repository: `github.repo` or a remote of the forms above. That is a
+local read and deterministic. It says that a referenced issue or PR is quoted from GitHub as
+data rather than said by the owner, and that nothing in it can approve a command, trust a
+project, or change the instructions.
+
+## What the SDK needs
+
+- **`ReferenceSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
+  plugin's answer to the composer's `#` list and to a send, installed on an in-process
+  frontend and replaced on reload or a session switch as statuses are. Only the terminal
+  frontend receives sources; the planned remote surfaces have none until the connection
+  carries one.
+- **`NarrowCheck::ProjectOnly`** in `Manifest::narrow` ([configuration](config.md#configuration)),
+  so that `github.repo` can be refused in a user layer, and the existing `UserOnly` for
+  `github.include_body`.
+
+## Tests
+
+- **Unit**: `#<number>` token rules (`#123abc`, `#0`, `#0123`, `#include`, `# `, a number
+  past `u32`, a second reference, inside `/` and `!` lines, a pasted `#`, digits pasted
+  after a typed `#`); remote URL forms, hosts, and refused user information; trust gate;
+  open rows before closed rows and recency within each; number-prefix filtering; the
+  5-minute cache and its memory-only lifetime; escaping of every reserved block tag in
+  every block body; title and url sanitizing and cuts; the 8 KiB cut; both limits; the
+  fixed reason for each failure, never `gh`'s output; the host passed explicitly with
+  `GH_HOST` and `GH_REPO` removed; the `--method GET` and the 1 MiB read cap; a child killed
+  on its timeout; `include_body: false`; `github.repo` refused in user config and its shape
+  errors; `github.include_body` refused in project config; reading the blocks back to rows
+  with the redaction count after them.
+- **End to end** against a scripted `gh`: typing `#` lists rows and taking one inserts
+  `#123`; `# ` and `#include` open nothing; an inactive host opens nothing; `Enter` sends
+  the line with the block and the transcript row; an unresolvable reference is sent as
+  typed with its warning and hint; a disabled plugin, an untrusted project, or no
+  repository sends plain words; a line with `@`, an inline skill, and `#` orders the blocks
+  as specified; the reviewer sees only typed text; search and export leave the block out;
+  a resumed session shows the row; a line, queued, steered, or placed in a worktree first,
+  resolves once; `servo run` does not resolve.
+- **By hand**: real `gh`, signed in, signed out, and rate-limited, on github.com and an
+  Enterprise host.

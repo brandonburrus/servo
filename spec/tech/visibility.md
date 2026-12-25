@@ -83,8 +83,8 @@ A comment is a note on one or more lines. Comments stay with the session until t
 or deleted, in memory only, and the file list shows how many each file has.
 
 `s` closes the screen and puts them in the prompt field as pasted text. Pasted text is never
-read for `@` mentions, `!`, or `/`, so a line of code or a file name cannot attach a file or
-run a command. Nothing is sent until the owner presses Enter:
+read for `@` mentions, `#` references, `!`, or `/`, so a line of code or a file name cannot
+attach a file, reference an issue, or run a command. Nothing is sent until the owner presses Enter:
 
 ```
 src/parser.rs:90

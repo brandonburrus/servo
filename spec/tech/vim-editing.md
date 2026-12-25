@@ -83,7 +83,7 @@ other value is an error: `tui.editing_mode is <value>, which is not an editing m
 
 - **One register.** `x`, `d`, `c`, `y`, and their line forms write it, and `p` and `P` read it. It
   holds the text, whether it is whole lines, which stretches were pasted, and what each placeholder
-  stands for, so pasted text stays pasted after a put and is never read as a command or a mention.
+  stands for, so pasted text stays pasted after a put and is never read as a command, a mention, or a reference.
 - **It is never the system clipboard**, which `/copy` and the terminal's paste keep. It lives in
   memory for the life of the surface, across sends and session switches, and never on disk.
 - **One undo step** is one NORMAL command with its count, or one stay in INSERT from the key that

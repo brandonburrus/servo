@@ -232,6 +232,6 @@ End-to-end tests must cover every row. They are the acceptance test for `F139`.
 ## Out of scope
 
 - **Sessions on other machines** (`F137`). They can join this list later.
-- **Pull requests in the list.** Revisit with `F95`.
+- **Pull requests in the list.** Revisit with `F59`.
 - **Acting on several sessions at once**, except `servo session stop --all`.
 - **Changing the order by hand.** Archiving and search come first.
