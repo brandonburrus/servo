@@ -580,7 +580,9 @@ first. `EventStream` yields `StreamItem::Event { event, queued_at_unix_us }` or
 `StreamItem::Lagged { dropped }`. `queued_at_unix_us` is when the session queued
 the event, in microseconds since the Unix epoch, and `None` for a replayed one;
 read a wait that comes out negative as zero, since the wall clock can step
-backwards. `StreamItem` serializes with a `type` of `event` or `lagged`, and
+backwards. A reader that falls behind loses pieces of replies and of output, which
+`dropped` counts. It is still given every committed event, the last `queue.changed`,
+and the last `session.attention`. `StreamItem` serializes with a `type` of `event` or `lagged`, and
 omits `queued_at_unix_us` when it is `None`. `ask` on a session's own turn
 returns `Error::Reentrant`.
 
@@ -611,7 +613,9 @@ and is refused, so it is either edited or run.
 
 `activity` answers without waiting: `busy` while a turn or a person's command runs,
 a turn is queued, or the session is ending; `ended` once its hooks have run and its
-log is closed; `turn_ms`, how long the current turn has run; and `last`, a shared
+log is closed; `turn_ms`, how long the current turn has run;
+`turn_started_at_ms`, when it started, in milliseconds since the Unix epoch, for a
+reader on another clock; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
 
 Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
@@ -773,10 +777,10 @@ cannot approve its own rerun.
 
 #### Permissions
 
-Four `SessionDriver` methods let a frontend show and settle
+Five `SessionDriver` methods let a frontend show and settle
 [command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
-All of them work while a turn runs. The defaults return an error, and the last
-three refuse a caller running inside the session.
+All of them work while a turn runs. The defaults return an error, and all but
+`permissions` refuse a caller running inside the session.
 
 | Method | Purpose |
 |---|---|
@@ -784,6 +788,7 @@ three refuse a caller running inside the session.
 | `set_permission_mode` | Choose `PermissionMode::All` or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |
+| `resolve_permission_always` | Answer it with `Always(patterns)`, and run the `write` you pass to add the entries only once this answer is the one that counts. An id that is not pending is refused, and `write` does not run. |
 
 `PermissionReport` carries:
 
@@ -802,7 +807,7 @@ three refuse a caller running inside the session.
 | `Deny { reason }`, built with `PermissionAnswer::deny(reason)` | The line does not run, and the model reads the reason. | Never. |
 | `Once` | The line runs. | Never. |
 | `Session(patterns)` | It runs, and the session remembers each `PermissionPattern`. | The line could not be read, an item has no `suggested` glob, a pattern is invalid, or there is none. |
-| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config first, through `ConfigAdmin`. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
+| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config through `ConfigAdmin`, or let `resolve_permission_always` do it at the right moment. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
 
 Show the whole `line` with control characters spelled out, because the person
 answers on what they see. `CommandGlob::covers` and `PathGlob` say whether an
@@ -927,6 +932,8 @@ pub trait ChildHandle: Send + Sync {
     async fn wait(&self) -> Result<AgentOutcome>;
     async fn events(&self) -> Result<Vec<Event>>;
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn watch(&self, from: WatchFrom) -> Result<Watched>;
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
 }
 ```
 
@@ -937,6 +944,9 @@ pub trait ChildHandle: Send + Sync {
 - `wait` waits until it ends. The waiting session holds no slot meanwhile.
 - `events` returns what its session has committed. `subscribe` watches them, and
   is refused while it has no open session.
+- `watch` and `history` do for an agent what they do for a session. `watch` is
+  refused while the agent has no open session. `history` also reads one that has
+  ended. Both return an error unless the host implements them.
 - `start_notes` has the host's remarks about the start, only on the handle
   `start_child` returned.
 

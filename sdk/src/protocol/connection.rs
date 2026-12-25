@@ -36,7 +36,9 @@ use crate::session::{
 };
 
 /// The version of this protocol. It moves only when two sides that disagree could
-/// not work together: a new method or field does not move it.
+/// not work together: a new method or field does not move it. A new value of an enum does,
+/// unless its type has a variant for what it does not know, since the other side would
+/// drop the whole message it is in.
 pub const PROTOCOL: u32 = 1;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.

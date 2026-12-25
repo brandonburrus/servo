@@ -400,7 +400,9 @@ A message from another surface waits until that is done.
 ### Versions and updates
 
 Two sides work together when they speak the same protocol number, which changes only when it must.
-Fields and methods can be added without a new one. `hello` and `stop` never change. `hello` says
+Fields and methods can be added without a new one. A new value of a field needs one, unless the field's
+type reads values it does not know, as `session.attention`'s `kind` does: an older client would drop the
+whole message. The same holds for the `schema` of a host file. `hello` and `stop` never change. `hello` says
 who connects, a surface, a preview, or a script, and answers with the host's version and what is
 running, so any client can at least say what a host is and end it.
 

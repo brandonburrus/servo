@@ -7,7 +7,8 @@ use servo_agent_sdk::{SessionId, display_safe, is_invisible};
 
 use crate::title::{TITLE_CHARS, cut};
 
-/// The version of the host file this build writes, and the newest it reads.
+/// The version of the host file this build writes, and the newest it reads. A new value of
+/// an enum in it needs a new one: to an older reader the file would look damaged.
 pub(super) const HOST_SCHEMA: u32 = 1;
 
 /// The longest line that is written or read, in characters: more than a listing shows of
