@@ -50,6 +50,7 @@ Checks always run in this fixed order:
 | `terminal` | Read-only TTY state for stdin, stdout, and stderr; whether color is disabled by `NO_COLOR` or `TERM=dumb`; truecolor support from `COLORTERM`; and the terminal size when available. Piped output or missing capability is informational and never fails the check. Doctor does not enter raw mode or change terminal settings. |
 | `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
 | `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
+| `logout` | Only on Linux with systemd, and only as a warning: sessions you [leave running](/docs/use/detach/) from this terminal end when you log out. The hint names what to change, which depends on how the terminal was started: `loginctl enable-linger`, or `KillUserProcesses=no` in `/etc/systemd/logind.conf`. JSON data has the `setting`, `Linger` or `KillUserProcesses`. |
 
 ## Human output
 
@@ -137,7 +138,7 @@ Beyond reading configuration and probing the environment, doctor writes nothing:
 it does not modify config or the trust store, create the log or its directory,
 write session state, start a model or tool executor, or contact a network
 service. The Git probes close standard input and disable prompts and optional
-locks.
+locks. Each program it asks, Git or `loginctl`, gets 3 seconds to answer.
 
 ## Agent access
 
