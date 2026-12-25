@@ -2410,20 +2410,22 @@ fn a_resume_that_failed_for_another_reason_is_not_an_absence() {
 
 #[test]
 fn a_session_needs_the_folder_it_runs_in() {
+    let id = SessionId::from("01ABC".to_owned());
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let here = scratch.path().to_str().expect("utf8");
-    assert!(super::has_its_folder(here).is_ok());
+    assert!(super::has_its_folder(&id, here).is_ok());
 
     let gone = format!("{here}/gone");
-    let refused = super::has_its_folder(&gone).unwrap_err();
+    let refused = super::has_its_folder(&id, &gone).unwrap_err();
     assert_eq!(
         refused.to_string(),
         format!("this session runs in {gone}, which no longer exists")
     );
+    assert!(refused.message().contains("servo session move 01ABC <dir>"));
     std::fs::write(&gone, "").expect("a file");
-    let refused = super::has_its_folder(&gone).unwrap_err();
+    let refused = super::has_its_folder(&id, &gone).unwrap_err();
     assert!(refused.to_string().ends_with("is not a folder any more"));
     // A path below a file is not missing, and is not readable either.
-    let refused = super::has_its_folder(&format!("{gone}/below")).unwrap_err();
+    let refused = super::has_its_folder(&id, &format!("{gone}/below")).unwrap_err();
     assert!(refused.to_string().contains("cannot be read"), "{refused}");
 }

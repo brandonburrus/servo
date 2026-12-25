@@ -1212,6 +1212,15 @@ event_payload! {
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         generated: bool,
     },
+    /// The owner gave a stored, closed session another folder. Its folder is the
+    /// `to` of the last one, else that of `session.created`, which is never
+    /// rewritten. A move is not activity: a listing does not date a session by it.
+    SessionMoved("session.moved") {
+        /// The folder it had, absolute.
+        from: String,
+        /// The folder it has now, absolute.
+        to: String,
+    },
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,

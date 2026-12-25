@@ -314,6 +314,28 @@
     {
       "type": "object",
       "properties": {
+        "from": {
+          "description": "The folder it had, absolute.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The folder it has now, absolute.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.moved"
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "to"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "content": {
           "type": "array",
           "items": {

@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, resume, fork, rename, and inspect stored sessions with servo session."
+description: "List, resume, fork, move, rename, and inspect stored sessions with servo session."
 order: 11
 ---
 
@@ -11,7 +11,7 @@ turn, or inspect what Servo recorded.
 ## Synopsis
 
 ```text
-servo session [ls|resume|fork|rename|inspect]
+servo session [ls|resume|fork|move|rename|inspect]
 ```
 
 Without a subcommand it lists sessions, newest first.
@@ -115,8 +115,11 @@ request, and the session stays stored:
 ```text
 $ servo -r parser
 Error: this session runs in /home/ada/api, which no longer exists
-Hint: put the folder back at that path, or start a new session in another one
+Hint: put the folder back at that path, or run servo session move 01K3TA... <dir>
 ```
+
+If the project now lives somewhere else,
+[move the session](#servo-session-move-id-dir) to it.
 
 These options change how the session continues, through `servo -r` as well:
 
@@ -161,6 +164,61 @@ turn the session does not have (naming how many it has), a turn that has not
 finished, a session another session started, a session missing a file its log
 cites, and a session from before saved outputs were named through `$SESSION`,
 which can be resumed but not forked.
+
+## `servo session move <id> <dir>`
+
+Gives a stored session another folder. Use it after you rename or move a
+project, or to carry a session over to a new clone:
+
+```text
+$ servo session move 01J8 ~/code/api
+Moved 01J8Q2... from /home/ada/api to /home/ada/code/api.
+```
+
+- `<id>` is a session id, or enough of one to name a single session. A title is
+  not accepted.
+- `<dir>` is any folder that exists. It does not have to hold the same
+  repository. Links are resolved, so the stored path may differ from the one you
+  typed.
+
+No file is moved or copied. The next time you resume the session it runs in the
+new folder, with that folder's config, trust, and sandbox. A folder you have not
+[trusted](/reference/commands/trust/) is treated like any other.
+
+The model is told with your next message that the folder changed, and the
+[instruction files](/reference/built-in-plugins/context-files/) it had seen are
+shown to it again when it reaches them.
+
+Two things do not carry over, because they were about the old folder's files:
+
+- What you allowed for the session. Its permission mode stays.
+- Restore points. [`/undo`](/reference/built-in-plugins/checkpoints/) starts
+  over in the new folder.
+
+### Agents move with it
+
+Each of the session's agents that worked in the old folder, or in a folder below
+it, moves to the same place under the new one. An agent whose folder is not
+there stays where it was, and the command names it:
+
+```text
+Moved 01J8Q2... from /home/ada/api to /home/ada/code/api.
+Agent session 01J9B7... stays in /home/ada/api/tools: there is no /home/ada/code/api/tools.
+```
+
+An agent that has its own worktree goes on from its branch. In a new clone that
+does not have the branch, continuing that agent fails and names the branch.
+
+### When it is refused
+
+The command exits 2 and changes nothing when another process has the session or
+one of its agents open, when the id is an agent's own session, when `<dir>` is
+missing or is not a folder, or when a command that Servo left running after a
+crash cannot be stopped. A command the model runs cannot move a session.
+
+A fork works in the folder its source is in now, also when you fork at a turn
+from before the move. Moving is not activity, so it does not change which session
+`servo -r` opens.
 
 ## `servo session rename <id> <name>`
 

@@ -46,6 +46,8 @@ impl Remembered {
             let own = event.seq().is_some_and(|seq| seq > copied_through);
             match &event.payload {
                 EventPayload::PermissionModeChanged { mode } => remembered.mode = Some(*mode),
+                // They were given for other files. The mode stays.
+                EventPayload::SessionMoved { .. } => remembered.answers.clear(),
                 EventPayload::PermissionRemembered {
                     kind,
                     pattern,

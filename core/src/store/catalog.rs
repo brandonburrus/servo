@@ -221,6 +221,32 @@ impl SessionStore {
         Ok(title)
     }
 
+    /// Give the session `open` holds another folder: append `session.moved` to its
+    /// log and put the folder in its index. The folder it had is answered.
+    ///
+    /// Nothing but the record changes. The caller holds the lock and has settled
+    /// what was left running. The handle is given up, since the events it read no
+    /// longer end the log.
+    pub fn record_move(&self, open: OpenSession, to: &str) -> Result<String, StoreError> {
+        let open = Arc::new(open);
+        let events = open.events();
+        let from = super::forking::folder_of(events)
+            .ok_or_else(|| StoreError::NotInitialized(open.meta().id))?;
+        let seq = events.last().and_then(Event::seq).map_or(1, |seq| seq + 1);
+        let event = Event::committed(
+            seq,
+            utc_now(),
+            CommittedPayload::SessionMoved {
+                from: from.clone(),
+                to: to.to_owned(),
+            },
+        );
+        open.append_only()
+            .write(event)
+            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
+        Ok(from)
+    }
+
     /// A session's committed events, read without its lock.
     ///
     /// A reader that must not disturb what it is reading from — a resume of a

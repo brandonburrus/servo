@@ -2073,7 +2073,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, fork, rename, and inspect"
+        "the sub-commands are ls, resume, fork, move, rename, and inspect"
     );
 }
 

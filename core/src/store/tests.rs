@@ -4879,3 +4879,41 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
         )]
     );
 }
+
+#[test]
+fn a_moved_session_is_listed_in_its_new_folder_and_dated_as_before() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let open = store.open(&id).expect("open");
+    let before = open.meta();
+
+    let from = store.record_move(open, "/elsewhere").expect("moved");
+
+    assert_eq!(from, "/work");
+    let after = store.open(&id).expect("open").meta();
+    assert_eq!(after.cwd, "/elsewhere");
+    assert_eq!(
+        after.updated_at, before.updated_at,
+        "a move is not activity"
+    );
+    let open = store.open(&id).expect("open");
+    let again = store.record_move(open, "/third").expect("moved again");
+    assert_eq!(again, "/elsewhere");
+}
+
+#[test]
+fn a_fork_works_in_the_folder_its_source_has_now() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let unmoved = store.fork(&id, None).expect("a fork");
+    let open = store.open(&id).expect("open");
+    store.record_move(open, "/elsewhere").expect("moved");
+
+    let forked = store.fork(&id, Some(1)).expect("a fork before the move");
+
+    assert_eq!(
+        store.open(&forked.id).expect("open the fork").meta().cwd,
+        "/elsewhere"
+    );
+    assert_eq!(store.open(&unmoved.id).expect("open").meta().cwd, "/work");
+}

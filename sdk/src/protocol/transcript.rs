@@ -8,6 +8,10 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+/// How the message that tells the model its folder changed begins. A plugin that
+/// remembers what the model was shown starts again from there.
+pub const FOLDER_MOVED_NOTE: &str = "This session's folder changed";
+
 use crate::protocol::{
     ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
     EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionInfo,
@@ -77,6 +81,10 @@ pub struct Transcript {
     /// Messages steered into a running turn, which a context view marks.
     #[serde(default)]
     steered: BTreeSet<MsgId>,
+    /// The folder the session was moved from and the one it has, until the model
+    /// is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moved: Option<(String, String)>,
     /// Interrupted replies waiting for results that may still arrive, as
     /// `(entry index, original blocks)`.
     #[serde(skip)]
@@ -106,6 +114,7 @@ impl Default for Transcript {
             questions: Vec::new(),
             answered: HashSet::new(),
             steered: BTreeSet::new(),
+            moved: None,
             cut_short: Vec::new(),
             identified: 0,
             ids_hash: MESSAGE_IDS_HASH_SEED,
@@ -171,6 +180,21 @@ impl Transcript {
             }
         }
         transcript
+    }
+
+    /// Say the folder changed, ahead of the first message after it did. Not where
+    /// the record stands: a turn cut off by a crash is closed after it, and
+    /// nothing may stand between a call and its result.
+    fn tell_of_move(&mut self, change: &mut Change) {
+        let Some((from, to)) = self.moved.take() else {
+            return;
+        };
+        let content = format!(
+            "{FOLDER_MOVED_NOTE} from {from} to {to}. Files you knew under the old folder \
+             are under the new one."
+        );
+        self.push_entry(None, Message::Developer { content });
+        change.appended += 1;
     }
 
     /// Append one entry directly. Only for constructing a partial transcript in
@@ -332,6 +356,20 @@ impl Transcript {
                     change.session_changed = true;
                 }
             }
+            EventPayload::SessionMoved { from, to } => {
+                if let Some(session) = self.session.as_mut() {
+                    session.cwd = safe_string(to.clone());
+                    change.session_changed = true;
+                }
+                // Told as one move from where the model last knew the folder to be,
+                // and not at all when it is back there.
+                let from = self
+                    .moved
+                    .take()
+                    .map_or_else(|| safe_string(from.clone()), |(known, _)| known);
+                let to = safe_string(to.clone());
+                self.moved = (from != to).then_some((from, to));
+            }
             EventPayload::UserMessage {
                 msg_id,
                 content,
@@ -341,6 +379,7 @@ impl Transcript {
                     self.steered.insert(msg_id.clone());
                 }
                 change.first_changed = Some(self.entries.len());
+                self.tell_of_move(&mut change);
                 self.push_entry(
                     Some(msg_id.clone()),
                     Message::User {
@@ -360,6 +399,7 @@ impl Transcript {
                     self.steered.insert(msg_id.clone());
                 }
                 change.first_changed = Some(self.entries.len());
+                self.tell_of_move(&mut change);
                 self.push_entry(
                     Some(msg_id.clone()),
                     Message::Developer {

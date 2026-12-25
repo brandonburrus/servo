@@ -35,6 +35,7 @@ pub(crate) enum Denial {
     Trust,
     WorktreeRm,
     PermissionsCheck,
+    SessionMove,
     Config,
     PluginToggle,
     McpAdmin,
@@ -76,6 +77,10 @@ impl Denial {
             Self::PermissionsCheck => Fail::new(
                 "servo permissions is not available from a bash tool call",
                 "ask a person what the permission rules would decide",
+            ),
+            Self::SessionMove => Fail::new(
+                "servo session move is not available from a bash tool call",
+                "ask a person to move the session; it decides which files the session gets",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
@@ -572,6 +577,17 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: args::session_fork,
         help: args::SESSION_FORK_HELP,
+        needs: NOTHING,
+        plugin: None,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "move",
+        aliases: &[],
+        topic: HelpTopic::SessionMove,
+        access: denied(Denial::SessionMove),
+        parse: args::session_move,
+        help: args::SESSION_MOVE_HELP,
         needs: NOTHING,
         plugin: None,
     },

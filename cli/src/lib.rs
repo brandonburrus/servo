@@ -158,6 +158,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::Move { id, dir }) => match sessions::moving::run(&id, &dir) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -414,10 +418,12 @@ fn surface(
     // come from: a resume runs in the directory the session was started in, so
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
-    if let Some(Err(fail)) = at.as_deref().map(assemble::has_its_folder) {
+    if let Some((id, folder)) = &at
+        && let Err(fail) = assemble::has_its_folder(id, folder)
+    {
         return usage(fail);
     }
-    let cwd = at.as_deref().map(Path::new);
+    let cwd = at.as_ref().map(|(_, folder)| Path::new(folder));
     let inspection = match trust::inspect(cwd, &overrides) {
         Ok(inspection) => inspection,
         Err(fail) => {
@@ -501,7 +507,8 @@ fn surface(
         .install_prompt_adornments(chosen.prompt_adornments);
     chosen.frontend.install_statuses(chosen.statuses);
     let manager = manager::Manager::with_startup(
-        at.as_ref().map(std::path::PathBuf::from),
+        at.as_ref()
+            .map(|(_, folder)| std::path::PathBuf::from(folder)),
         policy,
         question,
         Some(chosen.id.clone()),

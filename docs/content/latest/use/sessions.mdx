@@ -107,6 +107,19 @@ A name you give is kept across resumes and forks and is never replaced by a
 generated one. It is one line, cut to 60 characters. Renaming does not change
 the session's last-turn date.
 
+## Move a session
+
+A session runs in the folder it was started in. After you rename or move that
+folder, give the session the new one:
+
+```sh
+servo session move <id> <dir>
+```
+
+Nothing on disk is moved. See
+[`servo session move`](/reference/commands/session/#servo-session-move-id-dir)
+for what carries over.
+
 ## Fork a session
 
 A fork is a new session that copies another up to a finished turn. Use it to try

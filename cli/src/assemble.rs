@@ -522,7 +522,7 @@ pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<Warning>), 
 ///
 /// Without this the session opens, a request is paid for, and only then does every
 /// command fail to start in a folder that is not there.
-pub(crate) fn has_its_folder(cwd: &str) -> Result<(), Fail> {
+pub(crate) fn has_its_folder(id: &SessionId, cwd: &str) -> Result<(), Fail> {
     let why = match std::fs::metadata(cwd) {
         Ok(found) if found.is_dir() => return Ok(()),
         Ok(_) => "is not a folder any more".to_owned(),
@@ -531,7 +531,7 @@ pub(crate) fn has_its_folder(cwd: &str) -> Result<(), Fail> {
     };
     Err(Fail::new(
         format!("this session runs in {cwd}, which {why}"),
-        "put the folder back at that path, or start a new session in another one",
+        format!("put the folder back at that path, or run servo session move {id} <dir>"),
     ))
 }
 

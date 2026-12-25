@@ -6,7 +6,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lexopt::prelude::*;
@@ -122,15 +122,32 @@ impl Invocation {
             return Ok(());
         }
         crate::servo_paths::fix()?;
-        if let Command::Run(args) = &mut self.command {
-            for path in args.files() {
-                *path = std::path::absolute(&path).map_err(|error| {
-                    Fail::new(
-                        format!("{} could not be resolved: {error}", path.display()),
-                        "run servo from a directory that exists",
-                    )
-                })?;
+        let absolute = |path: &mut PathBuf| {
+            *path = std::path::absolute(&path).map_err(|error| {
+                Fail::new(
+                    format!("{} could not be resolved: {error}", path.display()),
+                    "run servo from a directory that exists",
+                )
+            })?;
+            Ok::<_, Fail>(())
+        };
+        match &mut self.command {
+            Command::Run(args) => {
+                for path in args.files() {
+                    absolute(path)?;
+                }
             }
+            Command::Session(SessionArgs::Move { dir, .. }) => absolute(dir)?,
+            Command::Trust(TrustArgs::Revoke { path: Some(path) }) => absolute(path)?,
+            // A worktree is named or pointed at. Only a checkout's folder is a path.
+            Command::Worktree(WorktreeArgs::Rm { name, .. })
+                if Path::new(name.as_str()).join(".git").is_file() =>
+            {
+                let mut path = PathBuf::from(name.as_str());
+                absolute(&mut path)?;
+                *name = path.display().to_string();
+            }
+            _ => {}
         }
         std::env::set_current_dir(&cwd).map_err(|error| {
             let why = match error.kind() {
@@ -288,6 +305,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
+    /// Give a stored session another folder.
+    Move {
+        id: String,
+        dir: PathBuf,
+    },
     Ls {
         all: bool,
         json: bool,
@@ -498,6 +520,7 @@ pub(crate) enum HelpTopic {
     SessionResume,
     SessionFork,
     SessionRename,
+    SessionMove,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -1584,6 +1607,34 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Fork { id, at }))
 }
 
+/// `servo session move <id> <dir>`.
+pub(crate) fn session_move(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut id = None;
+    let mut dir = None;
+    let needs = "name the session and its new folder, such as servo session move 01MAN5 ~/code/app";
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) if id.is_none() => {
+                id = Some(value.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see servo session ls")
+                })?);
+            }
+            Value(value) if dir.is_none() => dir = Some(PathBuf::from(value)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    match (id, dir) {
+        (Some(id), Some(dir)) if !id.is_empty() && !dir.as_os_str().is_empty() => {
+            Ok(Command::Session(SessionArgs::Move { id, dir }))
+        }
+        _ => Err(Fail::new(
+            "session move takes a session id and a folder",
+            needs,
+        )),
+    }
+}
+
 /// `servo session rename <id> <name>...`.
 ///
 /// The words after the id are the name, joined by one space, so a name does not
@@ -2559,6 +2610,7 @@ Sub-commands:
                      Copy a session up to a finished turn into a new one
   rename <id> <name>
                      Give a session a name
+  move <id> <dir>    Give a closed session another folder
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -2631,6 +2683,21 @@ Arguments:
 A session another servo process is running cannot be renamed by its id. Inside a
 session, `--current` names that session, as `/rename` does. Prints the name as it
 is stored.
+";
+
+pub(crate) const SESSION_MOVE_HELP: &str = "\
+Usage: servo session move <id> <dir>
+
+Give a stored session another folder, for a project that was renamed or moved. Its
+agents that worked in the old folder, or below it, move with it. No file is moved.
+Config, trust, and the sandbox of the new folder apply from the next resume.
+
+Arguments:
+  <id>    A session id, or enough of one to name it
+  <dir>   A folder that exists
+
+A session that is open cannot be moved, nor an agent's on its own. What you allowed
+in the old folder is not carried over, and /undo starts over in the new one.
 ";
 
 pub(crate) const SESSION_INSPECT_HELP: &str = "\

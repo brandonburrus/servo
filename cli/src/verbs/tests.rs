@@ -361,6 +361,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SessionResume,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
+        HelpTopic::SessionMove,
         HelpTopic::SessionInspect,
         HelpTopic::SessionInspectRequest,
         HelpTopic::SessionInspectResponse,
@@ -418,6 +419,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SessionResume => "session resume",
             HelpTopic::SessionFork => "session fork",
             HelpTopic::SessionRename => "session rename",
+            HelpTopic::SessionMove => "session move",
             HelpTopic::SessionInspect => "session inspect",
             HelpTopic::SessionInspectRequest => "session inspect request",
             HelpTopic::SessionInspectResponse => "session inspect response",
@@ -614,7 +616,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["session", "bogus"][..],
             "session bogus is not a sub-command (the sub-commands are ls, resume, \
-             fork, rename, and inspect)",
+             fork, move, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
@@ -798,6 +800,7 @@ const LINES: &[&str] = &[
     "worktree ls",
     "worktree rm quiet-otter",
     "permissions check ls",
+    "session move 01ABC /elsewhere",
     "plugin ls",
     "plugin enable a",
     "plugin disable a",

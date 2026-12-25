@@ -693,3 +693,24 @@ fn a_refusal_in_the_owners_checkout_or_about_a_link_is_an_entrys() {
         assert_eq!(sorted.others.is_empty(), asked, "{operation} {name}");
     }
 }
+
+#[test]
+fn a_move_drops_the_answers_given_before_it_and_keeps_the_mode() {
+    let events = numbered(vec![
+        created(None),
+        CommittedPayload::PermissionModeChanged {
+            mode: PermissionMode::Manual,
+        },
+        remembered("git push"),
+        CommittedPayload::SessionMoved {
+            from: "/a".to_owned(),
+            to: "/b".to_owned(),
+        },
+        remembered("npm install"),
+    ]);
+    let permissions = Permissions::default();
+    permissions.restore(Remembered::from_events(&events));
+
+    assert_eq!(answers(&permissions), ["npm install"]);
+    assert_eq!(permissions.policy().mode, PermissionMode::Manual);
+}

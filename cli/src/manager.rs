@@ -542,7 +542,7 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// time the resume itself has loaded it the plugin set is already built. `None`
 /// when the store cannot say — nothing stored yet, or a target that does not
 /// resolve — which leaves the settings the ones where the command was typed.
-pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<String> {
+pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, String)> {
     let cwd = std::env::current_dir().ok()?;
     let here = workspace(&cwd).ok()?;
     let request = match target {
@@ -556,7 +556,8 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<String> {
     // so this is a read of the meta and not a second pass over the history.
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
-    Some(opened.meta().cwd)
+    let meta = opened.meta();
+    Some((meta.id, meta.cwd))
 }
 
 fn workspace(path: &Path) -> Result<String> {
@@ -833,7 +834,8 @@ impl Manager {
                     say(&warning);
                 }
                 let stored_cwd = stored.meta().cwd;
-                assemble::has_its_folder(&stored_cwd).map_err(Unopened::Refused)?;
+                assemble::has_its_folder(&stored.meta().id, &stored_cwd)
+                    .map_err(Unopened::Refused)?;
                 let prepared = prepare(&stored).map_err(Unopened::Failed)?;
                 Ok((stored, torn, prepared, stored_cwd))
             })

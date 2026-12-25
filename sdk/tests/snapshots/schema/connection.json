@@ -1296,6 +1296,28 @@
         },
         {
           "properties": {
+            "from": {
+              "description": "The folder it had, absolute.",
+              "type": "string"
+            },
+            "to": {
+              "description": "The folder it has now, absolute.",
+              "type": "string"
+            },
+            "type": {
+              "const": "session.moved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "content": {
               "items": {
                 "$ref": "#/$defs/ContentPart"
