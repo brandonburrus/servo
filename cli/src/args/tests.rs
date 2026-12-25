@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 
 fn parse_args(args: &[&str]) -> Result<Command, Fail> {
@@ -534,7 +536,7 @@ fn a_spelling_the_table_does_not_name_is_still_refused() {
         &["plugin", "remove", "secrets"][..],
         &["skill", "delete"][..],
         &["config", "rm", "tui.theme"][..],
-        &["trust", "list"][..],
+        &["trust", "lst"][..],
     ] {
         let error = parse_args(argv).unwrap_err();
         assert!(
@@ -606,8 +608,21 @@ fn every_trust_form_parses() {
     );
     assert_eq!(
         parse_args(&["trust", "revoke"]).unwrap(),
-        Command::Trust(TrustArgs::Revoke)
+        Command::Trust(TrustArgs::Revoke { path: None })
     );
+    assert_eq!(
+        parse_args(&["trust", "revoke", "/other"]).unwrap(),
+        Command::Trust(TrustArgs::Revoke {
+            path: Some(PathBuf::from("/other"))
+        })
+    );
+    for argv in [&["trust", "ls"][..], &["trust", "list"][..]] {
+        assert_eq!(
+            parse_args(argv).unwrap(),
+            Command::Trust(TrustArgs::Ls { json: false })
+        );
+    }
+    assert!(parse_args(&["trust", "revoke", "/a", "/b"]).is_err());
     assert!(parse_args(&["trust", "grant", "--json"]).is_err());
     assert!(parse_args(&["trust", "bogus"]).is_err());
 }

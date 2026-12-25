@@ -5,6 +5,7 @@
 
 use std::process::Stdio;
 
+use servo_agent_e2e::common::agents::Workspace;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -358,4 +359,42 @@ fn a_config_written_by_git_checkout_is_not_trusted() {
         .output()
         .expect("servo runs");
     assert_eq!(run.status.code(), Some(2), "{run:?}");
+}
+
+/// `servo trust ls` shows each grant, and `revoke <path>` ends one from another folder.
+#[test]
+fn trust_is_listed_and_revoked_from_anywhere_and_never_by_an_agent() {
+    let work = Workspace::repo();
+    let mock = Mock::start(Vec::new());
+    work.succeeds(&mock, &["trust", "grant"]);
+    let elsewhere = work.project.with_file_name("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("a folder");
+    let servo = |args: &[&str], agent: bool| {
+        let mut command = work.command(&mock);
+        command.current_dir(&elsewhere).args(args);
+        if agent {
+            command.env("SERVO_BASH", "1");
+        }
+        command.output().expect("servo runs")
+    };
+    let said = |output: &std::process::Output| String::from_utf8_lossy(&output.stdout).into_owned();
+
+    let listed = servo(&["trust", "ls", "--json"], false);
+    let rows: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("json");
+    assert_eq!(rows[0]["root"], work.project.to_str().expect("utf8"));
+    assert_eq!(rows[0]["status"], "trusted");
+
+    for args in [&["trust", "ls"][..], &["trust", "revoke", "../project"][..]] {
+        let refused = servo(args, true);
+        assert_eq!(refused.status.code(), Some(2), "{args:?}: {refused:?}");
+    }
+
+    let revoked = servo(&["trust", "revoke", "../project"], false);
+    assert!(revoked.status.success(), "{revoked:?}");
+    assert_eq!(
+        said(&servo(&["trust", "ls"], false)),
+        "No project is trusted.\n"
+    );
+    let again = servo(&["trust", "revoke", "../project"], false);
+    assert_eq!(again.status.code(), Some(2), "{again:?}");
 }

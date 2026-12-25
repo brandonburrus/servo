@@ -373,6 +373,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::TrustStatus,
         HelpTopic::TrustGrant,
         HelpTopic::TrustRevoke,
+        HelpTopic::TrustLs,
         HelpTopic::Plugin,
         HelpTopic::PluginLs,
         HelpTopic::PluginEnable,
@@ -422,6 +423,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::TrustStatus => "trust status",
             HelpTopic::TrustGrant => "trust grant",
             HelpTopic::TrustRevoke => "trust revoke",
+            HelpTopic::TrustLs => "trust ls",
             HelpTopic::Plugin => "plugin",
             HelpTopic::PluginLs => "plugin ls",
             HelpTopic::PluginEnable => "plugin enable",
@@ -526,6 +528,8 @@ fn an_agent_bash_call_is_refused_before_parsing_a_denied_verb_path() {
         &["secret", "bogus"][..],
         &["help", "secret"][..],
         &["trust", "status"][..],
+        &["trust", "ls"][..],
+        &["trust", "revoke", "/elsewhere"][..],
         &["config", "set", "sandbox.mode", "none"][..],
         &["plugin", "enable", "secrets"][..],
         &["help", "plugin", "enable"][..],
@@ -619,7 +623,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["trust", "bogus"][..],
             "trust bogus is not a sub-command (the sub-commands are status, grant, \
-             and revoke)",
+             revoke, and ls)",
         ),
         (
             &["plugin", "bogus"][..],
@@ -776,6 +780,7 @@ const LINES: &[&str] = &[
     "trust status",
     "trust grant",
     "trust revoke",
+    "trust ls",
     "plugin ls",
     "plugin enable a",
     "plugin disable a",

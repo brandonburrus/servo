@@ -223,9 +223,17 @@ fn run_with(
     env: &BTreeMap<String, String>,
     out: &mut dyn Write,
 ) -> Result<u8, Fail> {
+    let store = TrustStore::for_env(env).map_err(trust_fail)?;
+    // Neither is about the project the command is run in, which may be unreadable.
+    match &args {
+        TrustArgs::Ls { json } => return list(&store, *json, out),
+        TrustArgs::Revoke { path: Some(path) } => {
+            return revoke_other(&store, &cwd.join(path), out);
+        }
+        _ => {}
+    }
     let content = ProjectContent::resolve(cwd).map_err(trust_fail)?;
     let root = content.root().clone();
-    let store = TrustStore::for_env(env).map_err(trust_fail)?;
     match args {
         TrustArgs::Status { json } => {
             let standing = store.standing(&content).map_err(trust_fail)?;
@@ -257,19 +265,114 @@ fn run_with(
             };
             writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
         }
-        TrustArgs::Revoke => {
+        TrustArgs::Revoke { .. } => {
             let changed = store.revoke(&root).map_err(trust_fail)?;
-            let line = match store.standing(&content).map_err(trust_fail)? {
-                // Saying it is revoked would be wrong: the project is still trusted.
-                Standing::Inherited(main) => format!(
-                    "{root} is still trusted: it inherits that from {main}. Run servo trust revoke there to end it."
-                ),
-                _ if changed => format!("Revoked trust for {root}."),
-                _ => format!("{root} was not trusted."),
-            };
+            let standing = store.standing(&content).map_err(trust_fail)?;
+            let line = revoked(&root, changed, standing);
             writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
         }
+        TrustArgs::Ls { .. } => unreachable!("listed above"),
     }
+    out.flush().map_err(write_error)?;
+    Ok(0)
+}
+
+/// What a revoke says, given where the project stands after it.
+fn revoked(root: &ProjectRoot, changed: bool, standing: Standing) -> String {
+    match standing {
+        // Saying it is revoked would be wrong: the project is still trusted.
+        Standing::Inherited(main) => format!(
+            "{root} is still trusted: it inherits that from {main}. Run servo trust revoke there to end it."
+        ),
+        _ if changed => format!("Revoked trust for {root}."),
+        _ => format!("{root} was not trusted."),
+    }
+}
+
+/// `servo trust ls`: every grant, and whether it still holds.
+fn list(store: &TrustStore, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
+    let mut rows = Vec::new();
+    for (root, approvals) in store.grants().map_err(trust_fail)? {
+        let status = if !root.as_path().is_dir() {
+            "missing"
+        } else {
+            // One that cannot be read, or whose root has moved, is not what was
+            // trusted, and does not stop the list.
+            match ProjectContent::resolve(root.as_path()) {
+                Ok(content) if content.root() == &root => {
+                    match store.standing(&content).map_err(trust_fail)? {
+                        Standing::Untrusted(_) => "changed",
+                        _ => "trusted",
+                    }
+                }
+                _ => "changed",
+            }
+        };
+        rows.push((root, status, approvals));
+    }
+    let text = if json {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(root, status, approvals)| {
+                serde_json::json!({
+                    "root": root.as_path().to_string_lossy(),
+                    "status": status,
+                    "approvals": approvals,
+                })
+            })
+            .collect();
+        format!("{}\n", serde_json::Value::Array(rows))
+    } else if rows.is_empty() {
+        "No project is trusted.\n".to_owned()
+    } else {
+        let headers = ["STATUS", "ROOT"].map(str::to_owned).to_vec();
+        let rows = rows
+            .into_iter()
+            .map(|(root, status, _)| vec![status.to_owned(), root.to_string()])
+            .collect();
+        crate::table::render(headers, rows)
+    };
+    write!(out, "{text}").map_err(write_error)?;
+    out.flush().map_err(write_error)?;
+    Ok(0)
+}
+
+/// `servo trust revoke <path>`: the project `path` is in, or the stored root that
+/// is gone.
+fn revoke_other(store: &TrustStore, path: &Path, out: &mut dyn Write) -> Result<u8, Fail> {
+    let content = match path.exists() {
+        true => Some(ProjectContent::resolve(path).map_err(trust_fail)?),
+        false => None,
+    };
+    let wanted = content
+        .as_ref()
+        .map_or(path, |content| content.root().as_path());
+    let grants = store.grants().map_err(trust_fail)?;
+    let Some((root, _)) = grants
+        .into_iter()
+        .find(|(root, _)| root.as_path() == wanted)
+    else {
+        let inherited = match &content {
+            Some(content) => match store.standing(content).map_err(trust_fail)? {
+                Standing::Inherited(main) => {
+                    format!(" of its own: it inherits trust from {main}")
+                }
+                _ => String::new(),
+            },
+            None => String::new(),
+        };
+        return Err(Fail::new(
+            format!("{} has no grant{inherited}", wanted.display()),
+            "servo trust ls shows what is trusted",
+        ));
+    };
+    let changed = store.revoke(&root).map_err(trust_fail)?;
+    let standing = match &content {
+        Some(content) => store.standing(content).map_err(trust_fail)?,
+        None => Standing::Untrusted(None),
+    };
+    let line = revoked(&root, changed, standing);
+    writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
     out.flush().map_err(write_error)?;
     Ok(0)
 }

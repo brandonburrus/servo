@@ -359,9 +359,17 @@ pub(crate) enum SecretArgs {
 /// `servo trust`: inspect or change project trust for the current directory.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TrustArgs {
-    Status { json: bool },
+    Status {
+        json: bool,
+    },
     Grant,
-    Revoke,
+    /// This project, or the one `path` names.
+    Revoke {
+        path: Option<PathBuf>,
+    },
+    Ls {
+        json: bool,
+    },
 }
 
 /// `servo plugin`: what to ask about the plugins this build installs.
@@ -470,6 +478,7 @@ pub(crate) enum HelpTopic {
     TrustStatus,
     TrustGrant,
     TrustRevoke,
+    TrustLs,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -962,6 +971,19 @@ pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Comm
         Some(Short('h') | Long("help")) => Ok(Command::Help(line.verb.topic)),
         Some(other) => Err(other.unexpected().into()),
     }
+}
+
+/// `servo trust revoke [<path>]`.
+pub(crate) fn trust_revoke_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut path = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) if path.is_none() => path = Some(PathBuf::from(value)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Trust(TrustArgs::Revoke { path }))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -2642,7 +2664,8 @@ project root and stored in `$SERVO_HOME/trust.json`, outside project config.
 Sub-commands:
   status [options]   Show the project root and whether it is trusted
   grant              Trust this project
-  revoke             Revoke trust for this project
+  revoke [<path>]    Revoke trust for this project, or for another one
+  ls [options]       List every trusted project (alias: list)
 ";
 
 pub(crate) const TRUST_STATUS_HELP: &str = "\
@@ -2663,9 +2686,23 @@ canonical directory, or the nearest ancestor holding `.git`.
 ";
 
 pub(crate) const TRUST_REVOKE_HELP: &str = "\
-Usage: servo trust revoke
+Usage: servo trust revoke [<path>]
 
-Remove trust for this project. Takes effect on the next start.
+Remove trust for this project, or for the project <path> is in. A folder that is
+gone is named by the root `servo trust ls` shows. Takes effect on the next start.
+";
+
+pub(crate) const TRUST_LS_HELP: &str = "\
+Usage: servo trust ls [options]
+
+List every project that was granted trust: trusted, changed when its files are no
+longer those that were trusted, or missing when the folder is gone. A worktree
+that inherits trust has no row.
+Aliases: `list`.
+
+Options:
+  --json    Print one JSON array of `root`, `status`, and `approvals`, the number
+            of approved MCP servers
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\
