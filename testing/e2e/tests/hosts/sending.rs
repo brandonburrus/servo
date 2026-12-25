@@ -75,8 +75,11 @@ fn a_saved_session_takes_a_message_and_goes_on_by_itself() {
         told(asked.last().expect("a request")),
         ["say something", message]
     );
+    eventually("its file says it is idle", || {
+        home.host().state == HostState::Idle
+    });
     let host = home.host();
-    assert_eq!((host.state, host.surfaces), (HostState::Idle, 0));
+    assert_eq!(host.surfaces, 0);
 
     // From a pipe, to the same process, and what comes of it is waited for.
     let mut sending = harness::command_for("servo-fixture", home.path(), &mock.base_url())
@@ -121,7 +124,9 @@ fn a_session_that_asks_reads_a_message_after_its_turn_or_in_it() {
         !home.path().join("once").exists(),
         "nothing answered for the owner"
     );
-    assert_eq!(home.host().state, HostState::NeedsYou);
+    eventually("its file says it needs the owner", || {
+        home.host().state == HostState::NeedsYou
+    });
 
     terminal.press_until(DOWN, "\u{203a} Once");
     terminal.press_until_gone("\r", "Run this command?");

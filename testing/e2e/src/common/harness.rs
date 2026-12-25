@@ -278,8 +278,9 @@ pub fn used_before(servo_home: &Path, program: &Path) {
     }
 }
 
-/// The build to start in a terminal where a test asks for `name`, which is always the test
-/// build.
+/// The program to start in a terminal where a test asks for the build `name`, and a variable
+/// to set for it. It is always the test build, told to leave its plugin out where the test
+/// asks for the one that ships.
 ///
 /// Each session of a terminal has a process of its own, and the shipped build starts that
 /// from a copy of itself in the Servo home. Every test has a new home, so on macOS each would
@@ -290,11 +291,13 @@ pub fn used_before(servo_home: &Path, program: &Path) {
 ///
 /// If it is no build of `servo`.
 #[must_use]
-pub fn in_a_terminal(name: &str) -> PathBuf {
-    match name {
-        "servo" | "servo-fixture" => binary("servo-fixture"),
+pub fn in_a_terminal(name: &str) -> (PathBuf, (&'static str, &'static str)) {
+    let plain = match name {
+        "servo" => "1",
+        "servo-fixture" => "",
         other => panic!("{other} has no terminal"),
-    }
+    };
+    (binary("servo-fixture"), ("FIXTURE_PLAIN", plain))
 }
 
 /// The processes of the sessions in one Servo home. Dropping this kills those that are left,

@@ -141,7 +141,8 @@ impl Terminal {
             .expect("a terminal");
         let build = Path::new(command.get_program()).file_name();
         let build = build.and_then(OsStr::to_str).expect("a build of servo");
-        let mut inside = CommandBuilder::new(harness::in_a_terminal(build));
+        let (program, (name, value)) = harness::in_a_terminal(build);
+        let mut inside = CommandBuilder::new(program);
         inside.args(command.get_args());
         inside.cwd(command.get_current_dir().expect("a directory"));
         inside.env_clear();
@@ -149,6 +150,7 @@ impl Terminal {
             inside.env(name, value.unwrap_or_default());
         }
         inside.env("TERM", "xterm-256color");
+        inside.env(name, value);
         let hosts = harness::Hosts::of(|name| inside.get_env(name).map(ToOwned::to_owned));
         let servo = pair.slave.spawn_command(inside).expect("servo starts");
         let mut written = pair.master.try_clone_reader().expect("a reader");

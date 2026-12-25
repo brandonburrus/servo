@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use servo_agent_core::host::HostFiles;
 use servo_agent_e2e::common::agents::{self, Workspace, never, runs, to, told};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -133,7 +134,8 @@ impl Surface {
             })
             .expect("a pty");
 
-        let mut command = CommandBuilder::new(harness::in_a_terminal(binary));
+        let (program, (name, value)) = harness::in_a_terminal(binary);
+        let mut command = CommandBuilder::new(program);
         command.cwd(cwd);
         command.env_clear();
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -147,6 +149,7 @@ impl Surface {
         command.env("MOCK_API_KEY", "scenario-key");
         // No test reaches models.dev: a model the config gives no window is unknown.
         command.env("SERVO_MODELS_DEV_URL", "");
+        command.env(name, value);
         env(&mut command);
         let hosts = harness::Hosts::of(|name| command.get_env(name).map(ToOwned::to_owned));
         for arg in args {
@@ -471,6 +474,7 @@ impl Surface {
     /// It ignores an `Enter` that comes soon after the question or another `Enter`, so
     /// each press here is given longer than that to have worked before the next.
     fn stop_and_leave(&mut self) -> i32 {
+        self.mark("\u{1b}[B", "Stop");
         let deadline = Instant::now() + PATIENCE;
         while self.child.try_wait().expect("the child's status").is_none() {
             assert!(
@@ -6213,10 +6217,25 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.wait_for("┴");
     surface.wait_for("agents/second");
 
-    // The first worktree is free now but dirty: removing it names the file and
-    // asks from a list that starts on keeping it, so `Enter` alone removes nothing.
+    // The session that was left there is done, and its process stays for a while in case
+    // somebody comes back. Its folder is not taken from it, and the refusal says what to do.
+    let removal = format!("/worktree rm {first}\r");
+    surface.type_at(&removal);
+    surface.wait_for("servo session stop");
+    let hosts = HostFiles::new(&home.join(".servo")).list();
+    let hosts = hosts.expect("a listing").hosts;
+    let left = hosts.iter().find(|host| host.cwd == made[0]);
+    let left = left.expect("its host").session.clone();
+    let stopped = harness::command_for("servo-fixture", &home, &mock.base_url())
+        .args(["session", "stop", left.as_str()])
+        .output()
+        .expect("it runs");
+    assert!(stopped.status.success(), "{stopped:?}");
+
+    // It is free now but dirty: removing it names the file and asks from a list that
+    // starts on keeping it, so `Enter` alone removes nothing.
     std::fs::write(made[0].join("scratch"), "left by hand").expect("a dirty file");
-    surface.type_at(&format!("/worktree rm {first}\r"));
+    surface.type_at(&removal);
     // A single word, never split by the terminal's own line wrap, unlike the
     // two-word phrase around it.
     surface.wait_for("committed");

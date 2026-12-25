@@ -410,7 +410,7 @@ impl WorktreeCommand {
             services.notice(
                 NoticeKind::Feedback,
                 &format!(
-                    "Session {id} (process {pid}) is open in {}, so it is not removed",
+                    "Session {id} (process {pid}) is open in {}, so it is not removed\n\nHint: servo session stop {id} ends it",
                     self.shown(&entry.path)
                 ),
             );

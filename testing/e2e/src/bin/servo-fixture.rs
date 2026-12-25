@@ -17,10 +17,11 @@ fn main() -> std::process::ExitCode {
     let backend = std::env::var_os("SERVO_SECRETS_TEST_BACKEND")
         .filter(|path| !path.is_empty())
         .unwrap_or_else(|| "secrets-backend.json".into());
-    let mut plugins = vec![
-        servo_agent_fixture_plugin::fixture_plugin(),
-        servo_agent_plugin_secrets::fixture_plugin(backend),
-    ];
+    let mut plugins = vec![servo_agent_plugin_secrets::fixture_plugin(backend)];
+    // Some flows need the shipped plugins and no other, in a build that needs no copy.
+    if std::env::var_os("FIXTURE_PLAIN").is_none_or(|plain| plain.is_empty()) {
+        plugins.push(servo_agent_fixture_plugin::fixture_plugin());
+    }
     if std::env::var_os("FIXTURE_CUSTOM_CORE").is_some() {
         plugins.push(Arc::new(CustomCore));
     }
