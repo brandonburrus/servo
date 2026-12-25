@@ -905,7 +905,7 @@ fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
         let mut line = vec!["run", "x"];
         line.extend(flags);
         match parse_args(&line) {
-            Ok(Command::Run(args)) => Ok(args.end_on_ask),
+            Ok(Command::Run(args)) => Ok(args.on_ask == Some(OnAsk::Fail)),
             Ok(other) => panic!("not a run: {other:?}"),
             Err(fail) => Err(fail),
         }
@@ -976,7 +976,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
     let command = parse_args(&["run", "--json", "-m", "local/llama", "-q", "do it"]).unwrap();
     assert_eq!(
         command,
-        Command::Run(RunArgs {
+        Command::Run(Box::new(RunArgs {
             task: Task::Text("do it".to_owned()),
             json: true,
             no_stream: false,
@@ -988,7 +988,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             resume: None,
             approve: None,
             permissions: None,
-            end_on_ask: false,
+            on_ask: None,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
             from: None,
@@ -996,7 +996,9 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             limits: SpendLimits::default(),
             max_time: None,
             no_session: false,
-        })
+            name: None,
+            detach: false,
+        }))
     );
 }
 
@@ -1316,7 +1318,7 @@ fn resume_takes_its_id_on_the_flag() {
 
 fn run_of(argv: &[&str]) -> RunArgs {
     match parse_args(argv).unwrap() {
-        Command::Run(args) => args,
+        Command::Run(args) => *args,
         other => panic!("expected run, got {other:?}"),
     }
 }
@@ -3232,6 +3234,44 @@ fn where_text_came_from_is_named_in_a_few_plain_characters() {
     };
     assert_eq!(run.from, None);
     assert!(help(HelpTopic::Run, Access::Human).contains("--from <name>"));
+}
+
+#[test]
+fn a_run_can_be_named_and_left_to_itself() {
+    for flag in ["-d", "--detach"] {
+        let run = run_of(&["run", flag, "--name", "Fix  it", "fix it"]);
+        assert!(run.detach);
+        assert_eq!(run.name.as_deref(), Some("Fix  it"));
+        assert_eq!(run.task, Task::Text("fix it".to_owned()));
+    }
+    let long = "a".repeat(90);
+    let resumed = run_of(&["run", "-r=01AB", "--name", &long, "go on"]);
+    assert_eq!((resumed.name, resumed.detach), (Some(long), false));
+
+    for (argv, why) in [
+        (&["--no-session", "-d"][..], "cannot be used with --detach"),
+        (
+            &["--no-session", "--name", "x"],
+            "cannot be used with --name",
+        ),
+        (&["--name", " "], "at least one character"),
+        (&["--name", "a\nb"], "control character"),
+        (&["--name"], "takes a name"),
+        (&["--name", "x", "--name", "y"], "one name"),
+    ] {
+        let fail = parse_args(&[&["run", "fix it"], argv].concat()).unwrap_err();
+        assert!(fail.to_string().contains(why), "{argv:?}: {fail:?}");
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_leave_a_run_to_itself() {
+    let detached = invoke(&["run", "-d", "x"]).unwrap();
+    assert!(Access::AgentBash.denied(&detached).is_some());
+    assert!(Access::Human.denied(&detached).is_none());
+    assert!(!help(HelpTopic::Run, Access::AgentBash).contains("--detach"));
+    let human = help(HelpTopic::Run, Access::Human);
+    assert!(human.contains("--detach") && human.contains("--name <name>"));
 }
 
 #[test]

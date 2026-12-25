@@ -158,7 +158,7 @@ pub use store::{
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
-pub use title::NameRefusal;
+pub use title::{NameRefusal, chosen_title};
 pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;

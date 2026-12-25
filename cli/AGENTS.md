@@ -26,13 +26,20 @@ each surface does is in `spec/tech/surfaces.md`.
 - **Plugin sets come from `plugins::register`**, never `PluginSet::load*`
   directly. `src/plugins.rs` holds the build's plugin list, in load order.
 - **A host is this program started as `servo-host`** (`src/host.rs`), a branch of
-  `dispatch` that no verb, page, or flag names. Only `run_hosted` has a terminal's
-  sessions use one, which only the end-to-end fixture calls.
+  `dispatch` that no verb, page, or flag names. `servo run --detach` starts one. Only
+  `run_hosted` has a terminal's sessions use one, which only the end-to-end fixture calls.
 - **A host removes its file through `Manager::before_release`**, while it still has the
   session's lock. The next host of that session publishes as soon as the lock is free, so
   a file removed any later is that one's.
 - **A host has no standard error once it is ready.** What must be seen after that goes
   over the connection, or to the diagnostic log.
+- **A host that starts for a run answers once the task is in the log** (`src/host/run.rs`).
+  Until then its standard error is that of `servo run -d`, which has no limit on the wait:
+  the owner may have to unlock the keychain. The key is read before anything is recorded
+  (`assemble::ready`), so a run that cannot begin leaves none open in the log.
+- **What a run holds its session to is taken back when the run ends**
+  (`src/assemble/held.rs`). A new kind of term needs its place in `RunTerms`, in what a
+  resume takes from the log, and in what is released.
 - **A host says `running` before it does anything else** (`src/host/start.rs`). The time
   before that is the system's, which can take seconds over a program that it has not run
   yet, so work moved ahead of that line would escape the limit on a host's answer.

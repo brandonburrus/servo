@@ -2036,9 +2036,18 @@ impl Session {
         self.names.set_first(first);
     }
 
-    /// Call this session what its owner called the one it takes the place of. It is said of
-    /// the session from here on, and recorded once there is a log to record it in.
+    /// Call this session what its owner calls it, or the one it takes the place of, and have
+    /// no model make a title. It is said of the session from here on, and recorded once there
+    /// is a log to record it in.
     pub fn set_name(&mut self, title: String) {
+        self.auto_title = false;
+        if self.identity.written() {
+            self.emitter.commit(CommittedPayload::SessionRenamed {
+                title,
+                generated: false,
+            });
+            return;
+        }
         self.called = Some(title);
         self.identity.seal(self.identity_records());
     }

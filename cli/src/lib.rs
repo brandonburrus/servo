@@ -145,7 +145,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Run(run_args) => run_task(run_args, needs, access, verb, overrides),
+        Command::Run(run_args) => run_task(*run_args, needs, access, verb, overrides),
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json, needs, &overrides)
         }
@@ -663,10 +663,10 @@ fn frontend_host(
         .with_worktrees(worktrees)
 }
 
-/// A usage or configuration problem: two lines, exit 2.
+/// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.
 fn usage(fail: Fail) -> ExitCode {
     fail.print();
-    ExitCode::from(2)
+    ExitCode::from(fail.code())
 }
 
 /// Something this build does not have yet. Not a usage error, but still an exit

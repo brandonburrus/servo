@@ -1750,7 +1750,7 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     let schema = schema_for(&serde_json::json!({"type": "integer"}));
     let (url, _) = model(Vec::new());
     let held = Held::on(&url).await;
-    assert!(checked(&schema, &reply("12"), &held.sink).valid);
+    assert!(checked(&schema, &reply("12"), held.sink.cut_short()).valid);
 
     let truncated = servo_agent_sdk::CommittedPayload::Warning {
         code: "truncated".to_owned(),
@@ -1760,7 +1760,7 @@ async fn a_reply_that_was_cut_off_is_no_answer_even_when_it_fits() {
     held.sink
         .write(servo_agent_sdk::Event::committed(1, "now", truncated))
         .expect("written");
-    let result = checked(&schema, &reply("12"), &held.sink);
+    let result = checked(&schema, &reply("12"), held.sink.cut_short());
     assert!(!result.valid);
     assert_eq!(result.answer.as_deref(), Some("12"));
 }
@@ -1772,8 +1772,8 @@ async fn an_answer_that_had_a_secret_is_none() {
     let (url, _) = model(Vec::new());
     let held = Held::on(&url).await;
     let left = r#"{"key":"[redacted]"}"#;
-    assert!(checked(&schema, &reply(left), &held.sink).valid);
-    let result = checked(&schema, &LastReply::new(left, true), &held.sink);
+    assert!(checked(&schema, &reply(left), held.sink.cut_short()).valid);
+    let result = checked(&schema, &LastReply::new(left, true), held.sink.cut_short());
     assert!(!result.valid);
     assert_eq!(result.answer.as_deref(), Some(left));
     assert!(result.errors[0].message.contains("a secret"));

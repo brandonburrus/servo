@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lexopt::prelude::*;
-use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name};
+use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name, chosen_title};
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
+use servo_agent_sdk::protocol::OnAsk;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort, SpendLimits};
 
 use crate::answer::SchemaSource;
@@ -53,7 +54,7 @@ impl Line<'_> {
 pub(crate) enum Command {
     /// Bare `servo`: the terminal frontend.
     Tui(TerminalArgs),
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     Session(SessionArgs),
     Secret(SecretArgs),
     Trust(TrustArgs),
@@ -302,6 +303,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
         } => Some(Fail::new(
             "--worktree is not available from a bash tool call",
             "drop the flag; the run works in this directory",
+        )),
+        // It would leave the limits and the permissions of the session behind.
+        RunArgs { detach: true, .. } => Some(Fail::new(
+            "--detach is not available from a bash tool call",
+            "drop the flag, or start an agent for work that is to go on by itself",
         )),
         _ => None,
     }
@@ -642,9 +648,9 @@ pub(crate) struct RunArgs {
     pub approve: Option<ApprovalPolicy>,
     /// `--permissions`: what happens to a command no entry decides.
     pub permissions: Option<PermissionMode>,
-    /// `--on-ask fail`: end the run at the first command that needs an answer,
-    /// in place of refusing it and going on.
-    pub end_on_ask: bool,
+    /// `--on-ask`: whether a command that needs an answer ends the run, or is refused
+    /// and the run goes on, which is what happens without the flag.
+    pub on_ask: Option<OnAsk>,
     /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
     /// to decide.
     pub worktree: WorktreeChoice,
@@ -661,6 +667,10 @@ pub(crate) struct RunArgs {
     pub max_time: Option<TimeLimit>,
     /// `--no-session`: nothing of the session is kept once the run ends.
     pub no_session: bool,
+    /// `--name`: what the session is called.
+    pub name: Option<String>,
+    /// `-d/--detach`: the run goes on in a process of its own once it has begun.
+    pub detach: bool,
 }
 
 impl RunArgs {
@@ -724,6 +734,7 @@ pub(crate) enum InspectArgs {
 pub(crate) struct Fail {
     problem: String,
     hint: String,
+    code: u8,
 }
 
 impl Fail {
@@ -731,7 +742,18 @@ impl Fail {
         Self {
             problem: problem.into(),
             hint: hint.into(),
+            code: 2,
         }
+    }
+
+    /// The same for what is no problem of usage or of config, which exits `2`.
+    pub(crate) fn exiting(self, code: u8) -> Self {
+        Self { code, ..self }
+    }
+
+    /// What a command that failed by it exits with.
+    pub(crate) fn code(&self) -> u8 {
+        self.code
     }
 
     /// Both lines, for a caller that has to hand the failure to someone else — a
@@ -1241,6 +1263,22 @@ fn set_from(from: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<()
     Ok(())
 }
 
+/// What a `--name` calls the session.
+fn set_name(name: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    const HINT: &str = "quote a name with spaces, such as --name \"Update dependencies\"";
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new("--name takes a name", HINT))?;
+    let value = value
+        .into_string()
+        .map_err(|_| Fail::new("a name has to be text", HINT))?;
+    chosen_title(&value).map_err(|refusal| Fail::new(refusal.to_string(), HINT))?;
+    if name.replace(value).is_some() {
+        return Err(Fail::new("a session has one name", "pass --name only once"));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut args = RunArgs {
@@ -1255,7 +1293,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         resume: None,
         approve: None,
         permissions: None,
-        end_on_ask: false,
+        on_ask: None,
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
         from: None,
@@ -1263,6 +1301,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         limits: SpendLimits::default(),
         max_time: None,
         no_session: false,
+        name: None,
+        detach: false,
     };
     // The word right after a `-r` with no `=`: the session when a task is given
     // too, and otherwise the task.
@@ -1272,6 +1312,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
+            Short('d') | Long("detach") => args.detach = true,
+            Long("name") => set_name(&mut args.name, parser)?,
             Long("cwd") => set_cwd(&mut line.cwd, parser)?,
             Long("attach") => args.attach.push(attached(parser)?),
             Long("from") => set_from(&mut args.from, parser)?,
@@ -1345,17 +1387,13 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("permissions") => args.permissions = Some(permission_mode(parser)?),
             Long("on-ask") => {
                 let value = parser.value()?.into_string().ok();
-                args.end_on_ask = match value.as_deref() {
-                    Some("refuse") => false,
-                    Some("fail") => true,
-                    _ => {
-                        return Err(Fail::new(
-                            "--on-ask takes refuse or fail",
-                            "refuse lets the model go on without the command, and fail ends the \
-                             run",
-                        ));
-                    }
-                };
+                let on_ask = value.as_deref().and_then(OnAsk::parse).ok_or_else(|| {
+                    Fail::new(
+                        "--on-ask takes refuse or fail",
+                        "refuse lets the model go on without the command, and fail ends the run",
+                    )
+                })?;
+                args.on_ask = Some(on_ask);
             }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
@@ -1422,13 +1460,25 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             "a resumed session is already saved; drop one of the two",
         ));
     }
+    if args.no_session && args.detach {
+        return Err(Fail::new(
+            "--no-session cannot be used with --detach",
+            "the session is where the answer is read later; drop one of the two",
+        ));
+    }
+    if args.no_session && args.name.is_some() {
+        return Err(Fail::new(
+            "--no-session cannot be used with --name",
+            "a session that is deleted is never listed; drop one of the two",
+        ));
+    }
     if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
         return Err(Fail::new(
             "the task and the schema cannot both come from stdin",
             "pass the task as an argument, or the schema as a file",
         ));
     }
-    Ok(Command::Run(args))
+    Ok(Command::Run(Box::new(args)))
 }
 
 /// Take `value` as the task of a run that has none yet.
@@ -2526,7 +2576,10 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                         "List, add, or remove MCP servers, or log in to one",
                         "List MCP servers and their tools",
                     ),
-                HelpTopic::Run => without_options(&text, &["--cwd", "--worktree", "--no-worktree"]),
+                HelpTopic::Run => without_options(
+                    &text,
+                    &["--cwd", "-d, --detach", "--worktree", "--no-worktree"],
+                ),
                 _ => text,
             }
         }
@@ -2783,6 +2836,11 @@ Options:
                         latest one started in this checkout by a person, not a
                         child session (a child resumes by its id while the
                         session that started it is still stored)
+  -d, --detach          Print the ID of the session and return once the run has
+                        begun. It goes on by itself: `servo session wait` waits
+                        for its answer, and `servo session stop` ends it
+      --name <name>     Call the session this in place of a generated title. With
+                        --resume it renames the session
       --no-session      Delete the session and those of its agents when the run
                         ends, so that it is never listed or resumed
       --worktree[=<name>]

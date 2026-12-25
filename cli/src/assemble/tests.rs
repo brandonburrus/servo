@@ -122,6 +122,8 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         run_as: None,
         permissions: super::StartPermissions::default(),
+        run: None,
+        name: None,
     }
 }
 

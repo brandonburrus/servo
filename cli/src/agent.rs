@@ -31,6 +31,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::app;
 use crate::args::Fail;
+use crate::assemble::held::RunApproval;
 use crate::blocking::block_on;
 use crate::child::{ChildSessions, commit_startup_warnings, resolved};
 use crate::plan::{PlanInput, Role, Scope, SessionPlan, Socket};
@@ -499,7 +500,7 @@ impl ChildSessions {
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),
             asks: false,
-            approve: None,
+            approve: RunApproval::default(),
             socket: Socket::StartOn(self.children.runtime()),
             emitter: emitter.clone(),
             host,

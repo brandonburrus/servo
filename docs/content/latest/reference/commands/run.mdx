@@ -30,6 +30,7 @@ servo run --agent reviewer "review the changes since main"
 servo run --max-requests 20 --max-cost 0.50 "tidy the changelog"
 servo run --output-schema severity.json "how severe is the bug in issue.txt?"
 servo run --no-session "suggest a name for this branch"
+servo run -d --name "Update dependencies" "update the dependencies and fix what breaks"
 ```
 
 ## Options
@@ -46,6 +47,8 @@ servo run --no-session "suggest a name for this branch"
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
+| `-d`, `--detach` | Print the session's ID and return once the run has begun. See [Leave a run to itself](#leave-a-run-to-itself). |
+| `--name <name>` | Call the session this, in place of a title that a model makes. A long name is cut to 60 characters. With `--resume` it renames the session, and with `--no-session` it exits `2`. |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
@@ -388,6 +391,35 @@ These are not deleted:
 - the copy of your uncommitted changes that an agent with a worktree started from, when no
   branch, tag, or remote branch has it. stderr names the git ref and how to delete it;
 - [diagnostic logs](/reference/configuration/config-json/#logging) and telemetry you turned on.
+
+## Leave a run to itself
+
+`-d` starts the run in a process of its own, prints the ID of its session, and returns:
+
+```sh
+id=$(servo run -d --name "Update dependencies" "update the dependencies and fix what breaks")
+servo session wait "$id"
+```
+
+`servo session wait` blocks until the run is over, prints its answer, and exits as the run
+would have without `-d`. `servo session stop` ends the run. With `--json`, `-d` prints
+`{"session_id":"..."}`.
+
+What is wrong before the run begins fails as it does without `-d`, with the same exit code:
+a flag, your config, or a missing key. When the key is in a locked keychain, `-d` waits until
+you have unlocked it. A key that the provider rejects shows in `servo session wait`.
+
+The other flags apply until the run is over: the `--max-*` limits, `--output-schema`,
+`--approve`, and `--on-ask`. If the process of the run is killed and you open the session
+again, they still apply. After the run it is an ordinary session, with the limits of your
+config. `--quiet` and `--bash-verbosity` change only what `-d` itself prints.
+
+The run ends when nothing it started is at work any more, or at the first turn that fails or
+is stopped. Agents still working after such a turn go on, within the limits of the run. At
+`--max-time`, they are stopped.
+
+`-d` exits `2` with `--no-session`, with `--resume` when the session is running, and from the
+agent's `bash` tool.
 
 ## Agents the run starts
 
