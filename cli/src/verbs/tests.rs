@@ -388,6 +388,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::McpRm,
         HelpTopic::McpLogin,
         HelpTopic::McpApprove,
+        HelpTopic::McpEnable,
+        HelpTopic::McpDisable,
         HelpTopic::Skill,
         HelpTopic::SkillLs,
         HelpTopic::SkillLoad,
@@ -438,6 +440,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::McpRm => "mcp rm",
             HelpTopic::McpLogin => "mcp login",
             HelpTopic::McpApprove => "mcp approve",
+            HelpTopic::McpEnable => "mcp enable",
+            HelpTopic::McpDisable => "mcp disable",
             HelpTopic::Skill => "skill",
             HelpTopic::SkillLs => "skill ls",
             HelpTopic::SkillLoad => "skill load",
@@ -610,7 +614,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["mcp", "bogus"][..],
             "mcp bogus is not a sub-command (the sub-commands are ls, tools, add, \
-             rm, login, and approve)",
+             rm, login, approve, enable, and disable)",
         ),
         (
             &["sandbox", "bogus"][..],
@@ -673,8 +677,8 @@ fn an_agent_refusal_names_the_verbs_it_covers() {
     );
     assert_eq!(
         Denial::McpAdmin.fail().message(),
-        "servo mcp add, rm, login, and approve are not available from a bash tool \
-         call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
+        "servo mcp add, rm, login, approve, enable, and disable are not available from a \
+         bash tool call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
          what is configured)"
     );
 }
@@ -791,6 +795,8 @@ const LINES: &[&str] = &[
     "mcp rm a",
     "mcp login a",
     "mcp approve a",
+    "mcp enable github",
+    "mcp disable github",
     "skill ls",
     "skill load a",
     "usage",
@@ -949,7 +955,7 @@ fn only_a_verb_that_declares_one_gets_an_async_runtime() {
 fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
-        "-c does not apply to servo config, servo mcp add|rm, or servo plugin \
+        "-c does not apply to servo config, servo mcp add|rm|enable|disable, or servo plugin \
          enable|disable (-c changes one run; these read and write the user config file)"
     );
 }

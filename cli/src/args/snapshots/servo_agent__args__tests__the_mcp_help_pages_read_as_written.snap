@@ -35,6 +35,8 @@ Sub-commands:
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
   approve <name>           Approve one project server's exact definition
+  enable <name>            Turn a disabled server back on
+  disable <name>           Keep a server's entry and stop using it
 
 === mcp, as an agent sees it ===
 Usage: servo mcp <cmd>

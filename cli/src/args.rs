@@ -402,6 +402,12 @@ pub(crate) enum McpArgs {
     Approve {
         name: String,
     },
+    /// `disable`, or `enable` when `disabled` is false.
+    Switch {
+        name: String,
+        scope: ConfigScope,
+        disabled: bool,
+    },
 }
 
 /// `servo skill`: the skills a session in this directory could load.
@@ -493,6 +499,8 @@ pub(crate) enum HelpTopic {
     McpRm,
     McpLogin,
     McpApprove,
+    McpEnable,
+    McpDisable,
     Skill,
     SkillLs,
     SkillLoad,
@@ -1652,29 +1660,62 @@ pub(crate) fn mcp_named(
 }
 
 pub(crate) fn mcp_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (name, scope) = match mcp_scoped(line)? {
+        Some(asked) => asked,
+        None => return Ok(Command::Help(line.verb.topic)),
+    };
+    Ok(Command::Mcp(McpArgs::Rm { name, scope }))
+}
+
+pub(crate) fn mcp_enable(line: &mut Line<'_>) -> Result<Command, Fail> {
+    mcp_switch(line, false)
+}
+
+pub(crate) fn mcp_disable(line: &mut Line<'_>) -> Result<Command, Fail> {
+    mcp_switch(line, true)
+}
+
+fn mcp_switch(line: &mut Line<'_>, disabled: bool) -> Result<Command, Fail> {
+    let (name, scope) = match mcp_scoped(line)? {
+        Some(asked) => asked,
+        None => return Ok(Command::Help(line.verb.topic)),
+    };
+    Ok(Command::Mcp(McpArgs::Switch {
+        name,
+        scope,
+        disabled,
+    }))
+}
+
+/// `<name> [--scope user|project]`, or `None` when help was asked for.
+fn mcp_scoped(line: &mut Line<'_>) -> Result<Option<(String, ConfigScope)>, Fail> {
+    let sub = line.verb.name;
     let parser = &mut *line.parser;
     let mut name = None;
     let mut scope = None;
     while let Some(arg) = parser.next()? {
         match arg {
-            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpRm)),
+            Short('h') | Long("help") => return Ok(None),
             Long("scope") => {
                 let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new("--scope takes user or project", "see servo mcp rm --help")
+                    Fail::new(
+                        "--scope takes user or project",
+                        format!("see servo mcp {sub} --help"),
+                    )
                 })?;
                 let parsed = parse_scope(&value).map_err(mcp_fail)?;
                 if scope.replace(parsed).is_some() {
                     return Err(Fail::new("--scope was given twice", "give it once"));
                 }
             }
-            Value(value) => mcp_name(&mut name, value, "rm")?,
+            Value(value) => mcp_name(&mut name, value, sub)?,
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Mcp(McpArgs::Rm {
-        name: mcp_needs_name(name, "rm")?,
-        scope: scope.unwrap_or(ConfigScope::User),
-    }))
+    Ok(Some((
+        mcp_needs_name(name, sub)?,
+        scope.unwrap_or(ConfigScope::User),
+    )))
 }
 
 /// `servo mcp add <name> [flags] [-- <command> [args...]]`.
@@ -2765,6 +2806,8 @@ Sub-commands:
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
   approve <name>           Approve one project server's exact definition
+  enable <name>            Turn a disabled server back on
+  disable <name>           Keep a server's entry and stop using it
 ";
 
 pub(crate) const MCP_LS_HELP: &str = "\
@@ -2778,6 +2821,27 @@ a failed command. Aliases: `list`.
 Options:
   --json    Print an array of objects: name, type, scope, source, status, and,
             where they apply, error, tools, and shadowed_by
+";
+
+pub(crate) const MCP_ENABLE_HELP: &str = "\
+Usage: servo mcp enable <name> [--scope user|project]
+
+Turn a disabled server back on, by removing `disabled` from its entry. It applies
+with the next session, or after /reload in a running one.
+
+Options:
+  --scope <scope>   The file that holds the entry: user (default) or project
+";
+
+pub(crate) const MCP_DISABLE_HELP: &str = "\
+Usage: servo mcp disable <name> [--scope user|project]
+
+Keep a server's entry and stop using it: it registers no command and is not
+started. Its login and its approval are kept. It applies with the next session,
+or after /reload in a running one.
+
+Options:
+  --scope <scope>   The file that holds the entry: user (default) or project
 ";
 
 pub(crate) const MCP_TOOLS_HELP: &str = "\

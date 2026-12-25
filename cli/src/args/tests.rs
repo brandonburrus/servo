@@ -3028,3 +3028,29 @@ fn usage_of_a_project_is_not_usage_of_a_session() {
         fail.message()
     );
 }
+
+#[test]
+fn mcp_enable_and_disable_take_a_name_and_a_scope() {
+    let switch = |name: &str, scope, disabled| {
+        Command::Mcp(McpArgs::Switch {
+            name: name.to_owned(),
+            scope,
+            disabled,
+        })
+    };
+    assert_eq!(
+        parse_args(&["mcp", "disable", "github"]).unwrap(),
+        switch("github", ConfigScope::User, true)
+    );
+    assert_eq!(
+        parse_args(&["mcp", "enable", "github", "--scope", "project"]).unwrap(),
+        switch("github", ConfigScope::Project, false)
+    );
+    for argv in [
+        &["mcp", "disable"][..],
+        &["mcp", "enable", "a", "b"][..],
+        &["mcp", "disable", "a", "--scope", "global"][..],
+    ] {
+        assert!(parse_args(argv).is_err(), "{argv:?}");
+    }
+}

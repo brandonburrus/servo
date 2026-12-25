@@ -78,6 +78,7 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
 | `description` | string | all | The command's line in the command index, at most sixty words. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
 | `start` | `"lazy"` \| `"eager"` | all | When the connection starts. Optional; `lazy` when absent, so the server connects on first use. `eager` starts it in the background when the session begins. |
 | `timeout_s` | integer | all | Seconds one tool call may run before Servo drops the connection. Optional; a whole number above zero, `120` when absent. The command also ends at its `bash` call's own timeout (`bash.default_timeout_s`, `120`, when the model names none), so a longer value needs a longer one there. A change applies after `/reload`. |
+| `disabled` | boolean | all | Keep the entry and do not use the server. Optional, `false` when absent. A disabled server registers no command and is not started, and keeps its login and approval. [`servo mcp disable`](/reference/commands/mcp/) writes it. |
 
 A server name is lower-case words joined by single hyphens, starting with a
 letter: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 28 characters, so `mcp-<name>`

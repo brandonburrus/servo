@@ -37,6 +37,7 @@ fn stdio_def(name: &str) -> ServerDef {
         },
         description: Some("Does a thing.".to_owned()),
         timeout_s: None,
+        disabled: false,
     }
 }
 
@@ -525,4 +526,75 @@ fn only_http_and_https_urls_are_handed_to_the_browser_opener() {
     ] {
         assert!(!open_browser(url), "{url:?} must not be opened");
     }
+}
+
+#[tokio::test]
+async fn a_disabled_server_is_listed_as_disabled_and_never_started() {
+    let mut resolved = resolved(&["off", "on"]);
+    resolved
+        .servers
+        .get_mut("off")
+        .expect("defined")
+        .def
+        .disabled = true;
+    let fake = Arc::new(Fake::serving());
+
+    let rows = probe(&resolved, &fake).await;
+
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.name.as_str(), row.status.word()))
+            .collect::<Vec<_>>(),
+        [("off", "disabled"), ("on", "ready")]
+    );
+    assert_eq!(fake.attempts(), 1, "only the one in use is started");
+    let refused = in_use(&resolved, "off").expect_err("refused");
+    assert_eq!(refused.kind(), Kind::Disabled);
+    assert!(
+        refused.hint().contains("servo mcp enable off --scope user"),
+        "{refused:?}"
+    );
+    assert!(in_use(&resolved, "on").is_ok());
+    assert_eq!(
+        in_use(&resolved, "gone").expect_err("unknown").kind(),
+        Kind::Usage
+    );
+}
+
+#[test]
+fn a_toggle_writes_the_key_or_removes_it_in_the_scope_that_holds_the_entry() {
+    let resolved = github_in(&[(ConfigScope::User, USER_FILE)]);
+    let off = toggle_edit(&resolved, "github", ConfigScope::User, true).expect("an entry");
+    let edit = off.edit.expect("a change");
+    assert_eq!(edit.path, ["servers", "github", "disabled"]);
+    assert_eq!(edit.change, SettingChange::Set(Value::Bool(true)));
+    assert_eq!(off.shadowed_by, None);
+
+    let on = toggle_edit(&resolved, "github", ConfigScope::User, false).expect("an entry");
+    assert!(on.edit.is_none(), "already on");
+
+    let mut disabled = resolved.clone();
+    disabled
+        .servers
+        .get_mut("github")
+        .expect("defined")
+        .def
+        .disabled = true;
+    let on = toggle_edit(&disabled, "github", ConfigScope::User, false).expect("an entry");
+    assert_eq!(on.edit.expect("a change").change, SettingChange::Remove);
+}
+
+#[test]
+fn a_toggle_in_another_scope_says_where_the_entry_is() {
+    let resolved = github_in(&[
+        (ConfigScope::User, USER_FILE),
+        (ConfigScope::Project, PROJECT_FILE),
+    ]);
+    let user = toggle_edit(&resolved, "github", ConfigScope::User, true).expect("an entry");
+    assert_eq!(user.shadowed_by.as_deref(), Some(Path::new(PROJECT_FILE)));
+
+    let only_user = github_in(&[(ConfigScope::User, USER_FILE)]);
+    let fail = toggle_edit(&only_user, "github", ConfigScope::Project, true).expect_err("refused");
+    assert!(fail.hint().contains(USER_FILE), "{fail:?}");
+    assert!(toggle_edit(&only_user, "nothing", ConfigScope::User, true).is_err());
 }

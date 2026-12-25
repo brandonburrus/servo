@@ -745,3 +745,38 @@ fn ending_the_session_stops_the_server_and_what_it_started() {
         "the server's child {child} outlived the session"
     );
 }
+
+/// A disabled server keeps its entry, is listed as such, and its program never runs.
+#[test]
+fn a_disabled_server_is_not_started_until_it_is_enabled_again() {
+    let install = Install::new();
+    let cwd = install.project.clone();
+    let ran = install.project.join("ran");
+    let config = json!({"mcp": {"servers": {"marker": {
+        "command": "touch", "args": [ran.to_str().expect("utf8")]
+    }}}});
+    std::fs::write(install.user_config(), config.to_string()).expect("a config");
+
+    let off = install.servo(&cwd, &["mcp", "disable", "marker"]);
+    assert_eq!(off.code, Some(0), "{off:?}");
+    assert!(off.stdout.contains("Disabled MCP server marker"), "{off:?}");
+    let again = install.servo(&cwd, &["mcp", "disable", "marker"]);
+    assert!(again.stdout.contains("already disabled"), "{again:?}");
+
+    let listed = install.servo(&cwd, &["mcp", "ls"]);
+    assert!(listed.stdout.contains("disabled"), "{listed:?}");
+    let tools = install.servo(&cwd, &["mcp", "tools", "marker"]);
+    assert_eq!(tools.code, Some(1), "{tools:?}");
+    assert!(
+        tools.stderr.contains("servo mcp enable marker"),
+        "{tools:?}"
+    );
+    assert!(!ran.exists(), "nothing started it");
+
+    let on = install.servo(&cwd, &["mcp", "enable", "marker"]);
+    assert_eq!(on.code, Some(0), "{on:?}");
+    let written = std::fs::read_to_string(install.user_config()).expect("a config");
+    assert!(!written.contains("disabled"), "{written}");
+    let _ = install.servo(&cwd, &["mcp", "ls"]);
+    assert!(ran.exists(), "an enabled one is probed");
+}

@@ -274,6 +274,7 @@ pub(crate) fn entry_with_env(
             },
             description: None,
             timeout_s: None,
+            disabled: false,
         },
         scope,
         file: PathBuf::from(file),
@@ -308,6 +309,7 @@ pub(crate) fn shadowed(name: &str, scope: ConfigScope, file: &str, by: &str) -> 
         scope,
         file: PathBuf::from(file),
         by: PathBuf::from(by),
+        disabled: false,
     }
 }
 

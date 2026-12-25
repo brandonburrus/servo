@@ -307,6 +307,7 @@ pub fn status_text(status: &RowStatus) -> String {
         RowStatus::Ready { .. } => "ready".to_owned(),
         RowStatus::NeedsLogin => "needs login".to_owned(),
         RowStatus::NeedsApproval => "needs approval".to_owned(),
+        RowStatus::Disabled => "disabled".to_owned(),
         RowStatus::Failed(reason) => {
             let flat = flatten(reason);
             format!("failed: {}", escape(&fit(&flat)))
