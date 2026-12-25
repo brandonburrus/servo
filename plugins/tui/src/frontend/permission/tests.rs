@@ -148,6 +148,7 @@ async fn attended<'a>(
         files: Asking::default(),
         contributed: Contributed::default(),
         leaving: None,
+        parting: None,
         pressed: None,
         refused: None,
         stopped: false,

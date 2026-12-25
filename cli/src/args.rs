@@ -745,8 +745,8 @@ impl Fail {
     }
 
     pub(crate) fn print(&self) {
-        eprintln!("{}", style::error(&self.problem));
-        eprintln!("{}", style::hint(&self.hint));
+        style::say(style::error(&self.problem));
+        style::say(style::hint(&self.hint));
     }
 }
 

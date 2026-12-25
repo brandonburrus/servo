@@ -59,10 +59,7 @@ impl Drop for SharedCell {
             // and never writes; stderr is the visible surface that remains.
             if let Some(message) = telemetry.take_pending_warning() {
                 let warning = Warning::new(message, INIT_FAILED_HINT);
-                eprintln!(
-                    "{}",
-                    style::stderr(format_args!("warning: {}", warning.message))
-                );
+                style::say(style::stderr(format_args!("warning: {}", warning.message)));
             }
         }
     }

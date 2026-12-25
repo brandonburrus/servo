@@ -46,6 +46,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
         own(Keybinds),
         own(Changelog::new(build_info)),
         own(Help),
+        own(Detach),
         own(Quit),
     ]
 }
@@ -103,9 +104,9 @@ impl SlashCommand for Help {
 }
 
 /// The editorial order `/help` and slash completion share: sessions, models,
-/// daily drivers, security, and configuration and updates, with help and quit at
-/// the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 26] = [
+/// daily drivers, security, and configuration and updates, with help and the two that
+/// leave at the end. Skills are not listed here: they follow every other command.
+const LISTED: [&str; 27] = [
     "new",
     "resume",
     "fork",
@@ -131,6 +132,7 @@ const LISTED: [&str; 26] = [
     "changelog",
     "reload",
     "help",
+    "detach",
     "quit",
 ];
 
@@ -656,7 +658,7 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 19] = [
+const OFFERED: [&str; 20] = [
     "new",
     "resume",
     "fork",
@@ -675,6 +677,7 @@ const OFFERED: [&str; 19] = [
     "changelog",
     "reload",
     "help",
+    "detach",
     "quit",
 ];
 
@@ -1588,6 +1591,48 @@ async fn usable(
         .theme(name)
         .await
         .map_err(|error| format!("The theme {name} could not be loaded: {error}"))
+}
+
+/// The name of `/detach`, which the terminal surface runs itself: only the surface can leave,
+/// and only it knows whether the session goes on then.
+pub(crate) const DETACH: &str = "detach";
+
+/// `/detach`: leave, and let the session go on.
+struct Detach;
+
+#[async_trait]
+impl SlashCommand for Detach {
+    fn name(&self) -> &str {
+        DETACH
+    }
+
+    fn summary(&self) -> &str {
+        "Leave the session running"
+    }
+
+    fn details(&self) -> &str {
+        "Leaves at once, also while a turn, an agent, or a background job is still going, and \
+         says how to come back."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal runs this command itself, so it never gets here.
+        Err(Error::Invalid(
+            "/detach leaves the terminal surface".to_owned(),
+        ))
+    }
+}
+
+/// Whether `line` is `/detach`. One that has arguments is not: `/detach help` asks for its
+/// page.
+pub(crate) fn detaches(line: &str) -> bool {
+    let name = line.trim_end().strip_prefix('/');
+    name.is_some_and(|name| name.eq_ignore_ascii_case(DETACH))
 }
 
 /// `/quit`: leave, closing the session the way a finished turn does.

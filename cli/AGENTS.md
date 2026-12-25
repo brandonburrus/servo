@@ -58,6 +58,13 @@ each surface does is in `spec/tech/surfaces.md`.
 - **Where the first message goes is asked over the connection** (`Hosted::before_first_send`),
   also by a terminal whose session went away without a word. `Hosted::close` leaves a session
   that was moved, and never stops it: its host goes on.
+- **A host ends by itself in one place** (`src/host/staying.rs`), and through the door
+  (`Listener::door`): shut it, look once more for a client or a message, and only then end.
+  Whatever else would end a host has to go the same way, or it drops who arrives just then.
+- **`Sessions::leave` with `EndReason::Completed` is a person who leaves on purpose**, and the
+  session goes on. Any other reason is a terminal that was lost, where `session.on_disconnect`
+  decides in the host. Every call to a host on the way out has a limit (`within` in
+  `src/host/hosted.rs`), and one that passes it hangs up.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.
@@ -69,3 +76,5 @@ each surface does is in `spec/tech/surfaces.md`.
 - **A runtime that drives sessions is a `Driver`.** Dropping a runtime waits for its blocking
   pool, where a config write must be seen through. A read of the keychain is there too, and
   can wait for a person or another Servo for minutes, so a `Driver` gives those up.
+- **Print with `style::say` on the way out**, never `eprintln!`, which panics when the
+  window is gone, so the process ends with `101`.

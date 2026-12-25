@@ -175,8 +175,13 @@ fn the_first_message_takes_everyone_to_the_worktree_with_what_was_chosen_before_
 
     one.type_at("/quit\r");
     assert_eq!(one.wait_for_exit(), 0, "{}", one.last_words());
+    eventually("the other still shows it", || {
+        moving.home.host().surfaces == 1
+    });
+    other.wait_until_ready();
+    other.type_at("/quit\r");
+    assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
     eventually("the host ended", || !runs(after.pid));
-    drop(other);
     eventually("nothing is left", || moving.home.nothing_runs());
 }
 

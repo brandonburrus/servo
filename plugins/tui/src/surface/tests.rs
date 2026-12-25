@@ -236,6 +236,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "changelog",
             "reload",
             "help",
+            "detach",
             "quit",
         ]
     );

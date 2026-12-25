@@ -92,6 +92,11 @@ impl Staying {
         // Whether what the user wants done for the terminal that was lost last is done.
         let mut settled = false;
         loop {
+            // Somebody else ended it. What it is served with can be held for longer, by the
+            // session that it took the place of.
+            if self.session.activity().ended {
+                return (EndReason::Completed, None);
+            }
             let now = *self.attendance.borrow_and_update();
             if now.surfaces > 0 {
                 (empty, settled) = (None, false);

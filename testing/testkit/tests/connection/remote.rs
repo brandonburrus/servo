@@ -36,6 +36,8 @@ pub(super) async fn eventually(what: &str, wanted: impl Fn() -> bool) {
 async fn a_remote_session_says_of_itself_what_the_host_says() {
     let host = Host::start();
     let (session, _left) = joined(&host).await;
+    // Only a surface needs to know how many there are.
+    let shown = || host.session.activity().with_surfaces(Some(1));
     assert_eq!(session.id(), host.session.id());
     assert_eq!(session.depth(), 0);
     assert_eq!(session.model(), host.session.model());
@@ -44,7 +46,7 @@ async fn a_remote_session_says_of_itself_what_the_host_says() {
     assert_eq!(session.reasoning(), host.session.reasoning());
     assert_eq!(session.sandbox(), host.session.sandbox());
     assert_eq!(session.approval_report(), host.session.approval_report());
-    assert_eq!(session.activity(), host.session.activity());
+    assert_eq!(session.activity(), shown());
     assert_eq!(session.title(), None);
 
     session.send("hello".into()).await.expect("it is taken");
@@ -57,7 +59,7 @@ async fn a_remote_session_says_of_itself_what_the_host_says() {
     let last = soon("the turn ends", session.wait_idle()).await.unwrap();
     assert_eq!(last, host.session.wait_idle().await.unwrap());
     assert_eq!(last.text, "hello yourself");
-    assert_eq!(session.activity(), host.session.activity());
+    assert_eq!(session.activity(), shown());
 }
 
 /// The events of a turn that somebody else started arrive before the `state` that says so.
@@ -1240,5 +1242,20 @@ async fn a_session_that_was_let_go_has_ended_only_if_it_does_not_go_on() {
         .expect("it ends");
     eventually("it is told", || surface.activity().ended).await;
     surface.leave().await.expect("there is nothing to leave");
+    assert!(surface.activity().ended);
+}
+
+/// Its process was killed, so nothing goes on, whatever a surface that is lost would leave
+/// it to.
+#[tokio::test]
+async fn a_session_whose_host_is_lost_does_not_go_on_when_it_is_let_go() {
+    let host = Host::start();
+    let (surface, serving) = joined(&host).await;
+    serving.abort();
+    soon("the connection is lost", async {
+        while surface.interrupt().await.is_ok() {}
+    })
+    .await;
+    surface.hang_up(true);
     assert!(surface.activity().ended);
 }

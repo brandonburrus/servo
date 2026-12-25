@@ -912,3 +912,25 @@ async fn where_a_session_went_is_not_what_the_command_before_it_asked_for() {
         "{saw:?}"
     );
 }
+
+/// A session that moved goes on elsewhere, however its connection ends. Once the surface has
+/// let go of it because nothing goes on, it is over all the same.
+#[tokio::test]
+async fn a_session_that_moved_has_ended_once_nothing_of_it_goes_on() {
+    let (mut host, session) = Scripted::join().await;
+    let moved = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "ui.switch",
+        "params": {"type": "stored", "id": "sess_next"},
+    });
+    host.say(&[moved]).await;
+    host.answered(1).await;
+    eventually("it is told", || session.is_moved()).await;
+    drop(host);
+    soon("the connection is lost", async {
+        while session.interrupt().await.is_ok() {}
+    })
+    .await;
+    assert!(!session.activity().ended, "it goes on elsewhere");
+    session.hang_up(true);
+    assert!(session.activity().ended, "its host was lost");
+}

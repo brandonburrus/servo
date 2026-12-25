@@ -4597,6 +4597,36 @@ fn the_command_that_leaves_is_never_held() {
     assert_eq!(docked(&app), ["/quit"], "a paste is text");
 }
 
+/// `/detach` waits for nothing where the session can go on, and is offered only there.
+/// Elsewhere it is a command like any other, which is told why it cannot.
+#[test]
+fn the_command_that_leaves_a_session_running_is_never_held() {
+    for line in ["/detach", "/DETACH "] {
+        let mut app = holding(&["fix it"]);
+        app.surfaces = Some(1);
+        chars(&mut app, line);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::Detach, "{line}");
+        assert_eq!(docked(&app), ["fix it"], "{line}");
+    }
+    let mut app = holding(&["fix it"]);
+    chars(&mut app, "/detach");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(docked(&app), ["fix it", "/detach"]);
+
+    for (surfaces, offered) in [(Some(1), vec!["detach"]), (None, vec![])] {
+        let mut app = holding(&[]);
+        app.surfaces = surfaces;
+        app.candidates = vec![Candidate {
+            name: "detach".to_owned(),
+            ..Candidate::default()
+        }];
+        chars(&mut app, "/det");
+        let rows = app.list().map(|menu| menu.rows).unwrap_or_default();
+        let names: Vec<_> = rows.iter().map(|row| &*row.name).collect();
+        assert_eq!(names, offered);
+    }
+}
+
 /// A command with text behind a placeholder comes back in full when it is sent, held or
 /// not, so nothing unread waits to run.
 #[test]

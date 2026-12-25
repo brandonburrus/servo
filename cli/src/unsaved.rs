@@ -45,7 +45,7 @@ pub(crate) fn delete(top: &SessionId, overrides: &[ConfigOverride]) {
 
 pub(crate) fn say(lines: &[String]) {
     for line in lines {
-        eprintln!("{}", style::literal(format_args!("warning: {line}")));
+        style::say(style::literal(format_args!("warning: {line}")));
     }
 }
 

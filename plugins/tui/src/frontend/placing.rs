@@ -16,7 +16,7 @@ use servo_agent_sdk::{
 };
 
 use super::command::{Job, Ran, Refused};
-use super::{Attended, SEND_AGAIN, STEER_AGAIN, apply_presentation, beside, ended_as};
+use super::{Attended, Beside, SEND_AGAIN, STEER_AGAIN, apply_presentation, ended_as};
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::files::Asking;
@@ -259,9 +259,7 @@ impl Attended<'_> {
         // Taken off the old session now that nothing can keep the new one from the screen.
         app.blocks.extend(said.into_iter().flatten());
         app.blocks.extend(self.shared.app().take_own());
-        let (jobs, agents) = beside(&*next);
-        app.set_background_jobs(jobs);
-        app.set_live_agents(agents);
+        Beside::of(&*next).show(&mut app);
         app.placed |= moved;
         self.shows(next, app, stream);
         // A move shows a fresh app, which never saw the line: show it there, as the app it

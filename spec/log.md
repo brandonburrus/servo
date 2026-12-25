@@ -9,6 +9,10 @@
   [`servo session wait`](tech/detached-sessions.md#waiting-from-a-script) waits until one is finished and exits as a run would.
   `--from NAME`, on `servo run` too, marks text from somewhere else: an `outside.message`, a kind of its own that is never the
   owner speaking. The owner approved the commands, their output, and the event.
+- A person [leaves a session](tech/detached-sessions.md#leaving-and-coming-back) that has a process of its own with
+  `/detach`, or with the new first row of the `/quit` question, and `session.on_disconnect` says what a lost terminal
+  does. That process [ends by itself](tech/detached-sessions.md#when-a-host-ends) when nobody needs it, and in order at a
+  signal. The program that ships starts no such process yet.
 - The dock of the terminal shows the session's own [messages that wait](tech/surfaces.md#messages-that-wait), those of other
   terminals and those that were never sent included. `edit_first_queued`, `edit_last_queued`, and `clear_queue` open and drop
   them, and `send` has [`front`](tech/protocols.md#session-connection) for a client that puts one back. The owner approved the keys and the field.

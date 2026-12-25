@@ -72,7 +72,7 @@ async fn a_session_that_went_nowhere_is_left() {
     let host = Arc::clone(&desk.host);
     assert_eq!(desk.ends().await, 0);
     assert_eq!(host.gates.made(Call::Place), 1, "it is asked once");
-    assert_eq!(host.did(), ["close session-0"]);
+    assert_eq!(host.did(), ["leave session-0"], "nobody asked to end it");
 }
 
 /// The person is told why, and finds what they typed.

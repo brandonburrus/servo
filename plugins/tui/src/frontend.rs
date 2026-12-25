@@ -42,7 +42,7 @@ use crate::files::Asking;
 use crate::held::{Ahead, Ending, Position, Work};
 use crate::history::{self, History};
 use crate::keymap_file;
-use crate::leaving::{Going, Leaving};
+use crate::leaving::{Going, Leaving, Parting};
 use crate::notice;
 use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
@@ -78,6 +78,10 @@ const SETTLE: Duration = Duration::from_secs(2);
 /// How long a read waits for the next event of a finished turn. The turn is over,
 /// so this is not a wait for work: it is how long the queue is given to be read.
 const QUIET: Duration = Duration::from_millis(250);
+
+/// How long a session that a person leaves running has to take what they sent it. One that
+/// hangs must not hold them up.
+const TAKES: Duration = Duration::from_secs(5);
 
 /// The terminal frontend.
 #[derive(Default)]
@@ -260,6 +264,7 @@ async fn attend(
         files: Asking::default(),
         contributed: Contributed::default(),
         leaving: None,
+        parting: None,
         pressed: None,
         refused: None,
         stopped: false,
@@ -312,6 +317,8 @@ struct Attended<'a> {
     contributed: Contributed,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
+    /// Since when they are leaving a session that goes on.
+    parting: Option<Instant>,
     /// The key that was pressed for a message that waits, until it is done.
     pressed: Option<queue::Pressed>,
     /// Lines that the session did not take, until they are given back.
@@ -882,6 +889,7 @@ impl Attended<'_> {
             }
             Action::Cancel => self.cancel(),
             Action::Quit => self.shared.app().leave = true,
+            Action::Detach => self.detach(),
             Action::Agents(ask) => {
                 self.agents.ask(ask, self.session);
                 self.dirty = true;
@@ -928,12 +936,21 @@ impl Attended<'_> {
     }
 
     /// Leave on a signal, and for a person who asked to when nothing is going;
-    /// otherwise ask them whether to end what is.
+    /// otherwise ask them what to do with what is. A session that another surface shows
+    /// goes on, and nobody is asked.
     ///
     /// A signal and a terminal that is gone never ask: nobody is there to answer.
     fn answer_leaving(&mut self) {
         if self.signals.shutdown_requested() {
             self.shared.app().quit = true;
+            return;
+        }
+        if self.shared.app().parting != Parting::Ends {
+            let since = *self.parting.get_or_insert_with(Instant::now);
+            // What they sent is the session's to go on with, so it has to get there.
+            let sending = self.monitor.calls.asks(self.session)
+                || self.running.as_ref().is_some_and(|it| it.sends().is_some());
+            self.shared.app().quit |= !sending || since.elapsed() >= TAKES;
             return;
         }
         if std::mem::take(&mut self.shared.app().leave) && self.leaving.is_none() {
@@ -946,23 +963,52 @@ impl Attended<'_> {
             return;
         };
         let turn = self.session.wait_idle().now_or_never().is_none();
+        let waits = Instant::now() < asked.until;
         // Looked at on every pass, and the clock makes one of those at every tick.
-        if turn && !self.shared.app().status.busy() && Instant::now() < asked.until {
+        if turn && !self.shared.app().status.busy() && waits {
             return;
         }
         let since = asked.since;
-        self.leaving = None;
         refresh_background(&self.shared, &**self.session);
         let going = self.going(turn);
-        let mut app = self.shared.app();
-        match going.any() {
-            true => {
-                app.leaving = Some(Leaving::new(going));
-                app.give_back_since(since, "you asked to quit");
-            }
-            false => app.quit = true,
+        let Some(more) = self.stays_for(&going) else {
+            self.leaving = None;
+            self.dirty = true;
+            return;
+        };
+        // What it says of itself comes a moment after what it did.
+        if more && !going.any() && waits {
+            return;
         }
+        self.leaving = None;
+        let mut app = self.shared.app();
+        let question = Leaving::new(going);
+        app.leaving = Some(match app.surfaces {
+            Some(_) => question.or_detach(),
+            None => question,
+        });
+        app.give_back_since(since, "you asked to quit");
         self.dirty = true;
+    }
+
+    /// Leave a session that there is nothing to ask about, and answer `None`: because
+    /// another surface shows it, or because `going` is all there is and that is nothing.
+    /// Any other answer is whether the session has more to do than `going` can name.
+    fn stays_for(&self, going: &Going) -> Option<bool> {
+        let activity = self.session.activity();
+        let goes_on = activity.surfaces.filter(|_| !activity.ended);
+        if goes_on.is_some_and(|all| all > 1) {
+            self.shared.app().parts(Parting::ShownElsewhere);
+            return None;
+        }
+        let more = goes_on.is_some() && !self.session.standing().empty;
+        if !going.any() && !more {
+            let mut app = self.shared.app();
+            app.leaving = None;
+            app.quit = true;
+            return None;
+        }
+        Some(more)
     }
 
     /// What leaving now would end, `turn` being whether the session is at work.
@@ -993,13 +1039,13 @@ impl Attended<'_> {
         let turn =
             self.shared.app().status.busy() || self.session.wait_idle().now_or_never().is_none();
         let going = self.going(turn);
+        if self.stays_for(&going).is_none() {
+            return true;
+        }
         let mut app = self.shared.app();
-        app.quit |= !going.any();
-        app.quit
-            || app
-                .leaving
-                .as_mut()
-                .is_some_and(|leaving| leaving.recount(going))
+        app.leaving
+            .as_mut()
+            .is_some_and(|leaving| leaving.recount(going))
     }
 
     /// Give the terminal back, take in what is still owed, and close every session.
@@ -1016,11 +1062,18 @@ impl Attended<'_> {
         self.keep_taken();
         self.shared.app().keep_edit();
         self.keep_refused();
-        let mut unclosed_before = Vec::new();
-        let refused = self.see_command_out(&mut again, &mut unclosed_before).await;
+        let mut unclosed = Vec::new();
+        // A process of its own sees its commands out by itself. The terminal lets go of it
+        // first, so that one that hangs holds nobody up.
+        let hosted = self.session.activity().surfaces.is_some();
+        let mut refused = match hosted {
+            true => None,
+            false => self.see_command_out(&mut again, &mut unclosed).await,
+        };
+        let parting = self.shared.app().parting;
         // The session went with a command that failed, and nobody asked to leave.
         let fell = self.fell.take().filter(|_| self.over);
-        let kept = (fell.is_some() || failure.is_some())
+        let kept = (fell.is_some() || failure.is_some() || parting != Parting::Ends)
             .then(|| self.shared.app().keep_all())
             .flatten();
         // A turn that ended just now can be in the stream and not in the app, because
@@ -1064,7 +1117,8 @@ impl Attended<'_> {
                 Some(Err(_)) => false,
                 None => true,
             };
-        if !left && busy {
+        // One in a process of its own needs nobody to wait for its turn.
+        if !left && busy && !hosted {
             let watching = match self.monitor.watching.take() {
                 Some(watching) => watching,
                 None => self.session.wait_idle(),
@@ -1097,83 +1151,129 @@ impl Attended<'_> {
         // The prompt a locked send left owed is stored now if it can be: this is
         // the last moment the session exists to recall it.
         self.shared.app().history.flush();
+        // Only a person who quits ends a session, or leaves it to go on. Anything else took
+        // the surface away from one that may be able to go on.
+        let quits = left && !signalled && failure.is_none();
+        let goes_on = quits && parting != Parting::Ends;
         // A surface that failed has no turn it can report as well run, whatever the
         // fold thought of the last one before it went.
-        let reason = match failure {
+        let mut reason = match failure {
             Some(_) => TurnReason::Error,
+            None if goes_on => TurnReason::Completed,
             None if fell.is_some() => TurnReason::Error,
-            None if signalled => TurnReason::Interrupted,
+            None if signalled || (hosted && !left && !self.over) => TurnReason::Interrupted,
             None => last_turn(left, busy, self.shared.app().last),
         };
         let id = self.session.id();
-        // Only a person who quits ends a session. Anything else took the surface away from
-        // one that may be able to go on.
-        let quits = left && !signalled && failure.is_none();
+        let used = hosted && self.session.standing().used;
+        let (session, sessions) = (Arc::clone(self.session), Arc::clone(&self.caps.sessions));
         let calls = &mut self.monitor.calls;
-        let mut give_up = |session: &Arc<dyn SessionHandle>, reason: EndReason| {
-            let (session, sessions) = (Arc::clone(session), Arc::clone(&self.caps.sessions));
-            match quits {
-                true => calls.close(session, sessions, std::future::ready(reason)),
-                false => calls.leave(session, sessions, reason),
-            }
-        };
-        give_up(self.session, end_reason(reason));
+        match quits && !goes_on {
+            true => calls.close(session, sessions, std::future::ready(end_reason(reason))),
+            false => calls.leave(session, sessions, end_reason(reason)),
+        }
+        if hosted {
+            self.see_closed(&mut again, &mut unclosed).await;
+            refused = self.see_command_out(&mut again, &mut unclosed).await;
+        }
         // One a command opened that nobody will see.
         let unshown = self.shared.take_switch();
         if let Some(unshown) = &unshown {
-            give_up(unshown, EndReason::Completed);
-        }
-        // Nothing else closes a session that was put away, so those are waited for too. What
-        // else was asked of one has nobody left to hear what it comes to.
-        let mut closed = None;
-        let mut unclosed_unshown = None;
-        opening::see_out("closing the session", &mut again, async {
-            while calls.closing().is_some() {
-                if let Some(Landed {
-                    session,
-                    came: Came::Closed(Err(error)),
-                }) = calls.next().await
-                {
-                    match &unshown {
-                        _ if Arc::ptr_eq(&session, self.session) => closed = Some(error),
-                        Some(unshown) if Arc::ptr_eq(&session, unshown) => {
-                            unclosed_unshown = Some(error);
-                        }
-                        _ => unclosed_before.push(error),
-                    }
-                }
+            let (session, sessions) = (Arc::clone(unshown), Arc::clone(&self.caps.sessions));
+            let ended = EndReason::Completed;
+            let calls = &mut self.monitor.calls;
+            // The person ended the one on screen, and may not know what else runs in this.
+            match quits && unshown.activity().surfaces.is_none() {
+                true => calls.close(session, sessions, std::future::ready(ended)),
+                false => calls.leave(session, sessions, ended),
             }
-        })
-        .await;
+        }
+        self.see_closed(&mut again, &mut unclosed).await;
         // Closing can write the record the run was waiting on: a send followed
         // straight by `/quit` reaches the close before the surface has folded
         // `session.created`, and a run that kept a session has to say where it is.
         for item in drain(&mut self.stream) {
             self.shared.app().apply(item);
         }
-        let committed = self.shared.app().committed();
+        let committed = self.shared.app().committed() || used;
         let palette = self.shared.app().palette.clone();
         if let Some(error) = &failure {
-            eprintln!("{}", notice::error(&palette, error));
+            say(notice::error(&palette, error));
         }
         for refused in [refused, fell].into_iter().flatten() {
-            eprintln!("{}", notice::error(&palette, refused.problem));
-            eprintln!("{}", notice::hint(&palette, &refused.hint));
+            say(notice::error(&palette, refused.problem));
+            say(notice::hint(&palette, &refused.hint));
         }
         if let Some(kept) = kept {
-            eprintln!("{kept}");
+            say(kept);
         }
-        for error in &unclosed_before {
-            say_unclosed(&palette, unclosed(error));
+        let mut closed = None;
+        for (session, error) in unclosed {
+            match &unshown {
+                _ if Arc::ptr_eq(&session, self.session) => closed = Some(error),
+                Some(unshown) if Arc::ptr_eq(&session, unshown) => {
+                    let what = "a session that was opened could not be closed";
+                    say_unclosed(&palette, &session.id(), what, &error);
+                }
+                _ => {
+                    let what = "the previous session could not be closed";
+                    say_unclosed(&palette, &session.id(), what, &error);
+                }
+            }
         }
-        if let Some(error) = unclosed_unshown {
-            say_unclosed(
-                &palette,
-                format_args!("a session that was opened could not be closed: {error}"),
-            );
+        let stays = hosted && !self.session.activity().ended;
+        if stays && closed.is_none() {
+            // What only took the surface away did no harm to the session.
+            if failure.is_none() {
+                reason = TurnReason::Completed;
+            }
+            if committed {
+                let words = match parting {
+                    Parting::ShownElsewhere => {
+                        "Still open in another terminal, so nothing was ended."
+                    }
+                    Parting::Ends | Parting::Detached => "Detached.",
+                };
+                say(notice::come_back(&palette, words, &id));
+            }
+            return Ok(exit_code(reason));
         }
         Ok(finish(&id, committed, reason, closed.as_ref(), &palette))
     }
+
+    /// Wait until no session is being closed or left any more, and note what went wrong.
+    ///
+    /// Nothing else closes a session that was put away, so those are waited for too. What
+    /// else was asked of one has nobody left to hear what it comes to.
+    async fn see_closed(
+        &mut self,
+        again: &mut Option<SignalWatcher>,
+        unclosed: &mut Vec<Unclosed>,
+    ) {
+        let calls = &mut self.monitor.calls;
+        opening::see_out("closing the session", again, async {
+            while calls.closing().is_some() {
+                if let Some(Landed {
+                    session,
+                    came: Came::Closed(Err(error)),
+                }) = calls.next().await
+                {
+                    unclosed.push((session, error));
+                }
+            }
+        })
+        .await;
+    }
+}
+
+/// A session that did not close properly, and why.
+type Unclosed = (Arc<dyn SessionHandle>, Error);
+
+/// Print `line` on a terminal that has been given back. It can be gone, which `eprintln!`
+/// would panic at.
+fn say(line: impl fmt::Display) {
+    use io::Write as _;
+    let _ = writeln!(io::stderr(), "{line}");
 }
 
 /// How the session's last turn ended as the surface leaves it, or `None` while it
@@ -1194,16 +1294,19 @@ async fn outcome_on_leaving(
     tokio::time::timeout(QUIET, session.wait_idle()).await.ok()
 }
 
-/// Print that a session did not close properly, on a terminal that has been given back.
-fn say_unclosed(palette: &Palette, problem: impl std::fmt::Display) {
-    eprintln!("{}", notice::error(palette, problem));
-    eprintln!(
-        "{}",
-        notice::hint(
-            palette,
-            "check that the session directory is writable, then run it again"
-        )
-    );
+/// Print that the session `id` did not close properly, on a terminal that has been given back.
+/// `what` says which one that is.
+fn say_unclosed(palette: &Palette, id: &SessionId, what: &str, error: &Error) {
+    // It runs in a process of its own, which hangs, and the error says that by itself.
+    let (problem, hint) = match error {
+        Error::Timeout(said) => (said.clone(), format!("end it with servo session stop {id}")),
+        _ => (
+            format!("{what}: {error}"),
+            "check that the session directory is writable, then run it again".to_owned(),
+        ),
+    };
+    say(notice::error(palette, problem));
+    say(notice::hint(palette, hint));
 }
 
 /// What a surface that has stopped drawing reports, and what the build exits with.
@@ -1221,16 +1324,13 @@ pub(crate) fn finish(
     palette: &Palette,
 ) -> u8 {
     if let Some(error) = closed {
-        say_unclosed(
-            palette,
-            format_args!("the session could not be closed: {error}"),
-        );
+        say_unclosed(palette, id, "the session could not be closed", error);
     }
     // A session that committed nothing is one the store discards as it closes, so
     // the command that would bring it back names a directory that is already gone:
     // a parting line that cannot be followed is worse than none.
     if committed {
-        eprintln!("{}", notice::resume(palette, id));
+        say(notice::resume(palette, id));
     }
     match closed {
         Some(_) => exit_code(reason).max(1),
@@ -1530,19 +1630,34 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
 /// Read how many background jobs and agents the session has at work and show it.
 /// Says whether a count shown changed.
 fn refresh_background(shared: &Shared, session: &dyn SessionHandle) -> bool {
-    let (jobs, agents) = beside(session);
-    let mut app = shared.app();
-    app.set_background_jobs(jobs) | app.set_live_agents(agents)
+    let beside = Beside::of(session);
+    beside.show(&mut shared.app())
 }
 
-/// How many jobs run beside the session and how many agents work below it, the ones
-/// waiting for a slot included.
-pub(crate) fn beside(session: &dyn SessionHandle) -> (usize, usize) {
-    let jobs = session
-        .background()
-        .map_or(0, |background| background.active_ids().len());
-    let load = session.agent_load();
-    (jobs, load.running + load.queued)
+/// What goes on beside the conversation of a session.
+pub(crate) struct Beside {
+    jobs: usize,
+    /// The ones waiting for a slot included.
+    agents: usize,
+    surfaces: Option<usize>,
+}
+
+impl Beside {
+    pub(crate) fn of(session: &dyn SessionHandle) -> Self {
+        let background = session.background();
+        let load = session.agent_load();
+        Self {
+            jobs: background.map_or(0, |background| background.active_ids().len()),
+            agents: load.running + load.queued,
+            surfaces: session.activity().surfaces,
+        }
+    }
+
+    /// Have `app` show it. Says whether a count on screen changed.
+    pub(crate) fn show(&self, app: &mut App) -> bool {
+        app.surfaces = self.surfaces;
+        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents)
+    }
 }
 
 /// What is said of a session put away that did not close properly.

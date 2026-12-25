@@ -18,8 +18,8 @@ use servo_agent_sdk::{
     PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
     QuestionId, QuestionReply, QueueId, Result, ResumeOpts, SessionControl, SessionDriver,
     SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
-    TurnReason, WatchFrom, Watched,
+    SlashCommandEntry, Spawned, Standing, StatusContribution, ThemeAdmin, ThemeList, TurnId,
+    TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -250,6 +250,11 @@ impl Sessions for SlowHost {
         lock(&self.did).push(format!("close {}", session.id()));
         Ok(())
     }
+
+    async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        lock(&self.did).push(format!("leave {}", session.id()));
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -382,13 +387,19 @@ impl SessionRef for SlowSession {
         0
     }
 
-    fn activity(&self) -> Activity {
-        Activity::default().with_ended(*lock(&self.ended))
-    }
-
     /// One that does not exist: a workspace is what a surface reads settings for.
     fn cwd(&self) -> Option<PathBuf> {
         Some(PathBuf::from("/slow/project"))
+    }
+
+    fn activity(&self) -> Activity {
+        let activity = self.tree.activity();
+        let ended = activity.ended || *lock(&self.ended);
+        activity.with_ended(ended)
+    }
+
+    fn standing(&self) -> Standing {
+        self.tree.standing()
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {

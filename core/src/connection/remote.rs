@@ -348,9 +348,9 @@ impl RemoteSession {
 
     /// Let go of the session without a word, as a terminal that is lost does. `goes_on` is
     /// what comes of that, since the host will not say: from here on the session has ended
-    /// unless it does.
+    /// unless it does. One whose host was lost before has ended all the same.
     pub fn hang_up(&self, goes_on: bool) {
-        let _ = self.goes_on.set(goes_on);
+        let _ = self.goes_on.set(goes_on && !self.client.is_lost());
         self.slash.leaves();
         self.client.hang_up();
     }
@@ -641,11 +641,13 @@ impl SessionRef for RemoteSession {
 
     fn activity(&self) -> Activity {
         let seen = self.seen.borrow();
-        let gone = match self.goes_on.get() {
-            Some(goes_on) => !goes_on,
-            None => seen.over,
+        // One that moved goes on elsewhere, unless it was let go of for good.
+        let ended = match self.goes_on.get() {
+            Some(false) => true,
+            _ if seen.moved.is_some() => false,
+            Some(true) => seen.phase() == Some(Phase::Ended),
+            None => seen.over || seen.phase() == Some(Phase::Ended),
         };
-        let ended = seen.moved.is_none() && (gone || seen.phase() == Some(Phase::Ended));
         Activity::default()
             .with_busy(!(ended || seen.over) && seen.busy())
             .with_ended(ended)

@@ -16,17 +16,20 @@ use std::task::Poll;
 
 use futures::FutureExt;
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{Error, FrontendServices, Placed, Result, SessionHandle};
+use servo_agent_sdk::{FrontendServices, Placed, Result, SessionHandle};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::placing::{Next, OPENING, Outgoing, PLACING};
-use super::{Attended, CLOSING, NOTICE, asked, panicked, refresh_branch, refresh_reasoning, route};
+use super::{
+    Attended, CLOSING, NOTICE, Unclosed, asked, panicked, refresh_branch, refresh_reasoning, route,
+};
 use crate::app::{Block, Compactor};
 use crate::calls::{Came, Kind};
 use crate::commands;
 use crate::held::{Ahead, Ending, Work};
+use crate::leaving::Parting;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
 use crate::surface::Shared;
@@ -182,6 +185,10 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if name == commands::DETACH {
+            self.detach();
+            return;
+        }
         let args = args.to_owned();
         // The screen is the surface's own, so the surface shows it: a command reaches the
         // terminal only through `FrontendServices`, which has none to open, and adding one
@@ -229,6 +236,22 @@ impl Attended<'_> {
                 None => Ran::Stopped,
             }
         });
+    }
+
+    /// Leave the session running, or say why it cannot be.
+    pub(super) fn detach(&mut self) {
+        self.dirty = true;
+        let goes_on = self.session.activity().surfaces.is_some();
+        let mut app = self.shared.app();
+        if goes_on {
+            app.parts(Parting::Detached);
+            return;
+        }
+        app.command_failed(
+            "this session cannot be left running: it runs in this terminal and ends with it",
+            "/quit ends and saves it, and servo session resume opens it again",
+        );
+        app.give_back_after(Work::Command, Ending::Failed);
     }
 
     pub(super) fn begins(&mut self, job: Job, stop: Option<oneshot::Sender<()>>) {
@@ -461,16 +484,17 @@ impl Attended<'_> {
     pub(super) async fn see_command_out(
         &mut self,
         again: &mut Option<SignalWatcher>,
-        unclosed: &mut Vec<Error>,
+        unclosed: &mut Vec<Unclosed>,
     ) -> Option<Refused> {
         let running = self.running.as_mut()?;
         running.stop();
         let what = running.label();
         let ran = see_out(&lowered(&what), again, async {
             while running.ran.is_none() {
-                match self.monitor.calls.next().await?.came {
+                let landed = self.monitor.calls.next().await?;
+                match landed.came {
                     Came::Ran(ran) => running.ran = Some(ran),
-                    Came::Closed(Err(error)) => unclosed.push(error),
+                    Came::Closed(Err(error)) => unclosed.push((landed.session, error)),
                     _ => {}
                 }
             }
