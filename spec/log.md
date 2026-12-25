@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
+  priority. Neither has a design yet ([roadmap](roadmap/open/e05-plugins.md)).
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every

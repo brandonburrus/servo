@@ -168,6 +168,8 @@ Every open feature, by priority, with deferred ones last:
 | [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M20 | `F45`, `F59` |
 | [F131](roadmap/open/e05-plugins.md) | Cross-session memory (proposed) | P4 | M19 |  |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
+| [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
+| [F176](roadmap/open/e05-plugins.md) | Loops (proposed) | P4 | M20 |  |
 | [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M21 | `F31`, `S129` |
 | [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M21 | `F31`, `S129` |
 | [F41](roadmap/open/e04-execution.md) | Native Windows runtime | P5 | M21 |  |
@@ -190,7 +192,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [10](roadmap/open/e02-cli.md) | [14](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [10](roadmap/open/e03-tui.md) | [17](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [8](roadmap/open/e04-execution.md) | [7](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [11](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
@@ -242,14 +244,8 @@ decision before it becomes a feature.
   own for GitHub's Marketplace. The owner wants the last one later.
 - **Feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
-- **Standing goals.** A `/goal`-style objective that keeps working across turns
-  is deferred. It needs the same execution model as self-waking loops, and a
-  long-lived objective is not yet distinguishable from an automation (`F100`).
 - **Webhooks for automations.** Parked. Schedules and checks (`F100`) cover most of it without anything that listens for a
   call from outside. A tunnel of the owner's own is the likely form.
-- **Self-waking loops.** A `/loop`-style command that re-runs a prompt on a timer
-  from inside a turn is deferred. `F100` is the current answer for scheduled
-  work; revisit only after its ADR settles the execution model.
 - **Sibling-agent messaging.** Agents talking to each other outside a
   parent/child edge is deferred. `F54` deliberately stays one-directional.
 - **Telling the model its remaining budget.** A reminder in the transcript or on a

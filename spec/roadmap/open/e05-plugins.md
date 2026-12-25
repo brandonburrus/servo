@@ -50,3 +50,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
 - [ ] **F131 — Cross-session memory (proposed)** (M19) (P4)
   - [ ] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.
+- [ ] **F175 — Goals (proposed)** (M20) (P4)
+  - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.
+- [ ] **F176 — Loops (proposed)** (M20) (P4)
+  - [ ] **S800** — Decide how a session repeats a prompt, at an interval or when the model chooses: how it ends, what bounds its spending and a conversation that grows with each round, what a restart does to it, and what it is for beside an automation that continues a session (`F100`).

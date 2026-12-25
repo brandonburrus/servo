@@ -368,4 +368,4 @@ clock that the test moves.
 - **Steps, branches, and automations that start each other.** That is [workflows](../ROADMAP.md)
   (`F58`).
 - **Running when the machine is off**, and more than one machine sharing automations.
-- **A session that wakes itself**, which stays [deferred](../ROADMAP.md#deferred).
+- **A session that wakes itself.** [Loops](../ROADMAP.md) (`F176`) are a proposal of their own.
