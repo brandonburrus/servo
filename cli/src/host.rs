@@ -8,6 +8,7 @@ mod hosted;
 mod keep;
 mod open;
 mod start;
+mod staying;
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -15,15 +16,18 @@ use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
-use servo_agent_core::connection::{Listener, Server, socket_path};
+use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
 use servo_agent_sdk::protocol::connection::PROTOCOL;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, OpenOptions, Opened, Sessions as _, SlashCommandEntry,
+    CreateOpts, EndReason, OpenOptions, Opened, SessionHandle, Sessions as _, SlashCommandEntry,
 };
+use tokio::sync::watch;
 
 use crate::args::{Access, Fail, Resume};
 use crate::assemble::{self, OpenError, StartPermissions};
@@ -34,6 +38,7 @@ use hosted::Hosted;
 use keep::Kept;
 use open::Hosts;
 use start::{Answer, Asked, Ready, Start};
+use staying::{Patience, Staying};
 
 /// The name a host is started under.
 const NAME: &str = "servo-host";
@@ -49,6 +54,14 @@ static HOSTS: AtomicBool = AtomicBool::new(false);
 /// Open the sessions of a terminal in hosts from here on.
 pub(crate) fn use_hosts() {
     HOSTS.store(true, Ordering::Relaxed);
+}
+
+/// How long an empty session that no surface shows stays, where that is not the usual time.
+static EMPTY_STAYS: OnceLock<Duration> = OnceLock::new();
+
+/// End an empty session after `empty` when this process is its host.
+pub(crate) fn end_empty_after(empty: Duration) {
+    let _ = EMPTY_STAYS.set(empty);
 }
 
 /// Whether the terminals of this build open their sessions in hosts.
@@ -136,20 +149,52 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     if let Some(folder) = session.cwd() {
         let _ = std::env::set_current_dir(folder);
     }
+    // From here on there is something to end in order: a file, a socket, what the session runs.
+    let signals = SignalWatcher::install();
     let served = announce(&home, program.path(), &manager, opened).await;
-    let ended = match served {
-        Ok(listener) => {
-            // Nobody waits for this one. What cannot be removed now is there for the next.
-            tokio::task::spawn_blocking(move || copies.remove_unused());
-            listener.serve().await;
-            Ok(None)
+    let (listener, attendance) = match served {
+        Ok(served) => served,
+        Err(fail) => {
+            // It has no client that could end it.
+            let _ = manager.close(session, EndReason::Completed).await;
+            return Err(fail);
         }
-        Err(fail) => Err(fail),
     };
-    // The clients are told of the end before the session is done with it. One that could
-    // not be announced has no client that could end it, so it ends here.
-    let _ = manager.close(session, EndReason::Completed).await;
-    ended
+    // Nobody waits for this one. What cannot be removed now is there for the next.
+    tokio::task::spawn_blocking(move || copies.remove_unused());
+    let mut patience = Patience::default();
+    if let Some(empty) = EMPTY_STAYS.get() {
+        patience.empty = *empty;
+    }
+    // Both are over only once the session is: its clients are told of the end before it is
+    // done with it.
+    match staying(&manager, session, &listener, attendance, patience) {
+        Some(staying) => {
+            tokio::join!(listener.serve(), staying.keep(signals));
+        }
+        None => listener.serve().await,
+    }
+    Ok(None)
+}
+
+/// What sees to it that `session` ends when nobody needs it, unless it is ending already.
+fn staying(
+    manager: &Arc<Manager>,
+    session: Arc<dyn SessionHandle>,
+    listener: &Listener,
+    attendance: watch::Receiver<Attendance>,
+    patience: Patience,
+) -> Option<Staying> {
+    let config = Arc::clone(manager);
+    Some(Staying {
+        closer: manager.closer(&session)?,
+        session,
+        sessions: Arc::clone(manager) as _,
+        attendance,
+        door: listener.door(),
+        on_disconnect: Arc::new(move || config.on_disconnect()),
+        patience,
+    })
 }
 
 /// Open the session `start` asks for, or `None` when another process has it.
@@ -196,7 +241,7 @@ async fn announce(
     program: &Path,
     manager: &Arc<Manager>,
     opened: Opened,
-) -> Result<Listener, Fail> {
+) -> Result<(Listener, watch::Receiver<Attendance>), Fail> {
     let Opened {
         session,
         warnings,
@@ -259,9 +304,12 @@ async fn announce(
         .map_err(|error| failure("the session's process could not answer", &error))?;
     manager.log_panics(session.id());
     let attendance = server.attendance();
-    let surfaces = move || attendance.borrow().surfaces;
-    tokio::spawn(keep::keep(file, record, session, surfaces));
-    Ok(listener)
+    let (counted, closing) = (attendance.clone(), Arc::clone(manager));
+    let surfaces = move || counted.borrow().surfaces;
+    let of = Arc::clone(&session);
+    let closing = move || closing.is_closing(&of);
+    tokio::spawn(keep::keep(file, record, session, surfaces, closing));
+    Ok((listener, attendance))
 }
 
 /// Answer whoever started this process.

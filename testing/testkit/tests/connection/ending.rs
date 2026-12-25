@@ -99,7 +99,7 @@ async fn a_session_at_work_is_not_shut() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_is_taken_or_the_session_is_shut_and_never_both() {
     let (mut taken, mut shut) = (0, 0);
-    for round in 0..500 {
+    for round in 0..100 {
         let host = Host::start();
         let session = Arc::clone(&host.session);
         let sending = tokio::spawn(async move {

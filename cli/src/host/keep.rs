@@ -21,12 +21,13 @@ pub(super) fn now() -> String {
 }
 
 /// Keep `file`, which says `record`, right until `session` is over. `surfaces` says how many
-/// of them the host serves.
+/// of them the host serves, and `closing` whether the session is being ended.
 pub(super) async fn keep(
     file: Kept,
     mut record: HostRecord,
     session: Arc<dyn SessionHandle>,
     surfaces: impl Fn() -> usize,
+    closing: impl Fn() -> bool,
 ) {
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -45,7 +46,7 @@ pub(super) async fn keep(
             title: session.title().map(|title| session.redact_text(&title)),
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(surfaces()).unwrap_or(u32::MAX),
-            state: if activity.ended {
+            state: if activity.ended || closing() {
                 HostState::Ending
             } else if waits {
                 HostState::NeedsYou
