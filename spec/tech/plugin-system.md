@@ -1066,7 +1066,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
 | `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
-| `workflows` (planned, `F58`) | servo-agent-plugin-workflows | Configured sequences of sessions |
+| `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `external` (planned, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

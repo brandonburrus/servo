@@ -5,6 +5,14 @@
 - `servo completions <zsh|bash|fish>` completes commands, flags, and stored names (`F171`). The owner approved a script that
   asks the installed `servo` on each Tab, over one with the commands written into it
   ([shell completions](tech/surfaces.md#shell-completions)).
+- Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
+  approved the design. The model may start one only with their yes, until an `allow` entry turns that off. It also has fixed
+  choices, one agent for every round of a loop, past runs, `wake` to look in on a run, and a start from an [automation](tech/automations.md#starting-a-workflow). A second review
+  against the code changed where the start is asked about, what a command of a workflow can write, and when trust is compared.
+- Added `F177`: trust is to cover the scripts, references, and assets of a project's skills, and not only their
+  `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
+- Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
+  priority. Neither has a design yet ([roadmap](roadmap/open/e05-plugins.md)).
 - [Further start options](tech/starting-sessions.md#further-options) are built (`F172`). The owner approved the event
   `session.read_only` for `--read-only`, and `attachments` and `notice` on `FrontendStart` for `--attach` and `--simple`.
   The placeholder of [terminal attachments](tech/terminal-attachments.md) came with `--attach`; the ways to attach in an open
