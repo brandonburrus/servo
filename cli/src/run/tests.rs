@@ -120,7 +120,11 @@ fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() 
             .into_iter()
             .collect(),
         ),
-        parts_source: Some(servo_agent_core::FactSource::Catalog),
+        refused_parts: [(
+            servo_agent_core::Part::Audio,
+            servo_agent_core::FactSource::Catalog,
+        )]
+        .into(),
         ..Default::default()
     };
 

@@ -21,6 +21,7 @@ mod diagnose;
 mod edit;
 mod error;
 mod extract;
+mod facts;
 mod files;
 mod keys;
 mod listings;
@@ -68,6 +69,7 @@ pub use diagnose::{
     ProviderDiagnosis, RoleDiagnosis, diagnose,
 };
 pub use error::{ConfigError, ProjectTrustGate};
+pub use facts::KnownFacts;
 pub use keys::{display as key_text, parse_value};
 pub use listings::{ModelListing, ModelListings};
 pub use loaded::LoadedConfig;

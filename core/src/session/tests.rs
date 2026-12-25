@@ -9903,7 +9903,8 @@ async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog() {
         provider.clone(),
         Some(&[super::Part::Image, super::Part::Pdf]),
     );
-    session.settings.reasoning.parts_source = Some(crate::config::FactSource::Catalog);
+    session.settings.reasoning.refused_parts =
+        [(super::Part::Audio, crate::config::FactSource::Catalog)].into();
     let earlier = MsgId::from("msg_1");
     session.transcript.push((
         earlier.clone(),
@@ -9958,7 +9959,8 @@ async fn an_endpoint_refusal_for_a_catalog_narrowed_model_asks_for_a_declaration
             provider,
             Some(&[super::Part::Image, super::Part::Pdf]),
         );
-        session.settings.reasoning.parts_source = Some(crate::config::FactSource::Catalog);
+        session.settings.reasoning.refused_parts =
+            [(super::Part::Audio, crate::config::FactSource::Catalog)].into();
 
         session
             .send_with(

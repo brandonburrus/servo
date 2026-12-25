@@ -672,7 +672,7 @@ impl ConfiguredProviders {
             model: model.id.clone(),
             api: endpoint.api.clone(),
         };
-        let mut reasoning = self.config.reasoning_profile(&model);
+        let mut reasoning = self.config.reasoning_profile_at(&model, Some(&endpoint));
         // `SERVO_BASE_URL` can point a provider somewhere its config does not say.
         reasoning.dialect.google_response_format =
             takes_google_response_format(&endpoint.api, &endpoint.base_url);
@@ -846,7 +846,7 @@ impl ConfiguredProviders {
         for knob in ["tool_choice", "parallel_tool_calls"] {
             endpoint.extra_body.remove(knob);
         }
-        let reasoning = self.config.reasoning_profile(&model);
+        let reasoning = self.config.reasoning_profile_at(&model, Some(&endpoint));
         let choice = ModelChoice {
             provider: model.provider.clone(),
             model: model.id.clone(),

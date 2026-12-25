@@ -1153,3 +1153,79 @@ async fn a_providers_list_is_kept_until_it_is_asked_for_again() {
         assert!(error.to_string().contains(says), "{error}");
     }
 }
+
+#[test]
+fn what_the_endpoint_lists_reaches_the_model_and_the_checks_of_its_config() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"model": {"default": "p/one"}, "providers": {
+            "p": {"base_url": "http://h.test/v1", "api_key_env": "K"},
+            "q": {"base_url": "http://q.test/v1", "api_key_env": "K", "models": {
+                "strict": {"request": {"response_format": "json_object"}}}}}}"#,
+    )
+    .expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("SERVO_HOME", &dir.path().display().to_string())
+        .with_env("K", "k");
+    let config = load(&sources, None).expect("loads");
+    let list = |config: &crate::config::Config, provider: &str, model: ListedModel| {
+        let endpoint = config
+            .provider_endpoint(provider, &sources.env)
+            .expect("is configured");
+        let listing =
+            crate::config::ModelListing::new(Some(vec![model]), std::time::SystemTime::now());
+        config.listings.save(&endpoint, &listing).expect("saves");
+    };
+    list(
+        &config,
+        "p",
+        ListedModel::new("one")
+            .with_context_window(Some(64_000))
+            .with_efforts(Some(vec!["deep".parse().expect("a level")])),
+    );
+
+    let providers = ConfiguredProviders::new(config.clone(), sources.env.clone(), None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let (_, _, profile) = providers.resolve("p/one").expect("resolves");
+    assert_eq!(profile, config.reasoning_profile(&config.model));
+    assert_eq!(profile.context_window, Some(64_000));
+    let refused = profile.refusal("p", "one", &"high".parse().expect("a level"));
+    assert!(
+        refused.contains("supported: deep (from the provider's model list)"),
+        "{refused}"
+    );
+
+    // An address from the environment is another endpoint, which has listed nothing.
+    let mut moved = sources.env.clone();
+    moved.insert(
+        "SERVO_BASE_URL".to_owned(),
+        "http://moved.test/v1".to_owned(),
+    );
+    let providers = ConfiguredProviders::new(config.clone(), moved, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let (_, _, profile) = providers.resolve("p/one").expect("resolves");
+    assert_eq!(profile.context_window, None);
+
+    list(
+        &config,
+        "q",
+        ListedModel::new("strict").with_structured_output(Some(false)),
+    );
+    let refused = load(&sources, None).expect_err("refused").to_string();
+    assert!(
+        refused
+            .contains("q/strict is listed without structured output in the provider's model list"),
+        "{refused}"
+    );
+    let diagnosed = crate::config::diagnose(&mut sources.clone());
+    assert!(
+        diagnosed
+            .errors
+            .iter()
+            .any(|error| error.to_string() == refused),
+        "the diagnosis refuses what a load does"
+    );
+}

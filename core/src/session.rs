@@ -1653,6 +1653,12 @@ impl Session {
                     .with_entries(self.context_entries())
                     .with_last_input_tokens(self.last_usage.map(|usage| usage.input_tokens))
                     .with_limit(self.settings.reasoning.context_window)
+                    .with_limit_source(
+                        self.settings
+                            .reasoning
+                            .context_window_source
+                            .map(|source| source.as_str().to_owned()),
+                    )
                     .with_summarizer_limit(
                         self.settings
                             .providers

@@ -19,9 +19,10 @@ use crate::provider::reserved_headers;
 use super::TRANSPORT_HEADERS;
 use super::ToolChoice;
 use super::error::ConfigError;
+use super::facts::KnownFacts;
 use super::files::{KeyPath, LayerSource, Origins};
-use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
+use super::source::FactSource;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
@@ -995,27 +996,29 @@ fn refuse_undeclared_knobs(
     }
 }
 
-/// Refuse a configured knob the models.dev catalog says the model cannot take:
+/// Refuse a configured knob the model is listed as not taking, in the models.dev
+/// catalog or by its own endpoint:
 /// the tool knobs for a model without tool calling, a JSON `response_format` for
 /// one without structured output. `text` is the plain reply every model gives.
 ///
-/// A fact the catalog does not state refuses nothing, and a knob the model's
-/// `request_params` names is the person overriding the catalog, which they may.
+/// A fact nobody states refuses nothing, and a knob the model's
+/// `request_params` names is the person overriding the lists, which they may.
 /// The one exception is a JSON `response_format` on `interactions`: that API takes
 /// it together with tools on only some models, so one of the two has to say so once
 /// there is a catalog to ask.
 /// The hint names `cache`, the file `catalog` was read from: the catalog is
 /// refreshed only after a config loads, so a wrong fact would otherwise refuse
 /// every load with no way to find where it came from.
-pub(super) fn check_request_against_catalog(
+pub(super) fn check_request_against_facts(
     providers: &BTreeMap<String, ProviderConfig>,
-    catalog: &ModelCatalog,
+    facts: impl Fn(&str, &str) -> KnownFacts,
+    has_catalog: bool,
     cache: Option<&FsPath>,
     origins: &Origins,
 ) -> Result<(), ConfigError> {
     for (provider_name, provider) in providers {
         for (id, profile) in &provider.models {
-            let facts = catalog.facts(provider_name, id);
+            let facts = facts(provider_name, id);
             let declared = profile
                 .capabilities
                 .as_ref()
@@ -1023,19 +1026,22 @@ pub(super) fn check_request_against_catalog(
                 .or(provider.capabilities.request_params.as_ref());
             for knob in profile.request.configured() {
                 let lacks = if knob.needs_tool_calling() {
-                    (facts.tool_call == Some(false)).then_some("tool calling")
+                    (facts.tool_call == Some(false))
+                        .then_some(("tool calling", FactSource::Catalog))
                 } else if knob == RequestParam::ResponseFormat
                     && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
                 {
-                    (facts.structured_output == Some(false)).then_some("structured output")
+                    facts
+                        .refuses_schema
+                        .map(|source| ("structured output", source))
                 } else {
                     None
                 };
                 let unstated = provider.api == INTERACTIONS_API
                     && knob == RequestParam::ResponseFormat
                     && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
-                    && facts.structured_output.is_none()
-                    && !catalog.is_empty();
+                    && facts.structured_output().is_none()
+                    && has_catalog;
                 if (lacks.is_none() && !unstated) || declared.is_some_and(|set| set.contains(&knob))
                 {
                     continue;
@@ -1046,7 +1052,7 @@ pub(super) fn check_request_against_catalog(
                 let path = ["providers", provider_name, "models", id, "request", token]
                     .map(str::to_owned)
                     .to_vec();
-                let Some(lacks) = lacks else {
+                let Some((lacks, source)) = lacks else {
                     return Err(located(
                         origins,
                         &path,
@@ -1063,6 +1069,7 @@ pub(super) fn check_request_against_catalog(
                     ));
                 };
                 let cached = cache
+                    .filter(|_| source == FactSource::Catalog)
                     .map(|path| {
                         format!(
                             "; or delete the cached catalog at {}, which is fetched again once a \
@@ -1075,13 +1082,13 @@ pub(super) fn check_request_against_catalog(
                     origins,
                     &path,
                     format!(
-                        "{model}.request.{token} is set, but the models.dev catalog lists \
-                         {provider_name}/{id} without {lacks}"
+                        "{model}.request.{token} is set, but {provider_name}/{id} is listed \
+                         without {lacks} in {source}"
                     ),
                     format!(
                         "remove {model}.request.{token}; or list it, with the model's other \
                          request knobs, in {model}.capabilities.request_params, which overrides \
-                         the catalog{cached}"
+                         {source}{cached}"
                     ),
                 ));
             }

@@ -221,9 +221,11 @@ pub struct ReasoningProfile {
     pub efforts_source: Option<FactSource>,
     /// Configured default for the model, if any.
     pub default: Option<ReasoningEffort>,
-    /// The model's context window in tokens, when the config states it. There
+    /// The model's context window in tokens, when anything states it. There
     /// is no built-in guess: an unstated window is unknown.
     pub context_window: Option<u64>,
+    /// Who stated `context_window`.
+    pub context_window_source: Option<FactSource>,
     /// How the model's prompt cache is fed: the model's own setting, else its
     /// endpoint's, else what its API needs, which is [`CacheMode::Prefix`] for
     /// one that caches by itself.
@@ -238,9 +240,9 @@ pub struct ReasoningProfile {
     /// source rules one out. `None` is not empty: an endpoint is never assumed to
     /// refuse what nobody said it refuses.
     pub parts: Option<BTreeSet<Part>>,
-    /// Who `parts` came from. A refusal names it, and says that a declaration
-    /// overrides any other source.
-    pub parts_source: Option<FactSource>,
+    /// Who ruled out each kind that `parts` leaves out, when it was not the config.
+    /// A refusal names the source, and says that a declaration overrides it.
+    pub refused_parts: BTreeMap<Part, FactSource>,
     /// The wire dialect the encoder speaks to this model: each choice is the
     /// config's declaration, else the catalog's fact, else the original behavior
     /// (ADR-0041). It is copied onto every request, so it is recorded and a replay
@@ -267,15 +269,15 @@ impl ReasoningProfile {
     /// ruled one out or nobody saying.
     #[must_use]
     pub fn declares_parts(&self) -> bool {
-        self.parts.is_some() && matches!(self.parts_source, None | Some(FactSource::Declared))
+        self.parts.is_some() && self.refused_parts.is_empty()
     }
 
     /// Why a kind of input the model does not take is refused, as a sentence that
     /// leaves the way out to [`part_refusal_hint`](Self::part_refusal_hint).
     #[must_use]
     pub fn part_refusal_problem(&self, provider: &str, model: &str, part: Part) -> String {
-        match self.parts_source {
-            None | Some(FactSource::Declared) => format!(
+        match self.refused_parts.get(&part) {
+            None => format!(
                 "provider {provider} model {model} is declared not to accept {} input",
                 part.as_str()
             ),
@@ -290,8 +292,8 @@ impl ReasoningProfile {
     /// another source it adds that a declaration overrides that source.
     #[must_use]
     pub fn part_refusal_hint(&self, part: Part) -> String {
-        match self.parts_source {
-            None | Some(FactSource::Declared) => PARTS_CAPABILITIES_HINT.to_owned(),
+        match self.refused_parts.get(&part) {
+            None => PARTS_CAPABILITIES_HINT.to_owned(),
             Some(source) => format!(
                 "{PARTS_CAPABILITIES_HINT}; a declaration overrides {source}, so naming {} \
                  sends it",
@@ -1006,8 +1008,9 @@ impl Config {
     }
 
     /// Whether `model` takes a JSON Schema in `response_format`: what its
-    /// `request_params` declares, else what the models.dev catalog says. `None` is a
-    /// model neither speaks of.
+    /// `request_params` declares, else yes when its endpoint's list or the models.dev
+    /// catalog says so, else no when one of them says that. `None` is a model neither
+    /// speaks of.
     #[must_use]
     pub fn structured_output(&self, model: &ResolvedModel) -> Option<bool> {
         let provider = self.providers.get(&model.provider);
@@ -1020,11 +1023,10 @@ impl Config {
             });
         match declared {
             Some(declared) => Some(declared.contains(&RequestParam::ResponseFormat)),
-            None => {
-                self.catalog
-                    .facts(&model.provider, &model.id)
-                    .structured_output
-            }
+            None => self
+                .known_facts(model, self.endpoint_of(&model.provider).as_ref())
+                .structured_output()
+                .map(|(takes, _)| takes),
         }
     }
 
@@ -1126,49 +1128,46 @@ impl Config {
         extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
     }
 
-    /// The kinds of input the catalog leaves `model` with, when it rules one out.
-    ///
-    /// Only a listing that names other inputs without a kind rules it out. A model
-    /// the catalog does not speak to, or lists with every kind, is `None`: unknown
-    /// means sent (ADR-0041).
-    fn cataloged_parts(facts: &ModelFacts) -> Option<BTreeSet<Part>> {
-        let kinds = [
-            (Part::Image, facts.image_input),
-            (Part::Pdf, facts.pdf_input),
-            (Part::Audio, facts.audio_input),
-        ];
-        let ruled_out = |(_, takes): &(Part, Option<bool>)| *takes == Some(false);
-        kinds.iter().any(ruled_out).then(|| {
-            kinds
-                .iter()
-                .filter(|kind| !ruled_out(kind))
-                .map(|(part, _)| *part)
-                .chain([Part::Text])
-                .collect()
-        })
+    /// The endpoint a model of `provider` is served from when nothing else names one:
+    /// the session's own for its provider, else what the config states.
+    fn endpoint_of(&self, provider: &str) -> Option<Endpoint> {
+        if provider == self.model.provider {
+            return Some(self.endpoint.clone());
+        }
+        self.provider_endpoint(provider, &BTreeMap::new()).ok()
+    }
+
+    /// What the endpoint's own list and the models.dev catalog say about `model`,
+    /// served from `endpoint`, whatever the config declares.
+    #[must_use]
+    pub fn known_facts(&self, model: &ResolvedModel, endpoint: Option<&Endpoint>) -> KnownFacts {
+        super::facts::known(
+            &self.catalog,
+            &self.listings,
+            &model.provider,
+            endpoint,
+            &model.id,
+        )
     }
 
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
-        let cataloged = || self.catalog.context_window(&model.provider, &model.id);
-        let facts = self.catalog.facts(&model.provider, &model.id);
-        let Some(provider) = self.providers.get(&model.provider) else {
-            // An endpoint the environment supplies has no block to declare in, so
-            // the catalog is all there is for the levels, the echo shape, and the
-            // kinds of input.
-            let parts = Self::cataloged_parts(&facts);
-            return ReasoningProfile {
-                efforts_source: facts.efforts.as_ref().map(|_| FactSource::Catalog),
-                supported: facts.efforts.unwrap_or_default(),
-                context_window: cataloged(),
-                parts_source: parts.as_ref().map(|_| FactSource::Catalog),
-                parts,
-                dialect: Dialect::default()
-                    .with_reasoning_echo(facts.reasoning_field.unwrap_or_default()),
-                ..ReasoningProfile::default()
-            };
-        };
+        self.reasoning_profile_at(model, self.endpoint_of(&model.provider).as_ref())
+    }
+
+    /// [`reasoning_profile`](Self::reasoning_profile) for a model served from
+    /// `endpoint`, which the environment can move away from what the config states.
+    #[must_use]
+    pub fn reasoning_profile_at(
+        &self,
+        model: &ResolvedModel,
+        endpoint: Option<&Endpoint>,
+    ) -> ReasoningProfile {
+        let facts = self.known_facts(model, endpoint);
+        // An endpoint only the environment supplies has no block to declare in.
+        let undeclared = ProviderConfig::default();
+        let provider = self.providers.get(&model.provider).unwrap_or(&undeclared);
         let profile = provider.models.get(&model.id);
         let model_capabilities = profile.and_then(|profile| profile.capabilities.as_ref());
         let model_reasoning =
@@ -1179,16 +1178,15 @@ impl Config {
         let declared_efforts = model_reasoning
             .and_then(|reasoning| reasoning.efforts.clone())
             .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()));
-        let (supported, efforts_source) = match (declared_efforts, facts.efforts.clone()) {
-            (Some(declared), _) => (declared, Some(FactSource::Declared)),
-            (None, Some(listed)) => (listed, Some(FactSource::Catalog)),
-            (None, None) => (Vec::new(), None),
-        };
+        let (supported, efforts_source) = declared_efforts
+            .map(|declared| (declared, FactSource::Declared))
+            .or(facts.efforts)
+            .map_or_else(Default::default, |(levels, source)| (levels, Some(source)));
         let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
-        // The config states the window; the cache only fills a gap it leaves.
-        let context_window = profile
+        let window = profile
             .and_then(|profile| profile.context_window)
-            .or_else(cataloged);
+            .map(|window| (window, FactSource::Declared))
+            .or(facts.context_window);
         let caching = profile
             .and_then(|profile| profile.caching)
             .or(provider.caching)
@@ -1196,17 +1194,27 @@ impl Config {
         let cache_ttl = profile
             .and_then(|profile| profile.cache_ttl)
             .or(provider.cache_ttl);
-        let max_output_tokens = crate::provider::requires_output_limit(&provider.api)
-            .then(|| facts.max_output_tokens.unwrap_or(DEFAULT_OUTPUT_LIMIT));
-        // A declaration wins; the catalog only fills a list nobody declared.
+        let max_output_tokens = crate::provider::requires_output_limit(&provider.api).then(|| {
+            facts
+                .max_output_tokens
+                .map_or(DEFAULT_OUTPUT_LIMIT, |(limit, _)| limit)
+        });
+        // A declaration wins, so nothing else rules a kind out beside one.
         let declared_parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
             .or_else(|| provider.capabilities.parts.clone());
-        let (parts, parts_source) = match (declared_parts, Self::cataloged_parts(&facts)) {
-            (Some(declared), _) => (Some(declared), Some(FactSource::Declared)),
-            (None, Some(left)) => (Some(left), Some(FactSource::Catalog)),
-            (None, None) => (None, None),
+        let refused_parts = match declared_parts {
+            Some(_) => BTreeMap::new(),
+            None => facts.refused_parts,
         };
+        let parts = declared_parts.or_else(|| {
+            (!refused_parts.is_empty()).then(|| {
+                [Part::Text, Part::Image, Part::Pdf, Part::Audio]
+                    .into_iter()
+                    .filter(|part| !refused_parts.contains_key(part))
+                    .collect()
+            })
+        });
         let system_role = model_capabilities
             .and_then(|capabilities| capabilities.system_role)
             .or(provider.capabilities.system_role)
@@ -1224,12 +1232,13 @@ impl Config {
             supported,
             efforts_source,
             default,
-            context_window,
+            context_window: window.map(|(window, _)| window),
+            context_window_source: window.map(|(_, source)| source),
             caching,
             cache_ttl,
             max_output_tokens,
             parts,
-            parts_source,
+            refused_parts,
             dialect: Dialect::default()
                 .with_system_role(system_role)
                 .with_reasoning_echo(reasoning_echo)

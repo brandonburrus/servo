@@ -9,6 +9,7 @@ use serde_json::Value;
 use servo_agent_sdk::EndpointSecrets;
 
 use super::extract::{self, Settings};
+use super::facts;
 use super::files::FileStamp;
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, PermissionsConfig,
@@ -246,11 +247,34 @@ impl LoadedConfig {
             }
         }
 
-        // A configured knob is checked against what the catalog says about its
-        // model (ADR-0041), so the catalog is read before the config is built.
-        extract::check_request_against_catalog(
+        // A configured knob is checked against what is known about its model
+        // (ADR-0041), so the catalog is read before the config is built.
+        let listings = ModelListings::under_home(&sources.env);
+        extract::check_request_against_facts(
             &providers,
-            self.catalog(),
+            |provider, model| {
+                let endpoint = if provider == default.provider {
+                    Some(endpoint.clone())
+                } else {
+                    let mut providers = providers.clone();
+                    extract::endpoint_for(
+                        provider,
+                        &mut providers,
+                        &sources.env,
+                        false,
+                        &overridden,
+                    )
+                    .ok()
+                };
+                facts::known(
+                    self.catalog(),
+                    &listings,
+                    provider,
+                    endpoint.as_ref(),
+                    model,
+                )
+            },
+            !self.catalog().is_empty(),
             catalog_cache(&sources.env).as_deref(),
             origins,
         )?;
@@ -270,7 +294,7 @@ impl LoadedConfig {
             session: settings.session,
             trust: settings.trust,
             catalog: self.catalog().clone(),
-            listings: ModelListings::under_home(&sources.env),
+            listings,
             permissions: settings.permissions.clone(),
             overridden,
             key_env_named: sources

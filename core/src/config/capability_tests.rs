@@ -483,7 +483,7 @@ mod catalog_refusals {
                 error.hint()
             );
             assert!(
-                error.hint().contains("overrides the catalog"),
+                error.hint().contains("overrides the models.dev catalog"),
                 "{}",
                 error.hint()
             );
@@ -1037,7 +1037,7 @@ mod levels_and_kinds_from_the_catalog {
         let every = json!({"modalities": {"input": ["text", "image", "pdf", "audio"]}});
         let resolved = profile(&cataloged(json!({}), json!({}), &every));
         assert_eq!(resolved.parts, None);
-        assert_eq!(resolved.parts_source, None);
+        assert!(resolved.refused_parts.is_empty());
     }
 
     #[test]

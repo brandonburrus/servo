@@ -4,7 +4,6 @@ use futures::stream::BoxStream;
 use servo_agent_sdk::ModelRef;
 
 use super::*;
-use crate::config::FactSource;
 use crate::tree::{Bill, OpenRequest};
 
 struct BuiltRequest {
@@ -270,6 +269,13 @@ impl<'a> ModelRound<'a> {
         {
             return;
         }
+        let refused = &self.session.settings.reasoning.refused_parts;
+        let listed_without: BTreeSet<_> = left_out
+            .iter()
+            .filter_map(|part| refused.get(part))
+            .map(|source| source.as_str())
+            .collect();
+        let listed_without: Vec<_> = listed_without.into_iter().collect();
         self.session.emitter.commit(CommittedPayload::Warning {
             code: ATTACHMENTS_WARNING.to_owned(),
             message: format!(
@@ -283,12 +289,12 @@ impl<'a> ModelRound<'a> {
                     .join(" and "),
                 self.session.settings.provider,
                 self.session.settings.model,
-                match self.session.settings.reasoning.parts_source {
-                    None | Some(FactSource::Declared) =>
-                        "is declared not to accept them".to_owned(),
-                    Some(source) => format!(
-                        "is listed without that input in {source}, and naming it in \
-                         capabilities.parts overrides it"
+                match listed_without.as_slice() {
+                    [] => "is declared not to accept them".to_owned(),
+                    sources => format!(
+                        "is listed without that input in {}, and naming it in \
+                         capabilities.parts overrides it",
+                        sources.join(" and ")
                     ),
                 },
             ),
