@@ -1,12 +1,18 @@
 use servo_agent_sdk::{
-    CallId, CommittedPayload, FinishReason, MsgId, ReqId, ToolCall, TurnId, Usage,
+    CallId, CommittedPayload, FinishReason, MsgId, QueueId, ReqId, ToolCall, TurnId, Usage,
 };
 
 use super::*;
 
+/// The id of the message that waited last in `shape`.
+fn waits(shape: &str) -> QueueId {
+    QueueId::from(format!("queue_{}", shape.matches('q').count()))
+}
+
 /// A log built from shorthand: `u` a user message, `d` a developer message,
 /// `s` a turn started, `f`
-/// a turn finished (`completed`), `i` one interrupted, `m` a model change.
+/// a turn finished (`completed`), `i` one interrupted, `m` a model change, `q` a message
+/// that waits, `w` a user message that is the one that waited last.
 /// Turns are named in order, so `s` and `f` pair up the way a session
 /// writes them.
 fn log(shape: &str) -> Vec<Event> {
@@ -16,13 +22,22 @@ fn log(shape: &str) -> Vec<Event> {
         .enumerate()
         .map(|(index, kind)| {
             let payload = match kind {
-                'u' => CommittedPayload::UserMessage {
+                'u' | 'w' => CommittedPayload::UserMessage {
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: vec![ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
                     steered: false,
-                    queue_id: None,
+                    queue_id: (kind == 'w').then(|| waits(&shape[..index])),
+                },
+                'q' => CommittedPayload::MessageQueued {
+                    queue_id: waits(&shape[..=index]),
+                    text: "hello".to_owned(),
+                    attachments: Vec::new(),
+                    expand: Vec::new(),
+                    steering: false,
+                    front: false,
+                    from: None,
                 },
                 'o' => CommittedPayload::OutsideMessage {
                     msg_id: MsgId::from(format!("msg_{index}")),
@@ -106,6 +121,22 @@ fn a_message_from_elsewhere_is_the_next_turn_and_is_not_kept() {
     let events = log("usfosf");
     let cut = cut(&events, Some(1)).expect("a cut");
     assert_eq!(cut.end, 3);
+}
+
+/// Over a connection every message is written down before its turn begins.
+#[test]
+fn a_message_that_waited_is_the_next_turn_from_where_it_was_asked() {
+    for (shape, end) in [("usfqwsf", 3), ("usfmqmwsf", 4), ("usfqdwsf", 3)] {
+        let cut = cut(&log(shape), Some(1)).expect("a cut");
+        assert_eq!(cut.end, end, "{shape}");
+    }
+}
+
+/// It never became a question, so what was chosen after it is how the session stands.
+#[test]
+fn a_message_that_nobody_read_does_not_end_what_is_kept() {
+    let cut = cut(&log("usfqm"), None).expect("a cut");
+    assert_eq!(cut.end, 5);
 }
 
 #[test]
