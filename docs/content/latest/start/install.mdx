@@ -1,58 +1,66 @@
 ---
 title: Installing Servo
-description: "Install the servo binary with Cargo on macOS or Linux, check that it runs, and update it later."
+description: "Install the servo binary on macOS or Linux with one command or with Cargo, check that it runs, and update it later."
 order: 10
 ---
 
-Install Servo with Cargo, then confirm the `servo` command works. Servo runs on
-macOS and Linux.
-
-## Before you start
-
-You need the Rust toolchain, version 1.94 or newer, with Cargo. If you do not
-have it, install `rustup` from [rustup.rs](https://rustup.rs/), then check that
-Cargo is ready:
-
-```sh
-cargo --version
-```
-
-If your terminal reports that `cargo` is not found, open a new terminal window
-before continuing.
+Install Servo with one command, then confirm that `servo` works. Servo runs on
+macOS and Linux, on arm64 and x86_64 processors.
 
 ## Install Servo
 
-1. Install the package from [crates.io](https://crates.io):
+1. Run the install script in a terminal:
 
    ```sh
-   cargo install servo-agent
+   curl -fsSL https://getservo.dev/install.sh | sh
    ```
 
-2. Confirm that the binary is on your path and report its version:
+   It downloads the newest release, checks the file against the checksum in that
+   release, and puts `servo` in `~/.local/bin`. It never uses `sudo`.
+
+2. If the script says that `~/.local/bin` is not on your `PATH`, run the line it
+   prints and open a new terminal. Until then your shell cannot find `servo`.
+
+3. Confirm that the command works:
 
    ```sh
-   command -v servo
    servo --version
    ```
 
-`command -v servo` prints the path to the binary, and `servo --version` prints a
-version number.
+   This prints a version number and the system it was built for.
 
 `servo docs` lists the manual built into the version you installed, and
 `servo docs <page>` prints one page. It needs no network.
 
-## If `servo` is not found
+## Choose a version or folder
 
-Cargo installs binaries into `~/.cargo/bin`. If your shell cannot find `servo`,
-add that directory to your shell profile:
+Pass options to the script after `sh -s --`. This installs release 0.13.0 into
+`~/bin`:
+
+```sh
+curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.13.0 --dir ~/bin
+```
+
+Releases before 0.13.0 have no binaries. Install those with Cargo.
+
+## Install with Cargo
+
+Cargo builds Servo from source, which takes a few minutes. You need the Rust
+toolchain, version 1.94 or newer. If you do not have it, install `rustup` from
+[rustup.rs](https://rustup.rs/).
+
+```sh
+cargo install servo-agent
+```
+
+Cargo puts `servo` in `~/.cargo/bin`. If your shell cannot find it, add that
+folder to your shell profile and open a new terminal:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-Open a new terminal and run `servo --version` again.
-
-## Install without the terminal interface
+### Leave out the terminal interface
 
 On a server or in a container that only runs `servo run`, you can leave out the
 interactive interface and OpenTelemetry trace export:
@@ -65,20 +73,45 @@ Pass the same flag when you update, or the next install brings both back.
 
 ## Update Servo
 
-Install again with `--force` to replace the binary with the latest release:
+Update Servo the way you installed it. With the script, run it again with the same
+`--dir`, if you gave one:
+
+```sh
+curl -fsSL https://getservo.dev/install.sh | sh
+```
+
+With Cargo:
 
 ```sh
 cargo install servo-agent --force
 ```
 
-## If the build fails
+To move from Cargo to the script, run `cargo uninstall servo-agent` first. Your
+settings and sessions stay.
 
-A compile error during install usually means your Rust toolchain is older than
-1.94. Update the toolchain, open a new terminal, and retry:
+## Download a file yourself
+
+Each [release on GitHub](https://github.com/brandonburrus/servo/releases) from
+0.13.0 on holds an archive for each system and a `SHA256SUMS` file.
+
+macOS blocks a program that a browser downloaded, because Servo has no Apple
+signature. After you unpack the archive, remove the mark that the browser left:
 
 ```sh
-rustup update
+xattr -d com.apple.quarantine servo
 ```
+
+The install script does not need this step.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `Another servo comes first on your PATH` | An older copy still runs when you type `servo`. Remove the one the message names, or move its folder later in your `PATH` |
+| `Cargo installed the servo in ...` | Run `cargo uninstall servo-agent`, then the script again |
+| `the download does not match the release's checksum` | Nothing was installed. Run the script again |
+| `there is no binary of servo ...` | That release has no file for your system. Use the `cargo install` command in the message |
+| A compile error from Cargo | Your Rust toolchain is probably older than 1.94. Run `rustup update`, open a new terminal, and retry |
 
 ## Next
 

@@ -5,6 +5,8 @@
 - Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
   The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
   the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
+- Built the [install script](tech/distribution.md#the-install-script) (`S711`), and the README, the site, and the install page lead with
+  it. Its pull request waits for the release candidate, since the README would offer it before a release has files.
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,

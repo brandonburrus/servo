@@ -7,14 +7,19 @@
 
 ## Install
 
-Get the latest release by installing from crates.io:
+Install the latest release on macOS or Linux:
+```sh
+curl -fsSL https://getservo.dev/install.sh | sh
+```
+
+This puts the `servo` binary in `~/.local/bin`, after checking it against the checksum of its release. You can verify installation by calling `servo --version` and get started with `servo help`.
+
+With a Rust toolchain you can build it from crates.io instead:
 ```sh
 cargo install servo-agent
 ```
 
-This installs the `servo` binary with the default-on terminal UI and OTLP trace export. You can verify installation by calling `servo --version` and get started with `servo help`.
-
-To install without the built-in TUI and OTLP export:
+Both have the default-on terminal UI and OTLP trace export. To install without them:
 ```bash
 cargo install servo-agent --no-default-features
 ```
