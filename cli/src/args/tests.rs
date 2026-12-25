@@ -1005,6 +1005,13 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             limits: SpendLimits::default(),
             max_time: None,
             no_session: false,
+            base: None,
+            fork: false,
+            read_only: false,
+            simple: false,
+            trust: false,
+            allow: Vec::new(),
+            deny: Vec::new(),
         })
     );
 }
@@ -1596,7 +1603,7 @@ fn a_terminal_session_takes_the_model_effort_and_worktree_run_takes() {
         model: Some("a/b".to_owned()),
         effort: effort("low"),
         worktree: WorktreeChoice::Off,
-        prompt: None,
+        ..TerminalArgs::default()
     };
     let options = [
         "--permissions",
@@ -1909,7 +1916,7 @@ fn help_names_the_command_to_describe() {
 fn the_index_carries_no_command_options() {
     let index = help(HelpTopic::Root, Access::Human);
     assert!(index.contains("Commands:"));
-    for flag in ["--json", "--no-stream", "--quiet", "--agent"] {
+    for flag in ["--json", "--no-stream", "--quiet", "--trust"] {
         assert!(!index.contains(flag), "root help mentions {flag}");
     }
     assert!(!index.contains("a small coding agent with one tool"));
@@ -1946,7 +1953,7 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
     for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
         assert!(run.contains(flag), "run help is missing {flag}");
     }
-    assert!(!run.contains("--all"), "run help borrowed a sessions flag");
+    assert!(!run.contains("--all "), "run help borrowed a sessions flag");
     assert!(!run.contains("--cmd"), "run help still offers --cmd");
 
     let session = help(HelpTopic::Session, Access::Human);
@@ -3101,6 +3108,188 @@ fn mcp_enable_and_disable_take_a_name_and_a_scope() {
         &["mcp", "disable", "a", "--scope", "global"][..],
     ] {
         assert!(parse_args(argv).is_err(), "{argv:?}");
+    }
+}
+
+#[test]
+fn a_run_reads_the_further_start_options() {
+    let run = |argv: &[&str]| match parse_args(argv).unwrap() {
+        Command::Run(args) => args,
+        other => panic!("expected run, got {other:?}"),
+    };
+    let args = run(&[
+        "run",
+        "--read-only",
+        "--simple",
+        "--trust",
+        "--allow",
+        "git  push",
+        "--allow=npm test",
+        "--deny",
+        "rm *",
+        "do it",
+    ]);
+    assert!(args.read_only && args.simple && args.trust);
+    assert_eq!(args.allow, ["git push", "npm test"]);
+    assert_eq!(args.deny, ["rm *"]);
+
+    let args = run(&["run", "--worktree=fix", "--base", "origin/main", "do it"]);
+    assert_eq!(args.worktree, WorktreeChoice::New(Some("fix".to_owned())));
+    assert_eq!(args.base.as_deref(), Some("origin/main"));
+
+    assert!(run(&["run", "-r", "01ABC", "--fork", "do it"]).fork);
+}
+
+#[test]
+fn the_terminal_reads_the_further_start_options() {
+    let started = terminal_of(&[
+        "--agent",
+        "reviewer",
+        "--attach",
+        "shot.png",
+        "--attach=spec.pdf",
+        "--name",
+        "Login page",
+        "--read-only",
+        "--simple",
+    ]);
+    assert_eq!(
+        started,
+        TerminalArgs {
+            agent: Some("reviewer".to_owned()),
+            attach: vec!["shot.png".into(), "spec.pdf".into()],
+            name: Some("Login page".to_owned()),
+            read_only: true,
+            simple: true,
+            ..TerminalArgs::default()
+        }
+    );
+    for argv in [
+        &["-r", "01ABC", "--fork", "--read-only"][..],
+        &["session", "resume", "--fork", "--read-only", "01ABC"][..],
+    ] {
+        let resumed = terminal_of(argv);
+        assert_eq!(resumed.resume, reopened("01ABC"), "{argv:?}");
+        assert!(resumed.fork && resumed.read_only, "{argv:?}");
+    }
+}
+
+#[test]
+fn start_options_that_do_not_fit_together_are_refused_with_what_to_type() {
+    for (argv, why, hint) in [
+        (&["run", "--fork", "go"][..], "--fork needs --resume", "-r"),
+        (&["--fork"][..], "--fork needs --resume", "-r"),
+        (
+            &["run", "--base", "main", "go"][..],
+            "--base needs --worktree",
+            "--worktree --base",
+        ),
+        (
+            &["--base", "main"][..],
+            "--base needs --worktree",
+            "--worktree --base",
+        ),
+        (
+            &["--worktree", "--base", "main", "--base", "dev"][..],
+            "one commit",
+            "only once",
+        ),
+        (
+            &["--worktree", "--base", ""][..],
+            "--base takes a commit",
+            "origin/main",
+        ),
+        (
+            &["run", "--read-only", "--worktree", "go"][..],
+            "--read-only cannot be used with --worktree",
+            "drop one",
+        ),
+        (
+            &["--read-only", "--worktree"][..],
+            "--read-only cannot be used with --worktree",
+            "drop one",
+        ),
+        (
+            &["-r", "01ABC", "--name", "Login"][..],
+            "--name cannot be used with --resume",
+            "servo session rename",
+        ),
+        (
+            &["session", "resume", "01ABC", "--name", "Login"][..],
+            "--name cannot be used with --resume",
+            "servo session rename",
+        ),
+        (&["--name", " "][..], "", "one line"),
+        (&["--name", "a", "--name", "b"][..], "one name", "only once"),
+        (
+            &["--name", "Login", "run", "go"][..],
+            "--name",
+            "servo session rename",
+        ),
+        (
+            &["--agent", "a", "--agent", "b"][..],
+            "one agent",
+            "only once",
+        ),
+        (&["--attach"][..], "--attach takes a file", "shot.png"),
+        (
+            &["run", "--allow", "git push", "--deny", "git  push", "go"][..],
+            "both --allow and --deny",
+            "one of them",
+        ),
+        (
+            &["run", "--allow", " ", "go"][..],
+            "not a command",
+            "git push",
+        ),
+        (&["run", "--deny"][..], "--deny takes a command", "git push"),
+    ] {
+        let refused = parse_args(argv).expect_err("refused");
+        assert!(refused.problem.contains(why), "{argv:?}: {refused:?}");
+        assert!(refused.hint.contains(hint), "{argv:?}: {refused:?}");
+    }
+}
+
+/// What only plain `servo` takes is not silently dropped in front of a command.
+#[test]
+fn a_terminal_start_option_in_front_of_a_command_is_refused() {
+    for argv in [
+        &["--agent", "a", "run", "go"][..],
+        &["--attach", "a.png", "run", "go"][..],
+        &["--read-only", "run", "go"][..],
+        &["--simple", "run", "go"][..],
+        &["--fork", "session", "resume"][..],
+        &["--base", "main", "run", "go"][..],
+    ] {
+        parse_args(argv).expect_err(&format!("{argv:?}"));
+    }
+}
+
+#[test]
+fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
+    let denied = |argv: &[&str]| {
+        let raw = argv.iter().map(OsString::from);
+        Access::AgentBash.denied(&parse_invocation(raw).unwrap())
+    };
+    for (flag, argv) in [
+        ("--simple", &["run", "--simple", "go"][..]),
+        ("--trust", &["run", "--trust", "go"][..]),
+        ("--allow", &["run", "--allow", "git push", "go"][..]),
+    ] {
+        let failure = denied(argv).expect("refused").to_string();
+        assert!(
+            failure.contains(&format!("{flag} is not available from a bash tool call")),
+            "{failure}"
+        );
+        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!("      {flag}")));
+        assert!(help(HelpTopic::Run, Access::Human).contains(&format!("      {flag}")));
+    }
+    for argv in [
+        &["run", "--deny", "git push", "go"][..],
+        &["run", "--read-only", "go"][..],
+        &["run", "-r", "01ABC", "--fork", "go"][..],
+    ] {
+        assert_eq!(denied(argv).map(|fail| fail.to_string()), None, "{argv:?}");
     }
 }
 

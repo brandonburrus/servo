@@ -1131,7 +1131,7 @@ impl Factory {
             TelemetryCell::default(),
             LoggingCell::default(),
             ProjectConfigPolicy::default(),
-            Vec::new(),
+            Given::default(),
             Arc::new(Mutex::new(
                 ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
                     .with_asks(true),

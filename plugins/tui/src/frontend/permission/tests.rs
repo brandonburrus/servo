@@ -601,6 +601,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
                 draft: crate::input::Draft {
                     text: text.to_owned(),
                     pasted: Vec::new(),
+                    files: Vec::new(),
                 },
                 alternate: false,
             });

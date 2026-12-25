@@ -54,8 +54,11 @@ use std::time::Duration;
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
-    ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
+    ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
+    WorktreeChoice,
 };
+
+use app::Given;
 
 use args::{
     Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
@@ -272,22 +275,56 @@ fn run_task(
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
-    let mut left = None;
-    let ran = runtime.block_on(run::run(args, access, verb, overrides.clone(), &mut left));
+    let given = run_settings(&args, overrides);
+    let mut left = run::Left::default();
+    let ran = runtime.block_on(run::run(args, access, verb, given, &mut left));
     // Whatever still held the session goes with the tasks of the runtime.
     drop(runtime);
-    if let Some(top) = left {
+    if let Some(copy) = &left.fork {
+        sessions::drop_fork(copy);
+    }
+    if let Some((top, given)) = left.unsaved {
         // Deleting can wait for git. The next start finishes one that is cut short.
         let signals = self::runtime(needs);
         if let Ok(signals) = &signals {
             signals.spawn(run::exit_on_signal());
         }
-        unsaved::delete(&top, &overrides);
+        unsaved::delete(&top, &given);
     }
     match ran {
         Ok(code) => ExitCode::from(code),
         Err(fail) => usage(fail),
     }
+}
+
+/// The settings of this run alone: what `-c` says, and then each option that stands for
+/// one, which the person typed for the same key or not.
+fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
+    if args.simple {
+        overrides.extend(plugins::simple(&needed(
+            &args.worktree,
+            args.agent.is_some(),
+        )));
+    }
+    for (globs, rule) in [(&args.allow, "allow"), (&args.deny, "deny")] {
+        overrides.extend(globs.iter().map(|glob| ConfigOverride {
+            key: vec!["permissions".into(), "commands".into(), glob.clone()],
+            value: rule.into(),
+        }));
+    }
+    overrides.into()
+}
+
+/// The plugins a `--simple` start keeps because another option uses them.
+fn needed(worktree: &WorktreeChoice, agent: bool) -> Vec<&'static str> {
+    let worktree = matches!(worktree, WorktreeChoice::New(_));
+    [
+        worktree.then_some(servo_agent_plugin_worktree::ID),
+        agent.then_some(servo_agent_plugin_agents::PLUGIN_ID),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// What the terminal surface is asked to start on.
@@ -300,8 +337,19 @@ fn run_task(
 /// Words that name a session are looked up here, before anything is drawn: that reads
 /// the session store and nothing of the project, and a refusal prints like any other.
 fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+    // Read first: a file that cannot be sent leaves no copy of a session behind.
+    let attachments = run::read_attachments(&terminal.attach)?;
+    fits_one_line(&attachments)?;
     let resume = match &terminal.resume {
         None => None,
+        Some(reopen) if terminal.fork => {
+            let named = match reopen {
+                Reopen::Latest => None,
+                Reopen::Named(words) => Some(sessions::find(words)?.to_string()),
+            };
+            let copy = sessions::fork_to_resume(named.as_deref())?;
+            Some(ResumeTarget::Id(copy.to_string()))
+        }
         Some(Reopen::Latest) => Some(ResumeTarget::Latest),
         Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
     };
@@ -310,7 +358,25 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
         .with_model(terminal.model.clone())
         .with_effort(terminal.effort.clone())
         .with_worktree(terminal.worktree.clone())
-        .with_prompt(terminal.prompt.clone()))
+        .with_prompt(terminal.prompt.clone())
+        .with_attachments(attachments)
+        .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
+}
+
+/// Refuse more files than one line of the prompt field may carry.
+fn fits_one_line(attachments: &[servo_agent_core::Attachment]) -> Result<(), Fail> {
+    const LARGEST: usize = 128 << 20;
+    let mut total = 0;
+    for file in attachments {
+        total += file.bytes().len();
+        if total > LARGEST {
+            return Err(Fail::new(
+                format!("{} would put this line over 128 MiB of files", file.name()),
+                "attach fewer files; the rest can go with a later message",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -410,7 +476,7 @@ fn frontend_for(
     id: &str,
     absent: Fail,
     needs: Needs,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<(plugins::Surface, TuiConfig), Fail> {
     // A verb that declares no plugin set cannot register one.
     needs.plugin_set()?;
@@ -450,7 +516,7 @@ fn surface(
     terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
-    overrides: Vec<ConfigOverride>,
+    mut overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
     let mut start = match started(&terminal) {
         Ok(start) => start,
@@ -459,6 +525,18 @@ fn surface(
             return usage(fail);
         }
     };
+    // Deleted again when it is not opened, so a start that fails leaves nothing.
+    let copy = match &start.resume {
+        Some(ResumeTarget::Id(id)) if terminal.fork => Some(SessionId::from(id.clone())),
+        _ => None,
+    };
+    if terminal.simple {
+        overrides.extend(plugins::simple(&needed(
+            &terminal.worktree,
+            terminal.agent.is_some(),
+        )));
+    }
+    let overrides = Given::from(overrides);
     let found = frontend_for(id, absent, needs, &overrides)
         .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
     let (chosen, tui, runtime) = match found {
@@ -469,6 +547,9 @@ fn surface(
             // coming, and it must not go on writing to the workspace once this has ended.
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
+            }
+            if let Some(copy) = &copy {
+                sessions::drop_fork(copy);
             }
             return usage(fail);
         }
@@ -491,12 +572,23 @@ fn surface(
             },
             overrides,
         )
-        .permitting(assemble::StartPermissions {
-            mode: terminal.permissions,
-            ..assemble::StartPermissions::default()
+        .starting_with(assemble::First {
+            permissions: assemble::StartPermissions {
+                mode: terminal.permissions,
+                ..assemble::StartPermissions::default()
+            },
+            read_only: terminal.read_only,
+            name: terminal.name,
+            base: terminal.base,
+            agent: terminal.agent,
+            run_as: None,
         }),
     );
-    match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
+    let ran = attend(runtime, &manager, chosen.frontend.as_ref(), start);
+    if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
+        sessions::drop_fork(&copy);
+    }
+    match ran {
         Ok(code) => ExitCode::from(code),
         // What an option asked for can be refused only once the session opens, and
         // that refusal has its own hint.

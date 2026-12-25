@@ -20,9 +20,9 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 |---|---|
 | `servo [--permissions all\|manual]` | Start a new interactive session in the TUI, in the permission mode the flag names ([permissions](permissions.md#modes)). The flag before a command is refused, because it would name no session |
 | `servo [-r\|--resume [SESSION]] [-m\|--model M] [--effort LEVEL] [--worktree[=NAME]\|--no-worktree]` | Open the terminal on a stored session, or on a new one with these choices ([starting and resuming](starting-sessions.md)). Refused under `SERVO_BASH` |
-| `servo [--read-only] [--fork] [--base REF] [--agent NAME] [--attach PATH]... [--name TITLE] [--simple]` | Planned: further start options, the first three and `--simple` also on `servo run`, which has `--agent` and `--attach` today ([starting and resuming](starting-sessions.md#further-options)) |
-| `servo run [--trust] [--allow GLOB]... [--deny GLOB]... <task>` | Planned: trust the project, and add permission entries, for this run only ([`--trust`](starting-sessions.md#--trust), [`--allow` and `--deny`](starting-sessions.md#--allow-and---deny)). Under `SERVO_BASH` only `--deny` is taken |
-| `… \| servo run <task>` | Planned: what is piped in goes to the model with the task ([piped input](starting-sessions.md#piped-input)). Today it is ignored |
+| `servo [--read-only] [--fork] [--base REF] [--agent NAME] [--attach PATH]... [--name TITLE] [--simple]` | Further start options, the first three and `--simple` also on `servo run`, which has `--agent` and `--attach` too ([starting and resuming](starting-sessions.md#further-options)) |
+| `servo run [--trust] [--allow GLOB]... [--deny GLOB]... <task>` | Trust the project, and add permission entries, for this run only ([`--trust`](starting-sessions.md#--trust), [`--allow` and `--deny`](starting-sessions.md#--allow-and---deny)). Under `SERVO_BASH` only `--deny` is taken |
+| `… \| servo run <task>` | What is piped in goes to the model with the task ([piped input](starting-sessions.md#piped-input)) |
 | `servo --cwd DIR [command]`, `servo run --cwd DIR` | Act as if Servo had been started in that folder ([starting and resuming](starting-sessions.md#--cwd)). Refused under `SERVO_BASH` |
 | `servo -s\|--sessions [--cwd DIR]` | Planned: open the [sessions screen](sessions-screen.md#getting-there). Refused under `SERVO_BASH` |
 | `servo app` | Planned: open the [Mac app](mac-app.md) or the [Linux app](linux-app.md) on the current folder, or say where to get it. Refused under `SERVO_BASH` |

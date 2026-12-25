@@ -429,7 +429,7 @@ fn a_line_servo_clears_or_replaces_starts_over() {
         ("put back ahead of more", |input| {
             input.restore_ahead(Draft {
                 text: "first".to_owned(),
-                pasted: Vec::new(),
+                ..Draft::default()
             });
         }),
     ];
@@ -540,4 +540,40 @@ fn a_long_draft_takes_a_command_in_time() {
     // Loose, for a build without optimization on a busy machine: it is there to catch a
     // command that takes the square of the text's length.
     assert!(began.elapsed() < std::time::Duration::from_secs(5));
+}
+
+/// An attached file is one character to a command, and is still the file wherever it goes.
+#[test]
+fn a_file_goes_through_the_register_the_history_and_the_editor() {
+    let files = |input: &Input| input.draft().attachments().len();
+    let mut input = field("|look");
+    input.attach(servo_agent_sdk::Attachment::new(
+        "a.png",
+        b"\x89PNG\r\n\x1a\n1".to_vec(),
+    ));
+    assert_eq!(input.text(), "[Image: a.png] look");
+
+    type_keys(&mut input, "0x");
+    assert_eq!((input.text(), files(&input)), (" look", 0));
+    type_keys(&mut input, "p");
+    assert_eq!((input.text(), files(&input)), (" [Image: a.png]look", 1));
+    type_keys(&mut input, "uu");
+    assert_eq!((input.text(), files(&input)), ("[Image: a.png] look", 1));
+
+    input.edited("see [Image: a.png]".to_owned());
+    assert_eq!((input.text(), files(&input)), ("see [Image: a.png]", 1));
+    assert_eq!(input.held().len(), 1);
+    type_keys(&mut input, "u");
+    assert_eq!((input.text(), files(&input)), ("[Image: a.png] look", 1));
+    input.edited("no file".to_owned());
+    assert_eq!(files(&input), 0);
+    type_keys(&mut input, "u");
+    assert_eq!((input.text(), files(&input)), ("[Image: a.png] look", 1));
+
+    // An editor that changed nothing leaves nothing to undo but what was there.
+    type_keys(&mut input, "u");
+    let before = input.text().to_owned();
+    input.edited(before.clone());
+    type_keys(&mut input, ">");
+    assert_eq!(input.text(), "[Image: a.png] look");
 }

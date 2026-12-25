@@ -136,7 +136,7 @@ pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTAC
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
     BlobStore, Identity, Ids, LastReply, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION,
-    Session, SessionRefresh, SessionRefresher, SessionSettings, Turn,
+    Session, SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
@@ -149,11 +149,11 @@ pub use store::{
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
-pub use title::NameRefusal;
+pub use title::{NameRefusal, chosen_title};
 pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, Standing, TRUST_FILE,
+    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, RunTrust, Standing, TRUST_FILE,
     TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };

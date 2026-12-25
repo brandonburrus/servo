@@ -11,15 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
-  - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
-  - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
-  - [ ] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
-  - [ ] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
-  - [ ] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.
-  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping the sandbox, permission rules, redaction, and budgets.
-  - [ ] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
-  - [ ] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
 - [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
 - [ ] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#cli-surface))

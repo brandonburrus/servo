@@ -353,3 +353,85 @@ fn a_range_is_drawn_in_to_the_edge_of_a_placeholder() {
     assert_eq!(input.draft().text, format!("@src/{}", lines(12)));
     assert_eq!(input.held().len(), 1, "the placeholder is still one");
 }
+
+fn file(name: &str, bytes: &[u8]) -> Attachment {
+    Attachment::new(name, bytes.to_vec())
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n1";
+
+#[test]
+fn an_attached_file_is_one_character_that_the_words_do_not_have() {
+    let mut input = Input::default();
+    input.attach(file("shot.png", PNG));
+    input.attach(file("spec.pdf", b"%PDF-1.7"));
+    input.attach(file("memo.mp3", b"ID3\x03"));
+    input.insert("what is this");
+    assert_eq!(
+        input.text(),
+        "[Image: shot.png] [PDF: spec.pdf] [Audio: memo.mp3] what is this"
+    );
+    let draft = input.draft();
+    assert_eq!(draft.words(), "what is this");
+    assert_eq!(draft.attachments().len(), 3);
+    assert!(!draft.typed_at(0), "a label was not typed");
+
+    // From the end of the words back over the last placeholder, and it goes at once.
+    for _ in 0.."what is this".len() + 1 {
+        input.backspace();
+    }
+    input.backspace();
+    assert_eq!(input.text(), "[Image: shot.png] [PDF: spec.pdf] ");
+    assert_eq!(input.draft().attachments().len(), 2);
+    assert_eq!(input.draft().words(), "");
+}
+
+#[test]
+fn no_two_labels_of_a_line_are_the_same_and_the_same_bytes_go_once() {
+    let mut input = Input::default();
+    input.attach(file("shot.png", PNG));
+    input.attach(file("shot.png", b"\x89PNG\r\n\x1a\n2"));
+    input.attach(file("copy.png", PNG));
+    assert_eq!(
+        input.text(),
+        "[Image: shot.png] [Image: shot.png 2] [Image: copy.png] "
+    );
+    assert_eq!(input.draft().attachments().len(), 2);
+
+    let long = format!("{}.png", "a".repeat(60));
+    let mut input = Input::default();
+    input.attach(file(&long, PNG));
+    assert_eq!(input.text(), format!("[Image: {}…] ", "a".repeat(40)));
+}
+
+#[test]
+fn an_editor_keeps_moves_and_drops_the_files_whose_labels_it_does() {
+    let mut input = Input::default();
+    input.attach(file("a.png", PNG));
+    input.attach(file("b.png", b"\x89PNG\r\n\x1a\n2"));
+    input.insert("look");
+    input.edited("look at [Image: b.png] first".to_owned());
+    let draft = input.draft();
+    assert_eq!(draft.words(), "look at first");
+    let names: Vec<String> = draft
+        .attachments()
+        .iter()
+        .map(|file| file.name().to_owned())
+        .collect();
+    assert_eq!(names, ["b.png"]);
+}
+
+/// A line that was not sent comes back with its files, ahead of what was typed since.
+#[test]
+fn a_restored_line_has_its_files() {
+    let mut input = Input::default();
+    input.attach(file("a.png", PNG));
+    input.insert("one");
+    let draft = input.take_draft();
+    input.insert("two");
+    input.restore_ahead(draft);
+    assert_eq!(input.text(), "[Image: a.png] one\ntwo");
+    assert_eq!(input.draft().words(), "one\ntwo");
+    assert_eq!(input.draft().attachments().len(), 1);
+    assert_eq!(input.held().len(), 1);
+}
