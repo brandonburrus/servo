@@ -28,9 +28,9 @@ servo -r "login test"
 If several titles match, Servo lists those sessions with their IDs so you can
 pick one. `servo session resume` does the same as `servo -r`.
 
-A resumed session opens in its stored working directory. That may differ from
-the folder where you ran the command, and the stored path may no longer exist
-if you moved or removed it.
+A resumed session opens in its stored working directory, which may differ from
+the folder where you ran the command. If you moved or removed that folder, Servo
+names it and does not resume. Put it back at the same path to continue.
 
 The prompt continues the earlier conversation, with its next message becoming
 the next turn.

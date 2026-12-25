@@ -208,3 +208,47 @@ fn a_terminal_session_starts_and_resumes_on_what_the_command_line_asks() {
     assert_eq!(refused.status.code(), Some(2), "{said}");
     assert_eq!(said.matches("Hint: ").count(), 1, "{said}");
 }
+
+/// A session cannot run where nothing is any more. Saying so costs no request, from the
+/// terminal, a run, and `/resume` alike, and putting the folder back is enough.
+#[test]
+fn a_session_whose_folder_is_gone_is_refused_until_it_is_back() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two"), says("three")]);
+    let api = work.home.join("api");
+    std::fs::create_dir_all(&api).expect("a folder");
+    let from_api = |args: &[&str]| {
+        let mut command = work.command(&mock);
+        let output = command.current_dir(&api).args(args).output();
+        assert!(output.expect("servo runs").status.success(), "{args:?}");
+    };
+    from_api(&["run", "repair the parser"]);
+    let id = work.session_of("repair the parser");
+    let moved = work.home.join("moved");
+    std::fs::rename(&api, &moved).expect("the folder moves");
+
+    for args in [
+        &["-r", &id][..],
+        &["session", "resume", &id][..],
+        &["run", "-r", &id, "run the tests"][..],
+    ] {
+        let refused = work.servo(&mock, args);
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert_eq!(refused.status.code(), Some(2), "{args:?}: {said}");
+        let named = format!("runs in {}, which no longer exists", api.display());
+        assert!(said.contains(&named), "{args:?}: {said}");
+        assert!(said.contains("Hint: "), "{args:?}: {said}");
+    }
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut terminal = work.terminal(&mock, &[]);
+    terminal.wait_for("mock/");
+    terminal.enter(&format!("/resume {id}"));
+    terminal.wait_for("no longer exists");
+    terminal.kill();
+    assert_eq!(mock.requests().len(), 1, "nothing was sent for a refusal");
+
+    std::fs::rename(&moved, &api).expect("the folder comes back");
+    work.succeeds(&mock, &["run", "-r", &id, "run the tests"]);
+    let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
+    assert!(log.contains("run the tests"), "{log}");
+}

@@ -1403,11 +1403,12 @@ async fn a_new_session_refuses_an_effort_its_model_does_not_declare() {
 /// that stored it was.
 #[tokio::test]
 async fn a_resumed_session_is_opened_as_its_options_say() {
-    use crate::assemble::tests::{LEVELS, prepared_with, stored_with};
+    use crate::assemble::tests::{LEVELS, prepared_with, stored_in};
 
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let (store, id) = stored_with(&dir, LEVELS, None).await;
+    let work = dir.to_str().expect("utf8");
+    let (store, id) = stored_in(work, &dir, LEVELS, None).await;
     let locked = store.lock_only(&id).expect("the lock");
     let forwarded = Arc::new(Recorded::default());
     let open = OpenOptions::headless()
@@ -1546,11 +1547,12 @@ async fn a_worktree_made_for_a_refused_attachment_is_discarded() {
 /// A resume is refused too, with nothing written to the session's log.
 #[tokio::test]
 async fn a_resume_with_an_attachment_the_model_does_not_take_writes_nothing() {
-    use crate::assemble::tests::{prepared_with, stored_with};
+    use crate::assemble::tests::{prepared_with, stored_in};
 
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
-    let (store, id) = stored_with(&dir, &without_pdf(), None).await;
+    let work = dir.to_str().expect("utf8");
+    let (store, id) = stored_in(work, &dir, &without_pdf(), None).await;
     let locked = store.lock_only(&id).expect("the lock");
     let log = locked.dir().join(servo_agent_core::EVENTS_FILE);
     let before = std::fs::read_to_string(&log).expect("the log");
@@ -1875,8 +1877,9 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
     }
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
+    let work = dir.to_str().expect("utf8");
     let (store, id) =
-        crate::assemble::tests::stored_with(&dir, crate::assemble::tests::LEVELS, None).await;
+        crate::assemble::tests::stored_in(work, &dir, crate::assemble::tests::LEVELS, None).await;
     let log = dir
         .join("store/sessions")
         .join(id.to_string())

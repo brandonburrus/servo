@@ -106,6 +106,16 @@ another folder of the checkout: it still runs in its own folder.
 A session started in a worktree resumes in that worktree, and a resume never
 creates another one: `--worktree` exits 2.
 
+A session whose working directory no longer exists, or is no longer a directory,
+does not resume. The command names the path and exits 2 before it sends a
+request, and the session stays stored:
+
+```text
+$ servo -r parser
+Error: this session runs in /home/ada/api, which no longer exists
+Hint: put the folder back at that path, or start a new session in another one
+```
+
 These options change how the session continues, through `servo -r` as well:
 
 | Option | Meaning |

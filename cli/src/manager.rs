@@ -833,6 +833,7 @@ impl Manager {
                     say(&warning);
                 }
                 let stored_cwd = stored.meta().cwd;
+                assemble::has_its_folder(&stored_cwd).map_err(Unopened::Refused)?;
                 let prepared = prepare(&stored).map_err(Unopened::Failed)?;
                 Ok((stored, torn, prepared, stored_cwd))
             })

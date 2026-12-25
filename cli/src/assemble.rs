@@ -518,6 +518,23 @@ pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<Warning>), 
     Ok((open, warning))
 }
 
+/// Refuse to resume a session whose own folder, `cwd`, cannot be worked in.
+///
+/// Without this the session opens, a request is paid for, and only then does every
+/// command fail to start in a folder that is not there.
+pub(crate) fn has_its_folder(cwd: &str) -> Result<(), Fail> {
+    let why = match std::fs::metadata(cwd) {
+        Ok(found) if found.is_dir() => return Ok(()),
+        Ok(_) => "is not a folder any more".to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "no longer exists".to_owned(),
+        Err(error) => format!("cannot be read: {error}"),
+    };
+    Err(Fail::new(
+        format!("this session runs in {cwd}, which {why}"),
+        "put the folder back at that path, or start a new session in another one",
+    ))
+}
+
 /// The model a session should be prepared with.
 ///
 /// A flag answers first, and otherwise the stored model does, spelled the way

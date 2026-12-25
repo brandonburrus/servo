@@ -397,6 +397,9 @@ fn surface(
     // come from: a resume runs in the directory the session was started in, so
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
+    if let Some(Err(fail)) = at.as_deref().map(assemble::has_its_folder) {
+        return usage(fail);
+    }
     let cwd = at.as_deref().map(Path::new);
     let inspection = match trust::inspect(cwd, &overrides) {
         Ok(inspection) => inspection,

@@ -235,8 +235,18 @@ pub(crate) async fn stored_with(
     config: &str,
     effort: Option<&str>,
 ) -> (SessionStore, SessionId) {
+    stored_in("/work", dir, config, effort).await
+}
+
+/// The same for a session that works in `work`, which a resume needs to be there.
+pub(crate) async fn stored_in(
+    work: &str,
+    dir: &std::path::Path,
+    config: &str,
+    effort: Option<&str>,
+) -> (SessionStore, SessionId) {
     let store = SessionStore::new(dir.join("store"));
-    let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+    let open = Arc::new(store.create(new_session(work)).expect("a session"));
     let log = Arc::clone(&open);
     let built = build(request(&store, prepared_with(dir, config), open))
         .await
@@ -248,9 +258,12 @@ pub(crate) async fn stored_with(
     settle().await;
     let mut payload = created(&id);
     if let servo_agent_sdk::CommittedPayload::SessionCreated {
-        reasoning_effort, ..
+        cwd,
+        reasoning_effort,
+        ..
     } = &mut payload
     {
+        *cwd = work.to_owned();
         *reasoning_effort =
             effort.map(|level| ReasoningEffort::parse(level).expect("a valid test effort"));
     }
@@ -2393,4 +2406,24 @@ fn a_resume_that_failed_for_another_reason_is_not_an_absence() {
     })
     .into();
     assert!(matches!(corrupt, Error::Other(_)), "{corrupt}");
+}
+
+#[test]
+fn a_session_needs_the_folder_it_runs_in() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let here = scratch.path().to_str().expect("utf8");
+    assert!(super::has_its_folder(here).is_ok());
+
+    let gone = format!("{here}/gone");
+    let refused = super::has_its_folder(&gone).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!("this session runs in {gone}, which no longer exists")
+    );
+    std::fs::write(&gone, "").expect("a file");
+    let refused = super::has_its_folder(&gone).unwrap_err();
+    assert!(refused.to_string().ends_with("is not a folder any more"));
+    // A path below a file is not missing, and is not readable either.
+    let refused = super::has_its_folder(&format!("{gone}/below")).unwrap_err();
+    assert!(refused.to_string().contains("cannot be read"), "{refused}");
 }
