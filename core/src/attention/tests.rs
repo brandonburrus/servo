@@ -791,6 +791,39 @@ async fn a_message_that_waits_behind_a_command_counts_from_when_it_was_sent() {
     assert!(time >= Duration::from_secs(65), "{time:?}");
 }
 
+/// Nothing read it, so the owner waited for the command alone, and that is not announced.
+#[tokio::test]
+async fn a_refused_message_that_waited_behind_a_command_does_not_count_the_wait() {
+    let top = attended().await;
+    let command = until_told(&top);
+    top.session.run_shell(&command).await.expect("started");
+    top.send("refuse").await;
+    tokio::time::pause();
+    pass(3_600).await;
+    tokio::time::resume();
+    tell(&top);
+    let (time, agents) = took(&top.told_the_owner().await);
+    assert!(time < Duration::from_secs(60), "{time:?}");
+    assert_eq!(agents, 0);
+}
+
+#[tokio::test]
+async fn a_refused_message_that_waited_does_not_count_an_agent_the_owner_stopped_meanwhile() {
+    let top = attended().await;
+    let command = until_told(&top);
+    top.session.run_shell(&command).await.expect("started");
+    top.have_an_agent("hold:a").await;
+    top.send("refuse").await;
+    top.stop("1").await;
+    tokio::time::pause();
+    pass(3_600).await;
+    tokio::time::resume();
+    tell(&top);
+    let (time, agents) = took(&top.told_the_owner().await);
+    assert!(time < Duration::from_secs(60), "{time:?}");
+    assert_eq!(agents, 0);
+}
+
 /// Have what runs [`until_told`] end, and wait until the model is asked for the `nth` time.
 async fn tell_and_wait(top: &Top, nth: usize) {
     // It runs on the clock on the wall.

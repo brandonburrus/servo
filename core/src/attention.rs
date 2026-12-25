@@ -118,6 +118,9 @@ impl Attention {
         }
         if unread.is_none() {
             work.read = Some(work.since);
+        } else if ended == Ended::Well {
+            // It can have waited behind a command of the owner's, and nothing was done for it.
+            work.since = Moment::now();
         }
         work.over = (ended == Ended::Well).then(Moment::now);
     }
