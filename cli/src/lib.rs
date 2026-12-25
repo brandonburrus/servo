@@ -47,8 +47,8 @@ use std::sync::Arc;
 
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_sdk::{
-    ConfigAdmin, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionControl,
-    SessionSurfaces, Sessions, WorktreeAdmin,
+    ConfigAdmin, Error, FrontendHost, FrontendStart, Plugin, PluginAdmin, ResumeTarget,
+    SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
 };
 
 use args::{
@@ -518,10 +518,13 @@ fn surface(
         Ok(code) => ExitCode::from(code),
         // What an option asked for can be refused only once the session opens, and
         // that refusal has its own hint.
-        Err(error) => usage(Fail::read(
-            &error.to_string(),
-            "the session could not be started",
-        )),
+        Err(error) => {
+            let said = match error {
+                Error::Invalid(refused) => refused,
+                other => other.to_string(),
+            };
+            usage(Fail::read(&said, "the session could not be started"))
+        }
     }
 }
 

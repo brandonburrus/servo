@@ -203,10 +203,19 @@ fn a_terminal_session_starts_and_resumes_on_what_the_command_line_asks() {
     let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
     assert!(log.contains("\"manual\""), "the mode is saved: {log}");
 
-    let refused = work.servo(&mock, &["-m", "nobody/model"]);
-    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert_eq!(refused.status.code(), Some(2), "{said}");
-    assert_eq!(said.matches("Hint: ").count(), 1, "{said}");
+    // What only opening the session can refuse reads as it does on a run.
+    for (option, problem) in [
+        ("--effort=medium", "supported: low, high\n"),
+        ("--worktree=Bad", "Error: Bad is not a worktree name"),
+    ] {
+        let refused = work.servo(&mock, &[option]);
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert_eq!(refused.status.code(), Some(2), "{said}");
+        assert!(said.contains(problem), "{said}");
+        assert_eq!(said.matches("Hint: ").count(), 1, "{said}");
+        let run = work.servo(&mock, &["run", option, "x"]);
+        assert_eq!(said, String::from_utf8_lossy(&run.stderr), "{option}");
+    }
 }
 
 /// A session cannot run where nothing is any more. Saying so costs no request, from the

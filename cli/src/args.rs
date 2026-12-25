@@ -607,7 +607,7 @@ impl fmt::Display for Fail {
 impl Fail {
     /// The failure [`Fail::message`] wrote as one line, or `hint` when `text` has no
     /// hint of its own. A hint may hold brackets, so the last one opened is not
-    /// always where it starts.
+    /// always where it starts, and the system ends its own errors with a number in them.
     pub(crate) fn read(text: &str, hint: &str) -> Self {
         let mut depth = 0_i32;
         let opens = text.char_indices().rev().find(|(_, letter)| {
@@ -619,7 +619,11 @@ impl Fail {
             depth == 0
         });
         match opens {
-            Some((at, _)) if text.ends_with(')') && text[..at].ends_with(' ') => {
+            Some((at, _))
+                if text.ends_with(')')
+                    && text[..at].ends_with(' ')
+                    && !text[at..].starts_with("(os error ") =>
+            {
                 Self::new(&text[..at - 1], &text[at + 1..text.len() - 1])
             }
             _ => Self::new(text, hint),

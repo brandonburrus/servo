@@ -1629,7 +1629,14 @@ fn a_failure_said_as_one_line_reads_back_as_two() {
         let read = Fail::read(&Fail::new(problem, hint).message(), "other");
         assert_eq!((read.problem.as_str(), read.hint.as_str()), (problem, hint));
     }
-    for text in ["no hint", "an open (bracket", "f(x)", "", "a) b"] {
+    for text in [
+        "no hint",
+        "an open (bracket",
+        "f(x)",
+        "",
+        "a) b",
+        "Device not configured (os error 6)",
+    ] {
         let read = Fail::read(text, "other");
         assert_eq!((read.problem.as_str(), read.hint.as_str()), (text, "other"));
     }
