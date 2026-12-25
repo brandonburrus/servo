@@ -9,8 +9,8 @@ use servo_agent_core::{ConfigOverride, LockedDir};
 use servo_agent_sdk::{Input, PermissionMode, SessionDriver as _, SessionHandle, SessionRef as _};
 
 use super::super::tests::{
-    SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, new_in, program, runs,
-    scripted, stored,
+    SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, hang, new_in, program,
+    runs, scripted, stored,
 };
 use super::*;
 use crate::app::Given;
@@ -423,7 +423,7 @@ fn a_host_that_hangs_is_named_with_what_ends_it() {
             let hosts = hosts(&root);
             let first = hosts.open(&start, true).await.expect("it opens").session;
             let host = pid(&root, &*first);
-            kill(Pid::from_raw(host.cast_signed()), Signal::SIGSTOP).expect("it is ours");
+            hang(host).await;
 
             let asked = Instant::now();
             let why = refused(&hosts, &start).await;

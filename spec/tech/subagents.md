@@ -124,7 +124,8 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
   started it. Nothing arms it but a call: without one, each answer starts a turn.
 - **The command's summary and help say what agents do and never when to use one.** How to wait
   for one is the exception: both prefer `agent wake` over `sleep`, as `job` does, because a
-  session that sleeps holds its turn open for nothing.
+  session that sleeps holds its turn open for nothing. Both also prefer `start` over `run` for
+  most uses, and keep `run` for piping the answer into another command.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
 - **In the permission mode `manual`**, `list`, `transcript`, `wake`, and `stop` only touch the

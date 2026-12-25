@@ -9,6 +9,8 @@
 - A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,
   `invalid_key`, and `invalid_request` apart ([provider APIs](tech/provider-apis.md#errors)). The table there
   no longer has a spend limit or a too-long input for `generate_content`, which Google does not tell apart.
+- The owner kept `agent run`, and the [`agent` command's](tech/subagents.md#the-agent-command) summary and help now prefer
+  `start` over it for most uses. `run` is for piping the answer into another command.
 - The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
   selected fill, and the docs dark surfaces moved with it ([TUI design](DESIGN.md#themes)).
 - `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
