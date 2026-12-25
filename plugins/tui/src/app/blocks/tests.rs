@@ -15,12 +15,12 @@ fn said(block: &Block) -> &str {
     }
 }
 
-/// Blocks that say `texts`, the first of them numbered 7.
-fn numbered(texts: &[&str]) -> Blocks {
-    Blocks {
-        start: 7,
-        list: texts.iter().map(|text| note(text)).collect(),
+fn paged(texts: &[&str]) -> Blocks {
+    let mut blocks = Blocks::with_room();
+    for text in texts {
+        blocks.push(note(text));
     }
+    blocks
 }
 
 fn texts(blocks: &Blocks) -> Vec<&str> {
@@ -28,10 +28,24 @@ fn texts(blocks: &Blocks) -> Vec<&str> {
 }
 
 #[test]
+fn a_block_keeps_its_number_when_older_ones_go_in_front() {
+    let mut blocks = paged(&["three", "four"]);
+    let (three, four) = (blocks.start(), blocks.start() + 1);
+    blocks.put_in_front(vec![note("one"), note("two")]);
+    assert_eq!(texts(&blocks), ["one", "two", "three", "four"]);
+    assert_eq!(blocks.get(three).map(said), Some("three"));
+    assert_eq!(said(&blocks[four]), "four");
+    assert_eq!(blocks.start(), three - 2);
+    assert_eq!(blocks.end(), four + 1);
+    let numbers: Vec<_> = blocks.numbered_mut().map(|(at, _)| at).collect();
+    assert_eq!(numbers, [three - 2, three - 1, three, four]);
+}
+
+#[test]
 fn a_number_that_no_block_has_names_nothing() {
-    let mut blocks = numbered(&["only"]);
+    let mut blocks = paged(&["only"]);
     let only = blocks.start();
-    assert!(blocks.get(only - 1).is_none());
+    assert!(blocks.get(only - 1).is_none(), "an older one may come");
     assert!(blocks.get(0).is_none());
     assert!(blocks.get(only + 1).is_none());
     assert!(blocks.get_mut(only - 1).is_none());
@@ -44,7 +58,7 @@ fn a_number_that_no_block_has_names_nothing() {
 #[test]
 fn a_transcript_that_is_read_whole_counts_from_zero() {
     let mut blocks = Blocks::default();
-    assert!(blocks.last().is_none());
+    assert!(blocks.is_empty());
     assert_eq!((blocks.start(), blocks.end()), (0, 0));
     blocks.push(note("first"));
     assert_eq!(said(&blocks[0]), "first");
@@ -53,7 +67,7 @@ fn a_transcript_that_is_read_whole_counts_from_zero() {
 
 #[test]
 fn taking_one_out_and_putting_one_in_go_by_number() {
-    let mut blocks = numbered(&["one", "two", "four"]);
+    let mut blocks = paged(&["one", "two", "four"]);
     let one = blocks.start();
     blocks.insert(one + 2, note("three"));
     assert_eq!(texts(&blocks), ["one", "two", "three", "four"]);
@@ -67,4 +81,13 @@ fn taking_one_out_and_putting_one_in_go_by_number() {
     let gone: Vec<_> = blocks.split_off(one + 1);
     assert_eq!(gone.iter().map(said).collect::<Vec<_>>(), ["three", "four"]);
     assert_eq!(blocks.end(), one + 1);
+}
+
+#[test]
+fn nothing_in_front_changes_nothing() {
+    let mut blocks = paged(&["one"]);
+    let start = blocks.start();
+    blocks.put_in_front(Vec::new());
+    assert_eq!(blocks.start(), start);
+    assert_eq!(texts(&blocks), ["one"]);
 }

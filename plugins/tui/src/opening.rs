@@ -25,11 +25,12 @@ use tokio::time::Instant;
 
 use crate::app::{Action, App};
 use crate::frontend::{
-    Capabilities, NOTICE, TICK, asked, beside, drain, edit_line, end_reason, exit_code, finish,
-    here, open, pressed,
+    Capabilities, NOTICE, TICK, beside, edit_line, end_reason, exit_code, finish, here, open,
+    pressed,
 };
 use crate::held::{self, Ahead};
 use crate::history::History;
+use crate::joining::join;
 use crate::keymap::Keymap;
 use crate::surface::{Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
@@ -551,7 +552,7 @@ fn still_awaited(left: &mut oneshot::Receiver<()>) -> bool {
     matches!(left.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
-/// Read the log of `session` into an app for it.
+/// Read `session` into an app for it.
 ///
 /// The view is rebuilt from the committed events, because the transcript says what was
 /// said but not how each command ended or where its output went.
@@ -560,28 +561,12 @@ async fn read(
     start: &FrontendStart,
     warnings: &[Warning],
 ) -> Result<Ready> {
-    // What the subscription starts with is already in hand, so it is drained here; what
-    // follows arrives live.
-    let mut stream = session.subscribe(Some(0)).await?;
-    let model = asked(&*session, start.model.as_deref());
-    let mut app = App::new(model, History::at(None));
-    app.set_theme(start.theme.clone());
     let folded = std::time::Instant::now();
-    app.replay(drain(&mut stream), warnings);
-    // The replayed log says where the session runs, which a resume of
-    // another project's session needs: the title belongs to the session,
-    // not to the directory `servo` was typed in.
-    match app.canonical.session().map(|info| info.cwd.clone()) {
-        Some(cwd) => app.opened(&cwd),
-        None => app.rooted(),
-    }
+    let (mut app, stream) = join(&*session, start.model.as_deref(), warnings).await?;
+    app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
-    app.effort = session.reasoning().effort;
-    if let Ok(report) = session.permissions().await {
-        app.permitted(&report);
-    }
     let (jobs, agents) = beside(&*session);
     app.set_background_jobs(jobs);
     app.set_live_agents(agents);

@@ -340,6 +340,7 @@ impl Attended<'_> {
                 self.shared.draw()?;
                 self.dirty = false;
                 self.resized = false;
+                self.load_older();
             }
             if self.shared.app().quit {
                 break;
@@ -545,6 +546,29 @@ impl Attended<'_> {
             Some(offered) => files.offer(offered),
             None => self.files.is_waiting() && files.asked(),
         };
+    }
+
+    /// Ask for the page before what is loaded, once what was drawn is close to it.
+    fn load_older(&mut self) {
+        let wanted = {
+            let mut app = self.shared.app();
+            let wanted = app.older_wanted();
+            if let Some((before, _)) = wanted {
+                app.older_asked(before);
+            }
+            wanted
+        };
+        let Some((before, limit)) = wanted else {
+            return;
+        };
+        self.call(Kind::Refresh, |session| async move {
+            // On a task of its own: a session in this process reads the page on the spot.
+            let page = tokio::spawn(async move { session.history(before, limit).await }).await;
+            Came::Older {
+                before,
+                page: page.unwrap_or_else(|died| Err(Error::Other(died.to_string()))),
+            }
+        });
     }
 
     /// Take in what the session said next.
@@ -757,6 +781,8 @@ impl Attended<'_> {
                 report,
                 since,
             } => self.mode_settled(changed, report, since),
+            // What went wrong is said where the page would have been.
+            Came::Older { before, page } => self.shared.app().older_came(before, page.ok()),
             // Acted on by `finish`, which can wait for what is still awaited in the loop.
             Came::Ran(ran) => {
                 if let Some(running) = &mut self.running {
@@ -1483,11 +1509,9 @@ fn install_surfaces(
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.
-fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, cwd: Option<&str>) {
-    let presentation = cwd.map_or_else(Default::default, |cwd| {
-        surfaces.map_or_else(Default::default, |surfaces| {
-            surfaces.presentation(Path::new(cwd))
-        })
+fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, workspace: &Path) {
+    let presentation = surfaces.map_or_else(Default::default, |surfaces| {
+        surfaces.presentation(workspace)
     });
     app.commands = presentation.commands;
     app.transcript = presentation.transcript;

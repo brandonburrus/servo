@@ -1348,6 +1348,8 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
+    /// How far the view is from what is not loaded of the session.
+    pub(crate) reading: Reading,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -1570,6 +1572,7 @@ impl App {
             leaving: None,
             agents: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            reading: Reading::default(),
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
@@ -1859,6 +1862,7 @@ impl App {
         self.follow = settled.follow;
         self.viewport = settled.height;
         self.command = settled.command;
+        self.near_first(settled.near_first);
         if settled.follow {
             self.frozen = None;
             self.frozen_high = 0;
@@ -1963,6 +1967,7 @@ impl App {
     /// Follow the newest row again, dropping the frozen transcript and the count
     /// of what arrived behind it.
     fn resume(&mut self) {
+        self.scrolls(false);
         self.follow = true;
         self.frozen = None;
         self.frozen_high = 0;
@@ -1975,11 +1980,14 @@ impl App {
     ///
     /// Down is clamped by the draw, which is the only thing that knows the
     /// transcript's height: asking for a row past the end lands on the end, and
-    /// landing there is what starts the view following again.
-    fn scroll_by(&mut self, up: bool, rows: usize) {
+    /// landing there is what starts the view following again. Says whether there is
+    /// something to draw.
+    fn scroll_by(&mut self, up: bool, rows: usize) -> bool {
         if rows == 0 || (!up && self.follow) {
-            return;
+            return false;
         }
+        let before = (self.scroll, self.follow);
+        let again = self.scrolls(up);
         if up {
             let from = if self.follow {
                 self.scroll.min(self.bottom)
@@ -1991,6 +1999,7 @@ impl App {
         } else {
             self.scroll = self.scroll.saturating_add(rows);
         }
+        again || (self.scroll, self.follow) != before
     }
 
     /// Half the rows the transcript last showed, and never none.
@@ -2026,9 +2035,7 @@ impl App {
         {
             return moved;
         }
-        let before = (self.scroll, self.follow);
-        self.scroll_by(!down, WHEEL);
-        (self.scroll, self.follow) != before
+        self.scroll_by(!down, WHEEL)
     }
 
     /// Give a notch to the box that is up, or `None` when it is the transcript's.
@@ -3492,19 +3499,28 @@ impl App {
             // row for the same gesture with a control. A hand on the vim keys pages
             // the same way the hand on the arrows does, so a reader watching a turn
             // run can read while writing.
-            KeyAction::ScrollHalfPageUp => self.scroll_by(true, self.half()),
-            KeyAction::ScrollHalfPageDown => self.scroll_by(false, self.half()),
-            KeyAction::ScrollLineUp => self.scroll_by(true, 1),
-            KeyAction::ScrollLineDown => self.scroll_by(false, 1),
+            KeyAction::ScrollHalfPageUp => {
+                self.scroll_by(true, self.half());
+            }
+            KeyAction::ScrollHalfPageDown => {
+                self.scroll_by(false, self.half());
+            }
+            KeyAction::ScrollLineUp => {
+                self.scroll_by(true, 1);
+            }
+            KeyAction::ScrollLineDown => {
+                self.scroll_by(false, 1);
+            }
             // The draw leaves the row it settled on in `scroll`, so paging up counts
             // from the row the reader is on: rows appended below do not move what
             // they were reading.
-            KeyAction::PageUp => self.scroll_by(true, self.viewport.max(1)),
-            KeyAction::PageDown => self.scroll_by(false, self.viewport.max(1)),
-            KeyAction::Top => {
-                self.follow = false;
-                self.scroll = 0;
+            KeyAction::PageUp => {
+                self.scroll_by(true, self.viewport.max(1));
             }
+            KeyAction::PageDown => {
+                self.scroll_by(false, self.viewport.max(1));
+            }
+            KeyAction::Top => self.go_to_first(),
             KeyAction::Follow => self.resume(),
             // The keys of the list, a box, an approval request, and a floated answer
             // are read where they have the keyboard. Named one by one so that an
@@ -3654,6 +3670,7 @@ impl App {
     /// Close every expanded block, which is what escape does before a new one
     /// opens.
     fn collapse_expanded(&mut self) {
+        self.closes_all();
         let mut closed = Vec::new();
         for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
@@ -3914,9 +3931,14 @@ fn holds_through_approval(action: KeyAction) -> bool {
         )
 }
 
+mod agent_steps;
 mod blocks;
 mod conversation;
 pub(crate) mod modal;
+mod older;
+#[cfg(test)]
+pub(crate) use older::log;
+pub(crate) use older::{Above, PAGE, Reading};
 pub(crate) mod permission;
 
 #[cfg(test)]

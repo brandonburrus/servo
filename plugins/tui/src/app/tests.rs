@@ -1762,6 +1762,7 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -1910,6 +1911,7 @@ fn what_a_command_says_is_a_new_revision() {
             follow: true,
             height: 0,
             command: None,
+            near_first: false,
             frozen: None,
             unseen: 0,
             high: 0,
@@ -2190,6 +2192,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3056,6 +3059,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         follow: false,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3075,6 +3079,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3098,6 +3103,7 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3136,6 +3142,7 @@ fn a_wheel_notch_moves_two_rows() {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3185,6 +3192,7 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -4000,6 +4008,7 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -5295,6 +5304,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         follow: false,
         height: 10,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -5736,6 +5746,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             follow: app.follow,
             height: app.viewport,
             command: app.command,
+            near_first: false,
             frozen: app.frozen.clone(),
             unseen: app.unseen,
             high: app.frozen_high,
@@ -6416,9 +6427,8 @@ fn a_retry_names_the_next_attempt_and_the_endpoints_own_reason() {
     assert!(at >= before + Duration::from_secs(43), "{at:?}");
 }
 
-/// A log says how long the wait was and not how much of it is left, one written
-/// before the reason was recorded has none, and a wait no clock can hold does not
-/// take the surface down.
+/// A wait read back from a log can be long over, one written before the reason was
+/// recorded has none, and a wait no clock can hold does not take the surface down.
 #[test]
 fn a_retry_with_nothing_to_count_or_say_is_only_named() {
     let mut opened = app();
@@ -7136,6 +7146,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -7157,6 +7168,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -8649,6 +8661,7 @@ fn answering(app: &mut App) {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,

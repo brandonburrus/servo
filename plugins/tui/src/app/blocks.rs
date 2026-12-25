@@ -1,11 +1,17 @@
 //! The blocks of a transcript, each under a number of its own.
 //!
-//! Everything that names a block names it by its number, and never by its place in a list,
-//! so that blocks can go in front of the ones that are there without renaming any.
+//! A session is read from its newest events back, so blocks go in front of the ones that
+//! are there. A place in the list would then name another block. A number does not: the
+//! ones that go in front get lower numbers, and everything that names a block goes on
+//! naming the same one.
 
 use std::ops::{Index, IndexMut, Range};
 
 use super::Block;
+
+/// What the first block is numbered while older ones may still come, which is room for
+/// more than any session has.
+const ROOM: usize = 1 << 40;
 
 /// Every block a surface holds of a session.
 #[derive(Default)]
@@ -23,6 +29,14 @@ pub(crate) struct BlocksRef<'a> {
 }
 
 impl Blocks {
+    /// None yet, with room for older ones in front of those that come.
+    pub(crate) fn with_room() -> Self {
+        Self {
+            start: ROOM,
+            list: Vec::new(),
+        }
+    }
+
     pub(crate) fn all(&self) -> BlocksRef<'_> {
         BlocksRef {
             start: self.start,
@@ -83,6 +97,12 @@ impl Blocks {
     pub(crate) fn split_off(&mut self, at: usize) -> Vec<Block> {
         self.list.split_off(at - self.start)
     }
+
+    /// Put `older` in front. No block that is there gets another number.
+    pub(crate) fn put_in_front(&mut self, older: Vec<Block>) {
+        self.start -= older.len();
+        self.list.splice(0..0, older);
+    }
 }
 
 impl Extend<Block> for Blocks {
@@ -123,6 +143,15 @@ impl<'a> BlocksRef<'a> {
 
     pub(crate) fn get(self, at: usize) -> Option<&'a Block> {
         self.list.get(at.checked_sub(self.start)?)
+    }
+
+    /// The ones before the block numbered `end`.
+    pub(crate) fn before(self, end: usize) -> Self {
+        let count = end.saturating_sub(self.start).min(self.list.len());
+        Self {
+            start: self.start,
+            list: &self.list[..count],
+        }
     }
 
     /// The blocks numbered `range`, when all of them are there.

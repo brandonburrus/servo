@@ -11,19 +11,17 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, EventStream, Input, Opened, PermissionReport, Placed, Result, SessionHandle,
-    SessionSurfaces,
+    Error, EventStream, Input, Opened, Placed, Result, SessionHandle, SessionSurfaces,
 };
 
 use super::command::{Job, Ran};
-use super::{
-    Attended, apply_presentation, asked, beside, drain, ended_as, failed, install_surfaces,
-};
+use super::{Attended, apply_presentation, beside, ended_as, failed, install_surfaces};
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::files::Asking;
 use crate::held::Work;
 use crate::history::History;
+use crate::joining::join;
 
 /// What the surface says while the manager settles where a session belongs.
 pub(super) const PLACING: &str = "Preparing the session";
@@ -79,27 +77,9 @@ impl Next {
         session: &Arc<dyn SessionHandle>,
         surfaces: Option<&dyn SessionSurfaces>,
     ) -> Result<Self> {
-        let model = asked(&**session, None);
-        let mut stream = session.subscribe(Some(0)).await?;
-        let mut app = App::new(model, History::at(None));
-        app.replay(drain(&mut stream), &[]);
-        // A session that has run no turn has no log to say where it works, and one
-        // made in a new worktree does not work where the surface was started.
-        let cwd = app
-            .canonical
-            .session()
-            .map(|info| info.cwd.clone())
-            .or_else(|| session.cwd().map(|dir| dir.display().to_string()));
-        match &cwd {
-            Some(cwd) => app.opened(cwd),
-            None => app.rooted(),
-        }
-        apply_presentation(&mut app, surfaces, cwd.as_deref());
-        app.effort = session.reasoning().effort;
-        let permissions: Result<PermissionReport> = session.permissions().await;
-        if let Ok(report) = permissions {
-            app.permitted(&report);
-        }
+        let (mut app, stream) = join(&**session, None, &[]).await?;
+        let workspace = app.workspace.clone();
+        apply_presentation(&mut app, surfaces, &workspace);
         Ok(Self {
             app,
             stream,
@@ -280,13 +260,7 @@ impl Attended<'_> {
             install_surfaces(&*self.shared, surfaces, &next);
         }
         let old = std::mem::replace(self.session, next);
-        let logged = self
-            .shared
-            .app()
-            .canonical
-            .turns()
-            .last()
-            .and_then(|turn| turn.reason);
+        let logged = self.shared.app().logged_end();
         {
             // Read again rather than loaded new, for the app that takes it over: a prompt
             // typed into this session and not yet written to the file is recall the person

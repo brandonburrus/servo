@@ -14,6 +14,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use super::scroll::UNLAID;
 use super::*;
 
+mod front;
+pub(crate) use front::Moved;
+
 /// A transcript of up to this many units is laid out whole, which keeps its row
 /// numbers exact and costs about a millisecond.
 /// A test of the windowed path needs more units than this.
@@ -634,11 +637,7 @@ impl Rendered {
             };
         }
         self.settings = Some(settings);
-        self.start = blocks.start();
-        let count = blocks.count();
-        self.streams.resize_with(count, ThoughtStream::default);
-        self.caches.resize_with(count, MarkdownCache::default);
-        self.folded.resize(count, None);
+        self.number(blocks);
         let newest_reply = blocks.rposition(|block| matches!(block, Block::Reply { .. }));
         // A transcript that lost a unit keeps nothing past the new end.
         for &gone in self.arrived.iter().skip(layout.len()) {
@@ -691,6 +690,15 @@ impl Rendered {
         }
         self.move_clocks(blocks, layout);
         ARRIVED_FROM.wrapping_add(self.tally)
+    }
+
+    /// Hold what is kept for each block for these `blocks`, counted from their first.
+    fn number(&mut self, blocks: BlocksRef<'_>) {
+        self.start = blocks.start();
+        let count = blocks.count();
+        self.streams.resize_with(count, ThoughtStream::default);
+        self.caches.resize_with(count, MarkdownCache::default);
+        self.folded.resize(count, None);
     }
 
     /// Build the unit at `index` of the layout and keep it.

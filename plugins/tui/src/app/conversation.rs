@@ -1,3 +1,4 @@
+use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
@@ -48,10 +49,18 @@ pub(crate) struct Conversation {
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
     pub(crate) replaying: bool,
+    /// The `seq` of the first event loaded, when the log has older ones.
+    pub(crate) older: Option<u64>,
+    /// Events that go on with something an older page has the start of, oldest first.
+    pub(super) unplaced: Vec<Event>,
     pub(crate) startup_warnings: std::ops::Range<usize>,
     pub(crate) turn: Option<TurnId>,
     pub(crate) turn_start: usize,
     pub(crate) last: Option<TurnReason>,
+    /// Whether the session has a log.
+    pub(super) has_log: bool,
+    /// How the last turn in the log ended, unless one began after it.
+    pub(super) log_end: Option<TurnReason>,
     /// How the event just folded ended a turn or a command of the person's, for the app
     /// to hand to the lines that wait on it. An event replayed from the log says none.
     pub(crate) ended: Option<(Work, Ending)>,
@@ -67,8 +76,8 @@ pub(crate) struct Conversation {
     pub(crate) live_agents: usize,
     /// The agents this session started, by id.
     pub(crate) agents: HashMap<String, SeenAgent>,
-    /// Hosted commands that are still running and that a rollup counts.
-    pub(crate) nested: HashMap<InvocationId, (CallId, Nested)>,
+    /// Hosted commands that are still running, and what a rollup counts of each.
+    pub(crate) nested: HashMap<InvocationId, Option<(CallId, Nested)>>,
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
@@ -76,17 +85,6 @@ pub(crate) struct Conversation {
     /// The failed request this turn has said, so the session's record of the turn
     /// failing for that reason is not drawn as a second problem.
     pub(crate) model_failure: Option<String>,
-}
-
-/// What the log has said about one agent.
-#[derive(Debug, Default)]
-pub(crate) struct SeenAgent {
-    label: String,
-    /// When it was last given work, in milliseconds since the epoch.
-    began: Option<i64>,
-    /// How it ended and after how long, for each ending whose answer has not come yet:
-    /// one that is held back can be given more to do, and end again, before it is read.
-    ended: VecDeque<(AgentState, Option<u64>)>,
 }
 
 /// A hosted command that a rollup names apart from the command that ran it.
@@ -97,19 +95,6 @@ pub(crate) enum Nested {
     AgentStart,
     /// One that waits for the agent and prints its answer.
     AgentRun,
-}
-
-/// What became of an agent, after its name.
-fn how_it_ended(state: Option<AgentState>) -> &'static str {
-    match state {
-        Some(AgentState::Finished) => "completed",
-        Some(AgentState::Failed) => "failed",
-        Some(AgentState::Limited) => "was stopped by a limit",
-        Some(AgentState::Stopped) => "was stopped",
-        Some(AgentState::Interrupted) => "was cut off when Servo exited",
-        // A copy of a conversation has the answers in it and not how each agent ended.
-        _ => "answered",
-    }
 }
 
 impl Nested {
@@ -214,10 +199,14 @@ impl Conversation {
             question: None,
             questions: VecDeque::new(),
             replaying: false,
+            older: None,
+            unplaced: Vec::new(),
             startup_warnings: 0..0,
             turn: None,
             turn_start: 0,
             last: None,
+            has_log: false,
+            log_end: None,
             ended: None,
             dirty: 0,
             touched: Vec::new(),
@@ -239,7 +228,22 @@ impl Conversation {
 
     /// Whether the session has a log, which the first committed turn creates.
     pub(crate) fn committed(&self) -> bool {
-        self.canonical.session().is_some()
+        self.has_log
+    }
+
+    /// How the last turn in the log ended, or none while one runs.
+    pub(crate) fn logged_end(&self) -> Option<TurnReason> {
+        self.log_end
+    }
+
+    /// When what an event says at `at` began. One read back from a log began when it was
+    /// written, and any other just now.
+    fn began(&self, at: Option<i64>) -> Option<Instant> {
+        let now = Instant::now();
+        match self.replaying {
+            true => crate::joining::ago(at?).and_then(|ago| now.checked_sub(ago)),
+            false => Some(now),
+        }
     }
 
     /// The message the reducer just appended, which is what a surface draws.
@@ -413,7 +417,6 @@ impl Conversation {
     /// of the command it is calling, because that is the round that looks stalled.
     pub(crate) fn preview(&self) -> Option<Cow<'_, str>> {
         self.blocks
-            .iter()
             .rposition(|block| matches!(block, Block::Reply { running: true, .. }))
             .and_then(|at| match &self.blocks[at] {
                 Block::Reply { text, .. } => {
@@ -753,6 +756,10 @@ impl Conversation {
     }
 
     pub(crate) fn event(&mut self, mut event: Event) -> bool {
+        if self.older.is_some() && self.began_before(&event.payload) {
+            self.unplaced.push(event);
+            return false;
+        }
         Self::sanitize(&mut event.payload);
         let at = event
             .stamp
@@ -786,6 +793,7 @@ impl Conversation {
                 provider, model, ..
             } => {
                 self.model = format!("{provider}/{model}");
+                self.has_log = true;
                 false
             }
             EventPayload::ReasoningChanged { reasoning_effort } => {
@@ -806,10 +814,7 @@ impl Conversation {
                 ..
             } => self.developer_message(content, trigger, steered),
             EventPayload::AgentQueued { id, label, .. } => {
-                // One that is given more to do after it ended begins again.
-                let agent = self.agents.entry(id).or_default();
-                agent.label = label;
-                agent.began = at;
+                self.agent(id, Step::Queued { label, at });
                 false
             }
             // One whose end is reported already has no answer to come.
@@ -819,15 +824,7 @@ impl Conversation {
                 reported: false,
                 ..
             } => {
-                let agent = self.agents.entry(id).or_default();
-                // An interrupted one is written down when the session is opened again,
-                // which says nothing about how long it worked.
-                let took = agent
-                    .began
-                    .zip(at)
-                    .filter(|_| state != AgentState::Interrupted)
-                    .and_then(|(began, at)| u64::try_from(at - began).ok());
-                agent.ended.push_back((state, took));
+                self.agent(id, Step::Ended { state, at });
                 false
             }
             EventPayload::AgentReport {
@@ -838,7 +835,7 @@ impl Conversation {
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
                 self.compaction_cancelled(Compactor::Session);
-                self.turn_started(turn_id)
+                self.turn_started(turn_id, at)
             }
             EventPayload::ModelRetry {
                 attempt,
@@ -851,11 +848,12 @@ impl Conversation {
                 // own partial reply: what the attempt before this one streamed is
                 // not part of the answer, so it goes with the block that held it.
                 self.restart_reply();
-                // A wait read back from a log began before this surface did, so
-                // counting it from now would be wrong.
-                let at = (!self.replaying)
-                    .then(|| Instant::now().checked_add(Duration::from_millis(retry_in_ms)))
-                    .flatten();
+                let wait = Duration::from_millis(retry_in_ms);
+                // One read back from a log may have been over for long.
+                let at = self
+                    .began(at)
+                    .and_then(|began| began.checked_add(wait))
+                    .filter(|&at| !self.replaying || at > Instant::now());
                 self.set_status(Status::Retrying(Retry {
                     attempt: attempt.saturating_add(1),
                     of: max_attempts,
@@ -898,7 +896,7 @@ impl Conversation {
                 description,
                 command,
                 ..
-            } => self.tool_started(call_id, description, command, person),
+            } => self.tool_started(call_id, description, command, person, at),
             EventPayload::Transient(TransientPayload::ToolOutput { call_id, data }) => {
                 self.tool_output(&call_id, &data)
             }
@@ -910,14 +908,13 @@ impl Conversation {
             // it did. Both are worth a line: the second one may still be changing
             // the workspace, and nothing else in this transcript says so.
             EventPayload::CommandInvoked {
-                call_id: Some(call_id),
+                call_id,
                 invocation_id,
                 name,
                 argv,
             } => {
-                if let Some(kind) = Nested::of(&name, &argv) {
-                    self.nested.insert(invocation_id, (call_id, kind));
-                }
+                let counted = call_id.zip(Nested::of(&name, &argv));
+                self.nested.insert(invocation_id, counted);
                 false
             }
             EventPayload::CommandFinished {
@@ -925,7 +922,7 @@ impl Conversation {
                 exit_code,
                 ..
             } => {
-                let Some((call_id, kind)) = self.nested.remove(&invocation_id) else {
+                let Some((call_id, kind)) = self.nested.remove(&invocation_id).flatten() else {
                     return false;
                 };
                 exit_code == 0 && self.count_nested(&call_id, kind)
@@ -1157,16 +1154,13 @@ impl Conversation {
             vec![(ids.join(", "), content)]
         });
         for (id, words) in answers {
-            let ended = self
-                .agents
-                .get_mut(&id)
-                .and_then(|agent| agent.ended.pop_front());
-            let state = ended.map(|(state, _)| state);
+            let block = self.blocks.end();
+            let heading = self.agent(id, Step::Reported { block }).unwrap_or_default();
             self.push_block(Block::Report {
-                title: format!("{} {}", self.agent_name(&id), how_it_ended(state)),
+                title: heading.title,
                 words: words.trim().to_owned(),
-                state,
-                took_ms: ended.and_then(|(_, took)| took),
+                state: heading.state,
+                took_ms: heading.took_ms,
                 expanded: false,
             });
         }
@@ -1174,13 +1168,14 @@ impl Conversation {
         true
     }
 
-    /// What agent `id` is called. One that was given no name has only its number: core
-    /// labels it `agent`, which would not tell two of them apart.
-    fn agent_name(&self, id: &str) -> String {
-        match self.agents.get(id).map(|agent| agent.label.as_str()) {
-            None | Some("" | "agent") => format!("Agent {id}"),
-            Some(label) => format!("{label} agent"),
+    /// Take in what the log says next of agent `id`, and give what goes above its answer.
+    pub(super) fn agent(&mut self, id: String, step: Step) -> Option<Heading> {
+        let agent = self.agents.entry(id.clone()).or_default();
+        let heading = agent.step(&id, &step);
+        if self.older.is_some() {
+            agent.steps.push(step);
         }
+        heading
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
@@ -1271,7 +1266,7 @@ impl Conversation {
     }
 
     /// Start the turn's clock and take its line out of the queue.
-    fn turn_started(&mut self, turn_id: TurnId) -> bool {
+    fn turn_started(&mut self, turn_id: TurnId, at: Option<i64>) -> bool {
         // Nothing has arrived yet, so the most the surface can say is that
         // it is working on it. The turn's own clock starts here, before
         // the first byte of anything, because that wait is the one a
@@ -1280,7 +1275,8 @@ impl Conversation {
         self.model_failure = None;
         self.turn = Some(turn_id);
         self.turn_start = self.blocks.end();
-        self.turn_since = Some(Instant::now());
+        self.log_end = None;
+        self.turn_since = self.began(at);
         self.turn_ms = Some(0);
         self.thinking = None;
         // The turn that just started is the oldest one waiting, and the
@@ -1381,6 +1377,7 @@ impl Conversation {
         description: String,
         command: String,
         person: bool,
+        at: Option<i64>,
     ) -> bool {
         self.set_status(Status::Executing);
         // A call the model was writing has the row it was written on, and
@@ -1412,7 +1409,7 @@ impl Conversation {
             // with its output showing rather than behind a key.
             expanded: person,
             phase: 0,
-            started: Some(Instant::now()),
+            started: self.began(at),
             person,
             questions: 0,
             background_jobs: 0,
@@ -1655,6 +1652,7 @@ impl Conversation {
         // that started before this one finished is already streaming, and
         // closing its reply would split it in two.
         self.last = Some(reason);
+        self.log_end = Some(reason);
         if !self.replaying {
             self.ended = Some((Work::Turn, Ending::of_turn(reason)));
         }
@@ -2067,6 +2065,7 @@ impl Conversation {
         self.command = shifted(self.command, at);
         self.compacting.shift(at);
         self.own.shift(at);
+        self.agents.values_mut().for_each(|agent| agent.shift(at));
         if self.turn_start > at {
             self.turn_start -= 1;
         }
@@ -2330,7 +2329,6 @@ impl Conversation {
     /// Where the last line of the person's is.
     pub(super) fn last_line(&self) -> Option<usize> {
         self.blocks
-            .iter()
             .rposition(|block| matches!(block, Block::User { .. }))
     }
 
@@ -2361,7 +2359,7 @@ impl Conversation {
     /// Keep the frozen rows of the block at `at` as they were, before it changes.
     /// Every change to a settled block that leaves the view frozen goes through
     /// here first.
-    fn preserve(&mut self, at: usize) {
+    pub(super) fn preserve(&mut self, at: usize) {
         if let Some(snapshot) = &mut self.frozen {
             snapshot.preserve(self.blocks.all(), at);
         }

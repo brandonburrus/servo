@@ -194,6 +194,51 @@ async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
     assert_eq!(seqs, [1, 2]);
 }
 
+/// A surface that joins is given the end of the log and then what follows, and asks for
+/// the rest of it.
+#[tokio::test]
+async fn a_surface_that_joins_reads_the_log_in_pages() {
+    let turn_starts = |turn: &str| CommittedPayload::TurnStarted {
+        turn_id: TurnId::from(turn),
+    };
+    let session = FakeSession::new(test_fold);
+    for turn in ["1", "2", "3", "4"] {
+        session.commit(turn_starts(turn));
+    }
+    let numbers = |page: &HistoryPage| {
+        let numbers = page.events.iter().filter_map(Event::seq);
+        (numbers.collect::<Vec<_>>(), page.more)
+    };
+    // The first event is the one that says what the session is.
+    let mut joined = session
+        .watch(WatchFrom::Newest(2))
+        .await
+        .expect("it is joined");
+    assert_eq!(numbers(&joined.moment.page), (vec![4, 5], true));
+    assert_eq!(joined.moment.position, 5);
+    let older = session.history(4, 2).await.expect("a page");
+    assert_eq!(numbers(&older), (vec![2, 3], true));
+    let oldest = session.history(2, 2).await.expect("a page");
+    assert_eq!(numbers(&oldest), (vec![1], false));
+    assert_eq!(
+        numbers(&session.history(1, 2).await.expect("a page")),
+        (vec![], false)
+    );
+
+    session.commit(turn_starts("5"));
+    let Some(StreamItem::Event { event, .. }) = joined.events.next().await else {
+        panic!("it goes on");
+    };
+    assert_eq!(event.seq(), Some(6), "nothing is given twice");
+
+    let back = session
+        .watch(WatchFrom::After(4))
+        .await
+        .expect("it is joined");
+    assert_eq!(numbers(&back.moment.page), (vec![5, 6], true));
+    assert!(session.watch(WatchFrom::After(7)).await.is_err());
+}
+
 #[tokio::test]
 async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
     let session = FakeSession::new(test_fold);

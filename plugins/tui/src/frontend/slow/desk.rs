@@ -244,7 +244,8 @@ impl Desk {
             Call::Command => desk.sends("/work"),
             Call::Completions => desk.writes("/work it is "),
             Call::Files => desk.writes("read @"),
-            Call::Open | Call::Subscribe | Call::Permissions | Call::Close => desk.sends("/new"),
+            Call::Open | Call::Watch | Call::Permissions | Call::Close => desk.sends("/new"),
+            Call::History => panic!("a session with a long log is opened by the test itself"),
             Call::Presentation => panic!("a call that blocks its thread needs `on_threads`"),
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),

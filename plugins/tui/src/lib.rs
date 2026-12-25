@@ -25,6 +25,7 @@ mod held;
 mod highlight;
 mod history;
 mod input;
+mod joining;
 mod keybinds;
 mod keymap;
 mod keymap_file;

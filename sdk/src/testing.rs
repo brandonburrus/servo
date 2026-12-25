@@ -26,9 +26,9 @@ use crate::{
     TurnReason, Usage,
 };
 use crate::{
-    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
-    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    Spawned, StreamItem, TurnOutcome,
+    ChildSpec, CreateOpts, EndReason, Error, EventStream, HistoryPage, ListFilter, Listing,
+    ModelInfo, Moment, Opened, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle,
+    SessionSurfaces, Sessions, Spawned, StreamItem, TurnOutcome, WatchFrom, Watched,
 };
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -43,6 +43,13 @@ fn now_unix_us() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
         .unwrap_or_default()
+}
+
+/// The newest `limit` of `events` that come before the one numbered `before`.
+fn page_before(events: &[Event], before: u64, limit: usize) -> HistoryPage {
+    let end = events.partition_point(|event| event.seq().is_some_and(|seq| seq < before));
+    let start = end.saturating_sub(limit);
+    HistoryPage::new(events[start..end].to_vec(), start > 0)
 }
 
 /// Folds committed events into the snapshot [`FakeSession::snapshot`] returns.
@@ -1142,6 +1149,35 @@ impl SessionDriver for FakeSession {
         )
         .boxed();
         Ok(stream::iter(replay).chain(rest).boxed())
+    }
+
+    /// The log and the stream are a real session's. Nothing is under way and nothing waits:
+    /// it does not keep what it broadcast and has not committed.
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        let events = Self::lock(&self.events).clone();
+        let position = events.iter().rev().find_map(Event::seq).unwrap_or(0);
+        let page = match from {
+            WatchFrom::Newest(limit) => page_before(&events, u64::MAX, limit),
+            WatchFrom::After(seq) if seq > position => {
+                return Err(Error::Invalid(format!(
+                    "the session's last event is {position}, which is before {seq}"
+                )));
+            }
+            WatchFrom::After(seq) => {
+                let after = events
+                    .iter()
+                    .filter(|event| event.seq() > Some(seq))
+                    .count();
+                page_before(&events, u64::MAX, after)
+            }
+        };
+        // What is committed from here on is read back from the log if the stream is late.
+        let stream = self.subscribe(Some(position)).await?;
+        Ok(Watched::new(Moment::new(page, position), stream))
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        Ok(page_before(&Self::lock(&self.events), before, limit))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

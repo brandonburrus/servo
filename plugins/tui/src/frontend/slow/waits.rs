@@ -299,7 +299,7 @@ async fn placing_a_session_for_a_skill_does_not_hold_the_surface() {
 
 #[tokio::test(start_paused = true)]
 async fn reading_another_session_does_not_hold_the_surface() {
-    switches_past(Call::Subscribe, Desk::stuck_on(Call::Subscribe).await).await;
+    switches_past(Call::Watch, Desk::stuck_on(Call::Watch).await).await;
 }
 
 #[tokio::test(start_paused = true)]

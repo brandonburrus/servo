@@ -248,7 +248,7 @@ async fn asking_to_leave_while_a_session_is_placed_counts_the_prompt() {
 /// A line sent while the next session is read is for that one.
 #[tokio::test(start_paused = true)]
 async fn a_line_sent_while_a_session_is_read_goes_to_that_session() {
-    let desk = Desk::stuck_on(Call::Subscribe).await;
+    let desk = Desk::stuck_on(Call::Watch).await;
     // The host of this test has a status that takes the row.
     desk.until("what it waits for", |desk| {
         desk.shared.app().activity.as_deref() == Some("Opening the session")
@@ -258,7 +258,7 @@ async fn a_line_sent_while_a_session_is_read_goes_to_that_session() {
     desk.settles().await;
     assert!(desk.host.did().is_empty(), "{:?}", desk.host.did());
 
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.until("the prompt", |desk| {
         desk.host.did().contains(&"send fix it".to_owned())
     })
@@ -271,13 +271,13 @@ async fn a_line_sent_while_a_session_is_read_goes_to_that_session() {
 #[tokio::test(start_paused = true)]
 async fn a_session_opened_beside_a_turn_takes_only_what_the_command_said() {
     let desk = Desk::in_a_turn().await;
-    desk.gates.hold(Call::Subscribe);
+    desk.gates.hold(Call::Watch);
     desk.sends("/new");
-    desk.until_stuck(Call::Subscribe).await;
+    desk.until_stuck(Call::Watch).await;
     desk.sends("start over");
     desk.settles().await;
 
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.until("the prompt", |desk| {
         desk.host.did().contains(&"send start over".to_owned())
     })
@@ -299,9 +299,9 @@ async fn the_editor_does_not_open_while_a_session_is_placed() {
 async fn moving(line: &str) -> Desk {
     let desk = Desk::open().await;
     *desk.host.moves.lock().expect("not poisoned") = true;
-    desk.gates.hold(Call::Subscribe);
+    desk.gates.hold(Call::Watch);
     desk.sends(line);
-    desk.until_stuck(Call::Subscribe).await;
+    desk.until_stuck(Call::Watch).await;
     desk
 }
 
@@ -328,7 +328,7 @@ async fn the_mode_chosen_while_a_prompt_moves_is_the_mode_it_runs_in() {
     let desk = moving("fix it").await;
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('p'));
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     assert_eq!(mode_of(&desk, 1), PermissionMode::Manual);
     assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
@@ -355,11 +355,11 @@ async fn the_mode_chosen_while_a_prompt_is_placed_is_the_mode_it_runs_in() {
 /// A press that the old session has not taken yet counts as well.
 #[tokio::test(start_paused = true)]
 async fn the_mode_chosen_while_another_session_opens_goes_with_the_person() {
-    let desk = Desk::stuck_on(Call::Subscribe).await;
+    let desk = Desk::stuck_on(Call::Watch).await;
     desk.gates.hold(Call::PermissionMode);
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('p'));
     desk.until_stuck(Call::PermissionMode).await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.settles().await;
     desk.gates.let_go(Call::PermissionMode);
     switched(&desk).await;
@@ -410,7 +410,7 @@ async fn a_prompt_does_not_go_to_a_session_that_refuses_the_mode_that_was_chosen
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('p'));
     desk.settles().await;
     desk.gates.refuse(Call::PermissionMode, "the log is full");
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     desk.shows("could not be changed").await;
     assert_eq!(desk.shared.app().input.text(), "fix it");
@@ -421,12 +421,12 @@ async fn a_prompt_does_not_go_to_a_session_that_refuses_the_mode_that_was_chosen
 #[tokio::test(start_paused = true)]
 async fn what_was_for_a_session_that_cannot_be_read_is_there_to_recall() {
     let desk = moving("fix it").await;
-    let elsewhere = Desk::stuck_on(Call::Subscribe).await;
+    let elsewhere = Desk::stuck_on(Call::Watch).await;
     for (desk, ahead) in [(desk, "fix it"), (elsewhere, "/new")] {
         desk.sends("then this");
         desk.writes("a draft");
         desk.settles().await;
-        desk.gates.refuse(Call::Subscribe, "the log is full");
+        desk.gates.refuse(Call::Watch, "the log is full");
         let shared = Arc::clone(&desk.shared);
         assert_eq!(desk.ends().await, 1);
         let recall = shared.app().history.entries().to_vec();
@@ -451,19 +451,19 @@ async fn lines_taken_back_while_a_session_is_read_say_so_in_it() {
     desk.settles().await;
     desk.press(KeyCode::Esc);
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     desk.says_once("because you asked to stop").await;
     assert_eq!(desk.shared.app().input.text(), "fix it\nthen this");
     assert_eq!(desk.host.did(), ["close session-0"]);
 
-    let desk = Desk::stuck_on(Call::Subscribe).await;
+    let desk = Desk::stuck_on(Call::Watch).await;
     desk.sends("fix it");
     desk.sends("!make");
     desk.settles().await;
     desk.press(KeyCode::Esc);
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     desk.shows("1 command was not run").await;
     assert_eq!(desk.shared.app().input.text(), "fix it");
@@ -487,7 +487,7 @@ async fn leaving_while_a_session_is_read_closes_both_and_keeps_the_prompt() {
     let desk = moving("fix it").await;
     desk.shared.app().quit = true;
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     desk.until("the end", Desk::has_ended).await;
     let mut did = desk.host.did();
     did.sort();
@@ -515,7 +515,7 @@ async fn words_sent_while_a_session_is_read_join_its_first_turn() {
     let desk = moving("fix it").await;
     desk.sends("use tabs");
     desk.settles().await;
-    desk.gates.let_go(Call::Subscribe);
+    desk.gates.let_go(Call::Watch);
     switched(&desk).await;
     let did = desk.host.did();
     let sent: Vec<_> = did.iter().filter(|did| !did.starts_with("close")).collect();

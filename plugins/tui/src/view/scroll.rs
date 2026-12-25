@@ -33,6 +33,8 @@ pub(super) struct Sheet<'a> {
     pub(super) blocks: BlocksRef<'a>,
     pub(super) layout: &'a [Unit],
     pub(super) kept: Option<&'a Snapshot>,
+    /// Whether the marker above the rows is there even over the first of them.
+    pub(super) marked: bool,
 }
 
 impl Sheet<'_> {
@@ -126,14 +128,20 @@ impl Sheet<'_> {
 
     /// Whether the transcript has rows above `at`.
     pub(super) fn has_above(&mut self, at: Pos) -> bool {
-        self.above(at, 1).is_some()
+        self.reaches(at, 1)
+    }
+
+    /// Whether the transcript has as many as `rows` above `at`.
+    pub(super) fn reaches(&mut self, at: Pos, rows: usize) -> bool {
+        self.above(at, rows).is_some()
     }
 
     /// The first row of a window `height` tall that ends where the transcript
     /// does, giving one row to the marker above it.
     pub(super) fn bottom(&mut self, height: usize) -> Pos {
         let end = self.end();
-        if self.above(end, height).is_none() {
+        let room = height.saturating_sub(usize::from(self.marked));
+        if !self.reaches(end, room) {
             return self.first();
         }
         self.back(end, height.saturating_sub(2))
