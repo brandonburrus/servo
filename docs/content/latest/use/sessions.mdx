@@ -11,8 +11,8 @@ sessions.
 
 ## Resume a session
 
-Leave a session with `/quit` or `Ctrl+C`. From the same project folder, reopen
-the most recent session you started:
+Leave a session with `/quit` or `Ctrl+C`. From any folder of the same project,
+reopen the most recent session you started:
 
 ```sh
 servo -r
@@ -44,8 +44,8 @@ servo run -r "Now run the failing test by itself."
 servo run -r <id> "Try the other approach."
 ```
 
-Without an ID, `-r` picks the latest session you started in the working
-directory. Sessions Servo creates on its own are not picked without an ID, and
+Without an ID, `-r` picks the latest session you started in this project.
+Sessions Servo creates on its own are not picked without an ID, and
 `servo session ls` still lists them.
 
 A script that runs often can fill that list with conversations nobody will
@@ -62,12 +62,17 @@ for what happens to worktrees and to a run that is killed.
 
 ## List and name sessions
 
-List sessions for the current directory, or every directory:
+List sessions for the project you are in, or for every directory:
 
 ```sh
 servo session ls
 servo session ls --all
 ```
+
+In a git repository, the project is the whole checkout, so it does not matter
+which of its folders you are in. Each [worktree](/docs/use/worktrees/) is a
+checkout of its own. Outside a repository, only sessions started in the same
+folder count.
 
 A new session is titled from its first message. Set `session.auto_title` to
 `false` in [`config.json`](/reference/configuration/config-json/#session) to

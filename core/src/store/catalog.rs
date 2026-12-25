@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use servo_agent_sdk::resume;
+
 use super::*;
 
 impl SessionStore {
@@ -365,8 +367,9 @@ impl SessionStore {
         held_by(id, &path, file)
     }
 
-    /// The newest session a person started in `cwd`, which is what `--resume`
-    /// means, and the directories a listing had to leave out while choosing it.
+    /// The newest session a person started in the checkout `cwd` is in, or in `cwd`
+    /// itself outside one, which is what `--resume` means, and the directories a
+    /// listing had to leave out while choosing it.
     ///
     /// A child, a session whose index names a `parent_id` at any depth, is never
     /// the answer: a plugin started it for a conversation that is not its own to
@@ -402,7 +405,7 @@ impl SessionStore {
     pub fn latest_in(&self, cwd: &str) -> Result<(SessionId, Vec<Skipped>), StoreError> {
         let Listed {
             entries, skipped, ..
-        } = self.list(Some(cwd))?;
+        } = self.list_here(cwd)?;
         let (children, started): (Vec<_>, Vec<_>) = entries
             .into_iter()
             .partition(|meta| meta.parent_id.is_some());
@@ -414,7 +417,8 @@ impl SessionStore {
         match skipped.into_iter().next() {
             Some(skipped) => Err(skipped.error),
             None => Err(StoreError::NothingToResume {
-                cwd: cwd.to_owned(),
+                cwd: resume::checkout(Path::new(cwd))
+                    .map_or_else(|| cwd.to_owned(), |root| root.display().to_string()),
                 only_children: !children.is_empty(),
             }),
         }
@@ -476,16 +480,43 @@ impl SessionStore {
     /// trusted from a cache the writer may not have reached yet. Only a log with
     /// no readable record falls back to the cached `updated_at`.
     pub fn list(&self, cwd: Option<&str>) -> Result<Listed, StoreError> {
+        // Resolved once: every entry is compared against the same question, and
+        // the answer does not change inside one walk.
+        let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
+        let mut resolved_stored = BTreeMap::new();
+        self.list_where(|stored| {
+            asked.as_ref().is_none_or(|(cwd, resolved)| {
+                same_workspace(stored, cwd, resolved.as_deref(), &mut resolved_stored)
+            })
+        })
+    }
+
+    /// The sessions started anywhere in the checkout `cwd` is in, newest activity
+    /// first, or those started in `cwd` itself outside a repository.
+    ///
+    /// Another worktree of the repository is another checkout, and so is a
+    /// repository cloned inside this one. A session whose directory is gone is in no
+    /// checkout: nothing says which one it was in.
+    pub fn list_here(&self, cwd: &str) -> Result<Listed, StoreError> {
+        let Some(here) = resume::checkout(Path::new(cwd)) else {
+            return self.list(Some(cwd));
+        };
+        // Many sessions share a directory, and finding its checkout reads the disk.
+        let mut in_checkout = BTreeMap::new();
+        self.list_where(|stored| {
+            *in_checkout
+                .entry(stored.to_owned())
+                .or_insert_with(|| resume::checkout(Path::new(stored)).as_ref() == Some(&here))
+        })
+    }
+
+    /// The walk behind every listing, over the sessions whose directory is `wanted`.
+    fn list_where(&self, mut wanted: impl FnMut(&str) -> bool) -> Result<Listed, StoreError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Listed::default()),
             Err(error) => return Err(StoreError::io(&self.root, error)),
         };
-
-        // Resolved once: every entry is compared against the same question, and
-        // the answer does not change inside one walk.
-        let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
-        let mut resolved_stored = BTreeMap::new();
 
         let mut listed = Listed::default();
         for entry in entries {
@@ -506,9 +537,7 @@ impl SessionStore {
                     continue;
                 }
             };
-            if asked.as_ref().is_none_or(|(cwd, resolved)| {
-                same_workspace(&meta.cwd, cwd, resolved.as_deref(), &mut resolved_stored)
-            }) {
+            if wanted(&meta.cwd) {
                 if unsaved {
                     listed.unsaved.push(meta);
                 } else {

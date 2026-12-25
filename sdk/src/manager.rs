@@ -378,9 +378,10 @@ impl WorktreeRemoved {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ResumeTarget {
-    /// The newest session a person started in the directory asked about. A child
-    /// session a plugin started is never chosen; it is resumed by its id, while the
-    /// session that started it is still stored.
+    /// The newest session a person started in the checkout the directory asked about
+    /// is in, or in that directory outside a repository. A child session a plugin
+    /// started is never chosen; it is resumed by its id, while the session that
+    /// started it is still stored.
     Latest,
     /// A session by id, or by a prefix of one long enough to name it alone.
     Id(String),

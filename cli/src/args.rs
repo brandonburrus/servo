@@ -442,7 +442,7 @@ pub(crate) struct RunArgs {
     /// `--effort/--thinking`: the reasoning level this run asks for.
     pub effort: Option<ReasoningEffort>,
     /// `--resume [<id>]`: continue a stored session, or the latest one a person
-    /// started in this directory when no id is given.
+    /// started in this checkout when no id is given.
     pub resume: Option<Resume>,
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
@@ -470,7 +470,7 @@ pub(crate) struct RunArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Resume {
     /// `--resume` alone: the latest session a person started in the current
-    /// directory. A child session a plugin started is never the latest.
+    /// checkout, or directory outside one. A child session a plugin started is never the latest.
     Latest,
     Id(String),
 }
@@ -1947,7 +1947,7 @@ Options:
   -r, --resume [<session>]
                          With no command: open a stored session in the terminal,
                          by its id or words from its title, or the latest one a
-                         person started in this directory
+                         person started in this checkout
       --permissions <mode>
                          With no command: start the session in permission mode
                          `all` or `manual`
@@ -2042,7 +2042,7 @@ Options:
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
   -r, --resume [<id>]   Continue a session: the id after a space or `=`, or the
-                        latest one started in this directory by a person, not a
+                        latest one started in this checkout by a person, not a
                         child session (a child resumes by its id while the
                         session that started it is still stored)
       --no-session      Delete the session and those of its agents when the run
@@ -2089,7 +2089,9 @@ Sub-commands:
 pub(crate) const SESSION_LS_HELP: &str = "\
 Usage: servo session ls [options]
 
-List sessions, newest first. By default only those started in this directory.
+List sessions, newest first. By default only those started in this git checkout,
+in any of its folders, or in this directory outside one. Other worktrees are other
+checkouts.
 Aliases: `list`.
 
 Options:
@@ -2107,7 +2109,7 @@ Arguments:
   <session>    A session id, or enough of one to name it, as `servo session ls`
                prints it; or words from the title of a session in this repository,
                its worktrees included. Without it, the latest session a person
-               started in this directory
+               started in this checkout, or in this directory outside git
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.

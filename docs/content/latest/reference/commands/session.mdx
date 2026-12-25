@@ -18,8 +18,9 @@ Without a subcommand it lists sessions, newest first.
 
 ## `servo session ls [--all] [--json]`
 
-Aliases: `list`. By default only sessions started in the current directory,
-including the ones a plugin spawned. `--all` includes every directory.
+Aliases: `list`. By default only sessions started
+[here](#which-sessions-are-here), including the ones a plugin spawned. `--all`
+includes every directory.
 
 A session whose log cannot be read, or whose `session.created` names a schema
 newer than this build reads, is skipped with a warning on stderr and the
@@ -54,6 +55,17 @@ The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
 from.
 
+## Which sessions are here
+
+`servo session ls` without `--all`, and a resume without an id, cover the git
+checkout you are in: sessions started in its root or in any folder below it.
+
+- Another worktree of the repository is another checkout. So is a repository or
+  submodule inside this one.
+- Outside a git repository, only sessions started in exactly this directory count.
+- A session whose directory no longer exists is in no checkout.
+  `servo session ls --all` still lists it.
+
 ## `servo session resume [<session>]`
 
 Resumes a session in the terminal, keeping its transcript. `servo --resume` and
@@ -65,8 +77,8 @@ servo -r 01K3TA          # by id, or enough of one to name a single session
 servo -r "login test"    # by words from its title
 ```
 
-Without `<session>`, it opens the most recent session a person started in this
-directory. A session a plugin spawned (one with a `parent_id`) is never chosen,
+Without `<session>`, it opens the most recent session a person started
+[here](#which-sessions-are-here). A session a plugin spawned (one with a `parent_id`) is never chosen,
 and resumes by its id while the session that started it is still stored.
 
 Words are matched against the titles of this repository's sessions, its
@@ -88,7 +100,8 @@ Hint: resume one by its id, or type more of its title
 ```
 
 The terminal surface and configuration layers come from the session's stored
-working directory, not the current one.
+working directory, not the current one. That holds for a session started in
+another folder of the checkout: it still runs in its own folder.
 
 A session started in a worktree resumes in that worktree, and a resume never
 creates another one.

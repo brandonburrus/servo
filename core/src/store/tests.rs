@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use servo_agent_sdk::{CallId, ContentPart, MsgId, TransientPayload};
@@ -1902,6 +1903,97 @@ fn a_directory_holding_only_children_has_nothing_to_resume_and_says_why() {
         said.contains("child"),
         "it says what was passed over: {said}"
     );
+}
+
+/// A folder under `base` that a session can be started in, with a `.git` of its own
+/// when `checkout` says it is the root of one.
+fn folder(base: &Path, path: &str, checkout: bool) -> String {
+    let folder = base.join(path);
+    let made = if checkout {
+        folder.join(".git")
+    } else {
+        folder.clone()
+    };
+    fs::create_dir_all(made).expect("a folder");
+    folder.to_str().expect("utf8").to_owned()
+}
+
+/// Where in a checkout a session was started does not hide it from a person who is
+/// somewhere else in it, and a checkout of its own keeps its own sessions.
+#[test]
+fn here_is_the_whole_checkout_and_no_other() {
+    let (_home, store) = store();
+    let work = tempfile::tempdir().expect("temp dir");
+    let base = work.path().canonicalize().expect("canonical");
+    let root = folder(&base, "repo", true);
+    let api = folder(&base, "repo/api/src", false);
+    let docs = folder(&base, "repo/docs", false);
+    let cloned = folder(&base, "repo/vendor/lib", true);
+    let worktree = folder(&base, "repo/worktrees/fix", true);
+    let mut started = BTreeMap::new();
+    for (hour, cwd) in [&root, &api, &cloned, &worktree].into_iter().enumerate() {
+        let at = format!("2026-12-09T1{hour}:00:00.000Z");
+        started.insert(cwd.clone(), stored_until(&store, cwd, None, &at));
+    }
+    let here = |cwd: &str| -> Vec<SessionId> {
+        let listed = store.list_here(cwd).expect("list").entries;
+        listed.into_iter().map(|meta| meta.id).collect()
+    };
+
+    for cwd in [&root, &api, &docs] {
+        assert_eq!(
+            here(cwd),
+            [started[&api].clone(), started[&root].clone()],
+            "{cwd}"
+        );
+        assert_eq!(
+            store.latest_in(cwd).expect("latest").0,
+            started[&api],
+            "{cwd}"
+        );
+    }
+    assert_eq!(here(&cloned), [started[&cloned].clone()]);
+    assert_eq!(here(&worktree), [started[&worktree].clone()]);
+    // The exact folder is still what a filter by folder asks for.
+    let exact = store.list(Some(&docs)).expect("list").entries;
+    assert!(exact.is_empty(), "{exact:?}");
+}
+
+/// Without a checkout there is nothing to say two folders belong together.
+#[test]
+fn outside_a_repository_here_is_the_folder_itself() {
+    let (_home, store) = store();
+    let work = tempfile::tempdir().expect("temp dir");
+    let base = work.path().canonicalize().expect("canonical");
+    let notes = folder(&base, "notes", false);
+    let inner = folder(&base, "notes/today", false);
+    let id = stored_until(&store, &notes, None, "2026-12-09T10:00:00.000Z");
+
+    assert_eq!(store.latest_in(&notes).expect("latest").0, id);
+    assert!(matches!(
+        store.latest_in(&inner),
+        Err(StoreError::NothingToResume { cwd, .. }) if cwd == inner
+    ));
+}
+
+/// A session whose folder is gone could have been in any checkout, so none claims
+/// it, and the refusal names the checkout that was searched.
+#[test]
+fn a_session_whose_folder_is_gone_is_in_no_checkout() {
+    let (_home, store) = store();
+    let work = tempfile::tempdir().expect("temp dir");
+    let base = work.path().canonicalize().expect("canonical");
+    let root = folder(&base, "repo", true);
+    let sub = folder(&base, "repo/sub", false);
+    let gone = format!("{root}/gone");
+    stored_until(&store, &gone, None, "2026-12-09T10:00:00.000Z");
+
+    assert!(store.list_here(&root).expect("list").entries.is_empty());
+    assert_eq!(store.list(None).expect("list").entries.len(), 1);
+    assert!(matches!(
+        store.latest_in(&sub),
+        Err(StoreError::NothingToResume { cwd, .. }) if cwd == root
+    ));
 }
 
 #[test]

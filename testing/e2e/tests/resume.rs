@@ -3,6 +3,8 @@
 
 #![cfg(unix)]
 
+use std::path::Path;
+
 use servo_agent_e2e::common::agents::{Workspace, says};
 use servo_agent_e2e::common::mock::Mock;
 
@@ -55,4 +57,47 @@ fn a_run_continues_the_session_named_after_the_flag() {
     assert_eq!(alone.status.code(), Some(2), "{said}");
     assert!(said.contains("looks like a session id"), "{said}");
     assert_eq!(mock.requests().len(), 3, "the lone id was not sent");
+}
+
+/// What `servo session ls` lists from `folder`, as `id cwd`.
+fn listed(work: &Workspace, mock: &Mock, folder: &Path) -> Vec<(String, String)> {
+    let mut command = work.command(mock);
+    command
+        .current_dir(folder)
+        .args(["session", "ls", "--json"]);
+    let output = command.output().expect("servo runs");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).expect("a row");
+            let field = |name: &str| row[name].as_str().expect("text").to_owned();
+            (field("id"), field("cwd"))
+        })
+        .collect()
+}
+
+/// Any folder of a checkout finds the sessions of all of it, a resumed one still runs
+/// where it started, and another worktree has sessions of its own.
+#[test]
+fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two"), says("three")]);
+    work.write("api/main.rs", "");
+    work.succeeds(&mock, &["run", "repair the parser"]);
+    let parser = work.session_of("repair the parser");
+    work.succeeds(&mock, &["run", "--worktree=fix", "tidy the docs"]);
+    let api = work.project.join("api");
+
+    let project = work.project.display().to_string();
+    assert_eq!(listed(&work, &mock, &api), [(parser, project)]);
+    let mut run = work.command(&mock);
+    run.current_dir(&api).args(["run", "-r", "run the tests"]);
+    let output = run.output().expect("servo runs");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
+    assert!(log.contains("run the tests"), "{log}");
+    let worktree = listed(&work, &mock, &work.worktree("fix"));
+    assert_eq!(worktree.len(), 1, "{worktree:?}");
+    assert_eq!(worktree[0].0, work.session_of("tidy the docs"));
 }

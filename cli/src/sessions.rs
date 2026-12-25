@@ -240,8 +240,11 @@ fn warn_skipped(skipped: &Skipped) {
 /// listing: the rest of the store is still what the person asked to see.
 pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
-    let filter = (!all).then_some(cwd.as_str());
-    let listed = store.list(filter).map_err(fail)?;
+    let listed = match all {
+        true => store.list(None),
+        false => store.list_here(&cwd),
+    }
+    .map_err(fail)?;
     for skipped in &listed.skipped {
         warn_skipped(skipped);
     }
