@@ -472,6 +472,19 @@ impl std::fmt::Debug for ConfiguredProviders {
     }
 }
 
+/// Refuse a `tool_choice` that `model` rejects, for a model a session talks to. A
+/// summarizer or a titler offers no tool, so its request carries no choice.
+fn refuse_forced_call(
+    model: &str,
+    endpoint: &Endpoint,
+    reasoning: &crate::config::ReasoningProfile,
+) -> Result<()> {
+    if endpoint.api != MESSAGES_API {
+        return Ok(());
+    }
+    messages::refuse_forced_call(model, &reasoning.request, &endpoint.extra_body)
+}
+
 impl ConfiguredProviders {
     /// Providers resolved against `config`, with `env` the environment a key and
     /// an endpoint may come from, and the secret store a keychain-backed key is
@@ -548,6 +561,7 @@ impl ConfiguredProviders {
         // `SERVO_BASE_URL` can point a provider somewhere its config does not say.
         reasoning.dialect.google_response_format =
             takes_google_response_format(&endpoint.api, &endpoint.base_url);
+        refuse_forced_call(&model.id, &endpoint, &reasoning)?;
         let provider = Arc::new(LazyProvider {
             providers: self.clone(),
             id: endpoint.api.clone(),
@@ -639,9 +653,11 @@ impl ConfiguredProviders {
     ///
     /// # Errors
     ///
-    /// The configured api has no enabled factory.
+    /// The configured api has no enabled factory, or the model rejects a setting.
     pub fn lazy_primary(&self) -> Result<Arc<dyn Provider>> {
-        self.lazy_provider(self.config.model.clone(), self.config.endpoint.clone())
+        let (model, endpoint) = (&self.config.model, &self.config.endpoint);
+        refuse_forced_call(&model.id, endpoint, &self.config.reasoning_profile(model))?;
+        self.lazy_provider(model.clone(), endpoint.clone())
     }
 
     /// A summarizer provider that resolves its role endpoint on first use.

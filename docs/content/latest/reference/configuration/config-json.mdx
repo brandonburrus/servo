@@ -236,6 +236,10 @@ The same settings apply as for `chat_completions`, with these differences:
 - **Request settings**: `seed`, and `temperature`, `top_p`, or `top_k` in
   `extra_body`, are refused, because the API does not take them. So is a
   `response_format` of `"json_object"`; use `json_schema`.
+- **Forced tool calls**: Claude Opus and Sonnet from 5.5, and Fable and Mythos from
+  5.1, do not take a `tool_choice` of `"required"`. Servo refuses it for them when a
+  session starts or you switch to the model, and refuses the API's own `any` and
+  `tool` forms in `extra_body`. Use `"auto"`, and ask for the tool in your prompt.
 - **Reasoning effort**: an `effort` in `extra_body.output_config` is never sent, and
   Servo warns about one at startup. Declare the levels in
   `capabilities.reasoning.efforts` instead.
@@ -556,9 +560,8 @@ out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no
 `tool_choice`, and the turn ends when the model answers. A retry of the first
-request keeps it. `"auto"` and `"none"` go on every request. Some Claude models refuse
-`"required"`, among them Opus 5.6 and Sonnet 5.6, and the turn then ends with the
-endpoint's error. The summarizer requests of a
+request keeps it. `"auto"` and `"none"` go on every request. Some Claude models do not
+take `"required"`, and Servo [refuses it](#the-messages-api) for them. The summarizer requests of a
 [compaction](/reference/built-in-plugins/compaction/), and the request for a
 session title, are sent no `response_format`, not even one set in `extra_body`, so
 the summary and the title stay plain text.

@@ -267,9 +267,10 @@ sent. The fields were checked against each vendor's documentation on 2026-12-24.
 | `seed` | Refused | Refused | `generation_config.seed` | `generationConfig.seed` |
 | `max_completion_tokens` | `max_tokens` | `max_output_tokens` | `generation_config.max_output_tokens` | `generationConfig.maxOutputTokens` |
 
-- **Not built yet: `required` is refused for a Claude model that rejects it**: Opus and Sonnet from 5.5, and
-  Fable and Mythos from 5.1. Today it is sent and Claude answers with an error. Others answer a forced call
-  with no thinking.
+- **`required` is refused for a Claude model that rejects it**: Opus and Sonnet from 5.5, and Fable and
+  Mythos from 5.1, whatever their thinking setting. So is a forced call that `extra_body` or a hook writes in
+  the API's own form. The refusal comes when a session starts or changes model, and before a request a hook
+  changed. A model name Servo cannot read a version from is sent. Others answer a forced call with no thinking.
 - **`responses` always sends `strict`**, `false` when `strict_tools` is off. Left out, OpenAI makes the
   schema strict by itself, which changes what the model may leave out.
 - **`caching.mode`** on `messages` is `markers` unless set, and `prefix` and `none` send no breakpoint.

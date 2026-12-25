@@ -933,6 +933,55 @@ fn a_parameter_the_messages_api_lacks_is_refused_before_the_first_request() {
 }
 
 #[test]
+fn a_forced_tool_call_a_claude_model_rejects_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |api: &str, model: &str, choice: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "claude/{model}"}}, "providers": {{"claude": {{
+                    "api": "{api}", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "models": {{"{model}": {{"request": {{"tool_choice": "{choice}"}}}}}}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        let providers = ConfiguredProviders::new(config, sources.env, None).with_factories([
+            Arc::new(super::MessagesFactory) as Arc<dyn ProviderFactory>,
+            Arc::new(super::ChatCompletionsFactory),
+        ]);
+        let started = providers
+            .lazy_primary()
+            .map(|provider| provider.id().to_owned());
+        let switched = providers
+            .resolve(&format!("claude/{model}"))
+            .map(|(provider, _, _)| provider.id().to_owned());
+        assert_eq!(
+            started.as_ref().map_err(ToString::to_string),
+            switched.as_ref().map_err(ToString::to_string),
+            "a session starts on a model exactly when it can switch to it"
+        );
+        started
+    };
+    let error = resolve("messages", "claude-opus-5-6", "required").expect_err("refused");
+    let said = error.to_string();
+    assert!(said.contains("claude-opus-5-6"), "{said}");
+    assert!(said.contains("tool_choice"), "{said}");
+    for (api, model, choice) in [
+        ("messages", "claude-opus-5-6", "auto"),
+        ("messages", "claude-haiku-5-5", "required"),
+        // Another API's endpoint may take it, whatever the model is called there.
+        ("chat_completions", "claude-opus-5-6", "required"),
+    ] {
+        assert_eq!(resolve(api, model, choice).expect("resolves"), api);
+    }
+}
+
+#[test]
 fn what_the_responses_api_would_store_is_refused_before_the_first_request() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let resolve = |extra: &str| {

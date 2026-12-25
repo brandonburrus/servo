@@ -176,6 +176,95 @@ fn a_setting_the_api_cannot_honor_is_refused() {
     }
 }
 
+/// Encode a request with a tool for `model`, asked for with `params` and `extra_body`.
+fn encode_with_tool(model: &str, params: Value, extra_body: Value) -> Result<WireRequest> {
+    let mut request = request(params);
+    request.tools = servo_agent_sdk::ToolDefinition::bash();
+    Messages::with_key(&endpoint("http://h", extra_body), model, "k")
+        .expect("builds")
+        .encode(&request)
+}
+
+#[test]
+fn a_forced_tool_call_is_refused_for_a_model_that_rejects_it() {
+    for model in [
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-5-20261001",
+        "claude-sonnet-5-6",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+        "claude-opus-6",
+        "anthropic/claude-opus-5.6",
+        "anthropic.claude-sonnet-5-6-v1:0",
+        "Claude-Opus-5-6",
+    ] {
+        for forced in [
+            json!("required"),
+            json!({"type": "function", "function": {"name": "bash"}}),
+            json!({"type": "any"}),
+            json!({"type": "tool", "name": "bash"}),
+        ] {
+            let params = json!({"tool_choice": forced});
+            let error = encode_with_tool(model, params.clone(), json!({})).expect_err("refused");
+            let said = error.to_string();
+            assert!(!error.is_retryable());
+            for part in [model, "tool_choice", "\"auto\""] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
+            encode_with_tool(model, json!({}), params).expect_err("refused in extra_body");
+        }
+    }
+}
+
+#[test]
+fn a_forced_tool_call_is_sent_to_a_model_that_takes_it() {
+    for model in [
+        "claude-opus-5",
+        "claude-opus-5-20260401",
+        "claude-opus-4-8",
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-mythos-5",
+        "claude-mythos-preview",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5-20251001",
+        "claude-3-5-sonnet-20241022",
+        "claude-opus-latest",
+        "MiniMax-M3",
+    ] {
+        let wire = encode_with_tool(model, json!({"tool_choice": "required"}), json!({}))
+            .expect("encodes");
+        let body: Value = serde_json::from_slice(&wire.body).expect("json");
+        assert_eq!(body["tool_choice"], json!({"type": "any"}), "{model}");
+    }
+}
+
+#[test]
+fn a_tool_choice_that_forces_nothing_is_sent_to_every_model() {
+    let model = "claude-opus-5-6";
+    for choice in [
+        json!("auto"),
+        json!("none"),
+        json!({"type": "auto"}),
+        json!(null),
+    ] {
+        let params = json!({"tool_choice": choice});
+        encode_with_tool(model, params.clone(), json!({})).expect("encodes");
+        encode_with_tool(model, json!({}), params).expect("encodes");
+    }
+    // The setting wins over the endpoint's, so nothing forced is sent.
+    let forced = json!({"tool_choice": {"type": "any"}});
+    encode_with_tool(model, json!({"tool_choice": "auto"}), forced).expect("encodes");
+    // Without a tool the setting is not sent, so there is nothing to refuse.
+    Messages::with_key(&endpoint("http://h", json!({})), model, "k")
+        .expect("builds")
+        .encode(&request(json!({"tool_choice": "required"})))
+        .expect("encodes");
+}
+
 #[test]
 fn printing_the_provider_shows_no_credential() {
     let mut endpoint = endpoint(

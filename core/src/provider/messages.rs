@@ -96,6 +96,62 @@ pub(super) fn refuse_removed_params(body: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
+/// Refuse to force a tool call on a Claude model that answers one with a 400. Of
+/// the two places that can force it, `params` wins over `extra_body`, as it does in
+/// the body.
+pub(super) fn refuse_forced_call(
+    model: &str,
+    params: &Map<String, Value>,
+    extra_body: &Map<String, Value>,
+) -> Result<()> {
+    let set = |map: &Map<String, Value>| {
+        map.get("tool_choice")
+            .filter(|choice| !choice.is_null())
+            .cloned()
+    };
+    let forced = set(params)
+        .or_else(|| set(extra_body))
+        .is_some_and(|choice| {
+            let word = choice.as_str().or_else(|| choice["type"].as_str());
+            matches!(word, Some("required" | "any" | "tool" | "function"))
+        });
+    if forced && rejects_forced_calls(model) {
+        return Err(Error::Invalid(format!(
+            "{model} does not take a tool_choice that forces a tool call; set tool_choice to \
+             \"auto\", or remove it, in the model's request settings or the endpoint's extra_body"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `model` is a Claude model that rejects a forced tool call, whatever its
+/// thinking setting: Opus and Sonnet from 5.5, and Fable and Mythos from 5.1.
+///
+/// The version is the first number after `claude`, and the one right after it
+/// unless that is a release date. A name this cannot read is sent, so that a
+/// model Servo does not know is refused only by its own endpoint.
+fn rejects_forced_calls(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    let Some((_, name)) = model.rsplit_once("claude") else {
+        return false;
+    };
+    let words = || name.split(|c: char| !c.is_ascii_alphanumeric());
+    let Some(first) = words().find_map(|word| match word {
+        "opus" | "sonnet" => Some((5, 5)),
+        "fable" | "mythos" => Some((5, 1)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let mut version = words()
+        .skip_while(|word| word.parse::<u32>().is_err())
+        .map_while(|word| word.parse::<u32>().ok().filter(|_| word.len() <= 2));
+    let Some(major) = version.next() else {
+        return false;
+    };
+    (major, version.next().unwrap_or(0)) >= first
+}
+
 /// The refusals for a request about to be sent. The encoder does not make them, so
 /// a record of what an older build sent can always be encoded again.
 fn refuse_unsendable(params: &Map<String, Value>) -> Result<()> {
@@ -127,6 +183,10 @@ impl Provider for Messages {
 
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
         refuse_unsendable(&req.params)?;
+        // The encoder sends no choice of the request's when there is no tool.
+        if !req.tools.is_empty() {
+            refuse_forced_call(&self.model, &req.params, &self.extra_body)?;
+        }
         encoder::encode_body(&self.model, &self.extra_body, req)
     }
 

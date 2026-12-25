@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,
+  [provider APIs](tech/provider-apis.md#request-settings)), checked against Anthropic's documentation.
 - A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,
   `invalid_key`, and `invalid_request` apart ([provider APIs](tech/provider-apis.md#errors)). The table there
   no longer has a spend limit or a too-long input for `generate_content`, which Google does not tell apart.
