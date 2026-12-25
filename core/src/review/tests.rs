@@ -1,3 +1,5 @@
+mod source;
+
 use super::seen::{Seen, branch, read_scripts};
 use super::*;
 use crate::plugins::RedactionBoundary;
@@ -113,4 +115,70 @@ fn the_branch_is_read_from_a_checkout_and_from_a_worktree() {
     std::fs::write(git.join("HEAD"), "0123abcd\n").expect("written");
     assert_eq!(branch(&temp.path().join("main")), None);
     assert_eq!(branch(temp.path()), None);
+}
+
+struct Hides;
+
+impl servo_agent_sdk::Redactor for Hides {
+    fn id(&self) -> &'static str {
+        "hides"
+    }
+
+    fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+        let hidden = known.iter().fold(text.to_owned(), |text, secret| {
+            text.replace(secret.as_str(), "[hidden]")
+        });
+        let count = hidden.matches("[hidden]").count();
+        servo_agent_sdk::Redaction::new(hidden, count)
+    }
+}
+
+#[test]
+fn everything_shown_is_redacted() {
+    let mut seen = seen();
+    let secret = "sk-very-secret";
+    seen.line = format!("deploy {secret}");
+    seen.parts = vec![seen.line.clone()];
+    seen.facts = vec![format!("a fact with {secret}")];
+    seen.place.project = format!("/work/{secret}");
+    seen.place.branch = Some(secret.to_owned());
+    seen.said = vec![Said::answer(format!("is it {secret}?"), secret)];
+    seen.earlier = vec![EarlierCommand::new(format!("echo {secret}"), true)];
+    seen.refused = vec![OwnerRefusal::new(
+        format!("rm {secret}"),
+        Some(format!("not {secret}")),
+    )];
+    seen.scripts = vec![servo_agent_sdk::ReviewedScript::new(secret, secret)];
+    let redaction = RedactionBoundary::new(Some(Arc::new(Hides)), None);
+    redaction.add_seeds([secret]);
+    let auto = AutoConfig::default();
+    let request = seen.request(&auto, None, &redaction).expect("it fits");
+    let shown = format!("{request:?}");
+    assert!(!shown.contains(secret), "{shown}");
+    assert_eq!(request.scripts.len(), 1);
+}
+
+#[test]
+fn a_script_or_a_policy_that_does_not_fit_is_not_cut() {
+    let mut whole = seen();
+    whole.scripts = vec![servo_agent_sdk::ReviewedScript::new(
+        "a.sh",
+        "x".repeat(30_000),
+    )];
+    let request = shown(whole, &AutoConfig::default(), Some(8_000)).expect("it fits");
+    assert!(request.scripts.is_empty());
+    assert_eq!(
+        request.left_out,
+        ["The text of the script a.sh did not fit."]
+    );
+
+    let auto = AutoConfig {
+        allow: vec![ReviewPolicy {
+            text: "x".repeat(30_000),
+            source: None,
+            from_project: false,
+        }],
+        ..AutoConfig::default()
+    };
+    assert!(shown(seen(), &auto, Some(8_000)).is_none());
 }

@@ -265,7 +265,7 @@ impl Gate {
         let answers = futures::future::join_all(asks);
         tokio::time::timeout(UNDO_LIMIT, answers)
             .await
-            .is_ok_and(|answers| answers.contains(&true))
+            .is_ok_and(|answers| !answers.is_empty() && answers.iter().all(|undoes| *undoes))
     }
 
     async fn ask_reviewer(

@@ -8,7 +8,7 @@ use servo_agent_sdk::{
     UndoCheck,
 };
 
-use super::super::permission::tests::{Log, answered, config, run, session};
+use super::super::permission::tests::{Log, answered, config, run, session, session_over};
 use super::*;
 use crate::config::{AutoConfig, PermissionsConfig};
 use crate::permissions::Permissions;
@@ -67,7 +67,8 @@ impl UndoCheck for Undo {
     }
 }
 
-struct Checks(bool);
+/// Each says whether a change can be undone.
+struct Checks(&'static [bool]);
 
 #[async_trait]
 impl Plugin for Checks {
@@ -76,12 +77,14 @@ impl Plugin for Checks {
     }
 
     async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
-        registry.undo_check(Arc::new(Undo(self.0)));
+        for undoes in self.0 {
+            registry.undo_check(Arc::new(Undo(*undoes)));
+        }
         Ok(())
     }
 }
 
-fn contributions(can_undo: bool) -> Contributions {
+fn contributions(can_undo: &'static [bool]) -> Contributions {
     let mut registry = Registry::new("checks");
     let settings = PluginConfig::new(serde_json::Map::new());
     futures::FutureExt::now_or_never(Checks(can_undo).register(&mut registry, &settings))
@@ -90,7 +93,7 @@ fn contributions(can_undo: bool) -> Contributions {
     registry.into_contributions()
 }
 
-fn reviewing(reviewer: &Scripted, can_undo: bool) -> Reviewing {
+fn reviewing(reviewer: &Scripted, can_undo: &'static [bool]) -> Reviewing {
     Reviewing {
         judge: crate::decision::Judge {
             choice: crate::ModelChoice {
@@ -119,7 +122,7 @@ fn auto(lines: &[&str], says: Vec<Says>, asks: bool, log: &Log) -> (Session, Scr
     reviewer.says.lock().unwrap().extend(says);
     let mut session = session(lines, &PermissionsConfig::default(), asks, log);
     let permissions = Permissions::new(&config(PermissionMode::Auto, &[]));
-    permissions.reviewed_by(reviewing(&reviewer, false));
+    permissions.reviewed_by(reviewing(&reviewer, &[]));
     session.set_permissions(Arc::new(permissions));
     (session, reviewer)
 }
@@ -326,6 +329,116 @@ async fn a_message_from_the_owner_clears_what_was_flagged() {
     run(&mut session).await;
     assert_eq!(reviewer.saw.lock().unwrap().len(), 2);
     assert!(log.questions().is_empty());
+}
+
+/// Runs commands as they are and says that it confines them to the project.
+#[derive(Debug)]
+struct Confines(crate::LocalExecutor, NetworkPolicy);
+
+impl servo_agent_sdk::Executor for Confines {
+    fn id(&self) -> &str {
+        "confines"
+    }
+
+    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+        servo_agent_sdk::ExecutorInfo::new(true, "the project only")
+    }
+
+    fn spawn(
+        &self,
+        spec: servo_agent_sdk::SpawnSpec,
+    ) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+        self.0.spawn(spec)
+    }
+
+    fn posture(&self) -> SandboxPosture {
+        let mut posture = self.0.posture();
+        posture.sandboxed = true;
+        posture.summary = "the project only".to_owned();
+        posture.network = self.1.clone();
+        posture
+    }
+}
+
+/// The same as [`auto`], in a sandbox and with checks that say `can_undo`.
+fn confined(
+    lines: &[&str],
+    says: Vec<Says>,
+    can_undo: &'static [bool],
+    network: NetworkPolicy,
+    log: &Log,
+) -> (Session, Scripted) {
+    let reviewer = Scripted::default();
+    reviewer.says.lock().unwrap().extend(says);
+    let mut session = session_over(
+        Arc::new(Confines(crate::LocalExecutor::new(), network)),
+        lines,
+        &PermissionsConfig::default(),
+        servo_agent_sdk::ApprovalReport::new(servo_agent_sdk::ApprovalPolicy::Never),
+        log,
+    );
+    let permissions = Permissions::new(&config(PermissionMode::Auto, &[]));
+    permissions.reviewed_by(reviewing(&reviewer, can_undo));
+    session.set_permissions(Arc::new(permissions));
+    (session, reviewer)
+}
+
+#[tokio::test]
+async fn an_edit_runs_unreviewed_only_when_every_check_can_undo_it() {
+    // It says that the file must not be made, so nothing is left behind.
+    let line = "touch -c servo-review-test-file";
+    for (can_undo, reviews) in [
+        (&[true][..], 0),
+        (&[true, true], 0),
+        (&[true, false], 1),
+        (&[false], 1),
+        (&[], 1),
+    ] {
+        let log = Log::default();
+        let (mut session, reviewer) = confined(
+            &[line],
+            vec![Says::Fine],
+            can_undo,
+            NetworkPolicy::default(),
+            &log,
+        );
+        run(&mut session).await;
+        assert_eq!(log.started(), [line], "{can_undo:?}");
+        let saw = reviewer.saw.lock().unwrap();
+        assert_eq!(saw.len(), reviews, "{can_undo:?}");
+        if let Some(request) = saw.first() {
+            assert_eq!(
+                request.facts,
+                [
+                    "No checkpoint is known to hold servo-review-test-file, so a change there may \
+                  not be undone."
+                ]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_reviewer_is_told_what_the_sandbox_lets_a_line_reach() {
+    let mut listed = NetworkPolicy::default();
+    listed.mode = NetworkMode::Allowlist;
+    listed.allow = servo_agent_sdk::HostPort::parse("x.example:443")
+        .into_iter()
+        .collect();
+    let mut open = NetworkPolicy::default();
+    open.mode = NetworkMode::Open;
+    for (network, hosts) in [
+        (NetworkPolicy::default(), Some(Vec::new())),
+        (listed, Some(vec!["x.example:443".to_owned()])),
+        (open, None),
+    ] {
+        let log = Log::default();
+        let (mut session, reviewer) = confined(&["sleep 0"], vec![Says::Fine], &[], network, &log);
+        run(&mut session).await;
+        let saw = reviewer.saw.lock().unwrap();
+        assert_eq!(saw[0].place.sandbox.as_deref(), Some("the project only"));
+        assert_eq!(saw[0].place.hosts, hosts);
+    }
 }
 
 #[test]
