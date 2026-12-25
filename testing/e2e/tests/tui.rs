@@ -2024,6 +2024,7 @@ fn a_line_typed_over_a_running_turn_steers_it_by_default() {
     surface.wait_until_gone("Steering Messages");
     surface.wait_for("\u{25c6} use the v2 api");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let requests = mock.requests();
@@ -2076,6 +2077,7 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
 
     surface.wait_for("second answer");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let requests = mock.requests();
@@ -2117,6 +2119,7 @@ fn alt_enter_queues_a_line_when_enter_steers() {
 
     surface.wait_for("second answer");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let requests = mock.requests();
@@ -2173,6 +2176,7 @@ fn the_arrow_follows_the_held_modifier_where_the_terminal_reports_it() {
 
     surface.wait_for("second answer");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let requests = mock.requests();
@@ -2354,6 +2358,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
     surface.type_at("use the demo skill\r");
     surface.wait_for("Loaded and done.");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let shown = surface.screen.text();
     assert!(shown.contains("Loaded 1 skill"), "{shown}");
@@ -5421,6 +5426,7 @@ fn a_failed_command_does_not_ask_to_leave_the_sandbox() {
     surface.type_at("fail\r");
     surface.wait_for("told it failed");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -5472,6 +5478,7 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
         "the sandboxed command wrote an OSC 52 escape to the terminal"
     );
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -7187,6 +7194,7 @@ fn a_side_question_asked_over_a_running_turn_leaves_the_turn_alone() {
 
     surface.wait_for("the build finished");
     surface.wait_for(SETTLED);
+    surface.wait_until_idle();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     let requests = mock.requests();
@@ -7749,6 +7757,7 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
     surface.type_at("second line");
     surface.type_at("\r");
     surface.wait_for("recorded your answers");
+    surface.wait_until_idle();
     let screen = surface.screen.text();
     assert!(
         (1..=3).any(|n| screen.contains(&format!("Asked {n} question"))),

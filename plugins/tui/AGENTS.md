@@ -34,7 +34,10 @@ gotcha there unless it spans files.
   saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
   too, so a built-in whose only sign of success is a word calls `seen::done`, or
   the lines behind it come back. Work whose outcome lands later has to hold what is
-  sent meanwhile (`Calls::hold_lines`, `Settling`) and give it back when it fails.
+  sent meanwhile: `Attended::ahead` and `Kind::ahead` say what a line that is held waits
+  for, and the queue keeps that with the line, since nobody knows it any more once the
+  hold is over. A hold for an answer (`Ahead::Answer`) also gives back what was sent since
+  it was asked when it is a refusal (`give_back_since`).
   Whatever gives lines back says why (`App::give_back_after`, `give_back_because`), and
   says that work failed only when it did: `Ending::Unsaid` is no failure.
 - **A new send path calls `App::wire` once**, or the mentioned files are lost.
