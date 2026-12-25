@@ -56,8 +56,20 @@ pub(crate) fn program(root: &Path) -> PathBuf {
 }
 
 /// A program in `root` that does what `script` says.
+///
+/// What a host shows a notification with is replaced by programs that do nothing, or one
+/// that nobody attached to would put it on the screen of whoever runs the tests.
 pub(crate) fn scripted(root: &Path, script: &str) -> PathBuf {
-    let path = root.join("servo");
+    let notifiers = root.join("notifiers");
+    std::fs::create_dir_all(&notifiers).expect("a folder");
+    for name in ["osascript", "notify-send"] {
+        executable(notifiers.join(name), "exit 0");
+    }
+    let path = format!("PATH='{}':\"$PATH\"", notifiers.display());
+    executable(root.join("servo"), &format!("{path}\n{script}"))
+}
+
+fn executable(path: PathBuf, script: &str) -> PathBuf {
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("write");
     let mut mode = std::fs::metadata(&path).expect("it is there").permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);

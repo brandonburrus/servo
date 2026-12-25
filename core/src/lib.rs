@@ -85,7 +85,7 @@ pub use config::{
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
     GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
     MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelProfile, ModelRoles, OnDisconnect, OtlpConfig, OtlpProtocol,
+    ModelFacts, ModelProfile, ModelRoles, NotifyDetached, OnDisconnect, OtlpConfig, OtlpProtocol,
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate,
     PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,

@@ -3,10 +3,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::host::{HostFile, HostRecord, HostState};
 use servo_agent_core::rfc3339_millis;
-use servo_agent_sdk::{SessionHandle, WatchFrom};
+use servo_agent_sdk::{Event, EventPayload, EventStream, SessionHandle, StreamItem, WatchFrom};
 use tokio::time::MissedTickBehavior;
+
+use super::notify::{Notify, Telling};
 
 /// How often the session is looked at. The file is written only when what it says is no
 /// longer so, which the events of a turn mostly do not change.
@@ -21,34 +24,55 @@ pub(super) fn now() -> String {
 }
 
 /// Keep `file`, which says `record`, right until `session` is over. `surfaces` says how many
-/// of them the host serves, and `closing` whether the session is being ended.
+/// of them the host serves, and `closing` whether the session is being ended. While there is
+/// no surface, the owner hears by `notify` of what wants their attention.
 pub(super) async fn keep(
     file: Kept,
     mut record: HostRecord,
     session: Arc<dyn SessionHandle>,
     surfaces: impl Fn() -> usize,
     closing: impl Fn() -> bool,
+    notify: Option<Arc<dyn Notify>>,
 ) {
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut from = WatchFrom::Newest(1);
+    let mut events: Option<EventStream> = None;
+    let mut telling = Telling::new(notify);
     loop {
-        look.tick().await;
-        let waits = match session.watch(from).await {
+        tokio::select! {
+            item = next_of(&mut events) => {
+                match item {
+                    Some(item) if surfaces() == 0 => hear(&mut telling, &*session, &item),
+                    Some(_) => {}
+                    None => events = None,
+                }
+                continue;
+            }
+            _ = look.tick() => {}
+        }
+        let waiting = match session.watch(from).await {
             Ok(watched) => {
                 from = WatchFrom::After(watched.moment.position);
-                !watched.moment.waiting.is_empty()
+                events.get_or_insert(watched.events);
+                watched.moment.waiting
             }
-            Err(_) => false,
+            Err(_) => Vec::new(),
         };
         let activity = session.activity();
+        let shown = surfaces();
         let mut next = HostRecord {
             title: session.title().map(|title| session.redact_text(&title)),
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
-            surfaces: u32::try_from(surfaces()).unwrap_or(u32::MAX),
+            surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
+            line: waiting
+                .first()
+                .and_then(asks)
+                .map(|line| session.redact_text(&line)),
+            news: telling.news(&*session, shown > 0),
             state: if activity.ended || closing() {
                 HostState::Ending
-            } else if waits {
+            } else if !waiting.is_empty() {
                 HostState::NeedsYou
             } else if activity.busy {
                 HostState::Working
@@ -65,8 +89,47 @@ pub(super) async fn keep(
             record = next;
         }
         if activity.ended {
+            // What it ended with may have come after the last look.
+            while let Some(Some(item)) = next_of(&mut events).now_or_never() {
+                if shown == 0 {
+                    hear(&mut telling, &*session, &item);
+                }
+            }
+            telling.finish(&*session).await;
             return;
         }
+    }
+}
+
+/// The next of `events`, which never comes while there are none.
+async fn next_of(events: &mut Option<EventStream>) -> Option<StreamItem> {
+    match events {
+        Some(events) => events.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Take in `item` if it is something to tell the owner.
+fn hear(telling: &mut Telling, session: &dyn SessionHandle, item: &StreamItem) {
+    if let StreamItem::Event { event, .. } = item
+        && let EventPayload::Transient(what) = &event.payload
+    {
+        telling.happened(session, what);
+    }
+}
+
+/// What the owner is asked by `question`, which waits for them, in one line.
+fn asks(question: &Event) -> Option<String> {
+    match &question.payload {
+        EventPayload::PermissionRequested { line, rerun, .. } => Some(match rerun {
+            true => format!("Run `{line}` again?"),
+            false => format!("Run `{line}`?"),
+        }),
+        EventPayload::ApprovalRequested { .. } => {
+            Some("Run a command again with more access?".to_owned())
+        }
+        EventPayload::QuestionRequested { question, .. } => Some(question.clone()),
+        _ => None,
     }
 }
 

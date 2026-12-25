@@ -38,6 +38,7 @@ use crate::app::{Action, App};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
 use crate::editor::Edited;
+use crate::elsewhere::Elsewhere;
 use crate::files::Asking;
 use crate::held::{Ahead, Ending, Position, Work};
 use crate::history::{self, History};
@@ -262,6 +263,7 @@ async fn attend(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
+        elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         leaving: None,
         parting: None,
@@ -314,6 +316,8 @@ struct Attended<'a> {
     offers: Offers,
     /// What the session is being asked about the file that is being named.
     files: Asking,
+    /// What the sessions that no terminal shows are being asked for.
+    elsewhere: Elsewhere,
     contributed: Contributed,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
@@ -433,6 +437,12 @@ impl Attended<'_> {
                 }
                 offered = self.files.landed(), if self.files.is_waiting() => {
                     self.dirty |= self.shared.app().files.offer(offered);
+                }
+                lines = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
+                    for line in lines {
+                        self.shared.app().feedback(line);
+                        self.dirty = true;
+                    }
                 }
                 // Heard here because waiting for it where it was made would hold the
                 // frame and the keys: a turn can take as long to start as an OS
@@ -654,6 +664,7 @@ impl Attended<'_> {
     /// Move the clocks, and draw when something on screen changed.
     fn tick(&mut self) {
         self.files.again();
+        self.elsewhere.follow(self.caps.control.as_ref());
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();

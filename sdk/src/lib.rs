@@ -139,7 +139,7 @@ pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
 #[cfg(feature = "protocol")]
-pub use attention::{AttentionKind, OwnerNeed, Standing};
+pub use attention::{AttentionKind, OwnerNeed, OwnerNotice, OwnerNotices, Standing};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,

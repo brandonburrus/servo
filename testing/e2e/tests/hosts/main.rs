@@ -9,6 +9,7 @@ mod keychain;
 mod leaving;
 mod listing;
 mod moving;
+mod notifying;
 mod opening;
 mod paging;
 mod relay;

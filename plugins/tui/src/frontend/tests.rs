@@ -2795,6 +2795,7 @@ pub(super) fn attended_on<'a>(
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
+        elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         leaving: None,
         parting: None,

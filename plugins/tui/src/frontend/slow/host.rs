@@ -69,6 +69,8 @@ pub(super) enum Call {
     Files,
     /// The text of a row of a page, which is read when the row is opened.
     Detail,
+    /// What sessions that are not on screen have to tell.
+    News,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -175,6 +177,8 @@ pub(super) struct SlowHost {
     pub(super) moves: Mutex<bool>,
     /// What the next session to be opened has behind it.
     pub(super) log: Mutex<Vec<Event>>,
+    /// What sessions that are not on screen have to tell, until it is told.
+    pub(super) news: Mutex<Vec<String>>,
 }
 
 impl SlowHost {
@@ -187,6 +191,7 @@ impl SlowHost {
             statuses: vec![Arc::new(Beat::default())],
             moves: Mutex::default(),
             log: Mutex::default(),
+            news: Mutex::default(),
         }
     }
 
@@ -268,6 +273,11 @@ impl SessionControl for SlowHost {
             },
             false => Placed::Kept { note: None },
         })
+    }
+
+    async fn news(&self) -> Vec<String> {
+        let _ = self.gates.pass(Call::News).await;
+        std::mem::take(&mut *lock(&self.news))
     }
 }
 

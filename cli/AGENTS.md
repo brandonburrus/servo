@@ -65,6 +65,12 @@ each surface does is in `spec/tech/surfaces.md`.
   session goes on. Any other reason is a terminal that was lost, where `session.on_disconnect`
   decides in the host. Every call to a host on the way out has a limit (`within` in
   `src/host/hosted.rs`), and one that passes it hangs up.
+- **No test may show a real notification.** A host whose session nobody shows runs
+  `osascript` or `notify-send` (`src/host/notify.rs`), so whatever starts one in a test puts
+  stand-ins first on its `PATH`: `host::tests::scripted` here, and `harness::command_for` in
+  `testing/e2e`.
+- **A host ends after its owner is told** (`Serving::kept`). What the session ended with can
+  come after the last look at it, and a program that is still starting ends with the host.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.

@@ -525,6 +525,28 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["steer", "queue"]),
     ),
     entry(
+        "notifications",
+        UserOnly,
+        NextSession,
+        doc(
+            Unset,
+            "How you are told that a session wants you while you look elsewhere.",
+        ),
+        Node::Object(&[entry(
+            "detached",
+            UserOnly,
+            NextSession,
+            doc(
+                Json(r#""system""#),
+                "What tells you that a session that no terminal shows needs you, stopped \
+                 with an error, or finished. `system` shows a notification of the \
+                 system, with `osascript` on macOS and `notify-send` on Linux; `off` \
+                 shows none.",
+            ),
+            Node::OneOf(&["system", "off"]),
+        )]),
+    ),
+    entry(
         "disabled",
         UserOnly,
         NextSession,

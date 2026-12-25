@@ -209,7 +209,7 @@ pub fn command(cwd: &Path, base_url: &str) -> Command {
 pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     let bin = binary(name);
     let existing = std::env::var_os("PATH").unwrap_or_default();
-    let mut entries = Vec::new();
+    let mut entries = vec![notifiers()];
     if let Some(parent) = bin.parent() {
         entries.push(parent.to_path_buf());
     }
@@ -228,6 +228,37 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
         .env("SERVO_MODELS_DEV_URL", "")
         .env(API_KEY, "scenario-key");
     command
+}
+
+/// A folder with the programs that show a notification of the system, which only write it
+/// down in [`notified`]. It comes first on the `PATH` of everything a test starts, or a
+/// session that nobody shows would put something on the screen of whoever runs the tests.
+pub fn notifiers() -> PathBuf {
+    let this = std::env::current_exe().expect("this program");
+    let folder = this.with_file_name("notifiers");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    #[cfg(unix)]
+    for name in ["osascript", "notify-send"] {
+        use std::os::unix::fs::PermissionsExt;
+        const RECORD: &str = "#!/bin/sh\nfor argument; do title=$line; line=$argument; done\n\
+                              printf '%s: %s\\n' \"$title\" \"$line\" >> \"$HOME/.notified\"\n";
+        let program = folder.join(name);
+        if std::fs::read_to_string(&program).is_ok_and(|content| content == RECORD) {
+            continue;
+        }
+        // Another test may be about to run it, so it is there whole or not at all.
+        let new = folder.join(format!("{name}.{}", std::process::id()));
+        std::fs::write(&new, RECORD).expect("write");
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+        std::fs::rename(&new, &program).expect("rename");
+    }
+    folder
+}
+
+/// The notifications that were shown to the owner of `home`, each as `title: line`.
+pub fn notified(home: &Path) -> Vec<String> {
+    let shown = std::fs::read_to_string(home.join(".notified")).unwrap_or_default();
+    shown.lines().map(str::to_owned).collect()
 }
 
 /// Make `servo_home` one that `program` was used in before, with a host.

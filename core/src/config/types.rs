@@ -474,10 +474,39 @@ pub struct TuiConfig {
     /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
     /// that is running, which a repository has no business choosing.
     pub submit_while_running: SubmitWhileRunning,
+    /// What tells the owner about a session that no terminal shows. User-only: a
+    /// repository has no say in what appears on their screen.
+    pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
+}
+
+/// `tui.notifications.detached`: how the owner is told about a session that no terminal
+/// shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyDetached {
+    /// By a notification of the operating system.
+    #[default]
+    System,
+    /// By none.
+    Off,
+}
+
+impl NotifyDetached {
+    pub(crate) const ALL: [Self; 2] = [Self::System, Self::Off];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Off => "off",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.as_str() == text)
+    }
 }
 
 /// Timeouts and truncation for the `bash` tool.

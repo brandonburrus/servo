@@ -25,11 +25,11 @@ use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OnDisconnect, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
-    ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, NotifyDetached, OnDisconnect,
+    OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1223,6 +1223,28 @@ fn extract_tui(
                         .map(|mode| mode.as_str())
                         .collect::<Vec<_>>()
                         .join(", ")
+                ),
+            )
+        })?;
+    }
+    if let Some(block) = merged
+        .get("tui")
+        .and_then(|block| block.get("notifications"))
+        && let Some(way) = string_field(
+            block,
+            "detached",
+            origins,
+            &key("tui.notifications.detached"),
+        )?
+    {
+        tui.notify_detached = NotifyDetached::parse(&way).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.notifications.detached"),
+                format!("tui.notifications.detached is {way}, which is not a way to be told"),
+                format!(
+                    "use one of: {}",
+                    NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
                 ),
             )
         })?;

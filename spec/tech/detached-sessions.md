@@ -215,9 +215,13 @@ fixed wording of [notifications](visibility.md#notifications):
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
   own. While the [Mac app](mac-app.md) or the [Linux app](linux-app.md) runs, it does this instead: it
-  says so in the locked file that it keeps in `~/.servo/run/`, and hosts then send none.
-- **By any other open Servo terminal**, as a line that names the session. Each terminal looks at the
-  [host files](#finding-and-starting-a-host) every 5 seconds.
+  says so in the locked file that it keeps in `~/.servo/run/`, and hosts then send none. The title and
+  the line are arguments of the program and never part of a script. Nothing is said when the program
+  is missing or fails.
+- **By any other open Servo terminal**, as a line that names the session and how to open it:
+  `Update dependencies · Needs you: permission · servo session resume 01JFQ3M8K2T5V7W9XACDEFGHJK`.
+  Each terminal looks at the [host files](#finding-and-starting-a-host) every 5 seconds, and tells only
+  what came after its first look.
 - **By hooks**, as always.
 
 `"tui": { "notifications": { "detached": "system" } }` can be `"off"`, which leaves the last two.
@@ -420,9 +424,9 @@ terminal instead of the host.
 | `socket`, `cwd` | Where it listens, and the folder the session works in |
 | `title` | The session's title, if it has one |
 | `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when |
-| `line` | One redacted line of what it does or waits for, if there is something to say |
+| `line` | What waits for the owner, as one redacted line: ``Run `git push origin main`?``, or the text of a question. Absent while nothing waits |
 | `agents`, `surfaces` | How many agents are at work, and how many surfaces are attached |
-| `news` | The last thing the owner should hear of, if any: `at`, `kind` (`needs_you`, `error`, or `finished`), and a redacted `line` |
+| `news` | The last thing that happened for the owner to hear of while no surface was attached: `at`, `kind` (`needs_you`, `error`, or `finished`), and the fixed `line` of the [notification](visibility.md#notifications). Gone once a surface attaches |
 
 The host holds a lock on that file for as long as it lives, and the system frees
 it however the host dies. A host that ends normally removes its file while it still holds the
@@ -648,7 +652,7 @@ a client that leaves in the middle of a list, a 32 MiB file, and a 3 MB message.
    session keeps the reply in progress: done.
 3. The connection, tested inside one process and from a second one: done.
 4. The host, with the terminal as its first client: built, and used by test builds only.
-5. `/detach`, attaching, `/quit`, and notifications. Notifications are left.
+5. `/detach`, attaching, `/quit`, and notifications: built.
 6. `servo run --detach`, `wait`, and `send`.
 
 ## Decisions

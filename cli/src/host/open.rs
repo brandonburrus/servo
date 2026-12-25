@@ -333,15 +333,11 @@ impl Hosts {
         Ok(now.is_some_and(|now| now.socket == host.socket))
     }
 
-    /// Every host that runs, or none when that cannot be read.
-    pub(super) async fn all(&self) -> Vec<HostRecord> {
+    /// Every host that runs, unless that cannot be read.
+    pub(super) async fn all(&self) -> Option<Vec<HostRecord>> {
         let files = HostFiles::new(&self.home);
         let found = tokio::task::spawn_blocking(move || files.list()).await;
-        found
-            .ok()
-            .and_then(std::result::Result::ok)
-            .unwrap_or_default()
-            .hosts
+        Some(found.ok()?.ok()?.hosts)
     }
 
     /// The host of `id`, unless it has none or that one is ending.

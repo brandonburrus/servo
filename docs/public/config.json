@@ -1633,6 +1633,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "notifications": {
+          "additionalProperties": false,
+          "description": "How you are told that a session wants you while you look elsewhere.",
+          "properties": {
+            "detached": {
+              "default": "system",
+              "description": "What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none.",
+              "enum": [
+                "system",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "submit_while_running": {
           "default": "steer",
           "description": "What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens.",

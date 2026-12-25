@@ -7,6 +7,8 @@
 mod hosted;
 mod keep;
 mod moving;
+mod news;
+mod notify;
 mod open;
 mod start;
 mod staying;
@@ -21,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
+use servo_agent_core::NotifyDetached;
 use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
@@ -40,6 +43,7 @@ use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 use keep::Kept;
 use moving::{Mover, Next};
+use notify::{Notify, Program};
 pub(crate) use open::{CHECK_IT, Hosts};
 use start::{Answer, Asked, Ready, Start};
 use staying::{Patience, Staying};
@@ -188,6 +192,8 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         // The clients are told of the end before the session is done with it.
         let ended = host.manager.close(serving.session, EndReason::Completed);
         let _ = ended.await;
+        // For longer than a notification takes, and not for good if the session never ends.
+        let _ = tokio::time::timeout(notify::PATIENCE * 2, serving.kept).await;
         let next = serving
             .next
             .lock()
@@ -283,6 +289,8 @@ struct Serving {
     session: Arc<dyn SessionHandle>,
     /// Over once the session has ended and its clients are told.
     served: JoinHandle<()>,
+    /// Over once the owner is told what the session ended with.
+    kept: JoinHandle<()>,
     next: Next,
 }
 
@@ -391,12 +399,13 @@ impl Host {
         let surfaces = move || counted.borrow().surfaces;
         let of = Arc::clone(&session);
         let closing = move || closing.is_closing(&of);
-        tokio::spawn(keep::keep(
+        let kept = tokio::spawn(keep::keep(
             file,
             record,
             Arc::clone(&session),
             surfaces,
             closing,
+            self.notifies(&session),
         ));
         let mut patience = Patience::default();
         if let Some(empty) = EMPTY_STAYS.get() {
@@ -423,7 +432,18 @@ impl Host {
         Serving {
             session,
             served,
+            kept,
             next,
+        }
+    }
+
+    /// What shows the owner a notification about `session` while nobody shows it, unless they
+    /// turned that off.
+    fn notifies(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn Notify>> {
+        let tui = self.manager.style(session).map(|(_, tui)| tui);
+        match tui.unwrap_or_default().notify_detached {
+            NotifyDetached::System => Some(Arc::new(Program::HERE)),
+            NotifyDetached::Off => None,
         }
     }
 }

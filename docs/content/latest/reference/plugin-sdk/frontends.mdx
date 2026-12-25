@@ -220,7 +220,7 @@ than it uses. Slash commands reach the same capabilities through
 | Trait | `FrontendHost` builder | Accessor | Covers |
 |---|---|---|---|
 | `Sessions` | `FrontendHost::new` | `sessions()` | Create, resume, list, fork, and close sessions |
-| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, and lock holders |
+| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, lock holders, and what sessions that no surface shows have to tell |
 | `SessionSurfaces` | `with_surfaces` | `surfaces()` | Presentation, slash commands, prompt adornments, and live statuses to read back |
 | `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
@@ -243,6 +243,7 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    async fn news(&self) -> Vec<String>;
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {

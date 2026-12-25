@@ -1,11 +1,13 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use servo_agent_core::host::HostFiles;
+use futures::channel::mpsc::UnboundedSender;
+use servo_agent_core::host::{HostFiles, HostNews, NewsKind};
 use servo_agent_sdk::{
-    Activity, AgentLoad, ChildSpec, CommittedPayload, Error, Event, EventStream, HistoryPage,
-    Input, ModelInfo, Moment, QuestionId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, TurnId, TurnOutcome, Watched,
+    Activity, AgentLoad, AttentionKind, ChildSpec, CommittedPayload, Error, Escalation,
+    HistoryPage, Input, ModelInfo, Moment, QuestionId, Result, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, Spawned, TransientPayload, TurnId, TurnOutcome,
+    Watched,
 };
 
 use super::*;
@@ -20,6 +22,8 @@ struct Told {
     surfaces: usize,
     closing: bool,
     waiting: Vec<Event>,
+    /// Whoever listens to what happens in it.
+    listening: Vec<UnboundedSender<StreamItem>>,
     /// Where it was asked to be watched from.
     asked: Vec<WatchFrom>,
 }
@@ -34,6 +38,18 @@ impl Still {
 
     fn told<T>(&self, read: impl FnOnce(&Told) -> T) -> T {
         read(&self.0.lock().expect("one at a time"))
+    }
+
+    fn says(&self, what: TransientPayload) {
+        let item = StreamItem::Event {
+            event: Box::new(Event::transient(what)),
+            queued_at_unix_us: None,
+        };
+        self.set(|told| {
+            // Only the first watch is listened to, and the others are dropped.
+            told.listening
+                .retain(|listening| listening.unbounded_send(item.clone()).is_ok());
+        });
     }
 }
 
@@ -98,10 +114,14 @@ impl SessionDriver for Still {
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
-        self.set(|told| told.asked.push(from));
+        let (says, events) = futures::channel::mpsc::unbounded();
+        self.set(|told| {
+            told.asked.push(from);
+            told.listening.push(says);
+        });
         let moment = Moment::new(HistoryPage::default(), 7)
             .with_waiting(self.told(|told| told.waiting.clone()));
-        Ok(Watched::new(moment, Box::pin(futures::stream::empty())))
+        Ok(Watched::new(moment, Box::pin(events)))
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
@@ -184,6 +204,7 @@ async fn the_file_says_what_the_session_does_now() {
         session.clone(),
         beside(&session, |told| told.surfaces),
         beside(&session, |told| told.closing),
+        None,
     ));
 
     // Nothing changed, so it says since when it was so before.
@@ -213,6 +234,7 @@ async fn the_file_says_what_the_session_does_now() {
     session.set(|told| told.waiting = vec![question()]);
     looks().await;
     assert_eq!(read(home.path()).state, HostState::NeedsYou);
+    assert_eq!(read(home.path()).line.as_deref(), Some("Which one?"));
 
     session.set(|told| {
         told.waiting.clear();
@@ -220,6 +242,7 @@ async fn the_file_says_what_the_session_does_now() {
     });
     looks().await;
     assert_eq!(read(home.path()).state, HostState::Idle);
+    assert_eq!(read(home.path()).line, None);
     // Only what is new is read each time, however long the session is.
     assert_eq!(session.told(|told| told.asked[0]), WatchFrom::Newest(1));
     assert!(session.told(|told| {
@@ -256,6 +279,7 @@ async fn a_file_that_was_removed_is_not_written_again() {
         session.clone(),
         beside(&session, |told| told.surfaces),
         beside(&session, |told| told.closing),
+        None,
     ));
     let taken = file.lock().expect("one at a time").take();
     taken.expect("it is there").remove().expect("it goes");
@@ -264,4 +288,162 @@ async fn a_file_that_was_removed_is_not_written_again() {
     session.set(|told| told.ended = true);
     keeping.await.expect("it did not fall over");
     assert_eq!(HostFiles::new(home.path()).find(&id()).expect("read"), None);
+}
+
+/// Writes down what would be shown.
+#[derive(Default)]
+struct Shown(Mutex<Vec<String>>);
+
+impl Shown {
+    fn all(&self) -> Vec<String> {
+        self.0.lock().expect("one at a time").clone()
+    }
+}
+
+#[async_trait]
+impl Notify for Shown {
+    async fn notify(&self, title: &str, line: &str) {
+        let shown = format!("{title}: {line}");
+        self.0.lock().expect("one at a time").push(shown);
+    }
+}
+
+fn attention(kind: AttentionKind, line: &str) -> TransientPayload {
+    TransientPayload::Attention {
+        kind,
+        line: line.to_owned(),
+        work_ms: Some(1),
+        agents: None,
+    }
+}
+
+/// A session that is kept for as long as this is, with what its owner was shown.
+struct Keeping {
+    home: tempfile::TempDir,
+    session: Arc<Still>,
+    shown: Arc<Shown>,
+    keeping: tokio::task::JoinHandle<()>,
+}
+
+impl Keeping {
+    async fn start() -> Self {
+        let home = tempfile::tempdir().expect("a home");
+        let file = HostFiles::new(home.path()).publish(&record());
+        let file: Kept = Arc::new(Mutex::new(Some(file.expect("it is published"))));
+        let session = Arc::new(Still::default());
+        session.set(|told| told.title = Some("Use hunter2".to_owned()));
+        let shown = Arc::new(Shown::default());
+        let notify: Arc<dyn Notify> = shown.clone();
+        let keeping = tokio::spawn(keep(
+            file,
+            record(),
+            session.clone(),
+            beside(&session, |told| told.surfaces),
+            beside(&session, |told| told.closing),
+            Some(notify),
+        ));
+        looks().await;
+        Self {
+            home,
+            session,
+            shown,
+            keeping,
+        }
+    }
+
+    fn news(&self) -> Option<HostNews> {
+        read(self.home.path()).news
+    }
+}
+
+#[tokio::test]
+async fn the_owner_is_told_of_a_session_that_no_surface_shows() {
+    let kept = Keeping::start().await;
+    kept.session
+        .says(attention(AttentionKind::NeedsYou, "Needs you: question"));
+    looks().await;
+    assert_eq!(kept.shown.all(), ["Use [redacted]: Needs you: question"]);
+    let news = kept.news().expect("another terminal finds it");
+    assert_eq!(news.kind, NewsKind::NeedsYou);
+    assert_eq!(news.line, "Needs you: question");
+    assert_ne!(news.at, record().since);
+
+    // Work that was over at once is nothing to tell, and what was told stays as it was.
+    kept.session
+        .says(attention(AttentionKind::Finished, "Finished in 0s"));
+    looks().await;
+    assert_eq!(kept.shown.all().len(), 1);
+    assert_eq!(kept.news(), Some(news));
+
+    // Whoever attaches has seen it.
+    kept.session.set(|told| told.surfaces = 1);
+    looks().await;
+    assert_eq!(kept.news(), None);
+}
+
+#[tokio::test]
+async fn an_owner_who_has_the_session_open_is_told_nothing() {
+    let kept = Keeping::start().await;
+    kept.session.set(|told| told.surfaces = 1);
+    kept.session
+        .says(attention(AttentionKind::Error, "Stopped: error"));
+    looks().await;
+    kept.session.set(|told| told.surfaces = 0);
+    looks().await;
+    assert_eq!(kept.shown.all(), [""; 0]);
+    assert_eq!(kept.news(), None);
+}
+
+/// Its process ends right after it, and would take along what waits for its turn.
+#[tokio::test]
+async fn what_a_session_ends_with_is_told_before_its_process_ends() {
+    let kept = Keeping::start().await;
+    kept.session
+        .says(attention(AttentionKind::NeedsYou, "Needs you: permission"));
+    looks().await;
+    kept.session
+        .says(attention(AttentionKind::Error, "Stopped: error"));
+    kept.session.set(|told| told.ended = true);
+    tokio::time::timeout(LOOK * 8, kept.keeping)
+        .await
+        .expect("it does not wait until the next one may be shown")
+        .expect("it did not fall over");
+    assert_eq!(
+        kept.shown.all(),
+        [
+            "Use [redacted]: Needs you: permission",
+            "Use [redacted]: Stopped: error"
+        ]
+    );
+}
+
+#[test]
+fn a_question_is_one_line_in_the_file() {
+    let asked = |rerun| {
+        let payload = CommittedPayload::PermissionRequested {
+            permission_id: "perm_1".into(),
+            call_id: None,
+            line: "git push origin main".to_owned(),
+            items: Vec::new(),
+            unreadable: None,
+            rerun,
+            agent: None,
+        };
+        asks(&Event::committed(3, "2026-01-01T00:00:00.000Z", payload))
+    };
+    assert_eq!(asked(false).as_deref(), Some("Run `git push origin main`?"));
+    assert_eq!(
+        asked(true).as_deref(),
+        Some("Run `git push origin main` again?")
+    );
+    let escalation = CommittedPayload::ApprovalRequested {
+        approval_id: "apr_1".into(),
+        call_id: "call_1".into(),
+        detail: Escalation::new(Some(1), Vec::new(), None),
+    };
+    let escalation = Event::committed(3, "2026-01-01T00:00:00.000Z", escalation);
+    assert_eq!(
+        asks(&escalation).as_deref(),
+        Some("Run a command again with more access?")
+    );
 }

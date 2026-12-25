@@ -365,3 +365,21 @@ async fn a_line_behind_a_command_told_to_stop_comes_back_though_it_finished() {
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
     assert_eq!(desk.host.did(), Vec::<String>::new(), "{}", desk.screen());
 }
+
+/// The host reads files for what other sessions have to tell, and those can be slow.
+#[tokio::test(start_paused = true)]
+async fn looking_at_other_sessions_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::News);
+    let line = "Billing export: needs you";
+    desk.host
+        .news
+        .lock()
+        .expect("not poisoned")
+        .push(line.to_owned());
+    desk.stays_up_during(Call::News).await;
+    assert_eq!(desk.gates.made(Call::News), 1, "one question at a time");
+
+    desk.gates.let_go(Call::News);
+    desk.lands_once(line).await;
+}

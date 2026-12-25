@@ -3494,6 +3494,38 @@ fn a_submit_mode_that_does_not_exist_names_both_the_value_and_the_modes() {
     );
 }
 
+#[test]
+fn a_session_that_nobody_shows_notifies_through_the_system_unless_the_config_says_off() {
+    let read = |config: &str| {
+        let dir = tree(&[("home/config.json", config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notify_detached)
+    };
+    let set = |value: &str| {
+        read(&format!(
+            r#"{{"tui": {{"notifications": {{"detached": "{value}"}}}}}}"#
+        ))
+    };
+    assert_eq!(read("{}"), Ok(NotifyDetached::System));
+    assert_eq!(
+        read(r#"{"tui": {"notifications": {}}}"#),
+        Ok(NotifyDetached::System)
+    );
+    assert_eq!(set("system"), Ok(NotifyDetached::System));
+    assert_eq!(set("off"), Ok(NotifyDetached::Off));
+
+    let error = set("bell").expect_err("no such way");
+    assert!(
+        error
+            .problem()
+            .contains("tui.notifications.detached is bell, which is not a way to be told"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("system, off"), "{}", error.hint());
+}
+
 /// The setting decides what a typed line does to a running turn, so a
 /// repository cannot choose it: only the user's own config is read for it.
 #[test]
