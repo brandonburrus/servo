@@ -531,6 +531,40 @@ fn a_command_runs_in_the_folder_it_is_given() {
     home.servo(&["--cwd", "gone", "--help"]).exits(0);
 }
 
+/// Read from the other folder, a relative home would take config and trust out of the
+/// project that folder holds.
+#[test]
+fn a_relative_servo_home_stays_with_the_caller() {
+    let home = ThrowawayHome::new();
+    std::fs::create_dir_all(home.path("other/.git")).expect("another repository");
+    let other = std::fs::canonicalize(home.path("other")).expect("other");
+    store_session(&home, "01BBB3", other.to_str().expect("utf8"));
+    home.write(
+        "project/user.json",
+        r#"{"trust":{"deny_behavior":"no_config"}}"#,
+    );
+    let relative = [
+        ("SERVO_HOME", "../home/.servo"),
+        ("SERVO_CONFIG", "user.json"),
+    ];
+
+    let ls = ["--cwd", "../other", "session", "ls"];
+    let there = home.servo_with(&ls, &relative, "").exits(0);
+    assert!(there.stdout.contains("01BBB3"), "{}", there.stdout);
+    let get = ["--cwd", "../other", "config", "get", "trust.deny_behavior"];
+    let read = home.servo_with(&get, &relative, "").exits(0);
+    assert!(read.stdout.contains("no_config"), "{}", read.stdout);
+
+    // The folder is still judged, and what the caller typed is what is named.
+    let gone = home.servo_with(&["--cwd", "gone", "doctor"], &relative, "");
+    let gone = gone.exits(2);
+    assert!(
+        gone.stderr.contains("--cwd gone does not exist"),
+        "{}",
+        gone.stderr
+    );
+}
+
 #[test]
 fn a_folder_that_cannot_be_entered_is_named() {
     let home = ThrowawayHome::new();

@@ -9,7 +9,6 @@
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -235,7 +234,10 @@ impl Worktrees {
         let standing_in_it = std::env::current_dir()
             .and_then(fs::canonicalize)
             .is_ok_and(|cwd| cwd.starts_with(&path));
-        if standing_in_it && let Some(name) = relative_variable(|name| std::env::var_os(name)) {
+        if standing_in_it
+            && let Some((name, _)) =
+                crate::servo_paths::relative(|name| std::env::var_os(name)).next()
+        {
             return Err(Fail::new(
                 format!(
                     "{name} is a relative path, which would name somewhere else once {} is gone",
@@ -453,15 +455,6 @@ impl Worktrees {
             .root_dir(self.home.as_deref(), &self.servo_home)
             .map_err(|error| Fail::new(plain(error), "fix worktree.root in the config"))
     }
-}
-
-/// The first of the variables Servo finds its own files by that is set to a
-/// relative path, which means a place under whichever directory the process
-/// stands in.
-fn relative_variable(var: impl Fn(&str) -> Option<OsString>) -> Option<&'static str> {
-    ["SERVO_HOME", "SERVO_CONFIG"].into_iter().find(|name| {
-        var(name).is_some_and(|value| !value.is_empty() && Path::new(&value).is_relative())
-    })
 }
 
 /// The refusal for asking a disabled plugin for a worktree.

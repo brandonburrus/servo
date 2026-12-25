@@ -107,25 +107,27 @@ impl Invocation {
     /// Move this process into `--cwd`, so that everything after reads the folder as
     /// the one servo was started in. A page and the version read none.
     ///
-    /// The files a run is given keep the caller's folder: the person, or their
-    /// shell's completion, wrote those paths from there.
+    /// Every other path keeps the caller's folder: the person, or their shell's
+    /// completion, wrote the files a run is given from there, and a relative
+    /// `SERVO_HOME` read from the new folder would take config and trust out of the
+    /// project it holds.
     pub(crate) fn enter(&mut self) -> Result<(), Fail> {
         let Some(cwd) = self.cwd.take() else {
             return Ok(());
         };
-        match &mut self.command {
-            Command::Help(_) | Command::Version => return Ok(()),
-            Command::Run(args) => {
-                for path in args.files() {
-                    *path = std::path::absolute(&path).map_err(|error| {
-                        Fail::new(
-                            format!("{} could not be resolved: {error}", path.display()),
-                            "run servo from a directory that exists",
-                        )
-                    })?;
-                }
+        if matches!(self.command, Command::Help(_) | Command::Version) {
+            return Ok(());
+        }
+        crate::servo_paths::fix()?;
+        if let Command::Run(args) = &mut self.command {
+            for path in args.files() {
+                *path = std::path::absolute(&path).map_err(|error| {
+                    Fail::new(
+                        format!("{} could not be resolved: {error}", path.display()),
+                        "run servo from a directory that exists",
+                    )
+                })?;
             }
-            _ => {}
         }
         std::env::set_current_dir(&cwd).map_err(|error| {
             let why = match error.kind() {

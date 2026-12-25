@@ -27,6 +27,7 @@ mod relay;
 mod run;
 mod sandbox;
 mod secrets;
+mod servo_paths;
 mod sessions;
 mod shim;
 mod sink;

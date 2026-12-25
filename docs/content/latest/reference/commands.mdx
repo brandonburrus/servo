@@ -40,8 +40,9 @@ servo run --cwd ../api "run the tests"
 
 `--cwd <dir>` goes before any command, and `servo run` also takes it after. The
 configuration layers, trust, skills, sandbox, worktrees, and session lookup are
-those of `<dir>`, as after `cd <dir>`. Paths given to `--attach` and
-`--output-schema` stay relative to the folder you are in.
+those of `<dir>`, as after `cd <dir>`. Every other path stays relative to the
+folder you are in: those given to `--attach` and `--output-schema`, and a
+`SERVO_HOME` or `SERVO_CONFIG` that is a relative path.
 
 It exits `2` when:
 
