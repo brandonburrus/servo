@@ -280,8 +280,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 - **Pieces:** a message over 256 KiB is sent as `piece` notifications `{id, data, last?}`. Joined in order,
   the `data` of one `id` is the message. Other messages may come between them.
 - **Socket:** `run/servo-<uid>/<ulid>.sock` or the shorter folder, as for the dispatcher, with mode `0600` in a
-  folder of mode `0700`. The host also checks that the other side is the same user. It serves at most 64
-  clients at once.
+  folder of mode `0700`. The host also checks that the other side is the same user, and a client that it is the
+  [process the host's file names](detached-sessions.md#security). It serves at most 64 clients at once.
 - **Greeting:** the first call is `hello`. Before it, and when the protocol number differs, the host answers
   only `stop` (and `leave`, once greeted) and refuses the rest with `-32010`. `hello` and `stop` never change.
   A client that has not said hello within 5 seconds is let go.
