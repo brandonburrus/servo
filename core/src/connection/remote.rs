@@ -36,6 +36,7 @@ use tokio::task::JoinHandle;
 
 use super::client::{Answering, Called, Client, Connected, FromHost, HostSaid, lane_of, lost};
 use super::server::STAGED_MOST;
+use crate::clock::now_ms;
 use crate::events::Fanout;
 
 mod agents;
@@ -664,10 +665,16 @@ impl SessionRef for RemoteSession {
             Some(true) => seen.phase() == Some(Phase::Ended),
             None => seen.over || seen.phase() == Some(Phase::Ended),
         };
+        let fanout = &self.log.fanout;
+        // One that ran when this surface joined began before the events that it is told.
+        let told = seen.state.activity.as_ref().filter(|_| seen.turn.is_none());
+        let began = told.and_then(|told| told.turn_started_at_ms);
+        let ran = began.map(|began| now_ms().saturating_sub(began));
         Activity::default()
             .with_busy(!(ended || seen.over) && seen.busy())
             .with_ended(ended)
-            .with_turn_ms(self.log.fanout.turn_ms())
+            .with_turn_ms(fanout.turn_ms().or(ran))
+            .with_turn_started_at_ms(fanout.turn_started_at_ms().or(began))
             .with_last(seen.last.clone())
             .with_surfaces(Some(seen.state.surfaces.unwrap_or(1)))
     }

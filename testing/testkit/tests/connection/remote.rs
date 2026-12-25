@@ -93,6 +93,28 @@ async fn a_turn_of_another_client_runs_as_soon_as_its_events_say_so() {
     }
 }
 
+/// A turn can have begun before the first event that a surface is told.
+#[tokio::test]
+async fn a_surface_that_joins_in_the_middle_of_a_turn_knows_how_long_it_runs() {
+    let host = Host::start();
+    let (first, _left) = joined(&host).await;
+    assert_eq!(first.activity().turn_ms, None);
+    first.send("go".into()).await.expect("it is taken");
+    host.model.reply(0).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let (late, _left) = joined(&host).await;
+    let (here, there) = (late.activity(), host.session.activity());
+    assert_eq!(here.turn_started_at_ms, there.turn_started_at_ms);
+    let ran = here.turn_ms.expect("a turn runs");
+    assert!((20..=there.turn_ms.unwrap() + 5).contains(&ran), "{ran}");
+
+    host.model.say(0, "done").await;
+    soon("the turn ends", late.wait_idle()).await.unwrap();
+    let over = late.activity();
+    assert_eq!((over.turn_ms, over.turn_started_at_ms), (None, None));
+}
+
 /// The host can wait minutes for the provider's key, so a message goes to it while the one
 /// before it still waits. One that was kept here would be sent after the interrupt.
 #[tokio::test]
