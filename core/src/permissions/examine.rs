@@ -15,12 +15,14 @@ use super::builtins::BUILTINS;
 use super::entries::{Entries, Name};
 use super::files;
 use super::git;
-use super::line::{LineCommand, Reading};
+use super::line::{LineCommand, Reading, Word};
 use super::links::Links;
+use super::plain;
 use super::policy::{Allowed, Policy};
 use super::read_only::{Standing, standing};
 use super::reader::{read_command, read_line};
 use super::runs::program;
+use super::scripts;
 use super::suggest::suggested;
 use super::tools::Tools;
 
@@ -111,6 +113,21 @@ pub(crate) struct Examined {
     /// The line runs `git` as a read-only command, which holds only with the
     /// settings that keep it from running a program the model can change.
     pub(crate) hardened_git: bool,
+    /// What a review needs, for a line the mode `auto` decides something about.
+    pub(crate) review: Option<ToReview>,
+}
+
+/// What is known about a line that a model may have to review.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ToReview {
+    /// The line without its comments.
+    pub(crate) line: String,
+    /// The paths it names, when all it does is edit the project's own files.
+    pub(crate) edits: Option<Vec<PathBuf>>,
+    /// The files it runs as scripts.
+    pub(crate) scripts: Vec<PathBuf>,
+    /// The hosts its addresses name, each with a port when one is written.
+    pub(crate) hosts: Vec<String>,
 }
 
 impl Examined {
@@ -123,7 +140,19 @@ impl Examined {
             git_reads: Vec::new(),
             commands: Vec::new(),
             hardened_git: false,
+            review: None,
         }
+    }
+
+    /// Whether only the mode `auto` stands against the line, so that a review
+    /// settles it.
+    pub(crate) fn needs_review(&self) -> bool {
+        self.review.is_some()
+            && self.verdict() == PermissionVerdict::Ask
+            && self
+                .items
+                .iter()
+                .all(|item| matches!(item.cause, PermissionCause::Mode { .. }))
     }
 
     /// The strictest thing said about any part of the line.
@@ -140,12 +169,29 @@ impl Examined {
 /// Decide `line`. It may block for as long as reading the line does, so a caller
 /// on a runtime runs it on a blocking thread.
 pub(crate) fn examine(line: &str, policy: &Policy, around: &Surroundings) -> Examined {
-    decide(&read_line(line, around), policy, around)
+    let reading = read_line(line, around);
+    let mut examined = decide(&reading, policy, around);
+    if let Some(review) = &mut examined.review {
+        review.line = reading.without_comments(line);
+    }
+    examined
 }
 
 /// Decide a Servo command as it was invoked, where every word is known.
 pub(crate) fn examine_command(argv: &[String], policy: &Policy, around: &Surroundings) -> Examined {
     decide(&read_command(argv, around), policy, around)
+}
+
+/// `line` as reviews are remembered by: without its comments, with what would be
+/// suggested for each command on it.
+pub(crate) fn remembered_as(line: &str) -> (String, Vec<String>) {
+    let reading = read_line(line, &Surroundings::default());
+    let kinds = reading
+        .commands
+        .iter()
+        .filter_map(|command| suggested(command.name(), &command.argv()))
+        .collect();
+    (reading.without_comments(line), kinds)
 }
 
 fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined {
@@ -157,7 +203,7 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
         tools: Tools::new(around, &links),
         reading,
     };
-    let asked = policy.mode == PermissionMode::Manual || policy.guards();
+    let asked = policy.mode != PermissionMode::All || policy.guards();
     let unreadable = reading
         .unreadable
         .clone()
@@ -174,9 +220,17 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
     examined
         .items
         .extend(files::check(reading, policy, around, &links));
-    if policy.mode == PermissionMode::Manual {
+    if policy.mode != PermissionMode::All {
         let cause = mode_cause(policy);
         files::bare(reading, policy, around, &links, &cause, &mut examined.items);
+    }
+    if policy.mode == PermissionMode::Auto {
+        examined.review = Some(ToReview {
+            line: String::new(),
+            edits: plain::edits(reading, around, &check.tools, &links),
+            scripts: scripts::run_by(reading),
+            hosts: scripts::hosts(reading),
+        });
     }
     examined
 }
@@ -223,7 +277,7 @@ impl Check<'_> {
     /// the list decides nothing.
     fn reads_only(&self) -> Reads {
         let mut reads = Reads::default();
-        if self.policy.mode != PermissionMode::Manual
+        if self.policy.mode == PermissionMode::All
             || !self.policy.read_only_commands
             || self.reading.assigns
         {
@@ -284,12 +338,27 @@ impl Check<'_> {
     fn can_say(&self, command: &LineCommand) -> bool {
         let words = command.argv();
         command.quiet
+            && !self.only_starts_agent(command)
             && self.around.hosted.contains_key(command.name())
             && words.iter().all(Option::is_some)
             && matches!(
                 self.against(command, &words),
                 Some((_, PermissionCause::Mode { .. }))
             )
+    }
+
+    /// Whether a command hands work to an agent and does nothing else. In `auto` that
+    /// needs no review, because each command the agent runs is checked.
+    fn only_starts_agent(&self, command: &LineCommand) -> bool {
+        self.policy.mode == PermissionMode::Auto
+            && command.quiet
+            && command.name() == "agent"
+            && self.around.hosted.contains_key("agent")
+            && command
+                .words
+                .get(1)
+                .and_then(Word::known)
+                .is_some_and(|verb| matches!(verb, "start" | "run" | "send"))
     }
 
     /// Whether the line gives a function the name of a command it then uses. What
@@ -324,6 +393,9 @@ impl Check<'_> {
         };
         let mut git_reads = false;
         if matches!(cause, PermissionCause::Mode { .. }) {
+            if self.only_starts_agent(command) {
+                return;
+            }
             match reads.standings.get(at) {
                 Some(Standing::ReadOnly) => return,
                 Some(Standing::Git) if reads.git == GitReads::Yes => {
@@ -395,7 +467,7 @@ impl Check<'_> {
             .entries
             .about(&name, PermissionVerdict::Allow)
             .any(|rule| self.covers(&rule.glob, command, words));
-        (!allowed && policy.mode == PermissionMode::Manual)
+        (!allowed && policy.mode != PermissionMode::All)
             .then(|| (PermissionVerdict::Ask, mode_cause(policy)))
     }
 

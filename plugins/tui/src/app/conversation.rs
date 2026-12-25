@@ -45,6 +45,7 @@ pub(crate) struct Conversation {
     pub(crate) mode: PermissionMode,
     /// The mode the project asks for, when it is not the one in force.
     pub(crate) project_mode: Option<PermissionMode>,
+    pub(super) reviews: super::reviewing::Reviews,
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
     pub(crate) replaying: bool,
@@ -214,6 +215,7 @@ impl Conversation {
             asked: HashMap::new(),
             mode: PermissionMode::default(),
             project_mode: None,
+            reviews: super::reviewing::Reviews::default(),
             question: None,
             questions: VecDeque::new(),
             replaying: false,
@@ -731,6 +733,10 @@ impl Conversation {
                 }
             }
             EventPayload::PermissionResolved { reason, .. } => Self::safe_option(reason),
+            EventPayload::PermissionReviewed { line, reason, .. } => {
+                Self::safe(line);
+                Self::safe_option(reason);
+            }
             EventPayload::PermissionRemembered { pattern, .. } => permission::spell::spell(pattern),
             EventPayload::PermissionForgotten { pattern, .. } => {
                 pattern.iter_mut().for_each(permission::spell::spell);
@@ -764,6 +770,7 @@ impl Conversation {
             .and_then(|stamp| crate::commands::millis_of(&stamp.ts));
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
+        self.reviews.saw(&payload, self.replaying);
         match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
@@ -944,7 +951,7 @@ impl Conversation {
                 call_id,
                 plugin,
                 reason,
-            } => {
+            } if !self.held_back(&call_id, &plugin) => {
                 // The session already says what was refused and which entry, mode, or
                 // person refused it.
                 self.push_block(if plugin == PERMISSIONS_ID {

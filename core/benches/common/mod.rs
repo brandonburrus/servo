@@ -53,6 +53,7 @@ pub(crate) fn long_log(id: &SessionId) -> Vec<Event> {
         let text = format!("{seq} {body}");
         let payload = if seq % 2 == 0 {
             CommittedPayload::UserMessage {
+                typed: None,
                 msg_id: MsgId::from(format!("msg_{seq}")),
                 content: vec![ContentPart::Text { text }],
                 steered: false,

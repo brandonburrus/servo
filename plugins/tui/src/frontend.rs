@@ -736,9 +736,10 @@ impl Attended<'_> {
             }
             Came::Mode {
                 changed,
+                skipped,
                 report,
                 since,
-            } => self.mode_settled(changed, report, since),
+            } => self.mode_settled(changed, skipped, report, since),
             // Acted on by `finish`, which can wait for what is still awaited in the loop.
             Came::Ran(ran) => {
                 if let Some(running) = &mut self.running {
@@ -761,7 +762,9 @@ impl Attended<'_> {
                 let wire = self.shared.app().wire(&line);
                 self.shared.app().handing();
                 self.call(Kind::Ask, |session| async move {
-                    let taken = session.steer(servo_agent_sdk::Input::new(wire)).await;
+                    let taken = session
+                        .steer(servo_agent_sdk::Input::new(wire).typed_as(&*line))
+                        .await;
                     Came::Steered { line, taken }
                 });
                 self.dirty = true;
@@ -1182,7 +1185,9 @@ impl Monitor {
     fn send(&mut self, session: &Arc<dyn SessionHandle>, turn: String, line: &str) -> Result<()> {
         let line = line.to_owned();
         let sent = self.calls.make(session, Kind::Ask, |session| async move {
-            let sent = session.send(servo_agent_sdk::Input::new(turn)).await;
+            let sent = session
+                .send(servo_agent_sdk::Input::new(turn).typed_as(&*line))
+                .await;
             let taken = sent.map(drop);
             Came::Sent { line, taken }
         });
@@ -1205,7 +1210,9 @@ impl Monitor {
     ) {
         let line = line.to_owned();
         let steered_at_once = self.calls.make(session, Kind::Ask, |session| async move {
-            let taken = session.steer(servo_agent_sdk::Input::new(turn)).await;
+            let taken = session
+                .steer(servo_agent_sdk::Input::new(turn).typed_as(&*line))
+                .await;
             Came::Steered { line, taken }
         });
         if let Some(Landed {

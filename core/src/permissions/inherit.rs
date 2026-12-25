@@ -14,6 +14,8 @@ use servo_agent_sdk::{
     VERSION,
 };
 
+use crate::review::InheritedReview;
+
 /// The request a nested run sends in place of an invocation.
 pub(crate) const METHOD_INHERIT: &str = "permissions.inherit";
 
@@ -48,6 +50,9 @@ pub struct Inherited {
     pub(crate) read_only_commands: bool,
     /// The checkout its relative file entries are read against.
     pub(crate) checkout: PathBuf,
+    /// Who reviews its commands in `auto`, and what the reviews go by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review: Option<InheritedReview>,
 }
 
 impl Inherited {

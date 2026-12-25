@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, Event, EventPayload, LimitReached, ModelRef, Result, SessionId, Spend, SpendLimit,
-    Spending,
+    Error, Event, EventPayload, LimitReached, ModelRef, REVIEW_PURPOSE, Result, SessionId, Spend,
+    SpendLimit, Spending,
 };
 
 use crate::child::ChildHost;
@@ -100,12 +100,13 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
                 }
             }
             EventPayload::ModelSideRequest {
+                purpose,
                 provider,
                 model,
                 usage,
                 ..
             } => {
-                history.requests += 1;
+                history.requests += u64::from(purpose != REVIEW_PURPOSE);
                 history.bills.push(Bill {
                     model: ModelRef::new(provider, model),
                     usage: *usage,

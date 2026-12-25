@@ -11,6 +11,7 @@ fn started(open: OpenSession) -> (SessionId, Arc<OpenSession>) {
     let open = Arc::new(open);
     let id = open.meta().id;
     let said = CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,

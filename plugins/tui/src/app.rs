@@ -4021,6 +4021,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 mod conversation;
 pub(crate) mod modal;
 pub(crate) mod permission;
+mod reviewing;
 
 #[cfg(test)]
 mod tests;

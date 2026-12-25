@@ -245,17 +245,23 @@ impl<'a> Walker<'a> {
             return Flow::stay(scope);
         };
         scope.text = Rc::from(text);
-        let program = match parsed(text, false) {
-            Ok(program) => program,
+        let (program, comments) = match parsed(text, false) {
+            Ok(parsed) => parsed,
             Err(why) => {
                 self.fail(why);
                 return Flow::stay(&scope);
             }
         };
+        if let Some(base) = scope.base {
+            let comments = comments
+                .into_iter()
+                .map(|(at, end)| (base + at, base + end));
+            self.reading.comments.extend(comments);
+        }
         let from = self.reading.commands.len();
         let flow = self.program(&program, &scope);
         if scope.sh
-            && let Ok(program) = parsed(text, true)
+            && let Ok((program, _)) = parsed(text, true)
         {
             let both = self.reading.commands.len();
             self.program(&program, &scope);
@@ -881,8 +887,9 @@ pub(super) fn moved(places: &Places, to: Option<&str>) -> Places {
     moved
 }
 
-/// Parse `text`, as a shell without bash's additions would when `plain`.
-fn parsed(text: &str, plain: bool) -> Result<ast::Program, &'static str> {
+/// Parse `text`, as a shell without bash's additions would when `plain`, and say where
+/// its comments are.
+fn parsed(text: &str, plain: bool) -> Result<(ast::Program, Vec<Span>), &'static str> {
     const WHY: &str = "it is not valid bash";
     let options = parser_options(plain);
     let tokens = uncached_tokenize_str(text, &options.tokenizer_options()).map_err(|_| WHY)?;
@@ -892,7 +899,42 @@ fn parsed(text: &str, plain: bool) -> Result<ast::Program, &'static str> {
     if hides_here_document(&tokens) {
         return Err("it has a here-document where arithmetic seems to be");
     }
-    parse_tokens(&tokens, &options).map_err(|_| WHY)
+    let program = parse_tokens(&tokens, &options).map_err(|_| WHY)?;
+    Ok((program, comments(text, &tokens)))
+}
+
+/// Where the comments of `text` are: a `#` that no token holds, to the end of its line.
+fn comments(text: &str, tokens: &[Token]) -> Vec<Span> {
+    let mut comments = Vec::new();
+    let mut from = 0;
+    let ends = tokens
+        .iter()
+        .map(|token| {
+            let at = token.location();
+            let end = at.end.byte_offset;
+            // The end of a line is one token with the comment before it.
+            let start = match token.to_str() {
+                "\n" => end.saturating_sub(1),
+                _ => at.start.byte_offset,
+            };
+            (start, end)
+        })
+        .chain([(text.len(), text.len())]);
+    for (start, end) in ends {
+        let mut at = from;
+        while let Some(found) = text
+            .get(at..start)
+            .and_then(|between| between.find('#'))
+            .map(|found| at + found)
+        {
+            at = text[found..]
+                .find('\n')
+                .map_or(text.len(), |end| found + end);
+            comments.push((found, at));
+        }
+        from = from.max(end);
+    }
+    comments
 }
 
 /// Whether a `<<` was taken for a shift in something that turns out not to be

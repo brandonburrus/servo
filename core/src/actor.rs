@@ -766,14 +766,16 @@ impl SessionDriver for Driven {
             .hosted
             .sandbox()
             .is_some_and(|posture| posture.sandboxed);
-        Ok(self.permissions.report(sandboxed))
+        let permissions = Arc::clone(&self.permissions);
+        off_the_runtime(move || Ok(permissions.report(sandboxed))).await
     }
 
     // These three are the owner's to make, so a command the model started that
     // reached back for its own session is refused, as it is for a send.
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.choose(mode)
+        let permissions = Arc::clone(&self.permissions);
+        off_the_runtime(move || permissions.choose(mode)).await
     }
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
@@ -928,6 +930,15 @@ impl SessionDriver for Driven {
     // From the events already committed and what the session published, not from
     // the mailbox: the session belongs to the turn that is running, and a copy is
     // owed to a person who asked while it ran.
+}
+
+/// Do `work` where it may block: getting a reviewer ready can wait for the keychain.
+async fn off_the_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Error::Other(format!("the permissions could not be changed: {error}")))?
 }
 
 /// Refuse a call that would wait for the turn the caller is running.
@@ -1684,7 +1695,7 @@ async fn run(
             match source {
                 TurnSource::User => {
                     session
-                        .send_accepted(turn.clone(), &input.text, files, &cancel)
+                        .send_accepted(turn.clone(), &input, files, &cancel)
                         .await
                 }
                 TurnSource::Developer { trigger } => {

@@ -119,7 +119,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         return usage(fail);
     }
     let args::Invocation {
-        overrides,
+        mut overrides,
         command,
         verb,
         ..
@@ -131,7 +131,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Run(run_args) => run_task(run_args, needs, access, verb, overrides),
+        Command::Run(run_args) => {
+            overrides.extend(run_args.model.as_deref().map(ConfigOverride::model_flag));
+            run_task(run_args, needs, access, verb, overrides)
+        }
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json, needs, &overrides)
         }
@@ -448,8 +451,9 @@ fn surface(
     terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
-    overrides: Vec<ConfigOverride>,
+    mut overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
+    overrides.extend(terminal.model.as_deref().map(ConfigOverride::model_flag));
     let mut start = match started(&terminal) {
         Ok(start) => start,
         Err(fail) => {

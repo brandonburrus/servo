@@ -221,6 +221,8 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         catalog: _,
         overridden: _,
         key_env_named: _,
+        reviewer,
+        owner_extra_body,
     } = one;
     *model == other.model
         && *endpoint == other.endpoint
@@ -228,6 +230,8 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         && *sandbox == other.sandbox
         && *bash == other.bash
         && *model_roles == other.model_roles
+        && *reviewer == other.reviewer
+        && *owner_extra_body == other.owner_extra_body
         && *budgets == other.budgets
         && *tui == other.tui
         && *telemetry == other.telemetry
@@ -435,6 +439,6 @@ fn a_field_with_no_row_in_its_own_section_is_named() {
     let model = fields_of(&find(ROOTS, "model").expect("a core root").node);
     assert_eq!(
         undocumented(page, "## `model`", model),
-        vec!["summarizer", "decision"]
+        vec!["summarizer", "decision", "permissions"]
     );
 }

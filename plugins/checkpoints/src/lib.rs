@@ -78,6 +78,7 @@ impl Plugin for Checkpoints {
         for hook in hooks::all(&shared) {
             registry.register(hook);
         }
+        registry.undo_check(Arc::new(hooks::Undoable));
         registry.slash_command(Arc::new(Undo));
         Ok(())
     }

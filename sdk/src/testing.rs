@@ -1022,6 +1022,7 @@ impl SessionDriver for FakeSession {
         // session records it, so a subscriber sees the prompt and a folded
         // transcript holds both sides of the conversation.
         self.commit(CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("msg-user-{}", turn_id.as_str())),
             content: vec![ContentPart::Text {
                 text: input.to_owned(),

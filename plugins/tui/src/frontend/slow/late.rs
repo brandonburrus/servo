@@ -347,11 +347,11 @@ async fn the_mode_chosen_while_a_prompt_moves_is_the_mode_it_runs_in() {
     desk.settles().await;
     desk.gates.let_go(Call::Subscribe);
     switched(&desk).await;
-    assert_eq!(mode_of(&desk, 1), PermissionMode::Manual);
-    assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
+    assert_eq!(mode_of(&desk, 1), PermissionMode::Auto);
+    assert_eq!(desk.shared.app().mode, PermissionMode::Auto);
     let did = desk.host.did();
     let at = |what: &str| did.iter().rposition(|did| did == what);
-    assert!(at("mode manual") < at("send fix it"), "{did:?}");
+    assert!(at("mode auto") < at("send fix it"), "{did:?}");
 }
 
 /// The manager has already given the new session the mode of the old one when it answers.
@@ -366,7 +366,7 @@ async fn the_mode_chosen_while_a_prompt_is_placed_is_the_mode_it_runs_in() {
     desk.settles().await;
     desk.gates.let_go(Call::Place);
     switched(&desk).await;
-    assert_eq!(mode_of(&desk, 1), PermissionMode::Manual);
+    assert_eq!(mode_of(&desk, 1), PermissionMode::Auto);
 }
 
 /// A press that the old session has not taken yet counts as well.
@@ -380,8 +380,8 @@ async fn the_mode_chosen_while_another_session_opens_goes_with_the_person() {
     desk.settles().await;
     desk.gates.let_go(Call::PermissionMode);
     switched(&desk).await;
-    assert_eq!(mode_of(&desk, 1), PermissionMode::Manual);
-    assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
+    assert_eq!(mode_of(&desk, 1), PermissionMode::Auto);
+    assert_eq!(desk.shared.app().mode, PermissionMode::Auto);
 }
 
 /// A mode chosen before has nothing to do with the session that `/new` opens.
@@ -392,7 +392,7 @@ async fn a_mode_chosen_before_does_not_go_to_another_session() {
     desk.settles().await;
     desk.sends("/new");
     switched(&desk).await;
-    assert_eq!(mode_of(&desk, 0), PermissionMode::Manual);
+    assert_eq!(mode_of(&desk, 0), PermissionMode::Auto);
     assert_eq!(mode_of(&desk, 1), PermissionMode::All);
 }
 
@@ -406,7 +406,7 @@ async fn a_mode_chosen_during_an_earlier_command_does_not_go_to_another_session(
     desk.settles().await;
     desk.sends("/new");
     switched(&desk).await;
-    assert_eq!(mode_of(&desk, 0), PermissionMode::Manual);
+    assert_eq!(mode_of(&desk, 0), PermissionMode::Auto);
     assert_eq!(mode_of(&desk, 1), PermissionMode::All);
 }
 
@@ -418,7 +418,7 @@ async fn the_mode_chosen_while_new_is_at_work_goes_with_the_person() {
     desk.settles().await;
     desk.gates.let_go(Call::Open);
     switched(&desk).await;
-    assert_eq!(mode_of(&desk, 1), PermissionMode::Manual);
+    assert_eq!(mode_of(&desk, 1), PermissionMode::Auto);
 }
 
 #[tokio::test(start_paused = true)]

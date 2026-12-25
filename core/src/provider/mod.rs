@@ -10,23 +10,27 @@ mod http;
 mod interactions;
 mod messages;
 mod responses;
+mod systemone;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore,
-    SecretValue,
+    DecisionFactory, Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError,
+    SecretStore, SecretValue,
 };
 
 use crate::config::{
-    CacheMode, Config, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, MESSAGES_API,
-    RESPONSES_API,
+    CacheMode, Config, Cutoff, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource,
+    MESSAGES_API, RESPONSES_API, ReviewerModel, SYSTEMONE_API,
 };
+use crate::decision::{Judge, JudgeKind};
 use crate::plugins::RedactionBoundary;
+use crate::retry::RetryPolicy;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
+pub use systemone::SystemOneFactory;
 
 /// The headers `api`'s encoder sets on every request, which config may
 /// therefore not set, and what to say when it tries. Only the built-ins answer
@@ -39,7 +43,7 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS_HINT,
         ),
         MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
-        RESPONSES_API => (
+        RESPONSES_API | SYSTEMONE_API => (
             chat_completions::OWN_HEADERS,
             chat_completions::OWN_HEADERS_HINT,
         ),
@@ -454,6 +458,7 @@ pub struct ConfiguredProviders {
     env: Arc<BTreeMap<String, String>>,
     store: Option<Arc<dyn SecretStore>>,
     factories: Arc<BTreeMap<String, Arc<dyn ProviderFactory>>>,
+    decision_factories: Arc<BTreeMap<String, Arc<dyn DecisionFactory>>>,
     redaction: RedactionBoundary,
 }
 
@@ -503,6 +508,7 @@ impl ConfiguredProviders {
             env: Arc::new(env),
             store,
             factories: Arc::new(BTreeMap::new()),
+            decision_factories: Arc::new(BTreeMap::new()),
             redaction,
         }
     }
@@ -537,6 +543,84 @@ impl ConfiguredProviders {
                 .collect(),
         );
         self
+    }
+
+    /// Replace the decision APIs with the enabled plugins' registrations.
+    #[must_use]
+    pub fn with_decision_factories(
+        mut self,
+        factories: impl IntoIterator<Item = Arc<dyn DecisionFactory>>,
+    ) -> Self {
+        self.decision_factories = Arc::new(
+            factories
+                .into_iter()
+                .map(|factory| (factory.api().to_owned(), factory))
+                .collect(),
+        );
+        self
+    }
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Whether the models of `provider` answer questions and hold no conversation.
+    pub(crate) fn decides(&self, provider: &str) -> bool {
+        self.config
+            .providers
+            .get(provider)
+            .is_some_and(|provider| self.decision_factories.contains_key(&provider.api))
+    }
+
+    /// The model `reviewer` names, ready to be asked. Its key is read here, so that one
+    /// that is missing is found before the first question.
+    ///
+    /// `cutoff` is one that was chosen elsewhere, and wins over the config's.
+    pub(crate) fn judge(&self, reviewer: &ReviewerModel, cutoff: Option<Cutoff>) -> Result<Judge> {
+        let model = &reviewer.model;
+        let mut endpoint = self
+            .config
+            .resolve_reviewer(reviewer, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let choice = ModelChoice {
+            provider: model.provider.clone(),
+            model: model.id.clone(),
+            api: endpoint.api.clone(),
+        };
+        let kind = if let Some(factory) = self.decision_factories.get(&endpoint.api) {
+            let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+            self.redaction.add_seeds([key.expose_secret()]);
+            let (configured, set) = self.config.flag_above(model);
+            JudgeKind::Decision {
+                model: factory.create(&wire_endpoint(&endpoint, &key), &model.id)?,
+                cutoff: cutoff.unwrap_or(configured),
+                cutoff_set: set || cutoff.is_some(),
+                window: self.config.reasoning_profile(model).context_window,
+            }
+        } else {
+            for knob in ["tool_choice", "parallel_tool_calls"] {
+                endpoint.extra_body.remove(knob);
+            }
+            let factory = self.factory_for(model, &endpoint)?;
+            let mut profile = self.config.reasoning_profile(model);
+            profile.dialect.google_response_format =
+                takes_google_response_format(&endpoint.api, &endpoint.base_url);
+            let target = LazyTarget {
+                model: model.id.clone(),
+                endpoint,
+                factory,
+            };
+            JudgeKind::Ordinary {
+                provider: self.build_lazy_provider(&target)?,
+                profile: Box::new(profile),
+                structured: self.config.structured_output(model) == Some(true),
+            }
+        };
+        Ok(Judge {
+            choice,
+            kind,
+            retry: RetryPolicy::default(),
+        })
     }
 
     /// The registered factories keyed by api id.
@@ -616,11 +700,7 @@ impl ConfiguredProviders {
         self.redaction.add_seeds([key.expose_secret()]);
         create_provider(
             target.factory.as_ref(),
-            &ProviderEndpoint::new(target.endpoint.api.clone())
-                .with_base_url(Some(target.endpoint.base_url.clone()))
-                .with_api_key(Some(key.expose_secret().to_owned()))
-                .with_extra_body(target.endpoint.extra_body.clone())
-                .with_headers(target.endpoint.headers.clone()),
+            &wire_endpoint(&target.endpoint, &key),
             &target.model,
         )
     }
@@ -684,6 +764,15 @@ impl ConfiguredProviders {
         let provider = self.lazy_provider(model, endpoint)?;
         Ok((provider, choice, reasoning))
     }
+}
+
+/// `endpoint` as a factory is given it.
+fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue) -> ProviderEndpoint {
+    ProviderEndpoint::new(endpoint.api.clone())
+        .with_base_url(Some(endpoint.base_url.clone()))
+        .with_api_key(Some(key.expose_secret().to_owned()))
+        .with_extra_body(endpoint.extra_body.clone())
+        .with_headers(endpoint.headers.clone())
 }
 
 struct LazyTarget {

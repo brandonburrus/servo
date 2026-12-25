@@ -625,6 +625,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         reasoning_field: None,
     };
     let user = EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_0"),
         content: vec![ContentPart::Text {
             text: "private prompt".to_owned(),

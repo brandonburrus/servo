@@ -32,6 +32,7 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
     event(
         seq,
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("m{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),

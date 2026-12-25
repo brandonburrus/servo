@@ -3445,6 +3445,7 @@ dependencies = [
  "servo-agent-plugin-hooks",
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
+ "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
  "servo-agent-plugin-skills",
@@ -3670,6 +3671,16 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "servo-agent-plugin-reviewer"
+version = "0.12.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "servo-agent-sdk",
+ "tokio",
 ]
 
 [[package]]

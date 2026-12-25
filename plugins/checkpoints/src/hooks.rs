@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput, UndoCheck,
     UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
@@ -78,6 +78,9 @@ struct State {
     spoke: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
+    /// The snapshot before the latest call was taken, so the shadow holds how things
+    /// stood then.
+    current: bool,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
 }
@@ -208,6 +211,24 @@ impl Shared {
     }
 }
 
+/// Whether what a call is about to change could be taken back with `/undo`.
+pub(crate) struct Undoable;
+
+#[async_trait]
+impl UndoCheck for Undoable {
+    async fn can_undo(&self, paths: &[PathBuf], ctx: &SessionCtx) -> bool {
+        let shadow = ctx.with_state(|state: &mut State| match &state.shadow {
+            Slot::On(shadow, _) if state.current => Some(Arc::clone(shadow)),
+            _ => None,
+        });
+        let Some(shadow) = shadow else {
+            return false;
+        };
+        let paths = paths.to_vec();
+        matches!(blocking(move || shadow.holds(&paths)).await, Some(Ok(true)))
+    }
+}
+
 /// The hooks one plugin registers, in the order it registers them.
 pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     vec![
@@ -303,7 +324,10 @@ impl ToolBeforeHook for Before {
         let call = input.call;
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
-        ctx.with_state(|state: &mut State| state.calls.insert(id, label));
+        ctx.with_state(|state: &mut State| {
+            state.current = false;
+            state.calls.insert(id, label);
+        });
         if let Some(shadow) = self.0.shadow(ctx).await {
             let (prompt, spoke) = ctx.with_state(|state: &mut State| {
                 (state.prompt.clone(), std::mem::take(&mut state.spoke))
@@ -327,9 +351,10 @@ impl ToolBeforeHook for Before {
                     },
                 )
                 .await;
-            if done.is_none() && spoke {
-                ctx.with_state(|state: &mut State| state.spoke = true);
-            }
+            ctx.with_state(|state: &mut State| {
+                state.current = done.is_some();
+                state.spoke |= done.is_none() && spoke;
+            });
         }
         Ok(ToolBeforeAnswer::unchanged())
     }

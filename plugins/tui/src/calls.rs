@@ -86,6 +86,8 @@ pub(crate) enum Came {
     /// what was asked. The lines sent `since` were sent after it.
     Mode {
         changed: Result<()>,
+        /// Why `auto` was passed over, when it was.
+        skipped: Option<String>,
         report: Option<PermissionReport>,
         since: Position,
     },

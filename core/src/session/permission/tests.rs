@@ -83,7 +83,7 @@ impl Provider for Script {
 }
 
 #[derive(Default, Clone)]
-struct Log(Arc<Mutex<Vec<Event>>>);
+pub(in crate::session) struct Log(Arc<Mutex<Vec<Event>>>);
 
 impl EventSink for Log {
     fn write(&self, event: Event) -> std::io::Result<()> {
@@ -93,7 +93,7 @@ impl EventSink for Log {
 }
 
 impl Log {
-    fn payloads(&self) -> Vec<EventPayload> {
+    pub(in crate::session) fn payloads(&self) -> Vec<EventPayload> {
         self.0
             .lock()
             .expect("events")
@@ -102,7 +102,7 @@ impl Log {
             .collect()
     }
 
-    fn started(&self) -> Vec<String> {
+    pub(in crate::session) fn started(&self) -> Vec<String> {
         self.payloads()
             .into_iter()
             .filter_map(|payload| match payload {
@@ -112,7 +112,7 @@ impl Log {
             .collect()
     }
 
-    fn refusals(&self) -> Vec<String> {
+    pub(in crate::session) fn refusals(&self) -> Vec<String> {
         self.payloads()
             .into_iter()
             .filter_map(|payload| match payload {
@@ -125,7 +125,7 @@ impl Log {
             .collect()
     }
 
-    fn questions(&self) -> Vec<(PermissionId, String, Vec<PermissionItem>)> {
+    pub(in crate::session) fn questions(&self) -> Vec<(PermissionId, String, Vec<PermissionItem>)> {
         self.payloads()
             .into_iter()
             .filter_map(|payload| match payload {
@@ -140,7 +140,9 @@ impl Log {
             .collect()
     }
 
-    fn answers(&self) -> Vec<(PermissionDecision, ApprovalBy, Option<String>)> {
+    pub(in crate::session) fn answers(
+        &self,
+    ) -> Vec<(PermissionDecision, ApprovalBy, Option<String>)> {
         self.payloads()
             .into_iter()
             .filter_map(|payload| match payload {
@@ -153,7 +155,7 @@ impl Log {
     }
 
     /// The question asked after the first `seen`, once there is one.
-    async fn question(&self, seen: usize) -> PermissionId {
+    pub(in crate::session) async fn question(&self, seen: usize) -> PermissionId {
         let asked = async {
             loop {
                 if let Some((id, ..)) = self.questions().into_iter().nth(seen) {
@@ -168,7 +170,10 @@ impl Log {
     }
 }
 
-fn config(mode: PermissionMode, entries: &[(&str, PermissionVerdict)]) -> PermissionsConfig {
+pub(in crate::session) fn config(
+    mode: PermissionMode,
+    entries: &[(&str, PermissionVerdict)],
+) -> PermissionsConfig {
     PermissionsConfig {
         mode,
         commands: entries
@@ -183,7 +188,12 @@ fn config(mode: PermissionMode, entries: &[(&str, PermissionVerdict)]) -> Permis
     }
 }
 
-fn session(commands: &[&str], permissions: &PermissionsConfig, asks: bool, log: &Log) -> Session {
+pub(in crate::session) fn session(
+    commands: &[&str],
+    permissions: &PermissionsConfig,
+    asks: bool,
+    log: &Log,
+) -> Session {
     session_over(
         Arc::new(LocalExecutor::new()),
         commands,
@@ -193,7 +203,7 @@ fn session(commands: &[&str], permissions: &PermissionsConfig, asks: bool, log: 
     )
 }
 
-fn session_over(
+pub(in crate::session) fn session_over(
     executor: Arc<dyn Executor>,
     commands: &[&str],
     permissions: &PermissionsConfig,
@@ -260,7 +270,7 @@ fn session_on(
     session
 }
 
-async fn run(session: &mut Session) -> Turn {
+pub(in crate::session) async fn run(session: &mut Session) -> Turn {
     session
         .send("go", &CancellationToken::new())
         .await
@@ -268,7 +278,11 @@ async fn run(session: &mut Session) -> Turn {
 }
 
 /// Run the turn, giving each question the next answer.
-async fn answered(session: &mut Session, log: &Log, answers: Vec<PermissionAnswer>) -> Turn {
+pub(in crate::session) async fn answered(
+    session: &mut Session,
+    log: &Log,
+    answers: Vec<PermissionAnswer>,
+) -> Turn {
     let owner = session.approvals();
     let watching = log.clone();
     let answering = async move {

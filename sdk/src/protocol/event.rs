@@ -11,7 +11,7 @@ use crate::protocol::{
     ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation,
     PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
     PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort,
-    ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    ReasoningField, ReviewAnswer, ReviewContext, ReviewResult, ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -739,7 +739,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 7;
+pub const EVENT_SCHEMA_VERSION: u32 = 8;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1235,6 +1235,10 @@ event_payload! {
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,
+        /// What the owner typed, before hooks and expansion added to it. Absent when
+        /// that is all the content is, or nobody typed it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        typed: Option<String>,
         /// Delivered into a turn that was already running, rather than opening
         /// one. Absent for the message that starts a turn, so a log written before
         /// steering existed reads as it always did.
@@ -1630,6 +1634,37 @@ event_payload! {
         approval_id: ApprovalId,
         decision: ApprovalDecision,
         by: ApprovalBy,
+    },
+    /// A model reviewed a line in the permission mode `auto`, or the line was flagged
+    /// unreviewed because nobody could read it.
+    PermissionReviewed("permission.reviewed") {
+        /// The call the line belongs to. Absent for a job.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        call_id: Option<CallId>,
+        /// The whole line, after redaction.
+        line: String,
+        /// How much the reviewer was shown.
+        context: ReviewContext,
+        /// Empty when the review failed or none was made.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        answers: Vec<ReviewAnswer>,
+        /// The probability from which a decision model's answer counted as a yes.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        flag_above: Option<f64>,
+        result: ReviewResult,
+        /// Why it was flagged.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reason: Option<String>,
+        /// The version of the questions' wording. 0 when none was asked.
+        @serde(default)
+        wording: u32,
+        latency_ms: u64,
+        /// The `model.side_request` records of the review.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        req_ids: Vec<ReqId>,
+        /// What went wrong, for a review that failed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        error: Option<String>,
     },
     /// A line needs permission before it runs. Nothing of it has started, unless
     /// `rerun` says otherwise.

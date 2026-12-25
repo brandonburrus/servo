@@ -259,6 +259,9 @@ pub struct Input {
     pub text: String,
     /// Files attached to it.
     pub attachments: Vec<Attachment>,
+    /// The line as the person typed it, when a surface added to it: the text of a
+    /// skill, or of a file the line mentions.
+    pub typed: Option<String>,
 }
 
 impl Input {
@@ -268,7 +271,15 @@ impl Input {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            typed: None,
         }
+    }
+
+    /// The same message, for which the person typed `line`.
+    #[must_use]
+    pub fn typed_as(mut self, line: impl Into<String>) -> Self {
+        self.typed = Some(line.into());
+        self
     }
 
     /// The same message with `attachments`.

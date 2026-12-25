@@ -107,7 +107,13 @@ struct EmitterInner {
     /// of the session's record goes through this emitter, and not every sink
     /// keeps what it was given.
     history: Mutex<SessionSnapshot>,
+    /// Told each committed payload after it is written, in the order of the log.
+    follower: Mutex<Option<Follower>>,
 }
+
+/// Hears what a session commits. It runs while the commit is held, so it may not
+/// commit anything itself.
+pub(crate) type Follower = Arc<dyn Fn(&EventPayload) + Send + Sync>;
 
 #[derive(Clone)]
 struct TraceAttachment {
@@ -157,6 +163,7 @@ impl Emitter {
                 trace: Mutex::new(None),
                 logging: Mutex::new(None),
                 history: Mutex::new(SessionSnapshot::default()),
+                follower: Mutex::new(None),
             }),
         }
     }
@@ -174,6 +181,16 @@ impl Emitter {
     /// earlier number can only be a mistake.
     pub fn adopt_seq(&self, last: u64) {
         self.inner.next_seq.fetch_max(last + 1, Ordering::Relaxed);
+    }
+
+    /// Tell `follower` everything that is committed from now on, in place of any
+    /// other.
+    pub(crate) fn follow(&self, follower: Follower) {
+        *self
+            .inner
+            .follower
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(follower);
     }
 
     /// Take up the history of a resumed log, ahead of anything committed here.
@@ -259,12 +276,20 @@ impl Emitter {
             .clone();
         let attachment = self.trace_attachment();
         let logging = self.log_attachment();
+        let follower = self
+            .inner
+            .follower
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         // One conversion serves both the observers and the history, and only
         // events that need either pay for it; the history takes its own clone
         // only when it keeps the payload.
-        let observed =
-            (attachment.is_some() || logging.is_some() || is_history_committed(&payload))
-                .then(|| EventPayload::from(payload.clone()));
+        let observed = (attachment.is_some()
+            || logging.is_some()
+            || follower.is_some()
+            || is_history_committed(&payload))
+        .then(|| EventPayload::from(payload.clone()));
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -274,6 +299,9 @@ impl Emitter {
             return false;
         }
         if let Some(payload) = observed {
+            if let Some(follower) = follower {
+                follower(&payload);
+            }
             if is_history(&payload) {
                 record(&mut self.history_guard(), payload.clone());
             }

@@ -261,7 +261,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
 
-    if !sources.overrides.is_empty() {
+    if sources.overrides.iter().any(|item| !item.key.is_empty()) {
         let path = PathBuf::from(OVERRIDE_SOURCE);
         match override_layer(&sources.overrides) {
             Ok((layer, layer_origins)) => {

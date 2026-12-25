@@ -1337,7 +1337,7 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
     assert_eq!(calls(&app), 0, "nothing ran, so no command is shown as one");
 }
 
-fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionReport {
+pub(crate) fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionReport {
     let mut report = PermissionReport::default();
     report.mode = mode;
     report.project_mode = project.map(|mode| (mode, ".servo.json".to_owned()));
@@ -1345,7 +1345,7 @@ fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionRe
 }
 
 /// The row under the field, which names the model first.
-fn status_row(app: &mut App) -> String {
+pub(crate) fn status_row(app: &mut App) -> String {
     let screen = drawn(app, 100, 24);
     screen.lines().last().unwrap_or_default().to_owned()
 }

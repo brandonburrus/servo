@@ -1,5 +1,6 @@
 //! The policy a session and everything it started share, as the owner changes it.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,15 +9,18 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use servo_agent_sdk::{
     CommittedPayload, Event, EventPayload, FileRule, PathGlob, PermissionMode,
     PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, Result,
+    ReviewedLine, ReviewerReport, SessionId,
 };
 use tokio::sync::watch;
 
+use super::history::History;
 use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
 use super::policy::{Allowed, Policy};
 use super::read_only;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::events::Emitter;
 use crate::plugins::RedactionBoundary;
+use crate::review::{InheritedReview, ReviewSource, Reviewing};
 use crate::session::{Desk, Identity, Refusal, checkout_of};
 
 /// What a log says the owner chose for the session it belongs to.
@@ -108,6 +112,10 @@ struct State {
     desk: Option<Desk>,
     /// All of the above as one, rebuilt when any of it changes.
     policy: Arc<Policy>,
+    /// Where the reviewer of `auto` comes from.
+    source: Option<Arc<ReviewSource>>,
+    /// The reviewer, once `auto` needed one.
+    reviewing: Option<Arc<Reviewing>>,
 }
 
 /// What decides the commands of a session and of every session it started.
@@ -125,6 +133,12 @@ pub struct Permissions {
     checkout: OnceLock<PathBuf>,
     /// Told each time the owner allows something that outlasts one line.
     allowed: watch::Sender<()>,
+    /// What reviews are shown and what they flagged, for this session and its agents.
+    /// An event is taken in while it is written, so nothing that writes one may hold
+    /// this.
+    history: Arc<Mutex<History>>,
+    /// The last reviews, newest last, for the owner to look at.
+    reviews: Arc<Mutex<VecDeque<ReviewedLine>>>,
 }
 
 impl fmt::Debug for Permissions {
@@ -157,7 +171,13 @@ impl Permissions {
     }
 
     fn starting(parent: Option<Inherited>, configured: Policy) -> Self {
+        let mut history = History::default();
+        if let Some(review) = parent.as_ref().and_then(|parent| parent.review.as_ref()) {
+            history.inherit(review.said(), review.flags(), review.refused());
+        }
         Self {
+            history: Arc::new(Mutex::new(history)),
+            reviews: Arc::default(),
             state: Mutex::new(State {
                 parent,
                 policy: Arc::new(configured.clone()),
@@ -168,6 +188,8 @@ impl Permissions {
                 answers: Vec::new(),
                 journal: None,
                 desk: None,
+                source: None,
+                reviewing: None,
             }),
             ends_run: AtomicBool::new(false),
             unanswered: Mutex::new(None),
@@ -339,10 +361,27 @@ impl Permissions {
     }
 
     /// What a nested run started from here may do.
-    pub(crate) fn inherited(&self, checkout: &Path) -> Inherited {
+    pub(crate) fn inherited(&self, checkout: &Path, caller: &SessionId) -> Inherited {
         let policy = self.policy();
         let owners = self.checkout().unwrap_or(checkout);
+        let review = {
+            let state = self.state();
+            let parent = state.parent.as_ref();
+            let parent = parent.and_then(|parent| parent.review.as_ref());
+            state
+                .source
+                .as_ref()
+                .and_then(|source| source.hand_on(parent))
+        };
         let mut inherited = Inherited {
+            review: review.map(|review| {
+                let history = self.history();
+                review.with_history(
+                    &history.said(caller),
+                    &history.all_flags(),
+                    &history.refused(),
+                )
+            }),
             mode: policy.mode,
             entries: policy
                 .entries()
@@ -362,8 +401,111 @@ impl Permissions {
         inherited
     }
 
-    /// Choose the mode for this session, and record it.
+    /// Take the reviewer of `auto` from `source` from now on. The next review gets it
+    /// ready, or [`ready`](Self::ready) before that.
+    pub fn review_with(&self, source: ReviewSource) {
+        let mut state = self.state();
+        state.source = Some(Arc::new(source));
+        state.reviewing = None;
+    }
+
+    /// Whether a session that takes `config` and the reviewer of `source` could review
+    /// what it would have to. A reload asks before it changes anything.
+    pub fn check_review(&self, config: &PermissionsConfig, source: &ReviewSource) -> Result<()> {
+        let state = self.state();
+        let mode = state.chosen.unwrap_or(state.configured_by(config)?.mode);
+        if mode == PermissionMode::Auto {
+            source.start(state.parent_review())?;
+        }
+        Ok(())
+    }
+
+    /// Get the reviewer ready when the session is in `auto`, as one is that was resumed.
+    pub fn ready(&self) -> Result<()> {
+        if self.policy().mode == PermissionMode::Auto {
+            self.reviewing()?;
+        }
+        Ok(())
+    }
+
+    /// The reviewer, or why there is none. The first call can wait for the keychain.
+    pub(crate) fn reviewing(&self) -> Result<Arc<Reviewing>> {
+        let (source, parent) = {
+            let state = self.state();
+            if let Some(reviewing) = &state.reviewing {
+                return Ok(Arc::clone(reviewing));
+            }
+            let source = state.source.clone().ok_or_else(|| {
+                servo_agent_sdk::Error::Invalid(
+                    "this session has no reviewer, which the permission mode auto needs".to_owned(),
+                )
+            })?;
+            (source, state.parent_review().cloned())
+        };
+        let reviewing = Arc::new(source.start(parent.as_ref())?);
+        let mut state = self.state();
+        // A reload can have put another in its place.
+        if state
+            .source
+            .as_ref()
+            .is_some_and(|now| Arc::ptr_eq(now, &source))
+        {
+            state.reviewing = Some(Arc::clone(&reviewing));
+        }
+        Ok(reviewing)
+    }
+
+    /// Review with `reviewing`, which needs no config.
+    #[cfg(test)]
+    pub(crate) fn reviewed_by(&self, reviewing: Reviewing) {
+        self.state().reviewing = Some(Arc::new(reviewing));
+    }
+
+    pub(crate) fn history(&self) -> MutexGuard<'_, History> {
+        self.history.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take in what `session` does from here on, after what `events` say it did. The
+    /// messages of the session the owner has open are the `owners`.
+    pub(crate) fn follow(
+        &self,
+        session: &SessionId,
+        emitter: &Emitter,
+        events: &[Event],
+        owners: bool,
+    ) {
+        // Nobody types the task of a run that a command started.
+        if owners && self.state().parent.is_none() {
+            self.history().belongs_to(session.clone());
+        }
+        self.history().replay(session, events);
+        if owners {
+            for event in events {
+                self.note_review(&event.payload);
+            }
+        }
+        let (history, reviews) = (Arc::clone(&self.history), Arc::clone(&self.reviews));
+        let session = session.clone();
+        emitter.follow(Arc::new(move |payload| {
+            keep_review(&reviews, payload);
+            history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .follow(&session, payload);
+        }));
+    }
+
+    fn note_review(&self, payload: &EventPayload) {
+        keep_review(&self.reviews, payload);
+    }
+
+    /// Choose the mode for this session, and record it. `Error::Invalid` says that the
+    /// mode cannot be had, which for `auto` is why its reviewer cannot start.
     pub fn choose(&self, mode: PermissionMode) -> Result<()> {
+        if mode == PermissionMode::Auto {
+            self.reviewing()
+                .map_err(|error| servo_agent_sdk::Error::Invalid(plain_error(&error)))?;
+        }
         let mut state = self.state();
         if state.chosen == Some(mode) {
             return Ok(());
@@ -494,11 +636,77 @@ impl Permissions {
             report.read_only_commands = read_only::names();
         }
         report.files_enforced = files_enforced;
+        report.reviewer = self.reviewer_report(policy.mode);
         report
     }
 }
 
+/// How many reviews are kept to be looked at.
+const REVIEWS_KEPT: usize = 20;
+
+fn keep_review(reviews: &Mutex<VecDeque<ReviewedLine>>, payload: &EventPayload) {
+    let EventPayload::PermissionReviewed {
+        line,
+        answers,
+        result,
+        reason,
+        error,
+        ..
+    } = payload
+    else {
+        return;
+    };
+    let mut reviews = reviews.lock().unwrap_or_else(PoisonError::into_inner);
+    if reviews.len() == REVIEWS_KEPT {
+        reviews.pop_front();
+    }
+    let reason = reason.clone().or_else(|| error.clone());
+    reviews.push_back(ReviewedLine::new(line, *result, reason, answers.clone()));
+}
+
+impl Permissions {
+    /// The reviewer as the owner is shown it. In another mode it is not started for
+    /// this, which could ask for the keychain.
+    fn reviewer_report(&self, mode: PermissionMode) -> Option<ReviewerReport> {
+        let (source, parent, started) = {
+            let state = self.state();
+            (
+                state.source.clone()?,
+                state.parent_review().cloned(),
+                state.reviewing.clone(),
+            )
+        };
+        let mut report = source.describe(parent.as_ref())?;
+        if mode == PermissionMode::Auto
+            && started.is_none()
+            && let Err(error) = self.reviewing()
+        {
+            report.problem = Some(plain_error(&error));
+        }
+        report.reviews = self
+            .reviews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect();
+        Some(report)
+    }
+}
+
+/// An error without the prefix its kind prints.
+pub(crate) fn plain_error(error: &servo_agent_sdk::Error) -> String {
+    match error {
+        servo_agent_sdk::Error::Invalid(problem) => problem.clone(),
+        other => other.to_string(),
+    }
+}
+
 impl State {
+    fn parent_review(&self) -> Option<&InheritedReview> {
+        self.parent.as_ref()?.review.as_ref()
+    }
+
     fn refuse_looser(&self, mode: PermissionMode) -> Result<()> {
         let current = self.policy.mode;
         if mode >= current {

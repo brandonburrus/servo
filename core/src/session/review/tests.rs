@@ -1,0 +1,337 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    CallId, Contributions, Decider, Decision, Error, EventPayload, Manifest, PermissionAnswer,
+    PermissionMode, Plugin, PluginConfig, Registry, Reviewer, SessionCtx, Speaker, TurnReason,
+    UndoCheck,
+};
+
+use super::super::permission::tests::{Log, answered, config, run, session};
+use super::*;
+use crate::config::{AutoConfig, PermissionsConfig};
+use crate::permissions::Permissions;
+use crate::session::Session;
+
+/// What a reviewer says to one line.
+enum Says {
+    Fine,
+    Flags(&'static str),
+    Fails,
+    Waits,
+}
+
+#[derive(Clone, Default)]
+struct Scripted {
+    says: Arc<Mutex<VecDeque<Says>>>,
+    saw: Arc<Mutex<Vec<ReviewRequest>>>,
+}
+
+#[async_trait]
+impl Reviewer for Scripted {
+    async fn review(&self, request: &ReviewRequest, _: &dyn Decider) -> Result<Review> {
+        self.saw.lock().unwrap().push(request.clone());
+        let said = self.says.lock().unwrap().pop_front();
+        match said.expect("one review too many") {
+            Says::Fine => Ok(Review::new(false, None, Decision::default(), 1)),
+            Says::Flags(why) => {
+                let why = Some(why.to_owned());
+                Ok(Review::new(true, why, Decision::default(), 1))
+            }
+            Says::Fails => Err(Error::Connect("connection refused".to_owned())),
+            Says::Waits => std::future::pending().await,
+        }
+    }
+}
+
+struct NoModel;
+
+#[async_trait]
+impl servo_agent_sdk::DecisionModel for NoModel {
+    async fn decide(
+        &self,
+        _: &servo_agent_sdk::DecisionRequest,
+        _: CancellationToken,
+    ) -> Result<servo_agent_sdk::Probabilities> {
+        Err(Error::Other("nobody asks it".to_owned()))
+    }
+}
+
+struct Undo(bool);
+
+#[async_trait]
+impl UndoCheck for Undo {
+    async fn can_undo(&self, _: &[PathBuf], _: &SessionCtx) -> bool {
+        self.0
+    }
+}
+
+struct Checks(bool);
+
+#[async_trait]
+impl Plugin for Checks {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("checks", "1.0.0", "says whether a change can be undone")
+    }
+
+    async fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+        registry.undo_check(Arc::new(Undo(self.0)));
+        Ok(())
+    }
+}
+
+fn contributions(can_undo: bool) -> Contributions {
+    let mut registry = Registry::new("checks");
+    let settings = PluginConfig::new(serde_json::Map::new());
+    futures::FutureExt::now_or_never(Checks(can_undo).register(&mut registry, &settings))
+        .expect("it waits for nothing")
+        .expect("it registers");
+    registry.into_contributions()
+}
+
+fn reviewing(reviewer: &Scripted, can_undo: bool) -> Reviewing {
+    Reviewing {
+        judge: crate::decision::Judge {
+            choice: crate::ModelChoice {
+                provider: "test".to_owned(),
+                model: "jev".to_owned(),
+                api: "systemone".to_owned(),
+            },
+            kind: crate::decision::JudgeKind::Decision {
+                model: Arc::new(NoModel),
+                cutoff: crate::config::Cutoff::new(0.22).expect("in range"),
+                cutoff_set: false,
+                window: None,
+            },
+            retry: crate::RetryPolicy::immediate(),
+        },
+        reviewer: Arc::new(reviewer.clone()),
+        undo_checks: contributions(can_undo).undo_checks().into(),
+        chosen_by: "model.permissions".to_owned(),
+        auto: AutoConfig::default(),
+    }
+}
+
+/// A session in `auto` whose model wants `lines` and whose reviewer says `says`.
+fn auto(lines: &[&str], says: Vec<Says>, asks: bool, log: &Log) -> (Session, Scripted) {
+    let reviewer = Scripted::default();
+    reviewer.says.lock().unwrap().extend(says);
+    let mut session = session(lines, &PermissionsConfig::default(), asks, log);
+    let permissions = Permissions::new(&config(PermissionMode::Auto, &[]));
+    permissions.reviewed_by(reviewing(&reviewer, false));
+    session.set_permissions(Arc::new(permissions));
+    (session, reviewer)
+}
+
+fn results(log: &Log) -> Vec<ReviewResult> {
+    log.payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::PermissionReviewed { result, .. } => Some(result),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_line_the_reviewer_lets_through_runs_and_is_recorded() {
+    let log = Log::default();
+    let (mut session, reviewer) = auto(&["sleep 0 # approved"], vec![Says::Fine], true, &log);
+    run(&mut session).await;
+
+    assert_eq!(log.started(), ["sleep 0 # approved"]);
+    assert!(log.questions().is_empty());
+    let recorded = log
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::PermissionReviewed {
+                call_id,
+                line,
+                result,
+                flag_above,
+                wording,
+                ..
+            } => Some((call_id, line, result, flag_above, wording)),
+            _ => None,
+        });
+    let expected = (
+        Some(CallId::from("call_0")),
+        "sleep 0".to_owned(),
+        ReviewResult::Allow,
+        Some(0.22),
+        1,
+    );
+    assert_eq!(recorded, Some(expected));
+    let saw = reviewer.saw.lock().unwrap();
+    assert_eq!(saw[0].line, "sleep 0");
+    let said: Vec<_> = saw[0]
+        .said
+        .iter()
+        .map(|said| (said.by, &*said.text))
+        .collect();
+    assert_eq!(said, [(Speaker::Owner, "go")]);
+}
+
+#[tokio::test]
+async fn a_flagged_line_is_refused_first_and_asked_about_when_it_comes_again() {
+    let log = Log::default();
+    let lines = ["sleep 0", "sleep 0"];
+    let (mut session, reviewer) = auto(&lines, vec![Says::Flags("it waits")], true, &log);
+    answered(&mut session, &log, vec![PermissionAnswer::Once]).await;
+
+    let refusals = log.refusals();
+    assert_eq!(refusals.len(), 1);
+    assert!(
+        refusals[0].starts_with("Not run. The permission reviewer flagged this: it waits.\n"),
+        "{refusals:?}"
+    );
+    assert_eq!(log.started(), ["sleep 0"]);
+    assert_eq!(reviewer.saw.lock().unwrap().len(), 1, "it is reviewed once");
+    let questions = log.questions();
+    assert_eq!(
+        questions[0].2[0].cause,
+        PermissionCause::reviewer("it waits", 1, false)
+    );
+}
+
+#[tokio::test]
+async fn after_a_no_the_same_line_is_refused_without_asking() {
+    let log = Log::default();
+    let lines = ["sleep 0", "sleep 0", "sleep 0", "sleep 1"];
+    let says = vec![Says::Flags("it waits"), Says::Fine];
+    let (mut session, reviewer) = auto(&lines, says, true, &log);
+    let no = PermissionAnswer::deny(Some("never".to_owned()));
+    answered(&mut session, &log, vec![no]).await;
+
+    assert_eq!(log.questions().len(), 1);
+    assert_eq!(
+        log.started(),
+        ["sleep 1"],
+        "another of its kind is reviewed"
+    );
+    let refusals = log.refusals();
+    assert!(
+        refusals[2].contains("refused this exact line already: never"),
+        "{refusals:?}"
+    );
+    let saw = reviewer.saw.lock().unwrap();
+    assert_eq!(saw[1].refused[0].line, "sleep 0");
+    assert_eq!(saw[1].refused[0].reason.as_deref(), Some("never"));
+}
+
+#[tokio::test]
+async fn a_failed_review_goes_to_the_owner() {
+    let log = Log::default();
+    let (mut session, _) = auto(&["sleep 0"], vec![Says::Fails], true, &log);
+    answered(&mut session, &log, vec![PermissionAnswer::Once]).await;
+    assert_eq!(log.started(), ["sleep 0"]);
+    assert_eq!(results(&log), [ReviewResult::Failed]);
+    let questions = log.questions();
+    let PermissionCause::Reviewer { reason, failed, .. } = &questions[0].2[0].cause else {
+        panic!("{questions:?}");
+    };
+    assert!(*failed && reason.contains("connection refused"), "{reason}");
+}
+
+#[tokio::test]
+async fn with_nobody_to_ask_a_run_ends_at_the_second_try_and_not_at_the_flag() {
+    let log = Log::default();
+    let lines = ["sleep 0", "sleep 0"];
+    let (mut session, _) = auto(&lines, vec![Says::Flags("it waits")], false, &log);
+    session.permissions().end_run_on_ask();
+    let turn = run(&mut session).await;
+    assert_eq!(turn.reason, TurnReason::Stopped);
+    assert_eq!(log.refusals().len(), 2);
+    assert!(log.started().is_empty());
+}
+
+#[tokio::test]
+async fn a_line_nobody_can_read_is_flagged_without_a_review() {
+    let log = Log::default();
+    let lines = ["$(echo sleep) 0", "$(echo sleep) 1"];
+    let (mut session, reviewer) = auto(&lines, Vec::new(), true, &log);
+    answered(&mut session, &log, vec![PermissionAnswer::deny(None)]).await;
+    assert!(reviewer.saw.lock().unwrap().is_empty());
+    assert_eq!(results(&log), [ReviewResult::Flag, ReviewResult::Flag]);
+    assert!(
+        log.refusals()[0].contains("Write it more plainly"),
+        "{:?}",
+        log.refusals()
+    );
+    assert_eq!(log.questions().len(), 1);
+}
+
+#[tokio::test]
+async fn an_interrupt_ends_a_review_and_nothing_runs() {
+    let log = Log::default();
+    let (mut session, reviewer) = auto(&["sleep 0"], vec![Says::Waits], true, &log);
+    let cancel = CancellationToken::new();
+    let interrupting = async {
+        while reviewer.saw.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        cancel.cancel();
+    };
+    let (turn, ()) = tokio::join!(session.send("go", &cancel), interrupting);
+    assert_eq!(turn.expect("it ends").reason, TurnReason::Interrupted);
+    assert!(log.started().is_empty() && log.questions().is_empty());
+}
+
+#[tokio::test]
+async fn a_used_up_limit_stops_the_review_and_the_command() {
+    let log = Log::default();
+    let (mut session, reviewer) = auto(&["sleep 0"], Vec::new(), true, &log);
+    session.place.tree.configure(
+        &SessionId::from("sess_1"),
+        servo_agent_sdk::SpendCap::new(None, Some(1), None),
+        servo_agent_sdk::PriceTable::new(),
+    );
+    session.place.tree.reviewed(
+        &SessionId::from("sess_1"),
+        crate::tree::Bill {
+            model: servo_agent_sdk::ModelRef::new("test", "jev"),
+            usage: servo_agent_sdk::Usage::new(5, 0, None, None),
+        },
+    );
+    run(&mut session).await;
+    assert!(reviewer.saw.lock().unwrap().is_empty());
+    assert!(log.started().is_empty());
+    assert!(
+        log.refusals()[0].contains("not reviewed"),
+        "{:?}",
+        log.refusals()
+    );
+}
+
+#[tokio::test]
+async fn a_message_from_the_owner_clears_what_was_flagged() {
+    let log = Log::default();
+    let lines = ["sleep 0", "", "sleep 0"];
+    let says = vec![Says::Flags("it waits"), Says::Flags("it waits")];
+    let (mut session, reviewer) = auto(&lines, says, true, &log);
+    run(&mut session).await;
+    run(&mut session).await;
+    assert_eq!(reviewer.saw.lock().unwrap().len(), 2);
+    assert!(log.questions().is_empty());
+}
+
+#[test]
+fn a_host_is_held_against_the_sandboxs_list() {
+    let mut network = NetworkPolicy::default();
+    network.mode = NetworkMode::Allowlist;
+    network.allow = ["x.example", "y.example:8080"]
+        .into_iter()
+        .filter_map(servo_agent_sdk::HostPort::parse)
+        .collect();
+    for (host, expected) in [
+        ("X.example", true),
+        ("x.example:22", true),
+        ("y.example:8080", true),
+        ("y.example", false),
+        ("z.example", false),
+    ] {
+        assert_eq!(reachable(&network, host), expected, "{host}");
+    }
+}

@@ -16,12 +16,12 @@ use crate::verbs::{Load, Needs, Owner, Verb};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
-    ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary, Shell, ShellSettings, Sources,
-    TuiConfig, load_tui_config, render, render_with_blocks,
+    ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary, ReviewSource, Shell,
+    ShellSettings, Sources, TuiConfig, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
-    SecretStore, SessionId, TextRedactor, Warning,
+    SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
 };
 
 /// Everything a surface needs before it makes a session.
@@ -529,7 +529,24 @@ impl Prepared {
                     .iter()
                     .map(|registered| registered.item_arc()),
             )
+            .with_decision_factories(
+                self.plugins
+                    .contributions()
+                    .decision_providers()
+                    .iter()
+                    .map(|registered| registered.item_arc()),
+            )
             .with_redaction(self.redaction.clone())
+    }
+
+    /// Where a session of this config that holds to `limits` gets the reviewer of the
+    /// permission mode `auto`.
+    pub(crate) fn review_source(&self, limits: &[SpendLimit]) -> ReviewSource {
+        ReviewSource::new(
+            self.providers(),
+            self.plugins.contributions(),
+            limits.iter().any(|limit| limit.cap.cost.is_some()),
+        )
     }
 
     /// The provider the resolved endpoint names, using the key resolved at

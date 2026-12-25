@@ -21,6 +21,7 @@ mod child;
 mod clock;
 mod config;
 pub mod connection;
+mod decision;
 mod dispatch;
 mod durable;
 mod env;
@@ -46,6 +47,7 @@ mod redact;
 mod replay;
 mod response;
 mod retry;
+mod review;
 mod session;
 mod shell;
 mod side_request;
@@ -83,12 +85,12 @@ pub use config::{
     PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
     ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
     ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis,
-    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_theme,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, Sources,
+    StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig,
+    default_sandbox_mode, diagnose as diagnose_config, edit_plugin_setting, in_repository,
+    list_themes, load, load_permissions_config, load_prompt_config_report, load_sandbox_config,
+    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
+    refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
@@ -123,7 +125,8 @@ pub use prompt::{
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
-    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
+    InteractionsFactory, MessagesFactory, ResponsesFactory, SystemOneFactory, create_provider,
+    resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
@@ -131,6 +134,7 @@ pub use recover::{
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
+pub use review::ReviewSource;
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{

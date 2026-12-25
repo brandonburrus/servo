@@ -1142,6 +1142,7 @@ fn restoring_no_history_changes_nothing() {
 
 fn asked(text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: "msg_1".into(),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: text.to_owned(),

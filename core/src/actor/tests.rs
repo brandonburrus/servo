@@ -837,6 +837,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         1,
         "2026-12-09T10:00:00.000Z",
         servo_agent_sdk::CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_1"),
             content: vec![ContentPart::Text {
                 text: "go".to_owned(),

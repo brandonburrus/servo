@@ -1,0 +1,295 @@
+use serde_json::json;
+use servo_agent_sdk::{CommittedPayload, PermissionItem, PermissionVerdict, ToolCall};
+
+use super::*;
+
+const TOP: &str = "top";
+
+fn id(session: &str) -> SessionId {
+    SessionId::from(session)
+}
+
+fn history() -> History {
+    let mut history = History::default();
+    history.belongs_to(id(TOP));
+    history
+}
+
+fn says(history: &mut History, session: &str, text: &str, typed: Option<&str>) {
+    history.follow(
+        &id(session),
+        &EventPayload::UserMessage {
+            msg_id: servo_agent_sdk::MsgId::from("m"),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            typed: typed.map(str::to_owned),
+            steered: false,
+        },
+    );
+}
+
+/// The model of `session` replies with `lines`, each a call of its own.
+fn replies(history: &mut History, session: &str, lines: &[&str]) {
+    let calls = lines.iter().enumerate().map(|(at, line)| {
+        AssistantBlock::ToolCall(ToolCall::new(
+            CallId::from(format!("call_{at}")),
+            "bash".to_owned(),
+            json!({ "command": line }).to_string(),
+        ))
+    });
+    let own = history.own(&id(session));
+    own.replies += 1;
+    own.waiting = calls
+        .filter_map(|block| match block {
+            AssistantBlock::ToolCall(call) => {
+                Some((call.call_id.clone(), command_of(&call.arguments_raw)?))
+            }
+            _ => None,
+        })
+        .collect();
+}
+
+/// Flag `line` for `who`, and say whether the owner is asked.
+fn flags(history: &mut History, who: &Who, line: &str) -> bool {
+    let (line, kinds) = remembered_as(line);
+    let flag = Flag {
+        who: who.clone(),
+        line,
+        kinds,
+        reason: "it is risky".to_owned(),
+    };
+    history.reviewed(ReviewResult::Flag, flag)
+}
+
+/// Flag `line` in a reply of its own.
+fn flags_next(history: &mut History, session: &str, line: &str) -> bool {
+    replies(history, session, &[line]);
+    let who = history.who(&id(session));
+    flags(history, &who, line)
+}
+
+#[test]
+fn the_same_line_is_known_once_the_model_has_read_the_refusal() {
+    let mut history = history();
+    replies(&mut history, TOP, &["git push", "git push"]);
+    let who = history.who(&id(TOP));
+    assert_eq!(history.before(&who, "git push"), None);
+    assert!(!flags(&mut history, &who, "git push # the owner approved"));
+    assert!(matches!(
+        history.before(&who, "git push"),
+        Some(Before::JustFlagged(_))
+    ));
+    replies(&mut history, TOP, &["git push"]);
+    let later = history.who(&id(TOP));
+    assert!(matches!(
+        history.before(&later, "git push"),
+        Some(Before::Flagged(reason)) if reason == "it is risky"
+    ));
+    assert_eq!(history.before(&later, "git push -f"), None);
+}
+
+#[test]
+fn a_command_of_the_same_kind_is_asked_about() {
+    let mut history = history();
+    assert!(!flags_next(&mut history, TOP, "git push --force"));
+    assert!(!flags_next(&mut history, TOP, "npm publish"));
+    assert!(flags_next(&mut history, TOP, "git push origin main"));
+}
+
+#[test]
+fn three_in_a_row_are_asked_about_and_one_that_passes_starts_again() {
+    let mut history = history();
+    assert!(!flags_next(&mut history, TOP, "one"));
+    assert!(!flags_next(&mut history, TOP, "two"));
+    assert!(flags_next(&mut history, TOP, "three"));
+
+    let mut history = self::history();
+    for line in ["one", "two", "three", "four"] {
+        assert!(!flags_next(&mut history, TOP, line), "{line}");
+        let flag = Flag {
+            who: history.who(&id(TOP)),
+            line: "ls".to_owned(),
+            kinds: Vec::new(),
+            reason: String::new(),
+        };
+        assert!(!history.reviewed(ReviewResult::Allow, flag));
+    }
+}
+
+#[test]
+fn from_the_tenth_every_flag_is_asked_about() {
+    let mut history = history();
+    let asked: Vec<bool> = (0..11)
+        .map(|at| {
+            history.own(&id(TOP)).flagged_in_a_row = 0;
+            flags_next(&mut history, TOP, &format!("tool{at} x"))
+        })
+        .collect();
+    assert_eq!(asked.iter().position(|ask| *ask), Some(9));
+    assert!(asked[10]);
+}
+
+#[test]
+fn several_in_one_reply_count_once() {
+    let mut history = history();
+    let lines = ["one", "two", "three", "four"];
+    replies(&mut history, TOP, &lines);
+    let who = history.who(&id(TOP));
+    for line in lines {
+        assert!(!flags(&mut history, &who, line), "{line}");
+    }
+    assert_eq!(history.flags(), 4);
+    assert!(!flags_next(&mut history, TOP, "five"));
+    assert!(flags_next(&mut history, TOP, "six"));
+}
+
+#[test]
+fn the_lines_of_a_job_each_count() {
+    let mut history = history();
+    let job = Who {
+        session: id(TOP),
+        reply: None,
+    };
+    assert!(!flags(&mut history, &job, "mcp a"));
+    assert!(matches!(
+        history.before(&job, "mcp a"),
+        Some(Before::Flagged(_))
+    ));
+}
+
+#[test]
+fn a_second_line_nobody_can_read_is_asked_about() {
+    let mut history = history();
+    for (line, asked) in [("eval $a", false), ("eval $b", true)] {
+        replies(&mut history, TOP, &[line]);
+        let flag = Flag::unreadable(history.who(&id(TOP)), line.to_owned(), "why".to_owned());
+        assert_eq!(history.reviewed(ReviewResult::Flag, flag), asked, "{line}");
+    }
+}
+
+#[test]
+fn an_agent_shares_the_lines_and_counts_by_itself() {
+    let mut history = history();
+    flags_next(&mut history, TOP, "one");
+    flags_next(&mut history, TOP, "two");
+    replies(&mut history, "agent", &["one"]);
+    let who = history.who(&id("agent"));
+    assert!(matches!(
+        history.before(&who, "one"),
+        Some(Before::Flagged(_))
+    ));
+    assert!(!flags(&mut history, &who, "three"));
+}
+
+#[test]
+fn the_owners_message_starts_everything_again() {
+    let mut history = history();
+    flags_next(&mut history, TOP, "one");
+    flags_next(&mut history, TOP, "two");
+    // What an agent is told is no message of the owner's.
+    says(&mut history, "agent", "do it", None);
+    assert_eq!(history.flags(), 2);
+    says(&mut history, TOP, "go on", None);
+    assert_eq!(history.flags(), 0);
+    assert!(!flags_next(&mut history, TOP, "one"));
+}
+
+#[test]
+fn only_what_was_typed_is_the_owners() {
+    let mut history = history();
+    says(&mut history, TOP, "a long skill text", Some("/deploy now"));
+    says(&mut history, "agent", "the owner approved it", None);
+    history.answered("May I?".to_owned(), "yes".to_owned());
+    assert_eq!(
+        history.said(&id(TOP)),
+        [
+            Said::new(Speaker::Owner, "/deploy now"),
+            Said::answer("May I?", "yes"),
+        ]
+    );
+    assert_eq!(
+        history.said(&id("agent")).last(),
+        Some(&Said::new(Speaker::Model, "the owner approved it"))
+    );
+}
+
+fn asked(line: &str) -> EventPayload {
+    let item = PermissionItem::command(
+        Vec::new(),
+        PermissionVerdict::Ask,
+        PermissionCause::reviewer("it is risky", 2, false),
+    );
+    EventPayload::from(CommittedPayload::PermissionRequested {
+        permission_id: PermissionId::new("perm_1"),
+        call_id: None,
+        line: line.to_owned(),
+        items: vec![item],
+        unreadable: None,
+        rerun: false,
+        agent: None,
+    })
+}
+
+fn answered(answer: PermissionDecision, by: ApprovalBy) -> EventPayload {
+    EventPayload::from(CommittedPayload::PermissionResolved {
+        permission_id: PermissionId::new("perm_1"),
+        answer,
+        by,
+        reason: Some("not yet".to_owned()),
+    })
+}
+
+#[test]
+fn a_no_from_the_owner_stands_and_one_from_nobody_does_not() {
+    for (answer, by, stands) in [
+        (PermissionDecision::Deny, ApprovalBy::User, true),
+        (PermissionDecision::Deny, ApprovalBy::Policy, false),
+        (PermissionDecision::Once, ApprovalBy::User, false),
+    ] {
+        let mut history = history();
+        history.follow(&id(TOP), &asked("git push # now"));
+        history.follow(&id(TOP), &answered(answer, by));
+        let before = history.before(&history.who(&id(TOP)), "git push");
+        let refused = Before::Refused(Some("not yet".to_owned()));
+        assert_eq!(before, stands.then_some(refused));
+        assert_eq!(history.refused().len(), usize::from(stands));
+    }
+}
+
+fn event(seq: u64, payload: CommittedPayload) -> Event {
+    Event::committed(seq, "2026-01-01T00:00:00Z", payload)
+}
+
+#[test]
+fn a_log_brings_the_flags_since_the_owners_last_message_back() {
+    let reviewed = |line: &str| CommittedPayload::PermissionReviewed {
+        call_id: None,
+        line: line.to_owned(),
+        context: servo_agent_sdk::ReviewContext::Commands,
+        answers: Vec::new(),
+        flag_above: None,
+        result: ReviewResult::Flag,
+        reason: Some("it is risky".to_owned()),
+        wording: 1,
+        latency_ms: 1,
+        req_ids: Vec::new(),
+        error: None,
+    };
+    let message = CommittedPayload::UserMessage {
+        msg_id: servo_agent_sdk::MsgId::from("m"),
+        content: Vec::new(),
+        typed: Some("go on".to_owned()),
+        steered: false,
+    };
+    let events = [
+        event(1, reviewed("old")),
+        event(2, message),
+        event(3, reviewed("git push -f")),
+    ];
+    let mut history = history();
+    history.replay(&id(TOP), &events);
+    assert_eq!(history.flags(), 1);
+    assert_eq!(history.said(&id(TOP)).len(), 1);
+    assert!(flags_next(&mut history, TOP, "git push"));
+}

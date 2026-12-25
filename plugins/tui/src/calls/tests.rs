@@ -96,6 +96,7 @@ fn steering(desk: &Desk) -> Vec<String> {
 /// The turn read `text`, which was steered into it.
 fn read(session: &FakeTree, text: &str) {
     session.commit(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(text),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -356,18 +357,18 @@ async fn an_answer_that_was_not_taken_is_not_the_next_sessions() {
 async fn the_mode_key_moves_a_mode_for_each_press_on_a_slow_session() {
     let desk = working().await;
     let session = Arc::clone(desk.host.session());
-    session.sits_on("mode Manual");
+    session.sits_on("mode Auto");
     desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-    desk.asks("mode Manual").await;
+    desk.asks("mode Auto").await;
     desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
     desk.is_live("half a line").await;
-    assert_eq!(asked(&session, "mode All"), 0, "the first is not over");
+    assert_eq!(asked(&session, "mode Manual"), 0, "the first is not over");
 
-    session.answers("mode Manual", Ok(()));
-    desk.asks("mode All").await;
+    session.answers("mode Auto", Ok(()));
+    desk.asks("mode Manual").await;
     settled().await;
-    assert_eq!(asked(&session, "mode Manual"), 1);
-    assert_eq!(desk.shared.app().mode, PermissionMode::All);
+    assert_eq!(asked(&session, "mode Auto"), 1);
+    assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
 }
 
 /// A prompt sent after the mode key was pressed runs in the mode it chose. When the
@@ -384,16 +385,16 @@ async fn a_line_sent_after_the_mode_key_waits_for_the_mode() {
     ] {
         let desk = working().await;
         let session = Arc::clone(desk.host.session());
-        session.sits_on("mode Manual");
+        session.sits_on("mode Auto");
         desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-        desk.asks("mode Manual").await;
+        desk.asks("mode Auto").await;
         desk.sends("push it");
         settled().await;
         assert_eq!(took(&session), ["go"]);
         desk.shows("push it").await;
 
         let refused = answer.is_err();
-        session.answers("mode Manual", answer);
+        session.answers("mode Auto", answer);
         settled().await;
         assert_eq!(took(&session), sent);
         assert_eq!(desk.shared.app().input.text(), draft);
@@ -488,8 +489,8 @@ async fn the_mode_key_does_not_wait_for_a_session_that_was_put_away() {
     desk.sends("push it");
     settled().await;
     assert_eq!(took(&next), ["push it"]);
-    assert_eq!(asked(&next, "mode Manual"), 1);
-    assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
+    assert_eq!(asked(&next, "mode Auto"), 1);
+    assert_eq!(desk.shared.app().mode, PermissionMode::Auto);
 }
 
 /// A surface on a session that has nothing to do.
@@ -711,13 +712,13 @@ async fn a_command_behind_a_mode_change_goes_only_when_the_running_turn_complete
         for mode_first in [true, false] {
             let desk = working().await;
             let session = Arc::clone(desk.host.session());
-            session.sits_on("mode Manual");
+            session.sits_on("mode Auto");
             desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-            desk.asks("mode Manual").await;
+            desk.asks("mode Auto").await;
             desk.sends("!make");
             desk.until("waits", |desk| desk.waiting() == 1).await;
             if mode_first {
-                session.answers("mode Manual", Ok(()));
+                session.answers("mode Auto", Ok(()));
                 settled().await;
                 assert_eq!(took(&session), ["go"], "the turn is running");
                 session.finish_turn(reason);
@@ -725,7 +726,7 @@ async fn a_command_behind_a_mode_change_goes_only_when_the_running_turn_complete
                 session.finish_turn(reason);
                 settled().await;
                 assert_eq!(took(&session), ["go"], "the mode is not settled");
-                session.answers("mode Manual", Ok(()));
+                session.answers("mode Auto", Ok(()));
             }
             settled().await;
             assert_eq!(took(&session), sent, "{reason:?} {mode_first}");
@@ -744,13 +745,13 @@ async fn a_command_behind_a_mode_change_goes_only_when_the_running_turn_complete
 async fn words_behind_a_mode_change_come_back_when_the_turn_they_were_for_is_stopped() {
     let desk = working().await;
     let session = Arc::clone(desk.host.session());
-    session.sits_on("mode Manual");
+    session.sits_on("mode Auto");
     desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-    desk.asks("mode Manual").await;
+    desk.asks("mode Auto").await;
     desk.sends("and this");
     desk.until("waits", |desk| desk.waiting() == 1).await;
     session.finish_turn(TurnReason::Interrupted);
-    session.answers("mode Manual", Ok(()));
+    session.answers("mode Auto", Ok(()));
     desk.draft_is("and this").await;
     settled().await;
     assert_eq!(took(&session), ["go"]);
@@ -765,12 +766,12 @@ async fn a_command_behind_a_mode_change_goes_only_when_the_running_command_succe
         let session = Arc::clone(desk.host.session());
         desk.sends_behind_a_start(&[]).await;
         desk.starts("make").await;
-        session.sits_on("mode Manual");
+        session.sits_on("mode Auto");
         desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-        desk.asks("mode Manual").await;
+        desk.asks("mode Auto").await;
         desk.sends("!deploy");
         desk.until("waits", |desk| desk.waiting() == 1).await;
-        session.answers("mode Manual", Ok(()));
+        session.answers("mode Auto", Ok(()));
         settled().await;
         shell_ends(&session, exits(code));
         settled().await;
@@ -793,12 +794,12 @@ async fn a_command_that_comes_back_is_not_said_to_be_behind_one_that_never_went(
     for _ in "!later".chars() {
         desk.press(KeyCode::Backspace, KeyModifiers::NONE);
     }
-    session.sits_on("mode Manual");
+    session.sits_on("mode Auto");
     desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-    desk.asks("mode Manual").await;
+    desk.asks("mode Auto").await;
     desk.sends("!deploy");
     desk.until("waits", |desk| desk.waiting() == 1).await;
-    session.answers("mode Manual", Ok(()));
+    session.answers("mode Auto", Ok(()));
     shell_ends(&session, exits(0).with_interrupted(true));
     desk.draft_is("!deploy").await;
     assert_eq!(desk.notices(), [run_back("!make was cancelled")]);
@@ -818,15 +819,12 @@ async fn a_refused_mode_gives_back_only_what_was_sent_after_the_key() {
     desk.ready().await;
     desk.until("first", |_| took(&session) == ["first"]).await;
 
-    session.sits_on("mode Manual");
+    session.sits_on("mode Auto");
     desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-    desk.asks("mode Manual").await;
+    desk.asks("mode Auto").await;
     desk.sends("after the key");
     desk.until("both wait", |desk| desk.waiting() == 2).await;
-    session.answers(
-        "mode Manual",
-        Err(Error::Other("the log is full".to_owned())),
-    );
+    session.answers("mode Auto", Err(Error::Other("the log is full".to_owned())));
     desk.draft_is("after the key").await;
     assert_eq!(desk.notices(), [unsent("of the error above")]);
     assert_eq!(desk.waiting(), 1);
@@ -862,7 +860,7 @@ fn holds_lines(kind: Kind) -> Option<Making> {
         Kind::Refresh | Kind::Ask | Kind::Command | Kind::Close => None,
         Kind::Mode => Some((
             |desk| desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL),
-            "mode Manual",
+            "mode Auto",
         )),
         Kind::Shell => Some((|desk| desk.sends("!make"), "!make")),
     }
@@ -1082,14 +1080,14 @@ async fn hearing_how_a_held_line_ended_does_not_hold_the_loop() {
     let desk = working().await;
     let session = Arc::clone(desk.host.session());
     *session.exits.lock().expect("not poisoned") = None;
-    session.sits_on("mode Manual");
+    session.sits_on("mode Auto");
     desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
-    desk.asks("mode Manual").await;
+    desk.asks("mode Auto").await;
     desk.sends("!make");
     desk.sends("then this");
     desk.until("both wait", |desk| desk.waiting() == 2).await;
     session.finish_turn(TurnReason::Completed);
-    session.answers("mode Manual", Ok(()));
+    session.answers("mode Auto", Ok(()));
     desk.asks("!make").await;
 
     let began = Instant::now();
@@ -1317,4 +1315,22 @@ async fn a_previous_session_that_cannot_be_closed_does_not_change_the_exit() {
     desk.until("gone", |desk| desk.shared.gone()).await;
     closes.comes_to(Err(Error::Other("the disk is full".to_owned())));
     assert_eq!(desk.ends().await, Ok(0));
+}
+
+/// `auto` needs a model to review commands. Without one the key goes on to the mode
+/// after it, and says why.
+#[tokio::test(start_paused = true)]
+async fn the_mode_key_passes_over_auto_when_it_cannot_start() {
+    let desk = working().await;
+    let session = Arc::clone(desk.host.session());
+    session.sits_on("mode Auto");
+    desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    desk.asks("mode Auto").await;
+    let why = "$TYPESAFE_API_KEY is not set".to_owned();
+    session.answers("mode Auto", Err(Error::Invalid(why)));
+    desk.asks("mode Manual").await;
+    settled().await;
+    assert_eq!(desk.shared.app().mode, PermissionMode::Manual);
+    desk.shows("auto was skipped: $TYPESAFE_API_KEY is not set")
+        .await;
 }

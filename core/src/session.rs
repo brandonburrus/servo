@@ -41,6 +41,7 @@ mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
+mod review;
 pub(crate) mod thinking;
 mod turn_state;
 
@@ -55,6 +56,7 @@ use permission::{Asked, Permitted, Settled, Subject};
 pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub(crate) use review::Reviews;
 use thinking::{Recipient, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::TurnState;
@@ -69,7 +71,7 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
-use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
+use crate::permissions::{History, Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::provider::{signs_text, takes_cache_key, thinking_rule};
@@ -328,6 +330,9 @@ pub struct SessionRefresh {
     /// The rules the reloaded config sets. `None` for a session that follows its
     /// parent's.
     pub permissions: Option<crate::config::PermissionsConfig>,
+    /// Where the reviewer of the permission mode `auto` comes from. `None` for a session
+    /// that follows its parent's.
+    pub review: Option<crate::review::ReviewSource>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
@@ -736,7 +741,10 @@ impl Drop for QuestionCleanup {
 /// instead: the model reads it as conversation, but it is not someone typing.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TurnOrigin {
-    User,
+    User {
+        /// The words as they were typed, before hooks and a surface added to them.
+        typed: Option<String>,
+    },
     Developer {
         trigger: Option<WakeTrigger>,
     },
@@ -758,6 +766,8 @@ pub struct Session {
     permissions: Arc<Permissions>,
     /// What the log this session was opened from says the owner chose for it.
     remembered: Remembered,
+    /// The events of that log which reviews go by, until permissions are set.
+    past: Vec<servo_agent_sdk::Event>,
     /// Timeout clocks of the model calls currently running, shared with the
     /// dispatcher so a question can pause one.
     call_clocks: Arc<CallClocks>,
@@ -940,6 +950,7 @@ impl Session {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
             permissions: Arc::default(),
+            past: Vec::new(),
             remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
@@ -1101,6 +1112,12 @@ impl Session {
             .share_cache(recorded_cache_key(&log.events));
         session.remembered = Remembered::from_events(&log.events);
         session.set_permissions(Arc::default());
+        session.past = log
+            .events
+            .iter()
+            .filter(|event| History::reads(&event.payload))
+            .cloned()
+            .collect();
         session.publish_aside();
         session
     }
@@ -1818,6 +1835,7 @@ impl Session {
             self.redaction.clone(),
         );
         permissions.ask_at(self.desk());
+        self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
@@ -1828,8 +1846,15 @@ impl Session {
     /// Decide this session's commands by what the session that started it has,
     /// answers included. Nothing its own log says is taken up.
     pub fn inherit_permissions(&mut self, permissions: Arc<Permissions>) {
+        self.follow_history(&permissions, false);
         self.permissions = permissions;
         self.install_checkpoint();
+    }
+
+    /// Tell `permissions` what this session does and did, for its reviews.
+    fn follow_history(&mut self, permissions: &Permissions, owners: bool) {
+        let past = std::mem::take(&mut self.past);
+        permissions.follow(&self.settings.session_id, &self.emitter, &past, owners);
     }
 
     pub(crate) fn permissions(&self) -> Arc<Permissions> {
@@ -1865,6 +1890,12 @@ impl Session {
             seat: self.place.seat.clone(),
             hooks: self.hooks.clone(),
             read_only: self.place.read_only,
+            reviews: Reviews {
+                session: self.settings.session_id.clone(),
+                tree: self.place.tree.clone(),
+                posture: self.shell.posture(),
+                session_dir: self.settings.session_dir.clone(),
+            },
         }
     }
 
@@ -2139,6 +2170,9 @@ impl Session {
         if let Some(permissions) = &refresh.permissions {
             self.permissions.configure(permissions);
         }
+        if let Some(review) = refresh.review {
+            self.permissions.review_with(review);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -2396,8 +2430,15 @@ impl Session {
             // A driver answers its sender once the turn's start is recorded, and
             // a refused message records none.
             .inspect_err(|error| self.report_turn_start(Err(error.clone())))?;
-        self.begin_turn(turn_id, input, attachments, TurnOrigin::User, cancel)
-            .await
+        let typed = Some(input.to_owned());
+        self.begin_turn(
+            turn_id,
+            input,
+            attachments,
+            TurnOrigin::User { typed },
+            cancel,
+        )
+        .await
     }
 
     /// [`send_as_with`](Self::send_as_with) for a message whose files were stored
@@ -2407,12 +2448,19 @@ impl Session {
     pub(crate) async fn send_accepted(
         &mut self,
         turn_id: TurnId,
-        input: &str,
+        input: &servo_agent_sdk::Input,
         files: Vec<ContentPart>,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.begin_turn(turn_id, input, files, TurnOrigin::User, cancel)
-            .await
+        let typed = input.typed.clone().or_else(|| Some(input.text.clone()));
+        self.begin_turn(
+            turn_id,
+            &input.text,
+            files,
+            TurnOrigin::User { typed },
+            cancel,
+        )
+        .await
     }
 
     /// Take a message the harness composed on its own.
@@ -2990,6 +3038,8 @@ impl Session {
     /// only which of the two it was: the model reads both the same way. What comes
     /// back is the text as it was recorded, after redaction.
     ///
+    /// `typed` is what the person typed, which is recorded when it is not the text.
+    ///
     /// `attachments` are the stored files that came with it. They go first, ahead
     /// of the text, which is how the model reads them and how an endpoint expects
     /// them; redaction is a text pass and never reads them.
@@ -2997,17 +3047,21 @@ impl Session {
         &mut self,
         mut text: String,
         attachments: Vec<ContentPart>,
+        typed: Option<String>,
         steered: bool,
     ) -> String {
+        let typed = typed.map(|typed| self.redaction.redact_text(&typed));
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
         }
+        let typed = typed.filter(|typed| *typed != text);
         let msg_id = MsgId::from(self.mint("msg"));
         let mut content = attachments;
         content.push(ContentPart::Text { text: text.clone() });
         let payload = CommittedPayload::UserMessage {
             msg_id,
             content,
+            typed,
             steered,
         };
         self.emitter.commit(payload.clone());
@@ -3184,7 +3238,8 @@ impl Session {
                 self.warn_blocked_user_message(&verdict);
                 return ControlFlow::Break(verdict);
             }
-            self.record_user_message(text, message.files, true);
+            let typed = message.input.typed.or(Some(message.input.text));
+            self.record_user_message(text, message.files, typed, true);
             delivered = true;
         }
         ControlFlow::Continue(delivered)
@@ -3365,7 +3420,7 @@ impl Session {
         origin: &TurnOrigin,
         cancel: &CancellationToken,
     ) -> Option<Turn> {
-        if matches!(origin, TurnOrigin::User) && self.hooks.has(HookPoint::UserMessage) {
+        if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
             let verdict = self.user_message_hooks(text, "user", cancel).await;
             if cancel.is_cancelled() {
                 self.turn_started(turn_id);
@@ -3401,7 +3456,7 @@ impl Session {
     /// Commit the message that opens a turn.
     fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
         match origin {
-            TurnOrigin::User => {
+            TurnOrigin::User { typed } => {
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
                 // brings a person's history with it and keeps the title it has.
@@ -3410,7 +3465,7 @@ impl Session {
                     .entries()
                     .iter()
                     .any(|entry| matches!(entry.message, Message::User { .. }));
-                let text = self.record_user_message(text, attachments, false);
+                let text = self.record_user_message(text, attachments, typed, false);
                 if first {
                     self.title_from(&text);
                 } else {

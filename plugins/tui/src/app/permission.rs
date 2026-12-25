@@ -369,6 +369,21 @@ fn because(cause: &PermissionCause) -> String {
             format!("asked by permission mode {}{}", mode.as_str(), from(source))
         }
         PermissionCause::Guard { reason, .. } => reason.clone(),
+        PermissionCause::Reviewer {
+            reason,
+            failed: true,
+            ..
+        } => format!("the permission reviewer could not check it: {reason}"),
+        PermissionCause::Reviewer {
+            reason, flagged, ..
+        } => {
+            let before = match flagged.saturating_sub(1) {
+                0 => String::new(),
+                1 => ", after 1 other command".to_owned(),
+                others => format!(", after {others} other commands"),
+            };
+            format!("flagged by the permission reviewer{before}: {reason}")
+        }
         _ => "asked by a permission rule".to_owned(),
     }
 }
@@ -481,14 +496,18 @@ impl Conversation {
     pub(crate) fn mode_label(&self) -> Option<String> {
         let mode = self.mode.as_str();
         let mode = format!("{}{}", mode[..1].to_uppercase(), &mode[1..]);
-        match self.project_mode {
-            Some(project) => Some(format!(
-                "{mode} permissions (project: {})",
-                project.as_str()
-            )),
-            None if self.mode == PermissionMode::All => None,
-            None => Some(format!("{mode} permissions")),
+        let mut notes = Vec::new();
+        notes.extend(
+            self.project_mode
+                .map(|project| format!("project: {}", project.as_str())),
+        );
+        if self.mode == PermissionMode::Auto {
+            notes.extend(self.reviews.state().map(str::to_owned));
         }
+        if notes.is_empty() {
+            return (self.mode != PermissionMode::All).then(|| format!("{mode} permissions"));
+        }
+        Some(format!("{mode} permissions ({})", notes.join(", ")))
     }
 
     /// Put a question behind the ones already waiting.

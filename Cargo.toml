@@ -13,6 +13,7 @@ members = [
   "plugins/hooks",
   "plugins/jobs",
   "plugins/mcp",
+  "plugins/reviewer",
   "plugins/sandbox",
   "plugins/secrets",
   "plugins/skills",
@@ -54,6 +55,7 @@ servo-agent-plugin-context-files = { path = "plugins/context-files", version = "
 servo-agent-plugin-hooks = { path = "plugins/hooks", version = "0.12.0" }
 servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.12.0" }
 servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.12.0" }
+servo-agent-plugin-reviewer = { path = "plugins/reviewer", version = "0.12.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.12.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.12.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.12.0" }

@@ -149,6 +149,7 @@ fn a_steered_message_stays_inside_its_turn() {
     // The steered message is a user message and no new turn; the model answers
     // it in the same turn.
     events.push(EventPayload::UserMessage {
+        typed: None,
         msg_id: servo_agent_sdk::MsgId::from("steer"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: "also this".to_owned(),

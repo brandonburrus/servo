@@ -17,6 +17,7 @@ fn log(shape: &str) -> Vec<Event> {
         .map(|(index, kind)| {
             let payload = match kind {
                 'u' => CommittedPayload::UserMessage {
+                    typed: None,
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: vec![ContentPart::Text {
                         text: "hello".to_owned(),
@@ -250,6 +251,7 @@ fn blob(name: &str) -> BlobRef {
 
 fn user(content: Vec<ContentPart>) -> EventPayload {
     EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_1"),
         content,
         steered: false,
@@ -315,6 +317,7 @@ fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
 
 fn asked() -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -325,6 +328,7 @@ fn asked() -> CommittedPayload {
 
 fn steered() -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_steered"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),
