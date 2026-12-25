@@ -5,6 +5,7 @@
 //! refused instead of sent to an endpoint that would reject it.
 
 use std::fmt;
+use std::ops::Range;
 
 use crate::protocol::{BlobRef, ContentPart};
 
@@ -262,6 +263,15 @@ pub struct Input {
     /// Whether it goes ahead of what is queued, as a message does that was taken from
     /// there to be edited. One that does not have to wait is not changed by it.
     pub front: bool,
+    /// Where in `text` the person typed a name to be read, in bytes: `@` and the path of a
+    /// text file in the workspace, the path in double quotes when it has a space in it, or
+    /// `/` and the name of a skill. The files are put after the text and the skills before
+    /// it when the turn that carries the message starts.
+    ///
+    /// Only what was typed belongs here. The session looks for no other name, so one in
+    /// pasted text, or in a message that a program wrote, stays the words it is. A range
+    /// that holds no name is refused.
+    pub expand: Vec<Range<usize>>,
 }
 
 impl Input {
@@ -272,6 +282,7 @@ impl Input {
             text: text.into(),
             attachments: Vec::new(),
             front: false,
+            expand: Vec::new(),
         }
     }
 
@@ -286,6 +297,13 @@ impl Input {
     #[must_use]
     pub fn with_front(mut self, front: bool) -> Self {
         self.front = front;
+        self
+    }
+
+    /// The same message, with the names at `expand` read. See [`Input::expand`].
+    #[must_use]
+    pub fn with_expand(mut self, expand: Vec<Range<usize>>) -> Self {
+        self.expand = expand;
         self
     }
 }

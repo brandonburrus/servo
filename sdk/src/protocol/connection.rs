@@ -12,6 +12,7 @@
 //! [`Hello`] and [`Stop`] never change: whatever else two versions disagree about,
 //! any client can say what a host is and end it.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
@@ -186,8 +187,8 @@ methods! {
 /// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
 /// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
-/// carry no attachments. [`Interrupt`] ends the agent, with its jobs and everything it
-/// started, and is answered when it has.
+/// carry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its
+/// jobs and everything it started, and is answered when it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -403,6 +404,11 @@ pub struct SendInput {
     /// and kept when it is refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
+    /// Where in `text` the person typed the name of a file or a skill, in bytes: see
+    /// [`Input::expand`](crate::Input::expand). A client that has no person at it sends
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl SendInput {
@@ -412,10 +418,14 @@ impl SendInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
         }
     }
 
-    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+    with_fields!(
+        with_attachments => attachments: Vec<AttachmentId>,
+        with_expand => expand: Vec<Range<usize>>,
+    );
 }
 
 /// The turn a message will be read in.
@@ -443,6 +453,9 @@ pub struct SteerInput {
     /// As for [`SendInput::attachments`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
+    /// As for [`SendInput::expand`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl SteerInput {
@@ -452,10 +465,14 @@ impl SteerInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            expand: Vec::new(),
         }
     }
 
-    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+    with_fields!(
+        with_attachments => attachments: Vec<AttachmentId>,
+        with_expand => expand: Vec<Range<usize>>,
+    );
 }
 
 /// Where a steered message went.
@@ -510,6 +527,9 @@ pub struct Taken {
     /// Its files, held for this client so that sending it again uploads nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<StagedFile>,
+    /// Where in `text` its names are, as they were sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expand: Vec<Range<usize>>,
 }
 
 impl Taken {
@@ -518,8 +538,11 @@ impl Taken {
         Self {
             text: text.into(),
             attachments,
+            expand: Vec::new(),
         }
     }
+
+    with_fields!(with_expand => expand: Vec<Range<usize>>);
 }
 
 /// Upload a file for a message that is sent later.

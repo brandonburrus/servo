@@ -40,6 +40,7 @@ use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::events::{Emitter, Fanout, SinkError};
+use crate::names;
 use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
@@ -573,15 +574,17 @@ pub(crate) struct Answered {
 }
 
 impl Driven {
-    /// Check and store an input's files, here rather than in the task that owns the
-    /// session: the turn that is running holds it, and the caller is owed a refusal
-    /// before it hears the input was delivered or queued.
+    /// Check the names an input marks, and check and store its files, here rather than in
+    /// the task that owns the session: the turn that is running holds it, and the caller
+    /// is owed a refusal before it hears the input was delivered or queued.
     ///
     /// The session publishes what the check reads whenever it changes. A model it
     /// moves to before the input is read can refuse what this one took: the request
     /// then has a note in place of the file, as for any file already in the
     /// transcript.
-    async fn accept(&self, input: Input) -> Result<Accepted> {
+    async fn accept(&self, mut input: Input) -> Result<Accepted> {
+        input.expand.sort_unstable_by_key(|range| range.start);
+        names::check(&input.text, &input.expand)?;
         let mut message = Accepted::from_owner(input);
         let attachments = &message.input.attachments;
         if attachments.is_empty() {

@@ -36,6 +36,7 @@ pub mod host;
 mod id;
 mod inspect;
 mod logging;
+mod names;
 mod observation;
 mod permissions;
 mod plugins;

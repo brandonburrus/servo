@@ -10,6 +10,8 @@ mod agent_questions;
 mod agents;
 #[path = "connection/commands.rs"]
 mod commands;
+#[path = "connection/names.rs"]
+mod names;
 #[path = "connection/permissions.rs"]
 mod permissions;
 #[path = "connection/surroundings.rs"]

@@ -8,7 +8,7 @@
 use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
@@ -68,6 +68,7 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
+use crate::names;
 use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
@@ -719,6 +720,8 @@ pub(crate) enum TurnOrigin {
         queue_id: Option<QueueId>,
         /// Why nobody could read the provider's key, if it waited for that.
         refused: Option<Error>,
+        /// Where in what they sent the names are that they typed.
+        expand: Vec<Range<usize>>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -2407,6 +2410,7 @@ impl Session {
             sent: None,
             queue_id: None,
             refused: None,
+            expand: Vec::new(),
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -2430,6 +2434,7 @@ impl Session {
             sent: message.sent,
             queue_id: message.queue_id,
             refused,
+            expand: message.input.expand,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -2680,6 +2685,47 @@ impl Session {
                 "adjust or disable the blocking user_message hook, or rephrase the prompt"
                     .to_owned(),
             ),
+        });
+    }
+
+    /// Read what the names at `expand` hold into `text`, or nothing when the turn was
+    /// cancelled meanwhile.
+    ///
+    /// Once the provider is prepared, because what is read is recorded, and redaction may
+    /// know its key only then. Before the `user_message` hooks, because they decide about
+    /// all the model is told.
+    async fn read_names(
+        &self,
+        text: String,
+        expand: Vec<Range<usize>>,
+        cancel: &CancellationToken,
+    ) -> Option<names::Read> {
+        if expand.is_empty() {
+            return Some(names::Read::unnamed(text));
+        }
+        let folder = names::Folder {
+            root: PathBuf::from(&self.settings.cwd),
+            protected: self.shell.posture().protected_paths,
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            read = blocking(move || Ok(names::read(text, &expand, &folder))) => read.ok(),
+        }
+    }
+
+    /// Say what a message that was just recorded does not carry though it names it.
+    fn warn_unread(&self, unread: Option<Warning>) {
+        let Some(mut unread) = unread else {
+            return;
+        };
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut unread.message);
+        }
+        self.emitter.commit(CommittedPayload::Warning {
+            code: "mention_unread".to_owned(),
+            message: unread.message,
+            hint: Some(unread.hint),
         });
     }
 
@@ -3212,8 +3258,15 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((mut text, queue_id)) = self.turn.steering.next()
+            && let Some((text, expand, queue_id)) = self.turn.steering.next()
         {
+            // An interrupt while it is read leaves it as it was typed, for the turn that
+            // the task driving the session makes of it.
+            let Some(names::Read { mut text, warning }) =
+                self.read_names(text, expand, cancel).await
+            else {
+                break;
+            };
             let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
                 let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
@@ -3243,6 +3296,7 @@ impl Session {
                 return ControlFlow::Break(verdict);
             }
             self.record_user_message(text, message.files, true, message.sent, message.queue_id);
+            self.warn_unread(warning);
             delivered = true;
         }
         ControlFlow::Continue(delivered)
@@ -3294,7 +3348,7 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         attachments: Vec<ContentPart>,
-        origin: TurnOrigin,
+        mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.turn.begin();
@@ -3316,6 +3370,18 @@ impl Session {
         };
 
         let mut text = input.to_owned();
+        let mut unread = None;
+        // Not for a turn that was cancelled before it started: nobody waits for it, so
+        // its message is recorded as it was typed.
+        if preparation.is_some()
+            && let TurnOrigin::User { expand, .. } = &mut origin
+        {
+            let expand = std::mem::take(expand);
+            let Some(read) = self.read_names(text, expand, cancel).await else {
+                return Ok(self.finish_unread(&turn_id, &origin).await);
+            };
+            (text, unread) = (read.text, read.warning);
+        }
         if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
             return Ok(turn);
         }
@@ -3324,6 +3390,7 @@ impl Session {
         } else {
             self.record_input(text, attachments, origin);
         }
+        self.warn_unread(unread);
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {

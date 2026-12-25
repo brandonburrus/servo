@@ -691,6 +691,9 @@ async fn a_message_to_an_agent_carries_no_files() {
     let staged = file.await.unwrap().attachment_id;
     let sent = SendInput::new("see this").with_attachments(vec![staged.clone()]);
     invalid(surface.client.call(about("1", sent)).await, "no files");
+    let typed = 4..10;
+    let named = SteerInput::new("see @a.txt").with_expand(vec![typed]);
+    invalid(surface.client.call(about("1", named)).await, "names none");
     // It is still there for the session.
     let sent = SendInput::new("see this").with_attachments(vec![staged]);
     surface.client.call(sent).await.expect("it is taken");

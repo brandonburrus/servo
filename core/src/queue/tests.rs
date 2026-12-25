@@ -21,6 +21,10 @@ impl EventSink for Heard {
     }
 }
 
+fn one(name: Range<usize>) -> Vec<Range<usize>> {
+    vec![name]
+}
+
 fn board() -> (Board, Arc<Heard>) {
     let heard = Arc::new(Heard::default());
     let emitter = Emitter::new(Arc::clone(&heard) as Arc<dyn EventSink>);
@@ -134,6 +138,41 @@ fn a_recorded_message_holds_no_secret() {
     assert!(!log.contains("hunter2"), "{log}");
 }
 
+/// The list and the log say where the names are in what they show, which the redaction
+/// may have moved.
+#[test]
+fn a_message_that_waits_says_where_its_names_are() {
+    let (board, heard) = board();
+    let sent = |text: &str| {
+        let at = text.find("@a.rs").expect("a name");
+        let input = Input::new(text).with_expand(one(at..at + 5));
+        board.describe(&Accepted::plain(input))
+    };
+    let (plain, secret) = (sent("see @a.rs"), sent("hunter2 @a.rs"));
+    board.record(&plain, false).expect("it is written");
+    board.record(&secret, false).expect("it is written");
+    board.queued(plain, turn(2));
+    board.queued(secret, turn(3));
+    let told = heard.0.lock().unwrap().last().unwrap().clone();
+    let listed: Vec<_> = told.into_iter().map(|waits| waits.expand).collect();
+    assert_eq!(listed, [one(4..9), one(11..16)]);
+    let log = heard.1.lock().unwrap().clone();
+    let left = Left::by(&log).messages;
+    let unsent: Vec<_> = left.iter().map(|left| left.unsent().expand).collect();
+    assert_eq!(unsent, listed, "a restart finds them there");
+}
+
+/// A log is a file, so what it says of a text is not taken for granted.
+#[test]
+fn a_range_in_a_log_that_holds_no_name_is_dropped() {
+    let mut log = log(&["queue_1: see @a.rs"]);
+    let EventPayload::MessageQueued { expand, .. } = &mut log[0].payload else {
+        panic!("a message was queued");
+    };
+    expand.extend([0..3, 4..9, 90..99]);
+    assert_eq!(Left::by(&log).messages[0].unsent().expand, one(4..9));
+}
+
 /// The queue's records in order: `id: text` for one that waits, `>` before one that was
 /// steered and `^` before one sent to the front, `id` for one that was read or taken back,
 /// and nothing for the end of a turn.
@@ -156,6 +195,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             queue_id: QueueId::new(id),
             text: text.trim_start_matches(['>', '^']).to_owned(),
             attachments: Vec::new(),
+            expand: Vec::new(),
             steering: text.starts_with('>'),
             front: text.starts_with('^'),
         }

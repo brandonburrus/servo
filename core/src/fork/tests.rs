@@ -303,6 +303,7 @@ fn a_queued_message_cites_every_file_attached_to_it() {
         queue_id: "queue_1".into(),
         text: "look".to_owned(),
         attachments,
+        expand: Vec::new(),
         steering: false,
         front: false,
     };

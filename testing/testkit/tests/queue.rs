@@ -1,14 +1,18 @@
 //! Messages that wait for the model: what the log says of them, and what becomes of
 //! them when the session ends before they were read.
 
+#[path = "queue/names.rs"]
+mod names;
+
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Children, Closer, DiscardEvents, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
+    Children, Closer, DiscardEvents, EventSink, FANOUT_CAPACITY, Fanout, Prompt, RedactionBoundary,
     ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell,
     ShellSettings, StoredLog, render,
 };
@@ -47,6 +51,7 @@ struct Model {
 
 /// What becomes of the key of the next turn.
 enum Key {
+    Arrives(Arc<Notify>),
     NeverArrives,
     IsRefused,
     Panics,
@@ -83,6 +88,11 @@ impl Provider for Model {
     async fn prepare(&self) -> Result<()> {
         let key = self.key.lock().unwrap().take();
         match key {
+            Some(Key::Arrives(given)) => {
+                self.asked_for_key.notify_one();
+                given.notified().await;
+                Ok(())
+            }
             Some(Key::NeverArrives) => {
                 self.asked_for_key.notify_one();
                 std::future::pending().await
@@ -118,13 +128,18 @@ struct Disk {
     hooks: Vec<RegisteredHook>,
     /// Whether there is no room for a message that waits, or for anything after it.
     full: bool,
+    /// Where the session works, if a test has something there.
+    folder: Option<PathBuf>,
+    /// What the session's sandbox keeps from commands.
+    protected: Vec<PathBuf>,
+    redaction: RedactionBoundary,
 }
 
 impl Disk {
     /// Open the session `log` holds, or a new one when it holds none.
     fn open(&self, log: Vec<Event>, script: impl IntoIterator<Item = Script>) -> Opened {
         let model = Model::playing(script);
-        let cwd = std::env::temp_dir();
+        let cwd = self.folder.clone().unwrap_or_else(std::env::temp_dir);
         let settings = SessionSettings {
             session_id: "sess_1".into(),
             parent_id: None,
@@ -163,16 +178,18 @@ impl Disk {
             Arc::clone(&fanout) as Arc<dyn EventSink>,
             || "1970-01-01T00:00:00.000Z".to_owned(),
         );
-        let shell = Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd));
+        let executor = names::Guarded::new(self.protected.clone());
+        let shell = Shell::new(Arc::new(executor), ShellSettings::new(&cwd));
         let provider = Arc::clone(&model) as Arc<dyn Provider>;
         let prompt = prompt();
-        let session = if log.is_empty() {
+        let mut session = if log.is_empty() {
             Session::start(settings, prompt, provider, shell, emitter)
         } else {
             let stored = StoredLog::from_slice(&log);
             let found = ResumeFindings::default();
             Session::resume(settings, prompt, provider, shell, emitter, &stored, found)
         };
+        session.set_redaction(self.redaction.clone());
         let hosted = Arc::new(FakeSession::new(servo_agent_core::fold));
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
         Opened {
@@ -271,6 +288,7 @@ fn messages(log: &[Event]) -> Vec<String> {
                 queue_id,
                 text,
                 attachments,
+                expand: _,
                 steering,
                 front,
             } => {

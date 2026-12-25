@@ -19,6 +19,7 @@
 //! and before its sender is told that it was taken.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
@@ -27,6 +28,7 @@ use servo_agent_sdk::{
 };
 
 use crate::events::Emitter;
+use crate::names;
 use crate::session::{BlobStore, blocking, store_error, stored_attachment};
 use crate::steer::Accepted;
 
@@ -136,6 +138,7 @@ impl Board {
         };
         Described {
             id,
+            expand: names::moved(&message.input.text, &text, &message.input.expand),
             text,
             files: message.files.clone(),
             front: message.input.front,
@@ -153,6 +156,7 @@ impl Board {
             queue_id: message.id.clone(),
             text: message.text.clone(),
             attachments: message.files.clone(),
+            expand: message.expand.clone(),
             steering,
             front: message.front && !steering,
         });
@@ -295,6 +299,7 @@ impl Left {
                     queue_id,
                     text,
                     attachments,
+                    expand,
                     steering,
                     front,
                 } => {
@@ -313,6 +318,8 @@ impl Left {
                     let message = Described {
                         id: queue_id.clone(),
                         text: text.clone(),
+                        // A log can be edited, and these are cut out of the text.
+                        expand: names::held(text, expand.clone()),
                         files: attachments.clone(),
                         front: *front,
                     };
@@ -345,6 +352,8 @@ impl Left {
 pub(crate) struct Described {
     pub(crate) id: QueueId,
     text: String,
+    /// Where its names are in `text`.
+    expand: Vec<Range<usize>>,
     files: Vec<ContentPart>,
     /// Whether it goes ahead of what is queued.
     front: bool,
@@ -356,11 +365,12 @@ impl Described {
         QueuedInput::new(self.id, turn, self.text)
             .with_steering(steering)
             .with_attachments(files)
+            .with_expand(self.expand)
     }
 
     /// The message as it can be sent or edited again, with its files read from `blobs`.
     pub(crate) async fn reread(self, blobs: Option<Arc<dyn BlobStore>>) -> Result<Input> {
-        let input = Input::new(self.text.clone());
+        let input = Input::new(self.text.clone()).with_expand(self.expand.clone());
         if self.files.is_empty() {
             return Ok(input);
         }
@@ -377,7 +387,9 @@ impl Described {
     }
 
     fn unsent(&self) -> UnsentInput {
-        UnsentInput::new(self.id.clone(), self.text.clone()).with_attachments(self.names())
+        UnsentInput::new(self.id.clone(), self.text.clone())
+            .with_attachments(self.names())
+            .with_expand(self.expand.clone())
     }
 
     /// What its files are called.

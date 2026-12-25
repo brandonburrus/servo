@@ -14,6 +14,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, TurnId, Withdrawal};
@@ -207,13 +208,14 @@ impl Steering {
         }
     }
 
-    /// The words of the oldest input still waiting, and what it is listed as. It goes
-    /// on waiting until it is [`read`](Self::read).
-    pub(crate) fn next(&self) -> Option<(String, Option<QueueId>)> {
+    /// The words of the oldest input still waiting with where its names are, and what it
+    /// is listed as. It goes on waiting until it is [`read`](Self::read).
+    pub(crate) fn next(&self) -> Option<(String, Vec<Range<usize>>, Option<QueueId>)> {
         match &*self.inbox() {
-            Inbox::Open { pending, .. } => pending
-                .front()
-                .map(|input| (input.input.text.clone(), input.queue_id.clone())),
+            Inbox::Open { pending, .. } => pending.front().map(|waits| {
+                let Input { text, expand, .. } = &waits.input;
+                (text.clone(), expand.clone(), waits.queue_id.clone())
+            }),
             Inbox::Closed => None,
         }
     }

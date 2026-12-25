@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::stream::Fuse;
 use serde::Deserialize;
-use servo_agent_sdk::protocol::connection::{AgentTold, AttachmentId};
+use servo_agent_sdk::protocol::connection::AgentTold;
 use servo_agent_sdk::{AgentInfo, ChildHandle, Error, EventStream, Result, StreamItem};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -92,19 +92,20 @@ impl Turnstiles {
     }
 }
 
-/// Tell agent `id` something, once `turnstile` lets this message through.
+/// Tell agent `id` something, once `turnstile` lets this message through. `alone` says
+/// that the message is its text and nothing else, which is all an agent is told.
 pub(super) async fn tell(
     host: Arc<Shared>,
     turnstile: Arc<Mutex<()>>,
     id: String,
     text: String,
-    attachments: Vec<AttachmentId>,
+    alone: bool,
 ) -> Result<AgentTold> {
     let _first = turnstile.lock().await;
     let agent = host.agent(&id).await?;
-    if !attachments.is_empty() {
+    if !alone {
         return Err(Error::Invalid(
-            "a message to an agent carries no files".to_owned(),
+            "a message to an agent carries no files and names none".to_owned(),
         ));
     }
     let sent = agent.send(&text).await?;

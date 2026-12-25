@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
@@ -1273,6 +1274,11 @@ event_payload! {
         /// The files that came with it.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         attachments: Vec<ContentPart>,
+        /// Where in `text` the person typed the name of a file or a skill, in bytes. What
+        /// they name is read when the turn that carries the message starts, so only
+        /// `user.message` holds it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        expand: Vec<Range<usize>>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")

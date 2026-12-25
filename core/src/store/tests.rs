@@ -4027,6 +4027,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         queue_id: servo_agent_sdk::QueueId::new("queue_1"),
         text: "first".to_owned(),
         attachments: Vec::new(),
+        expand: Vec::new(),
         steering: false,
         front: false,
     };
