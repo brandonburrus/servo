@@ -52,7 +52,8 @@ Two words are used the same way everywhere below:
   [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
   turn or an agent, so a session with one is not finished.
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
-  server running as a job keeps a session from being empty, not from being finished.
+  server running as a job keeps a session from being empty, not from being finished. A planned workflow
+  run that waits for a repair, or that a limit or a restart stopped, keeps it from neither.
 
 ## Leaving and coming back
 
