@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- A plugin can write spoken text into the prompt field through `Registry::dictation`
+  ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
+  (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are
+  over the download limit ([ADR-0055](adr/0055-local-voice-input.md#the-trial)).
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every

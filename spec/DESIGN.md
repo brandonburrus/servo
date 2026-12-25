@@ -574,6 +574,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   `PASTE`, so it reads as a stand-in rather than as typed text. The caret crosses it
   and a delete removes it as one character, and the words it stands for go to the
   model whole.
+- **Spoken words arrive in the field.** While a [recording](tech/voice.md#using-it) runs, the status
+  row leads with `● Recording` in `ALERT`, ahead of the model and whatever the row's width. Words that
+  may still change are `DIM`, and settled ones are typed text. `Finishing the last words` in `DIM`
+  takes its place once the microphone is off, and `Hold to record` in `WARN` says for two seconds why
+  a short press recorded nothing.
 - **A line that starts with a typed `!` runs rather than sends.** The prompt
   field's border and send control turn `SHELL` orange, the status row says
   `Enter Run`, and the line becomes a command block (see Command block). A pasted

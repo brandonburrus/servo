@@ -62,6 +62,9 @@ Both stream, and both write punctuation and capitals.
 
 Two candidates, and a trial decides:
 
+`parakeet-rs` is out. Its author publishes these models at full precision only, which is over the
+download limit, and the smaller conversions are other people's uploads.
+
 | | [`parakeet-rs`](https://crates.io/crates/parakeet-rs) | NVIDIA's `NeMo-Speech.cpp` |
 |---|---|---|
 | Form | Rust crate, on ONNX Runtime or `burn` | C++ program |

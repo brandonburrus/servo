@@ -128,6 +128,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/plugin-sdk/commands': 'square-code',
   'reference/plugin-sdk/prompts': 'message-square',
   'reference/plugin-sdk/statuses': 'check-check',
+  'reference/plugin-sdk/dictation': 'mic',
   'reference/plugin-sdk/hooks': 'wrench',
   'reference/plugin-sdk/frontends': 'laptop-minimal-check',
   'reference/plugin-sdk/providers': 'route-arrow-right',

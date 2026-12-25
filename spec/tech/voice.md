@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Voice input
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The prompt field's side is built, the plugin is not · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F128`) · **Decisions**: [ADR-0055](../adr/0055-local-voice-input.md)
 
 The `voice` plugin turns speech into text in the prompt field. It runs on the owner's
@@ -120,10 +120,9 @@ machine later keeps its own microphone.
 
 ## What the SDK needs
 
-A plugin cannot write into the prompt field today. The plugin needs a contribution that
-offers a frontend a source of text: start, partial text, settled text, stop, and error. The
-frontend owns the field, the key, and the drawing, so the desktop app can use the same
-source. In `auto`, a language tag that the model adds after a sentence is removed.
+A `Dictation` source ([contribution](plugin-system.md#other-contribution-traits)) offers a frontend
+start, partial text, settled text, stop, and error. The frontend owns the field, the key, and the
+drawing, so the desktop app can use the same source. In `auto`, a language tag that the model adds after a sentence is removed.
 
 ## Tests
 
