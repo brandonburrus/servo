@@ -16,7 +16,8 @@ session in a host (`cli/src/host.rs`).
   it, and `state.rs` what surrounds the conversation. `agents.rs` reaches the session's
   agents, and `permission.rs` checks and gives an answer to a permission question.
   `client.rs` is a surface's end, and `remote.rs` a session over it that a surface holds as
-  it would one of its own process.
+  it would one of its own process: `remote/log.rs` keeps the events of a session or an
+  agent, and `remote/agents.rs` the agents a surface has open.
 - The session's side is not here. `Fanout::watch` (`core/src/events.rs`, `events/live.rs`)
   makes the moment `open` answers with, for an agent too (`AgentHandle::watch` in
   `core/src/agents.rs`), and `core/src/queue.rs` keeps the queue's list.
@@ -65,7 +66,8 @@ session in a host (`cli/src/host.rs`).
   (`resolve_permission_always`). Whether a question can still be answered, and whether the
   globs fit it, is decided at the session's desk (`core/src/session/owner.rs`) in one hold
   of its lock. An entry written ahead of that stays behind when a hook, an interrupt, or
-  another client was first, and cannot be taken back: it may be the owner's own.
+  another client was first, and cannot be taken back: it may be the owner's own. A surface
+  hands its own writer to the session, and `RemoteSession` drops it: the host writes.
 - **Text goes through `state::redacted` on its way out**, not where it is read: what is
   compared with the last `state` is as it was read. A new text in `state` that a person, a
   model, or a plugin wrote has to be added there.

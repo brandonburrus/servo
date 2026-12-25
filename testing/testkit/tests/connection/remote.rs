@@ -10,7 +10,7 @@ use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
 use servo_agent_sdk::{
     Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
-    SessionDriver as _,
+    PermissionAnswer, PermissionMode, SessionDriver as _,
 };
 
 /// A remote session on `host`, and the host's end of its connection.
@@ -861,6 +861,13 @@ async fn whatever_waits_for_a_host_that_is_lost_ends_with_an_error() {
         Some("reload"), s => s.reload();
         Some("answer"), s => s.resolve_approval(&ApprovalId::new("a"), ApprovalDecision::Deny);
         Some("answer"), s => s.resolve_question(&QuestionId::new("q"), QuestionReply::Declined);
+        Some("answer"), s => s.resolve_permission(&"p".into(), PermissionAnswer::Once);
+        Some("answer"), s => s.resolve_permission_always(
+            &"p".into(),
+            Vec::new(),
+            std::future::ready(Ok(())).boxed(),
+        );
+        Some("set"), s => s.set_permission_mode(PermissionMode::All);
         Some("data"), s => s.system_prompt();
         Some("history"), s => s.history(9, 1);
         Some("history"), s => s.snapshot();

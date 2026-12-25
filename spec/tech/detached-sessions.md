@@ -57,7 +57,7 @@ Two words are used the same way everywhere below:
 `SessionRef::standing()` answers both, and whether the session is **used**: whether it has recorded
 anything the owner did, which includes starting an agent. A choice of reasoning effort alone does not
 count, because the record of it does not say whether the owner made it. A slash command runs in the
-surface, where the session does not see it, so the surface has to add that to empty.
+surface or its host, where the session does not see it, so whoever asks has to add that to empty.
 
 ## Leaving and coming back
 
@@ -271,7 +271,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 
 | Used by a surface today | Runs in | On the connection |
 |---|---|---|
-| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. *Later* (`F136`): `standing`, whether the session is [finished or empty](#what-counts-as-running) |
+| ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
 | Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` and `front` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |

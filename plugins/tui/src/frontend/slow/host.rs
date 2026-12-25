@@ -6,15 +6,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
     BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
     CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Delivery,
     EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter, Listing, ModelInfo, Opened,
-    PermissionAnswer, PermissionId, PermissionMode, PermissionReport, Placed, Presentation,
-    QuestionId, QuestionReply, Result, ResumeOpts, SessionControl, SessionDriver, SessionHandle,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
+    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed,
+    Presentation, QuestionId, QuestionReply, Result, ResumeOpts, SessionControl, SessionDriver,
+    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
     SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
     TurnReason,
 };
@@ -434,6 +435,19 @@ impl SessionDriver for SlowSession {
         self.gates.pass(Call::Permission).await?;
         self.does(format!("{id} {answer:?}"));
         Ok(())
+    }
+
+    async fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        let answer = match write.await {
+            Ok(()) => PermissionAnswer::Always(patterns),
+            Err(_) => PermissionAnswer::Session(patterns),
+        };
+        self.resolve_permission(id, answer).await
     }
 
     async fn permissions(&self) -> Result<PermissionReport> {

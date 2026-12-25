@@ -17,6 +17,7 @@ use std::task::Poll;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Attach, AttachmentId, Call, Data, DeliveryKind, DropQueued, History, Interrupt, Leave,
@@ -25,11 +26,12 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
-    BackgroundProcesses, CallId, ChildHandle, ChildSpec, Delivery, Error, EventPayload,
-    EventSink as _, EventStream, HistoryPage, Input, ModelInfo, PromptReport, QuestionId,
+    BackgroundProcesses, CallId, ChildHandle, ChildSpec, CommittedPayload, Delivery, Error, Event,
+    EventPayload, EventSink as _, EventStream, HistoryPage, Input, ModelInfo, PermissionAnswer,
+    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptReport, QuestionId,
     QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome,
-    TurnReason, WatchFrom, Watched,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing, StreamItem, TurnId,
+    TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -301,6 +303,7 @@ async fn follow(
             HostSaid::AgentEvent(told) => agents.take(&told.agent, at, Told::Item(told.call)),
             HostSaid::AgentClosed(closed) => agents.take(&closed.agent, at, Told::Closed),
             HostSaid::State(state) => change = Some(*state),
+            HostSaid::Warn(warned) => drop(fanout.write(warning(warned))),
             // Only for a slash command that runs in the host, and none is run.
             _ => {}
         }
@@ -316,6 +319,19 @@ async fn follow(
     seen.send_modify(|seen| seen.over = true);
     fanout.release();
     agents.end();
+}
+
+/// What the host warns this client of outside any slash command. It is in no log, and is
+/// shown with the events all the same: a warning of the session is one of them.
+fn warning(warned: WarnParams) -> Event {
+    let payload = CommittedPayload::Warning {
+        code: "host".to_owned(),
+        message: warned.message,
+        hint: Some(warned.hint),
+    };
+    let mut event = Event::committed(0, String::new(), payload);
+    event.stamp = None;
+    event
 }
 
 /// What the model said last in `turn`, which has ended.
@@ -398,6 +414,21 @@ impl SessionRef for RemoteSession {
             .with_ended(ended)
             .with_turn_ms(self.log.fanout.turn_ms())
             .with_last(seen.last.clone())
+    }
+
+    fn standing(&self) -> Standing {
+        let seen = self.seen.borrow();
+        let activity = seen.state.activity.as_ref();
+        let ended = seen.phase() == Some(Phase::Ended);
+        match activity.and_then(|activity| activity.standing) {
+            Some(told) if ended || !(seen.over || seen.busy()) => told,
+            // The events, and a message on its way, are ahead of what was told.
+            Some(told) if !seen.over => {
+                Standing::default().with_used(told.used || self.log.fanout.used())
+            }
+            // What a host said that is lost holds for nothing.
+            _ => Standing::default(),
+        }
     }
 }
 
@@ -501,6 +532,35 @@ impl SessionDriver for RemoteSession {
             decision,
         };
         self.call(answer).await.map(drop)
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        self.told(|state| state.permissions.clone())
+            .ok_or_else(|| cannot("report its permissions"))
+    }
+
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        self.call(Set::Mode(mode)).await.map(drop)
+    }
+
+    async fn resolve_permission(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
+        let answer = Answer::Permission {
+            permission_id: id.clone(),
+            answer,
+        };
+        self.call(answer).await.map(drop)
+    }
+
+    /// The host writes the entries, so that there is one that does whoever answers, and
+    /// `_write` is of no use. A write that fails is told as a warning among the events.
+    async fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        _write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        self.resolve_permission(id, PermissionAnswer::Always(patterns))
+            .await
     }
 
     async fn resolve_question(&self, id: &QuestionId, reply: QuestionReply) -> Result<()> {

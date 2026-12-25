@@ -114,7 +114,7 @@ impl ConfigAdmin for Config {
 }
 
 /// A session that asks before every command.
-fn asking(config: Option<Arc<Config>>) -> Host {
+pub(super) fn asking(config: Option<Arc<Config>>) -> Host {
     asking_with(config, Vec::new())
 }
 
@@ -137,7 +137,7 @@ pub(super) fn commands(globs: &[&str]) -> Vec<PermissionPattern> {
 }
 
 impl Host {
-    fn made(&self, name: &str) -> bool {
+    pub(super) fn made(&self, name: &str) -> bool {
         self.cwd.join(name).exists()
     }
 

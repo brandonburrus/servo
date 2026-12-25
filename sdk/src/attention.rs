@@ -108,7 +108,9 @@ impl OwnerNeed {
 ///
 /// The default claims nothing, so a session that cannot say is never taken for one that
 /// is done.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
 #[non_exhaustive]
 pub struct Standing {
     /// No turn runs, no message is queued, no agent works, no `job wake` is armed, and
@@ -117,8 +119,8 @@ pub struct Standing {
     pub finished: bool,
     /// Finished, and also no job and no command of the owner's at work.
     ///
-    /// Slash commands run in the surface and the session does not see them, so whoever
-    /// acts on this has to know about its own.
+    /// The session does not see the slash commands that a surface or its host runs, so
+    /// whoever acts on this has to know about those.
     pub empty: bool,
     /// The session has recorded something the owner did: a message, a command, an agent
     /// they started, a name, a reload, or a choice of model or permissions.

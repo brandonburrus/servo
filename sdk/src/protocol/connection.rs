@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
+use crate::attention::Standing;
 use crate::frontend::{
     CommandDoc, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan, SwitchTo,
     Switched,
@@ -1072,6 +1073,10 @@ pub struct ActivityState {
     pub turn_started_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn: Option<TurnEnd>,
+    /// Whether its work is over and anything is left in it. Absent for a host that does
+    /// not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<Standing>,
 }
 
 impl ActivityState {
@@ -1081,10 +1086,14 @@ impl ActivityState {
             phase,
             turn_started_at_ms: None,
             last_turn,
+            standing: None,
         }
     }
 
-    with_fields!(with_turn_started_at_ms => turn_started_at_ms: Option<u64>);
+    with_fields!(
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
+        with_standing => standing: Option<Standing>,
+    );
 }
 
 /// How a turn ended. What it said is in its events.

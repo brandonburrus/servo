@@ -62,6 +62,8 @@ use tokio::task::JoinHandle;
 mod remote;
 #[path = "connection/remote_agents.rs"]
 mod remote_agents;
+#[path = "connection/remote_permissions.rs"]
+mod remote_permissions;
 #[path = "connection/scripted.rs"]
 mod scripted;
 
