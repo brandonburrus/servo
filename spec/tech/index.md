@@ -23,7 +23,7 @@ the topic that owns the contract you are changing.
 * [Permissions](permissions.md) - The planned permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The planned auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Fork worktrees](fork-worktrees.md) - The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
-* [Starting and resuming sessions](starting-sessions.md) - The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, and model and worktree flags for the terminal.
+* [Starting and resuming sessions](starting-sessions.md) - The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and proposed options such as --read-only, --fork, and --simple.
 * [Sessions screen](sessions-screen.md) - The planned /sessions screen: every running session and this project's saved ones in one place, with previews, answers, approvals, new sessions, and switching without stopping anything.
 * [Session library](session-library.md) - The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
 * [Storage and memory limits](storage.md) - The planned limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and bounds on a running process.
@@ -48,7 +48,7 @@ the topic that owns the contract you are changing.
 
 ## Delivery
 
-* [Distribution and updates](distribution.md) - The planned release binaries, install script, servo update command, and daily version check: how each file is built, checked, and put in place, and what is never replaced.
+* [Distribution and updates](distribution.md) - The planned release binaries, install script, servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced.
 * [GitHub Action](github-action.md) - The planned GitHub Action: running a Servo task in a workflow, who may start it, what it can reach on a runner, and how its answer and changes get back to the repository.
 * [Quality gates](quality.md) - Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.
 * [Documentation site](docs-site.md) - The public docs site at getservo.dev: content model, versioned archives, search, validation, and GitHub Pages deployment.

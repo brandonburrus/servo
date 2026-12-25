@@ -2,6 +2,9 @@
 
 ## 2026-12-24
 
+- The owner compared Servo's commands with those of six other agents and accepted ten additions as ideas, with proposed
+  contracts still to approve: [further start options](tech/starting-sessions.md#further-options) (`F172`), `config ls --resolved`,
+  `mcp logout`, and `mcp add-json` (`F170`), and [`servo uninstall`](tech/distribution.md#servo-uninstall) (`F173`).
 - The owner reviewed every command. Approved [start and resume options](tech/starting-sessions.md) (`F169`) with
   [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md): `servo -r`, `--cwd`, and sessions found from anywhere in a
   checkout. Added small administration commands (`F170`), whose contracts are still open. For planned commands, `session attach`

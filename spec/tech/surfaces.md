@@ -20,6 +20,8 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 |---|---|
 | `servo [--permissions all\|manual]` | Start a new interactive session in the TUI, in the permission mode the flag names ([permissions](permissions.md#modes)). The flag before a command is refused, because it would name no session |
 | `servo [-r\|--resume [SESSION]] [-m\|--model M] [--effort LEVEL] [--worktree[=NAME]\|--no-worktree]` | Planned: open the terminal on a session, or on a new one with these choices ([starting and resuming](starting-sessions.md)). Refused under `SERVO_BASH` |
+| `servo [--read-only] [--fork] [--base REF] [--agent NAME] [--attach PATH]... [--name TITLE] [--simple]` | Planned, contract open: further start options, the first three and `--simple` also on `servo run`, which has `--agent` and `--attach` today ([starting and resuming](starting-sessions.md#further-options)) |
+| `… \| servo run <task>` | Planned, contract open: what is piped in goes to the model with the task ([piped input](starting-sessions.md#piped-input)). Today it is ignored |
 | `servo --cwd DIR [command]`, `servo run --cwd DIR` | Planned: act as if Servo had been started in that folder ([starting and resuming](starting-sessions.md#--cwd)). Under `SERVO_BASH` only the form after `run` is taken |
 | `servo -s\|--sessions [--cwd DIR]` | Planned: open the [sessions screen](sessions-screen.md#getting-there). Refused under `SERVO_BASH` |
 | `servo app` | Planned: open the [Mac app](mac-app.md) or the [Linux app](linux-app.md) on the current folder, or say where to get it. Refused under `SERVO_BASH` |
@@ -28,6 +30,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
 | `servo --version`, `servo -V` | Print `<version> (<build target>)` from the build itself, before any config or credential is read; needs no command, so a script can probe an install |
 | `servo update [--check] [--version <v>] [--yes] [--json]` | Planned ([distribution and updates](distribution.md#servo-update)): install the newest stable release, or the one named, after checking it. `--check` changes nothing and exits `7` when a newer one exists. An installation by Cargo or from source is left alone, with the command to use. Refused under `SERVO_BASH` |
+| `servo uninstall [--data] [--dry-run] [--yes]` | Planned, contract open: remove Servo and the services it installed ([distribution and updates](distribution.md#servo-uninstall)). Refused under `SERVO_BASH` |
 | `servo run [--json] [--no-stream] [--bash-verbosity LEVEL] [--effort LEVEL\|--thinking LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]\|--no-session] [--worktree[=NAME]\|--no-worktree] [--approve never\|always] [--permissions all\|manual] [--on-ask refuse\|fail] [--attach PATH]... [--max-requests N] [--max-tokens N] [--max-cost USD] [--output-schema FILE\|-] <task\|->` | Headless run (see Frontends) |
 | `servo run -d\|--detach [--name TITLE]` | Planned: start a run, print its session's ID, and leave it working ([detached sessions](detached-sessions.md#servo-run---detach)). `--name` also works without `--detach` |
 | `servo run -r\|--resume [ID] <task\|->` | Planned: the ID may also follow a space when a task follows it, and a forgotten task is refused ([starting and resuming](starting-sessions.md#resuming)) |
@@ -88,6 +91,9 @@ the owner before it is built:
 | `servo mcp enable <name>` / `servo mcp disable <name>` | Turn one server off and on again without deleting its entry |
 | `servo usage --here` | Count only the sessions of this project, which is the repository with all of its worktrees, as in `servo session search --here` |
 | `servo permissions check "<command>"` | Say which entry or mode decides a command and which file it is in, without running it. `/permissions` stays the view of the open session |
+| `servo config ls --resolved [--json]`, `servo config get --resolved <key>` | Show every key that any layer sets, with its value in force and its source: a file, an environment variable, or `-c`, which is taken here. A project's key that waits for trust is listed as such. Refused under `SERVO_BASH`, as all of `servo config` is |
+| `servo mcp logout <name>` | Delete a server's stored OAuth login and keep its entry. Without a login it says so and exits `0`. It says that the service itself may still list the grant, which Servo cannot revoke. `/mcp logout` does the same. Refused under `SERVO_BASH` |
+| `servo mcp add-json [<name>] <json\|-> [--scope user\|project]` | Add a server from JSON, read from standard input with `-`: one server's object, or the `mcpServers` object that most documentation shows, whose name is then used. The result is what `servo mcp add` would write, with the same checks and refusals. More than one server, or a field that Servo does not have, is refused naming it. Refused under `SERVO_BASH` |
 | `servo completions <zsh\|bash\|fish>` | Print a script that completes commands, flags, and what is stored here, such as session IDs (`F171`) |
 
 Commands group by subject rather than by kind: everything about stored sessions is under

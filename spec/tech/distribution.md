@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Distribution and updates
-description: "The planned release binaries, install script, servo update command, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
+description: "The planned release binaries, install script, servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
 tags: [spec, tech, release, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -162,6 +162,27 @@ their contents.
 
 Cargo is checked first. `--check` answers for all of them as it does for any other, and names what to
 run. Without it each exits `2` and changes nothing.
+
+## `servo uninstall`
+
+The owner accepted this as an idea (`F173`). The contract below is proposed, and goes to the owner before it is built.
+
+| Command | What it does |
+|---|---|
+| `servo uninstall` | Lists what goes and what stays, asks, and removes the binary and the services Servo installed |
+| `--data` | Also deletes Servo's home and its secrets in the keychain |
+| `--dry-run` | Prints the list and changes nothing |
+| `--yes` | Answers the question for a script |
+
+- **The owner's data stays by default**: config, sessions, and secrets. The last line names the folder.
+- **Services go first**, so nothing starts again on its own: those of [automations](automations.md) and the
+  [web interface](web.md).
+- **It is refused while a session is working**, naming `servo session stop --all`.
+- **A worktree that holds work is never deleted**, also with `--data`: changes that are not committed, or
+  commits that are on no other branch. They are in Servo's home by default, so what stays is listed.
+- **What Cargo or an app installed is left to them**, as for [an update](#what-is-not-replaced). The services
+  and data are handled, and the command for the rest is printed.
+- Refused for the agent and in a `!` command.
 
 ## The daily check
 

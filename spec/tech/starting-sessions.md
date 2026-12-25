@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Starting and resuming sessions
-description: "The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and what happens when a session's folder is gone."
+description: "The planned start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, what happens when a session's folder is gone, and proposed options such as --read-only, --fork, and --simple."
 tags: [spec, tech, sessions, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Starting and resuming sessions
 
-**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md)
+**Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open) and the contracts of the [further options](#further-options); not on `main` yet · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md)
 
 `servo run` can continue a session, choose a model, and make a worktree. Plain `servo` can do none
 of these when it starts, and neither can work in a folder other than the one it was typed in. This
@@ -120,6 +120,78 @@ Plain `servo` takes `-m`, `--effort` (or `--thinking`), `--worktree[=NAME]`, and
 the meaning they have on `servo run`. They are about the session it opens: `/new` goes back to config,
 as it does for `--permissions`.
 
+## Further options
+
+The owner accepted these as ideas (`F172`). What follows is the proposed contract of each, which the owner
+approves before it is built.
+
+```sh
+git diff | servo run "review this"              # what is piped in goes with the task
+servo run --read-only "why does this test fail?"
+servo -r 01MAN5 --fork                          # try something else from there
+servo --worktree=hotfix --base origin/main
+servo --agent reviewer --attach shot.png --name "Login page"
+servo --simple                                  # is it my setup?
+```
+
+### Piped input
+
+Today `servo run` ignores what is piped in when the task is an argument, and the model answers without it. No
+line says so.
+
+- **The piped text goes to the model after the task**, marked as input that came with it. With `-` the input
+  is still the task, and with `--output-schema -` it is still the schema.
+- Empty input adds nothing. Input that is not text, or is over 1 MiB, exits `2` before a session is made, and
+  the hint names `--attach` or a file.
+- **Servo waits until the pipe closes.** After 2 seconds a line on stderr says that it is reading standard
+  input, so a script that left a pipe open can be understood. `</dev/null` avoids it, also in a
+  `while read` loop, whose lines Servo would otherwise read.
+
+### `--read-only`
+
+- On `servo` and `servo run`. No command can write to the project, as for a [read-only
+  agent](subagents.md#read-only-agents), and the agents it starts are read-only too.
+- **The sandbox enforces it.** Where it cannot, as with the `none` executor, the start is refused with exit code `2`.
+- It is stored with the session, so a resume stays read-only without the flag. With `-r` it can be added to a
+  session but not taken away. A fork of the session can write again.
+- It is refused with `--worktree`, as for agents.
+
+### `--fork`
+
+- With `-r` only, on `servo` and `servo run`. It is [`servo session fork`](fork-worktrees.md) at the latest finished
+  turn and then a resume of the copy, so the original does not change.
+- It follows what a fork does about files. Once forks have a worktree of their own, so does this one, and it is
+  refused from a `bash` call. Where a fork would ask which files to start with, `servo run` exits `2` and names
+  `servo session fork --files`.
+- **A running session can be forked**, so `servo run -r --fork` is not refused where `servo run -r` is.
+
+### `--base`
+
+- With `--worktree` only. The new branch starts at that commit, which is a branch, a tag, or a commit that Git
+  already knows here. The default stays `HEAD`.
+- **It never fetches.** A name that Git does not know exits `2`, and the hint names `git fetch`.
+
+### `--agent`, `--attach`, and `--name`
+
+- Plain `servo` takes `--agent NAME` as [`servo run`](surfaces.md#cli-surface) does.
+- `--attach PATH`, repeatable, puts each file in the prompt field as if it had been
+  [attached there](terminal-attachments.md), and sends nothing.
+- `--name TITLE` names a new session, as planned for `servo run`. With `-r` it is refused, naming `servo session rename`.
+
+### `--simple`
+
+Servo starts without what the owner or the project added to it, to tell whether that is the cause of a problem.
+
+- **Off**: skills, hooks, MCP servers, instruction files, agent definitions, and every plugin that is not
+  named below.
+- **Still on**: the model and its provider, themes and keys, and all that protects the owner: the
+  sandbox, permission rules, secrets and their redaction, and budget limits. A project's own rules that only
+  tighten these still apply.
+- A plugin that another flag needs stays on, such as `worktree` with `--worktree`.
+- The terminal says `Simple start: skills, hooks, MCP servers, and instructions are off` for as long as it is open.
+- **Refused from a `bash` call**, because a hook of the owner's may be what stops a command.
+- It is for one start and is not stored. `-r --simple` opens an existing session that way.
+
 ## Still open
 
 **The SDK types** that carry these choices go to the owner before they change: `ResumeTarget` knows only the
@@ -136,7 +208,7 @@ The owner accepted these commands as ideas. Each contract goes to the owner befo
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F169`.
+End-to-end tests must cover every row. They are the acceptance test for `F169`, and the last row for `F172`.
 
 | Area | Cases |
 |---|---|
@@ -146,6 +218,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`.
 | Flags | Each one on a new and on a resumed session, and what a later resume has; `--worktree` with `-r`; `--no-worktree` with `worktree.auto`; `/new` after each |
 | `--cwd` | Before several commands and after `run`; a folder with other config, not trusted, missing, and a file; a relative path, and a link, which is stored resolved; twice; with `-r` alone, an ID, and a title; `--attach`, `--output-schema`, and a relative `SERVO_HOME` beside it; from a `bash` call before a command, which is refused, and after `run`, with a `deny` for `servo run` and with a `read` rule on the folder, which both hold |
 | Folder gone | By ID in the terminal and headless, with no request sent; without an ID; from `/resume` and `/sessions` |
+| Further options | Piped input that is empty, large, not text, never closed, and beside `-` and a schema; `--read-only` with a write, on an executor that cannot hold it, after a resume, and in an agent; `--fork` of an idle and a running session; `--base` with a branch, a commit, and an unknown name; each flag on plain `servo`; `--simple` with a deny rule in user and in project config, a hook, a skill, and an MCP server, and from a `bash` call |
 
 ## Decisions
 
@@ -155,6 +228,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`.
 | Titles only where a person is looking | A script should not act on a near match |
 | A forgotten task is an error | It costs a request and puts a stray message in the session |
 | `--cwd` only after `run` from `bash` | A permission entry must not be passed by with a flag in front |
+| `--simple` keeps every rule that protects | A flag for finding problems must not be a way around a rule |
 | `--cwd` is global | Trust, skills, the sandbox, and `servo doctor` all answer for a folder |
 
 ## Out of scope
