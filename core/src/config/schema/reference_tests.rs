@@ -219,6 +219,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         // started are not core settings.
         plugins: _,
         catalog: _,
+        listings: _,
         overridden: _,
         key_env_named: _,
     } = one;

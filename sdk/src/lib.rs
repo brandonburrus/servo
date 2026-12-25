@@ -228,7 +228,10 @@ pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]
-pub use provider::{EndpointSecrets, Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+pub use provider::{
+    EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
+    redacted_url,
+};
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,

@@ -331,7 +331,7 @@ enum CallShape {
 /// that repeated itself would apply an unfinished ending. Holding it costs a
 /// single chunk, because both arrive at the end.
 #[derive(Default)]
-struct Reply {
+pub(super) struct Reply {
     ending: Ending,
     /// The one choice this reply is made of, taken from the first chunk that
     /// names an index. A request for several answers streams them interleaved,

@@ -23,6 +23,7 @@ mod error;
 mod extract;
 mod files;
 mod keys;
+mod listings;
 mod load;
 mod loaded;
 mod model;
@@ -68,6 +69,7 @@ pub use diagnose::{
 };
 pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
+pub use listings::{ModelListing, ModelListings};
 pub use loaded::LoadedConfig;
 pub use model::ResolvedModel;
 pub use models_dev::{

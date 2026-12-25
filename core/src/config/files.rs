@@ -1,9 +1,11 @@
 //! Finding, reading, and merging the files that make up the config layers.
 
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
 use nix::fcntl::{Flock, FlockArg};
@@ -50,6 +52,59 @@ pub(super) fn servo_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
         return Some(PathBuf::from(home));
     }
     value("HOME").map(|home| PathBuf::from(home).join(".servo"))
+}
+
+/// What tells one version of a file from the next: a catalogue refresh renames a
+/// new file into place, which a coarse clock can stamp like the old one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct FileStamp {
+    modified: SystemTime,
+    len: u64,
+    inode: u64,
+}
+
+impl FileStamp {
+    pub(super) fn of(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self {
+            modified: metadata.modified().ok()?,
+            len: metadata.len(),
+            inode,
+        })
+    }
+}
+
+/// Write a cache file under the servo home, replacing any earlier one in one rename.
+///
+/// # Errors
+///
+/// The I/O error that stopped it; the old file is then left as it was.
+pub(super) fn replace_cache(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Every save writes a file of its own, so sessions saving at once cannot
+    // rename each other's half-written or already-renamed temp file.
+    static SAVES: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "json.{}.{}.tmp",
+        std::process::id(),
+        SAVES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(contents))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 /// The dedicated user keybind file. No project-level file exists in this design.

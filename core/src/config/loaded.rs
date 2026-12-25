@@ -4,16 +4,17 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::SystemTime;
 
 use serde_json::Value;
 use servo_agent_sdk::EndpointSecrets;
 
 use super::extract::{self, Settings};
+use super::files::FileStamp;
 use super::{
-    Config, ConfigError, Layers, ModelCatalog, ModelRoles, PermissionsConfig, ProjectTrustGate,
-    PromptSetup, RuntimeSelection, SandboxSetup, Sources, TuiConfig, catalog_cache, env_model,
-    model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, PermissionsConfig,
+    ProjectTrustGate, PromptSetup, RuntimeSelection, SandboxSetup, Sources, TuiConfig,
+    catalog_cache, env_model, model, overridden_keys, price_table, read_catalog, read_layers,
+    resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -30,30 +31,6 @@ fn env_provides(env: &BTreeMap<String, String>) -> bool {
 /// than the rest of a read, and every child session, reload and session switch
 /// reads again.
 static PARSED: Mutex<BTreeMap<PathBuf, (FileStamp, ModelCatalog)>> = Mutex::new(BTreeMap::new());
-
-/// What tells one version of a file from the next: a catalogue refresh renames a
-/// new file into place, which a coarse clock can stamp like the old one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    modified: SystemTime,
-    len: u64,
-    inode: u64,
-}
-
-impl FileStamp {
-    fn of(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        #[cfg(unix)]
-        let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
-        #[cfg(not(unix))]
-        let inode = 0;
-        Some(Self {
-            modified: metadata.modified().ok()?,
-            len: metadata.len(),
-            inode,
-        })
-    }
-}
 
 /// [`read_catalog`], parsing the file only when it changed since the last read.
 fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
@@ -293,6 +270,7 @@ impl LoadedConfig {
             session: settings.session,
             trust: settings.trust,
             catalog: self.catalog().clone(),
+            listings: ModelListings::under_home(&sources.env),
             permissions: settings.permissions.clone(),
             overridden,
             key_env_named: sources

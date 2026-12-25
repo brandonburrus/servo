@@ -923,6 +923,8 @@ pub struct Config {
     /// unset: a model whose `context_window` it does not state, one it states no
     /// `pricing` for, and a capability it does not declare.
     pub catalog: ModelCatalog,
+    /// The model lists endpoints have published, read from the servo home.
+    pub listings: ModelListings,
     /// Which commands and files need permission, and who answers when nobody can.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
@@ -1096,6 +1098,21 @@ impl Config {
             &self.overridden,
         )?;
         Ok((model, endpoint))
+    }
+
+    /// The endpoint the provider named `provider` is served from, for work that is
+    /// about the provider and not about a model.
+    ///
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
+    /// session's own model, as they do for a role.
+    pub fn provider_endpoint(
+        &self,
+        provider: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let overrides = provider == self.model.provider;
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(provider, &mut providers, env, overrides, &self.overridden)
     }
 
     /// Resolve another role's provider endpoint without applying the

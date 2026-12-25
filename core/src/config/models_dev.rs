@@ -12,10 +12,8 @@
 //! an unknown fact means the config's default applies.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::value::MapAccessDeserializer;
@@ -24,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, ReasoningEffort, Tier};
 
+use super::files::replace_cache;
 use super::source::published_level;
 
 /// Where the catalog is fetched from unless `SERVO_MODELS_DEV_URL` says otherwise.
@@ -319,9 +318,6 @@ impl ModelCatalog {
     ///
     /// The I/O error that stopped it; the old cache is then left as it was.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let mut cache = Map::new();
         cache.insert("fetched_at".to_owned(), Value::from(self.fetched_at));
         cache.insert("attempted_at".to_owned(), Value::from(self.attempted_at));
@@ -339,24 +335,7 @@ impl ModelCatalog {
             );
         }
         cache.insert("prices".to_owned(), saved_prices_value(&self.prices));
-        // Every save writes a file of its own, so sessions saving at once cannot
-        // rename each other's half-written or already-renamed temp file.
-        static SAVES: AtomicU64 = AtomicU64::new(0);
-        let temporary = path.with_extension(format!(
-            "json.{}.{}.tmp",
-            std::process::id(),
-            SAVES.fetch_add(1, Ordering::Relaxed)
-        ));
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .and_then(|mut file| file.write_all(Value::Object(cache).to_string().as_bytes()))
-            .and_then(|()| std::fs::rename(&temporary, path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        written
+        replace_cache(path, Value::Object(cache).to_string().as_bytes())
     }
 
     /// The window of `model` served by the provider named `provider`.

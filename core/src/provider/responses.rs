@@ -19,7 +19,7 @@ use crate::config::{Endpoint, RESPONSES_API};
 use crate::provider::chat_completions::validate_knobs;
 use crate::provider::http::{self, Timeouts, build_headers};
 
-mod decode;
+pub(super) mod decode;
 pub(crate) mod encoder;
 
 pub(crate) struct Responses {
