@@ -34,7 +34,7 @@ fn loginctl(args: &[&str]) -> Option<String> {
 
 /// `None` is an answer that `loginctl` did not give.
 fn ends_at_logout(cgroups: &str, ask: impl Fn(&[&str]) -> Option<String>) -> Option<bool> {
-    let Some(uid) = cgroups.lines().find_map(login_of) else {
+    let Some(owner) = cgroups.lines().find_map(login_of) else {
         return Some(false);
     };
     // Without a user it tells of logind itself.
@@ -47,7 +47,7 @@ fn ends_at_logout(cgroups: &str, ask: impl Fn(&[&str]) -> Option<String>) -> Opt
     if property(&logind, "KillUserProcesses")? != "yes" {
         return Some(false);
     }
-    let user = ask(&["show-user", uid, "--property=Name"])?;
+    let user = ask(&["show-user", owner, "--property=Name"])?;
     let user = property(&user, "Name")?;
     // A list that is empty is left out.
     let names = |key| {
@@ -63,9 +63,9 @@ fn ends_at_logout(cgroups: &str, ask: impl Fn(&[&str]) -> Option<String>) -> Opt
 /// The user in whose login a line of `/proc/self/cgroup` puts this process.
 fn login_of(line: &str) -> Option<&str> {
     let (_, inside) = line.split_once(":/user.slice/user-")?;
-    let (uid, inside) = inside.split_once(".slice/")?;
+    let (owner, inside) = inside.split_once(".slice/")?;
     let unit = inside.split('/').next()?;
-    (unit.starts_with("session-") && unit.ends_with(".scope")).then_some(uid)
+    (unit.starts_with("session-") && unit.ends_with(".scope")).then_some(owner)
 }
 
 fn property<'a>(shown: &'a str, key: &str) -> Option<&'a str> {
