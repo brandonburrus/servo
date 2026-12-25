@@ -33,7 +33,7 @@ fn log(terms: &RunTerms) -> Vec<Event> {
 #[test]
 fn a_session_opened_again_takes_the_terms_of_its_run() {
     let mut said = Said::default();
-    let run = said.over(&log(&terms())).expect("a run");
+    let run = said.over(&log(&terms()), false).expect("a run");
     assert_eq!(said.limits.requests, Some(3));
     assert_eq!(said.output_schema, Some(schema()));
     assert_eq!(said.approve, Some(ApprovalPolicy::Always));
@@ -50,7 +50,7 @@ fn what_is_said_when_it_is_opened_is_not_the_runs_to_take_back() {
         approve: Some(ApprovalPolicy::Never),
         on_ask: Some(OnAsk::Refuse),
     };
-    let run = said.over(&log(&terms())).expect("a run");
+    let run = said.over(&log(&terms()), false).expect("a run");
     assert_eq!(
         (said.limits, said.approve),
         (limits, Some(ApprovalPolicy::Never))
@@ -60,10 +60,25 @@ fn what_is_said_when_it_is_opened_is_not_the_runs_to_take_back() {
     assert_eq!(run.terms(), &left);
 }
 
+/// A command of an agent may not pass `--approve always`, and gets it from no log either.
+#[test]
+fn an_agents_command_does_not_take_over_that_every_rerun_is_approved() {
+    let mut said = Said::default();
+    let run = said.over(&log(&terms()), true).expect("a run");
+    assert_eq!((said.approve, run.terms().approve), (None, None));
+    assert_eq!(said.limits.requests, Some(3), "the rest holds");
+
+    let mut said = Said::default();
+    let never = terms().with_approve(Some(ApprovalPolicy::Never));
+    let run = said.over(&log(&never), true).expect("a run");
+    assert_eq!(said.approve, Some(ApprovalPolicy::Never));
+    assert_eq!(run.terms(), &never);
+}
+
 #[test]
 fn a_log_without_an_open_run_holds_a_session_to_nothing() {
     let mut said = Said::default();
-    assert!(said.over(&[]).is_none());
+    assert!(said.over(&[], false).is_none());
     assert!(said.limits.is_empty() && said.approve.is_none());
 }
 

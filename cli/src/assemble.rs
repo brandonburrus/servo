@@ -861,7 +861,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     };
     let run = match run {
         Some(terms) => Some(HeldRun::new(terms)),
-        None if resuming => said.over(&log.events),
+        None if resuming => said.over(&log.events, start.nested),
         None => None,
     };
     let Said {

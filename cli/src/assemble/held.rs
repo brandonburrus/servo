@@ -28,7 +28,10 @@ pub(super) struct Said {
 impl Said {
     /// The run that `log` left open, with its terms taken in here. What was said now stands
     /// in for what the run has of the same kind, and is not the run's to take back.
-    pub(super) fn over(&mut self, log: &[Event]) -> Option<HeldRun> {
+    ///
+    /// A command of an agent, which is `nested`, may not say that every rerun is approved, so
+    /// it does not get that from a log either.
+    pub(super) fn over(&mut self, log: &[Event], nested: bool) -> Option<HeldRun> {
         let mut run = HeldRun::left_open(log)?;
         let terms = run.terms_mut();
         if self.limits.is_empty() {
@@ -41,7 +44,8 @@ impl Said {
         } else {
             terms.output_schema = None;
         }
-        if self.approve.is_none() {
+        let refused = nested && terms.approve == Some(ApprovalPolicy::Always);
+        if self.approve.is_none() && !refused {
             self.approve = terms.approve;
         } else {
             terms.approve = None;
