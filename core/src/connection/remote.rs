@@ -35,6 +35,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
 
 use super::client::{Answering, Called, Client, Connected, FromHost, HostSaid, lane_of, lost};
+use super::server::STAGED_MOST;
 use crate::events::Fanout;
 
 mod agents;
@@ -456,8 +457,19 @@ impl RemoteSession {
         }
     }
 
-    /// Give the host the files of a message.
+    /// Give the host the files of a message, or none of them when it would refuse one: it
+    /// keeps what it has until a message names it.
     async fn upload(&self, files: Vec<Attachment>) -> Result<Vec<AttachmentId>> {
+        for file in &files {
+            file.kind()
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+        }
+        if files.iter().map(|file| file.bytes().len()).sum::<usize>() > STAGED_MOST {
+            return Err(Error::Invalid(format!(
+                "the files of one message may have {} MiB in all: send some of them with another",
+                STAGED_MOST / (1024 * 1024)
+            )));
+        }
         let mut ids = Vec::with_capacity(files.len());
         for file in files {
             let attach = Attach::new(file.name(), STANDARD.encode(file.bytes()));

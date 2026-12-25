@@ -3824,7 +3824,7 @@
           "type": "string"
         },
         "attachments": {
-          "description": "Files uploaded with [`Attach`]. They are used up when the message is taken,\nand kept when it is refused.",
+          "description": "Files uploaded with [`Attach`]. They go with the message, also when it is refused: one\nthat is sent again needs them uploaded again.",
           "items": {
             "$ref": "#/$defs/AttachmentId"
           },
@@ -6063,7 +6063,7 @@
       "description": "Send a message as a turn of its own.",
       "properties": {
         "attachments": {
-          "description": "Files uploaded with [`Attach`]. They are used up when the message is taken,\nand kept when it is refused.",
+          "description": "Files uploaded with [`Attach`]. They go with the message, also when it is refused: one\nthat is sent again needs them uploaded again.",
           "items": {
             "$ref": "#/$defs/AttachmentId"
           },
