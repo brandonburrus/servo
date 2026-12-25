@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+- Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
+  caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
 - A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,
   [provider APIs](tech/provider-apis.md#request-settings)), checked against Anthropic's documentation.
 - A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,

@@ -62,6 +62,25 @@ records that per model, and falls back to the rule above for a model the catalog
 preset for it, and how gateways serve them, are in
 [auto permissions](auto-permissions.md#systemone).
 
+### Defaults by provider
+
+Each built-in provider brings its preferred API and a default prompt caching strategy, so that neither
+has to be known or set. Anthropic's API is `messages`, not `chat_completions`.
+
+The case that prompted it: an entry for `api.anthropic.com` with no `api` line speaks
+`chat_completions`. Requests succeed, but Claude caches nothing that way, and Servo does not say so.
+
+- **What the config says wins.** An `api` or `caching` beside `preset` replaces the default, like
+  any other key.
+- **The preferred API stands in for `api`**, so [`api_by_model`](#in-config) still goes first: a
+  glob that matches the model, then a configured `api`, then the provider's default.
+
+**Open questions**
+
+- What the caching strategy is for each provider, and whether it can depend on the model or the API.
+- Whether an entry with no `preset` gets these defaults when its `base_url` is a built-in
+  provider's, as in the case above. Until that is decided it keeps `chat_completions`.
+
 ### Local
 
 | Preset | Looked for at | API |
@@ -114,7 +133,8 @@ is used, setup shows the host and the variable and asks for a yes. It also:
   `backup` and `backup_switch` [below](#backup-models), as `model.permissions` is
   ([auto permissions](auto-permissions.md)) and unlike the model roles a project may set: a
   repository must not be able to choose where a conversation goes during an outage.
-- A provider with no `preset` keeps working as it does today, `chat_completions` included.
+- A provider with no `preset` keeps working as it does today, `chat_completions` included, unless
+  the open question on [defaults](#defaults-by-provider) changes that.
 - A provider's catalog facts and prices are looked up by its preset's catalog name, so
   renaming `anthropic` to `work` loses nothing.
 
