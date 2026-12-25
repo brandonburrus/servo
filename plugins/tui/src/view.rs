@@ -129,6 +129,9 @@ pub(crate) struct View<'a> {
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
     pub(crate) steering: Vec<&'a str>,
+    /// Lines that were still waiting when the session was last open, and that nothing
+    /// sends until the person does.
+    pub(crate) unsent: Vec<&'a str>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
     /// Whether the terminal reports keys in full: it tells `Ctrl+Enter` from `Enter`
@@ -316,6 +319,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .chain(app.waiting.texts())
                 .collect(),
             steering: app.queue.steering(),
+            unsent: app.queue.unsent(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
@@ -458,7 +462,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
-    let dock = dock_rows(&view.steering, &view.queued) as usize;
+    let dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
     // A startup, permission, or owner question is the only thing to answer, so it may
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -484,7 +488,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(if modal { 0 } else { TRANSCRIPT_FLOOR as u16 }),
-        Constraint::Length(dock_rows(&view.steering, &view.queued)),
+        Constraint::Length(dock as u16),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -2091,8 +2095,10 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 const THOUGHT_ROWS: usize = 8;
 
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[S]) -> u16 {
-    section_rows(steering) + section_rows(queued)
+fn dock_rows<S: AsRef<str>>(steering: &[S], unsent: &[S], queued: &[S]) -> u16 {
+    // Each unsent line says what it is, so there is no heading over them.
+    let unsent = section_rows(unsent).saturating_sub(1);
+    section_rows(steering) + unsent + section_rows(queued)
 }
 
 /// The rows one section of the dock takes: its heading, the lines it shows, and
@@ -2110,13 +2116,15 @@ fn section_rows<S>(lines: &[S]) -> u16 {
 ///
 /// Two sections, in the order the session reads them: what was steered into the
 /// running turn, which is read at its next boundary, and under it what is queued
-/// for the turns after. A waiting line is the same object as a sent one — the
-/// mark, the band, the words — moved to the other edge of the surface, because it
-/// is waiting rather than answered. The heading is what says so in words, which
-/// is why the mark takes the section's tone as well: a green turn docked here would
-/// read as already sent.
+/// for the turns after. Over both is what was left unsent when the session was last
+/// open, where no heading says that it is read next. A waiting line is the same object
+/// as a sent one (the mark, the band, the words), moved to the other edge of the
+/// surface because it is waiting rather than answered. The heading is what says so in
+/// words, which is why the mark takes the section's tone as well: a green turn docked
+/// here would read as already sent.
 fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, &view.queued) as usize);
+    let mut drawn = Vec::with_capacity(area.height as usize);
+    drawn.extend(dock_unsent(&view.unsent, area.width as usize, view.palette));
     drawn.extend(dock_section(
         "Steering Messages",
         Role::Steer,
@@ -2153,8 +2161,7 @@ fn dock_section<S: AsRef<str>>(
     // The two shown are the two that are read next, in the order they were sent,
     // so the dock reads top to bottom the way the transcript does; what the count
     // under them stands for is what is further away in time.
-    let shown = lines.len().min(DOCK_SHOWN);
-    for text in &lines[..shown] {
+    for text in lines.iter().take(DOCK_SHOWN) {
         drawn.push(turned(
             Some("◆"),
             vec![Span::raw(
@@ -2165,15 +2172,36 @@ fn dock_section<S: AsRef<str>>(
             palette.style(role),
         ));
     }
-    if let Some(more) = lines.len().checked_sub(DOCK_SHOWN)
-        && more > 0
-    {
-        drawn.push(Line::from(Span::styled(
-            format!("+ {more} more"),
-            palette.style(Role::Dim),
-        )));
-    }
+    drawn.extend(dock_rest(lines, "", palette));
     drawn
+}
+
+/// What is said ahead of a line that nothing sends by itself.
+const UNSENT: &str = "Not sent · ";
+
+/// The lines that were left unsent. They are not next in anything, so each one says so
+/// itself, where the words of a narrow row are still read.
+fn dock_unsent<S: AsRef<str>>(lines: &[S], width: usize, palette: &Palette) -> Vec<Line<'static>> {
+    let warn = palette.style(Role::Warn);
+    let drawn = lines.iter().take(DOCK_SHOWN).map(|text| {
+        let room = width.saturating_sub(2 + cells(UNSENT));
+        let words = clip(text.as_ref(), room).to_string();
+        let words = vec![Span::styled(UNSENT, warn), Span::raw(words)];
+        turned(Some("◆"), words, width, Ink::new(palette), warn)
+    });
+    drawn
+        .chain(dock_rest(lines, " not sent", palette))
+        .collect()
+}
+
+/// The count of the lines a section has no row for, which `are` what the section is of.
+fn dock_rest<S>(lines: &[S], are: &str, palette: &Palette) -> Option<Line<'static>> {
+    let more = lines
+        .len()
+        .checked_sub(DOCK_SHOWN)
+        .filter(|more| *more > 0)?;
+    let count = format!("+ {more} more{are}");
+    Some(Line::from(Span::styled(count, palette.style(Role::Dim))))
 }
 
 /// The rows an agent's conversation keeps from the field under it: the top edge, two

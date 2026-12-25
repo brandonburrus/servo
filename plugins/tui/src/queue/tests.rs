@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId};
+use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput};
 
 use super::Queue;
 use crate::held::Line;
@@ -302,4 +302,32 @@ fn what_a_refused_message_said_is_known_until_the_reason_is_told() {
         here.taken_off(Some(&turn("t1"))).as_deref(),
         Some("use /fix")
     );
+}
+
+/// Nothing sends one but a person, so no turn is owed for it.
+#[test]
+fn what_was_not_sent_is_listed_by_itself_and_is_not_owed_a_turn() {
+    let left = |id: &str, text: &str| UnsentInput::new(QueueId::new(id), text);
+    let mut here = Queue::default();
+    here.left_unsent(vec![
+        left("queue_1", "left over"),
+        left("queue_2", "\u{1b}[2J").with_attachments(vec!["a.png".to_owned()]),
+        left(
+            "queue_3",
+            "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS: 12",
+        ),
+    ]);
+    let unsent = here.unsent();
+    assert_eq!((unsent[0], unsent[2]), ("left over", "/fix 12"));
+    assert!(!unsent[1].contains('\u{1b}'));
+    assert!(here.queued().is_empty());
+    assert!(!here.owes());
+
+    // Somebody sent the first one and dropped the second.
+    here.listed(vec![waits("queue_1", "t1", "left over")]);
+    here.left_unsent(vec![left("queue_3", "later")]);
+    assert_eq!(here.queued(), ["left over"]);
+    assert_eq!(here.unsent(), ["later"]);
+    here.withdrawn(&QueueId::new("queue_3"));
+    assert!(here.unsent().is_empty());
 }

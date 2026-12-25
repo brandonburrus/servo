@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, display_safe};
+use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput, display_safe};
 
 use crate::app::{accepted, skill_turns};
 use crate::held::Line;
@@ -26,6 +26,14 @@ pub(crate) struct Ticket(u64);
 #[derive(Debug)]
 struct Waiting {
     input: QueuedInput,
+    /// What is shown for it.
+    shown: String,
+}
+
+/// A message that waited when the session was last open, and that nobody has sent since.
+#[derive(Debug)]
+struct Unsent {
+    input: UnsentInput,
     /// What is shown for it.
     shown: String,
 }
@@ -69,6 +77,7 @@ impl Sent {
 #[derive(Debug, Default)]
 pub(crate) struct Queue {
     waiting: Vec<Waiting>,
+    unsent: Vec<Unsent>,
     sent: Vec<Sent>,
     tickets: u64,
     /// The typed lines that stand for messages a command sent, by message.
@@ -106,6 +115,15 @@ impl Queue {
             input,
         };
         self.waiting = queue.into_iter().map(shown).collect();
+    }
+
+    /// Take over what was not sent when the session was last open.
+    pub(crate) fn left_unsent(&mut self, unsent: Vec<UnsentInput>) {
+        let left = unsent.into_iter().map(|input| Unsent {
+            shown: shown(&input.text, &input.attachments),
+            input,
+        });
+        self.unsent = left.collect();
     }
 
     /// Have `waits`, which is new in the list, take the place of the line it is made of.
@@ -239,6 +257,7 @@ impl Queue {
 
     /// The message `id` will not be sent. The session says so before it lists the others.
     pub(crate) fn withdrawn(&mut self, id: &QueueId) {
+        self.unsent.retain(|left| left.input.id != *id);
         let is = |waits: &Waiting| waits.input.id == *id;
         if let Some(at) = self.waiting.iter().position(is) {
             self.left.push(self.waiting.remove(at));
@@ -285,6 +304,11 @@ impl Queue {
             .chain(listed)
             .chain(on_the_way(false).map(Sent::shown))
             .collect()
+    }
+
+    /// What waits for a person to send it, the oldest first. No turn is owed for it.
+    pub(crate) fn unsent(&self) -> Vec<&str> {
+        self.unsent.iter().map(|left| left.shown.as_str()).collect()
     }
 
     /// What the running turn reads at its next round, the oldest first.
@@ -336,5 +360,7 @@ fn shown(text: &str, files: &[String]) -> String {
     display_safe(&shown).into_owned()
 }
 
+#[cfg(test)]
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;

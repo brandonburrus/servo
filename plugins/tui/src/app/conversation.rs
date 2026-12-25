@@ -994,8 +994,8 @@ impl Conversation {
                 reason,
                 stopped_by,
             } => self.turn_finished(turn_id, reason, stopped_by),
-            EventPayload::Transient(TransientPayload::QueueChanged { queue, .. }) => {
-                self.queue_changed(queue);
+            EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) => {
+                self.queue_changed(queue, unsent);
                 true
             }
             EventPayload::MessageWithdrawn { queue_id, .. } => {

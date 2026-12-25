@@ -12,12 +12,14 @@ use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision, ApprovalId,
     BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
-    Delivery, Error, Event, EventStream, ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId,
-    PermissionMode, PermissionReport, QuestionId, QuestionReply, QueuedInput, Result,
-    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId,
-    TurnOutcome, TurnReason, WatchFrom, Watched,
+    Delivery, Error, Event, EventStream, ModelInfo, MsgId, PermissionAnswer, PermissionId,
+    PermissionMode, PermissionReport, QuestionId, QuestionReply, Result, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason,
+    WatchFrom, Watched,
 };
 use tokio::sync::{mpsc, watch};
+
+use crate::queue::fake::FakeQueue;
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().expect("the record is not poisoned")
@@ -181,7 +183,7 @@ pub(crate) struct FakeTree {
     slow: Arc<Slow>,
     pub(crate) mode: Mutex<PermissionMode>,
     /// What waits in it, for one that can say so.
-    pub(crate) waits: Mutex<Option<Vec<QueuedInput>>>,
+    pub(crate) queue: Mutex<Option<FakeQueue>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -222,7 +224,7 @@ impl FakeTree {
             heard: Arc::default(),
             slow: Arc::default(),
             mode: Mutex::default(),
-            waits: Mutex::default(),
+            queue: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
@@ -455,10 +457,9 @@ impl SessionDriver for FakeTree {
     }
 
     async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
-        let Some(waits) = lock(&self.waits).clone() else {
+        let Some(moment) = lock(&self.queue).as_ref().map(FakeQueue::moment) else {
             return Err(Error::Invalid("this session cannot be watched".to_owned()));
         };
-        let moment = Moment::default().with_queue(waits);
         Ok(Watched::new(moment, self.subscribe(None).await?))
     }
 

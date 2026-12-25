@@ -10,8 +10,8 @@ use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     CommandLevel, CommittedPayload, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind,
     Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, QueueId, QueuedInput, ResumeOpts, SessionId, SessionMeta, SessionSurfaces,
-    Sessions, SlashCommand, TurnId,
+    PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
+    SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
@@ -20,6 +20,7 @@ use crate::agents::fake::FakeTree;
 use crate::app::SETTLE;
 use crate::commands::tests::{ThemeManager, meta};
 use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
+use crate::queue::fake::FakeQueue;
 use crate::terminal::Keyboard;
 
 /// Something the host is asked for, which takes until the test says what it came to.
@@ -359,18 +360,21 @@ async fn the_directory_is_blank_until_a_resumed_session_says_it() {
 /// The log says what was sent and not what still waits, so the session is asked for that.
 #[tokio::test(start_paused = true)]
 async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
-    let waits = |session: &FakeTree, text: &str| {
-        let waits = QueuedInput::new(QueueId::new("queue_1"), TurnId::new("t2"), text);
-        *session.waits.lock().expect("not poisoned") = Some(vec![waits]);
+    let holds = |session: &FakeTree, unsent: &str, queued: &str| {
+        let mut queue = FakeQueue::default();
+        queue.left(unsent.into());
+        queue.waits(queued.into(), TurnId::new("t2"));
+        *session.queue.lock().expect("not poisoned") = Some(queue);
     };
     let desk = Desk::new();
     desk.shared.replace_slash_commands(Vec::new());
     let session = desk.host.session();
-    waits(session, "theirs");
+    holds(session, "left over", "theirs");
     session.turn.send_replace(true);
     desk.host.goes_on();
     desk.ready().await;
     desk.shows("theirs").await;
+    desk.shows("Not sent · left over").await;
     assert!(desk.shared.app().status.busy());
 
     // The same for one that is opened in its place.
@@ -378,12 +382,30 @@ async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
     desk.until("at rest", |desk| !desk.shared.app().status.busy())
         .await;
     let other = FakeTree::of([]);
-    waits(&other, "another");
+    holds(&other, "left there", "another");
     *desk.host.other.lock().expect("not poisoned") = Some(other);
     desk.host.open.comes_to(Ok(()));
     desk.sends("/new");
     desk.shows("another").await;
+    desk.shows("Not sent · left there").await;
     assert!(!desk.screen().contains("theirs"));
+}
+
+/// Nothing sends one but the person, so the surface is at rest with it and leaves without a
+/// question.
+#[tokio::test(start_paused = true)]
+async fn what_was_not_sent_is_no_work_to_ask_about_on_leaving() {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let mut queue = FakeQueue::default();
+    queue.left("left over".into());
+    *desk.host.session().queue.lock().expect("not poisoned") = Some(queue);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("Not sent · left over").await;
+    assert!(!desk.shared.app().status.busy());
+    desk.sends("/quit");
+    assert_eq!(desk.ends().await.expect("it leaves"), 0);
 }
 
 /// The values come in without moving anything that was on the screen.

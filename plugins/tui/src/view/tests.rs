@@ -179,6 +179,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         preview: None,
         queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
+        unsent: Vec::new(),
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
         alternate_held: false,
@@ -1196,7 +1197,7 @@ fn a_long_queue_shows_two_turns_and_counts_the_rest() {
     let view = queued_view(&blocks, &status, &queued);
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
     assert_eq!(
-        dock_rows::<String>(&[], &queued),
+        dock_rows::<String>(&[], &[], &queued),
         4,
         "a heading, two turns and the count"
     );
@@ -1224,7 +1225,7 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
     assert_eq!(
-        dock_rows(&steering, &queued),
+        dock_rows(&steering, &[], &queued),
         4,
         "two headings and a line under each"
     );
@@ -1235,19 +1236,55 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
 #[test]
 fn each_section_of_the_dock_counts_its_own_overflow() {
     let lines = |count: usize| -> Vec<String> { (0..count).map(|n| n.to_string()).collect() };
-    assert_eq!(dock_rows::<String>(&[], &[]), 0, "nothing waiting, no rows");
-    assert_eq!(dock_rows(&lines(1), &[]), 2, "a heading and one line");
     assert_eq!(
-        dock_rows::<String>(&[], &lines(1)),
+        dock_rows::<String>(&[], &[], &[]),
+        0,
+        "nothing waiting, no rows"
+    );
+    assert_eq!(dock_rows(&lines(1), &[], &[]), 2, "a heading and one line");
+    assert_eq!(
+        dock_rows::<String>(&[], &[], &lines(1)),
         2,
         "the queue alone is as it was"
     );
     assert_eq!(
-        dock_rows(&lines(3), &[]),
+        dock_rows(&lines(3), &[], &[]),
         4,
         "a heading, two lines and the count"
     );
-    assert_eq!(dock_rows(&lines(3), &lines(5)), 8);
+    assert_eq!(dock_rows(&lines(3), &[], &lines(5)), 8);
+}
+
+/// What was left unsent says so on each row: nothing runs it, so it has no place in the
+/// queue under it and no heading that promises one.
+#[test]
+fn unsent_lines_dock_above_the_queue_and_each_says_so() {
+    let blocks = vec![turn("run the tests")];
+    let unsent = ["fix the parser", "then the docs", "and the changelog"];
+    let queued = vec!["update the lockfile".to_owned()];
+    let view = View {
+        unsent: unsent.to_vec(),
+        steering: vec!["use the v2 api"],
+        ..queued_view(&blocks, &Status::Executing, &queued)
+    };
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    let frame = probe_at(&view, 80, 24);
+    let row = (0..24)
+        .find(|&y| frame.row(y).contains("fix the parser"))
+        .expect("it is shown");
+    let of = |word: char| frame.row(row).chars().position(|cell| cell == word);
+    assert_eq!(frame.hue(of('◆').expect("a mark"), row), hue(Role::Warn));
+    assert_eq!(frame.hue(of('N').expect("a label"), row), hue(Role::Warn));
+
+    // The label is what a narrow row keeps.
+    let narrow = View {
+        unsent: vec!["a line that is longer than the row it is drawn on"],
+        ..queued_view(&blocks, &Status::Idle, &[])
+    };
+    let drawn = drawn_at(&narrow, 30, 16);
+    assert!(drawn.contains("◆ Not sent · a line"), "{drawn}");
+    assert_eq!(dock_rows::<String>(&[], &["a".to_owned()], &[]), 1);
+    assert_eq!(dock_rows(&["a"], &["b", "c", "d"], &["e"]), 7);
 }
 
 /// The heading and the diamonds carry the section's tone, so the two docks read
