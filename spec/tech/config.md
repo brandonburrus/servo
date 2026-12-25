@@ -74,16 +74,16 @@ The following minimal file loads as written against the current build:
     "env_strip": []
   },
   // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
-  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer" },
+  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default" },
   // `mcp.servers` is a map keyed by server name; the entry shapes are in the MCP client spec.
   "mcp": { "servers": { "github": { "command": "github-mcp-server", "args": ["stdio"] } } }
 }
 ```
 
-The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "disabled": false, "hook_timeout_s": 5 }`;
-all five are optional, `bash_verbosity` defaults to `"command"`,
+The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "disabled": false, "hook_timeout_s": 5 }`;
+all six are optional, `bash_verbosity` defaults to `"command"`,
 `transcript_verbosity` defaults to `"condensed"`, `submit_while_running` defaults
-to `"steer"`, and an omitted `hook_timeout_s` uses the five-second hook default.
+to `"steer"`, `editing_mode` defaults to `"default"`, and an omitted `hook_timeout_s` uses the five-second hook default.
 Keys reserved for later slices fail loudly rather than being ignored or mistaken
 for plugin ids, and the hint says only what this build reads: no roadmap ID, ADR,
 or planned work. For example:
@@ -283,6 +283,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - anything under `permissions.approval`, and anything under `permissions` that loosens it
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
+  - `tui.editing_mode`: how a person types is theirs alone
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and, once `F155` ships, the lists of built-in names in `tui.components`, but never an entry that names a program), because those only choose among user-defined endpoints, size warnings, or how much is drawn. A project may set the `bash` limit keys `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, `bash.inline_output_lines`, and `bash.max_output_bytes` only to keep or lower the effective value: it may not raise what user config, defaults, or an earlier project layer set, and a raised limit is a config error naming the file and key. A non-numeric project value still fails shape validation, `bash.max_output_bytes` must be positive, and `-c` is exempt as the person's own command line.
@@ -306,7 +307,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   (`SessionHandle::steer`) or wait for the next one. It is a session behavior
   rather than a rendering key, so only the user's config may set it, and the
   surface reads it when a session opens; an unreadable value is an error naming the
-  two modes. The remaining planned rendering key is
+  two modes. `tui.editing_mode` is `default` or `vim`
+  ([vim editing](vim-editing.md#turning-it-on)), user-only and read at the same time. The remaining planned rendering key is
   `tui.components.titleline` / `tui.components.statusline` (each with `left`,
   `center`, and `right` lists; `F155`, [title and status rows](title-and-status-rows.md));
   it is rejected with a hint until it ships. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
@@ -715,7 +717,7 @@ place.
     // next turn. Ctrl+Enter (or Alt+Enter) does the other one.
     "submit_while_running": "steer",
 
-    // PLANNED S300 — user-only: "default" or "vim".
+    // USER-ONLY (F93/S300): how the prompt field is edited, "default" or "vim".
     "editing_mode": "default",
     // PLANNED F155 — what each row draws. These are the defaults.
     "components": {
@@ -872,9 +874,9 @@ Future domains, owned by existing roadmap slices, are:
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and `sandbox.network.connect`, empty by
   default ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** `tui.components.titleline`/`statusline`
-  (`F155`, [title and status rows](title-and-status-rows.md)) and the user-only
-  `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)); the dedicated
-  `~/.servo/keybinds.json` already ships (`F93`/`S299`, with the `/keybinds`
+  (`F155`, [title and status rows](title-and-status-rows.md)). The user-only
+  `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)) and the dedicated
+  `~/.servo/keybinds.json` already ship (`F93`/`S299`, with the `/keybinds`
   screen that writes it, `S412`), and so do theme selection and theme files
   (`F27`). `tui.submit_while_running`
   (`F92`) is user-only session behavior.

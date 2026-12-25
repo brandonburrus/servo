@@ -82,22 +82,32 @@ fn config(args: ConfigArgs) -> Command {
 
 #[test]
 fn config_reads_each_sub_command() {
-    let list = config(ConfigArgs::List { json: false });
+    let list = config(ConfigArgs::List {
+        json: false,
+        resolved: false,
+    });
     assert_eq!(parse_args(&["config"]).unwrap(), list);
     assert_eq!(parse_args(&["config", "list"]).unwrap(), list);
     assert_eq!(parse_args(&["config", "ls"]).unwrap(), list);
     assert_eq!(
         parse_args(&["config", "--json"]).unwrap(),
-        config(ConfigArgs::List { json: true })
+        config(ConfigArgs::List {
+            json: true,
+            resolved: false,
+        })
     );
     assert_eq!(
         parse_args(&["config", "ls", "--json"]).unwrap(),
-        config(ConfigArgs::List { json: true })
+        config(ConfigArgs::List {
+            json: true,
+            resolved: false,
+        })
     );
     assert_eq!(
         parse_args(&["config", "get", "tui.bash_verbosity"]).unwrap(),
         config(ConfigArgs::Get {
-            key: "tui.bash_verbosity".to_owned()
+            key: "tui.bash_verbosity".to_owned(),
+            resolved: false,
         })
     );
     assert_eq!(
@@ -110,7 +120,7 @@ fn config_reads_each_sub_command() {
     assert_eq!(
         parse_args(&["config", "unset", "tui.bash_verbosity"]).unwrap(),
         config(ConfigArgs::Unset {
-            key: "tui.bash_verbosity".to_owned()
+            key: "tui.bash_verbosity".to_owned(),
         })
     );
     assert_eq!(
@@ -518,7 +528,8 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         parse_args(&["session", "list", "--all"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
-            json: false
+            json: false,
+            limit: None
         })
     );
     assert_eq!(
@@ -1215,6 +1226,7 @@ fn a_bare_session_lists_and_ls_says_the_same() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
         json: false,
+        limit: None,
     });
     assert_eq!(parse_args(&["session"]).unwrap(), listed);
     assert_eq!(parse_args(&["session", "ls"]).unwrap(), listed);
@@ -1222,14 +1234,16 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
-            json: true
+            json: true,
+            limit: None
         })
     );
     assert_eq!(
         parse_args(&["session", "ls", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
-            json: true
+            json: true,
+            limit: None
         })
     );
 }
@@ -2592,6 +2606,14 @@ fn the_mcp_forms_refuse_what_they_cannot_read() {
             "--scope",
         ),
         (&["mcp", "login"][..], "mcp login needs a server name"),
+        (&["mcp", "logout"][..], "mcp logout needs a server name"),
+        (&["mcp", "logout", "a", "b"][..], "one server name"),
+        (&["mcp", "add-json"][..], "mcp add-json needs"),
+        (
+            &["mcp", "add-json", "a", "{}", "--scope", "global"][..],
+            "global is not a scope",
+        ),
+        (&["mcp", "add-json", "a", "{}", "--bogus"][..], "--bogus"),
         (&["mcp", "login", "a", "b"][..], "one server name"),
         (&["mcp", "approve"][..], "mcp approve needs a server name"),
         (&["mcp", "approve", "a", "b"][..], "one server name"),
@@ -2643,6 +2665,10 @@ fn every_mcp_help_topic_is_reachable() {
         (&["mcp", "rm", "--help"][..], HelpTopic::McpRm),
         (&["mcp", "remove", "-h"][..], HelpTopic::McpRm),
         (&["mcp", "login", "--help"][..], HelpTopic::McpLogin),
+        (&["mcp", "logout", "--help"][..], HelpTopic::McpLogout),
+        (&["mcp", "add-json", "--help"][..], HelpTopic::McpAddJson),
+        (&["help", "mcp", "logout"][..], HelpTopic::McpLogout),
+        (&["help", "mcp", "add-json"][..], HelpTopic::McpAddJson),
         (&["help", "mcp"][..], HelpTopic::Mcp),
         (&["help", "mcp", "ls"][..], HelpTopic::McpLs),
         (&["help", "mcp", "list"][..], HelpTopic::McpLs),
@@ -2676,6 +2702,8 @@ fn the_index_lists_mcp_and_each_mcp_page_says_what_it_takes() {
         (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
         (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
         (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+        (HelpTopic::McpLogout, "Usage: servo mcp logout <name>"),
+        (HelpTopic::McpAddJson, "Usage: servo mcp add-json [<name>]"),
         (HelpTopic::McpApprove, "Usage: servo mcp approve <name>"),
     ] {
         let text = help(topic, Access::Human);
@@ -2742,6 +2770,10 @@ fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_
         &["mcp", "rm", "x"][..],
         &["mcp", "remove", "x", "--scope", "project"][..],
         &["mcp", "login", "x"][..],
+        &["mcp", "logout", "x"][..],
+        &["mcp", "add-json", "x", "{}"][..],
+        &["mcp", "logout", "--help"][..],
+        &["help", "mcp", "add-json"][..],
         &["mcp", "approve", "x"][..],
         &["mcp", "add", "--help"][..],
         &["mcp", "rm", "--help"][..],
@@ -2783,13 +2815,27 @@ fn an_agent_bash_call_does_not_see_how_to_change_approve_or_log_in_in_help() {
     let mcp = help(HelpTopic::Mcp, Access::AgentBash);
     assert!(mcp.contains("ls [options]"), "{mcp}");
     assert!(mcp.contains("tools <name>"), "{mcp}");
-    for hidden in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+    for hidden in [
+        "add <name>",
+        "add-json",
+        "rm <name>",
+        "login <name>",
+        "logout <name>",
+        "approve <name>",
+    ] {
         assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
     }
     assert!(mcp.ends_with('\n'), "{mcp:?}");
 
     let human = help(HelpTopic::Mcp, Access::Human);
-    for shown in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+    for shown in [
+        "add <name>",
+        "add-json",
+        "rm <name>",
+        "login <name>",
+        "logout <name>",
+        "approve <name>",
+    ] {
         assert!(human.contains(shown), "{shown} missing: {human}");
     }
     assert!(
@@ -2816,8 +2862,10 @@ fn the_mcp_help_pages_read_as_written() {
         ("mcp ls", HelpTopic::McpLs, Access::Human),
         ("mcp tools", HelpTopic::McpTools, Access::Human),
         ("mcp add", HelpTopic::McpAdd, Access::Human),
+        ("mcp add-json", HelpTopic::McpAddJson, Access::Human),
         ("mcp rm", HelpTopic::McpRm, Access::Human),
         ("mcp login", HelpTopic::McpLogin, Access::Human),
+        ("mcp logout", HelpTopic::McpLogout, Access::Human),
         ("mcp approve", HelpTopic::McpApprove, Access::Human),
     ] {
         pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
@@ -3243,4 +3291,80 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
     ] {
         assert_eq!(denied(argv).map(|fail| fail.to_string()), None, "{argv:?}");
     }
+}
+
+#[test]
+fn a_session_listing_takes_a_limit_of_at_least_one() {
+    let limited = Command::Session(SessionArgs::Ls {
+        all: false,
+        json: false,
+        limit: Some(3),
+    });
+    for argv in [
+        &["session", "ls", "--limit", "3"][..],
+        &["session", "ls", "--limit=3"],
+        &["session", "--limit", "3"],
+        &["session", "--limit=3"],
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), limited, "{argv:?}");
+    }
+    for argv in [
+        &["session", "ls", "--limit", "0"][..],
+        &["session", "ls", "--limit=-1"],
+        &["session", "ls", "--limit", "few"],
+        &["session", "ls", "--limit"],
+        &["session", "--limit", "1", "--limit", "2"],
+    ] {
+        let error = parse_args(argv).expect_err(&format!("{argv:?} is refused"));
+        assert!(error.problem.contains("--limit"), "{argv:?}: {error}");
+        assert!(!error.hint.is_empty(), "{argv:?}");
+    }
+}
+
+#[test]
+fn mcp_add_json_takes_the_json_last_and_a_name_before_it() {
+    let added = |name: Option<&str>, json: &str, scope| {
+        Command::Mcp(McpArgs::AddJson {
+            name: name.map(str::to_owned),
+            json: json.to_owned(),
+            scope,
+        })
+    };
+    assert_eq!(
+        parse_args(&["mcp", "add-json", "{}"]).unwrap(),
+        added(None, "{}", ConfigScope::User)
+    );
+    assert_eq!(
+        parse_args(&["mcp", "add-json", "github", "-", "--scope", "project"]).unwrap(),
+        added(Some("github"), "-", ConfigScope::Project)
+    );
+    // An unquoted object reaches the program as several words.
+    let split = parse_args(&["mcp", "add-json", "a", "{", "}"]).unwrap_err();
+    assert!(split.hint.contains("quote the JSON"), "{split}");
+}
+
+#[test]
+fn resolved_is_for_reading_config_and_not_for_changing_it() {
+    let list = |json| {
+        config(ConfigArgs::List {
+            json,
+            resolved: true,
+        })
+    };
+    assert_eq!(parse_args(&["config", "--resolved"]).unwrap(), list(false));
+    assert_eq!(
+        parse_args(&["config", "ls", "--json", "--resolved"]).unwrap(),
+        list(true)
+    );
+    let get = config(ConfigArgs::Get {
+        key: "model".to_owned(),
+        resolved: true,
+    });
+    for argv in [
+        ["config", "get", "--resolved", "model"],
+        ["config", "get", "model", "--resolved"],
+    ] {
+        assert_eq!(parse_args(&argv).unwrap(), get, "{argv:?}");
+    }
+    assert!(parse_args(&["config", "unset", "model", "--resolved"]).is_err());
 }

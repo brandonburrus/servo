@@ -116,7 +116,10 @@ List sessions for the project you are in, or for every directory:
 ```sh
 servo session ls
 servo session ls --all
+servo session ls --limit 10
 ```
+
+The newest come first, so `--limit 10` lists the ten you used last.
 
 In a git repository, the project is the whole checkout, so it does not matter
 which of its folders you are in. Each [worktree](/docs/use/worktrees/) is a

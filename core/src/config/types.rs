@@ -474,6 +474,8 @@ pub struct TuiConfig {
     /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
     /// that is running, which a repository has no business choosing.
     pub submit_while_running: SubmitWhileRunning,
+    /// `default` or `vim`. User-only: it is how a person types.
+    pub editing_mode: EditingMode,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.

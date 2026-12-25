@@ -132,6 +132,7 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     app.keymap = Arc::new(keymap);
     app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
+    app.edit_as(start.presentation.editing_mode);
     // Then a task that was named goes first.
     app.waiting.bar(match start.task {
         Some(_) => Ahead::Work(held::Work::Turn),
@@ -151,6 +152,8 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     for file in &start.attachments {
         app.input.attach(file.clone());
     }
+    // They came with the start, so there is no line from before them to undo to.
+    app.input.start_over();
     if let (Some(line), None) = (&start.prompt, command) {
         app.hold(line);
     }
@@ -586,6 +589,7 @@ async fn read(
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
+    app.edit_as(start.presentation.editing_mode);
     app.effort = session.reasoning().effort;
     if let Ok(report) = session.permissions().await {
         app.permitted(&report);

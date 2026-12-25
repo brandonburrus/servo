@@ -30,6 +30,7 @@ use crate::compose::ComposingCall;
 use crate::files::Index;
 use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
+use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving};
@@ -1312,6 +1313,8 @@ pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
 pub(crate) struct App {
     conversation: Conversation,
     pub(crate) input: Input,
+    /// What vim editing carries from field to field, when it is on.
+    pub(crate) hands: Option<Hands>,
     pub(crate) history: History,
     /// The workspace of the session being shown, as the title row shows it.
     ///
@@ -1552,6 +1555,7 @@ impl App {
         Self {
             conversation: Conversation::new(model),
             input: Input::default(),
+            hands: None,
             history,
             cwd: cwd(),
             branch: branch(),
@@ -1662,6 +1666,12 @@ impl App {
         self.keymap = Arc::clone(&from.keymap);
         self.history = std::mem::replace(&mut from.history, History::at(None));
         self.input = std::mem::take(&mut from.input);
+        // Whether vim editing is on is the session's to say, and what it holds the person's.
+        let hands = self
+            .hands
+            .take()
+            .map(|own| from.hands.take().unwrap_or(own));
+        self.edit_with(hands);
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
         self.notice = from.notice.take();
@@ -1754,8 +1764,12 @@ impl App {
     /// Edit the line under a box, and only that: a key that would send the line, or act on
     /// what the box covers, does nothing.
     fn write_beneath(&mut self, key: &KeyEvent) {
-        match self.keymap.focus(key) {
-            None => self.type_key(key),
+        let keymap = Arc::clone(&self.keymap);
+        let Some(key) = self.vim_key(&keymap, key, Field::Beneath) else {
+            return;
+        };
+        match keymap.focus(&key) {
+            None => self.type_key(&key),
             Some(
                 edit @ (KeyAction::Newline
                 | KeyAction::CursorLeft
@@ -2747,6 +2761,7 @@ impl App {
             .filter(|draft| !draft.text.is_empty())
             .reduce(Draft::then);
         self.input.restore(kept.unwrap_or_default());
+        self.input.start_over();
     }
 
     /// Put commands that will not be run in the input history, and say so.
@@ -3088,6 +3103,9 @@ impl App {
             };
         }
         // A person who asked to leave answers that before a question that came after.
+        if self.leaving.is_some() && self.scroll_behind(&keymap, &key, Context::Picker) {
+            return Action::None;
+        }
         if let Some(leaving) = &mut self.leaving {
             match leaving.key(&keymap, &key) {
                 Answer::Stay => {}
@@ -3155,6 +3173,9 @@ impl App {
             if self.covers_the_prompt() {
                 self.write_beneath(key);
             }
+            return Action::None;
+        }
+        if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
         }
         let choice = self.question.as_ref().is_some_and(Question::is_choice);
@@ -3424,6 +3445,10 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
+        // Nothing is typed in NORMAL, whose keys the list would compete with.
+        if self.input.normal() == Some(true) {
+            return None;
+        }
         let menu = Menu::of(
             &self.candidates,
             &self.files,
@@ -3492,6 +3517,9 @@ impl App {
     /// What a key of the field or the transcript does, once nothing in front of
     /// them has taken it.
     pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let Some(key) = &self.vim_key(keymap, key, Field::Prompt) else {
+            return Action::None;
+        };
         // The list is in front of the field, so it takes the keys that move through
         // it and the keys that take a row first. Closing it comes before the
         // interrupt `Esc` would otherwise be: closing a list is not how a turn is
@@ -3555,7 +3583,19 @@ impl App {
         if self.running && matches!(action, KeyAction::Interrupt | KeyAction::Cancel) {
             return self.stop_command(action);
         }
-        self.do_key(action)
+        let asked = self.do_key(action);
+        self.input.settle();
+        asked
+    }
+
+    /// Scroll the transcript with a key that does, under a box that has nothing of its own to
+    /// scroll and answers the keys of `own`. Says whether it was one.
+    pub(super) fn scroll_behind(&mut self, keymap: &Keymap, key: &KeyEvent, own: Context) -> bool {
+        let scrolls = keymap.scroll(key, own).is_some();
+        if scrolls && let Some(action) = keymap.focus(key) {
+            self.perform(action);
+        }
+        scrolls
     }
 
     /// `Esc` or `Ctrl+C` while a command runs: it is what is stopped when that is possible.
@@ -4085,6 +4125,9 @@ fn holds_through_approval(action: KeyAction) -> bool {
 mod conversation;
 pub(crate) mod modal;
 pub(crate) mod permission;
+pub(crate) mod vim;
+
+use vim::Field;
 
 #[cfg(test)]
 mod tests;

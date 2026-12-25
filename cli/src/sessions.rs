@@ -246,8 +246,9 @@ fn warn_skipped(skipped: &Skipped) {
 /// Print the stored sessions, newest first.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
-/// listing: the rest of the store is still what the person asked to see.
-pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
+/// listing: the rest of the store is still what the person asked to see. `limit`
+/// keeps that many of the newest.
+pub(crate) fn ls(all: bool, json: bool, limit: Option<usize>) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
     let listed = match all {
         true => store.list(None),
@@ -257,7 +258,10 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     for skipped in &listed.skipped {
         warn_skipped(skipped);
     }
-    let rows = rows(&listed.entries);
+    let newest = limit.map_or(listed.entries.len(), |limit| {
+        limit.min(listed.entries.len())
+    });
+    let rows = rows(&listed.entries[..newest]);
     let mut out = Out::stdout();
     if json {
         for row in &rows {

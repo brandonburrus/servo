@@ -246,14 +246,16 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Config(config_args) => match config::run(config_args) {
+        Command::Config(config_args) => match config::run(config_args, needs, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Session(SessionArgs::Ls { all, json, limit }) => {
+            match sessions::ls(all, json, limit) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
     }
 }
 

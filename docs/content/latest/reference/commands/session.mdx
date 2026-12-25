@@ -16,11 +16,19 @@ servo session [ls|resume|fork|move|rename|inspect]
 
 Without a subcommand it lists sessions, newest first.
 
-## `servo session ls [--all] [--json]`
+## `servo session ls [--all] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
 [here](#which-sessions-are-here), including the ones a plugin spawned. `--all`
 includes every directory.
+
+`--limit N` lists only the `N` newest of the sessions the other flags choose. `N`
+is a whole number of at least 1, and anything else exits 2:
+
+```sh
+servo session ls --limit 10
+servo session ls --all --limit 1 --json
+```
 
 A session whose log cannot be read, or whose `session.created` names a schema
 newer than this build reads, is skipped with a warning on stderr and the

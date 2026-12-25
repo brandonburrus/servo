@@ -980,6 +980,21 @@
       },
       "type": "object"
     },
+    "EditingMode": {
+      "description": "How keys edit the line in the prompt field.",
+      "oneOf": [
+        {
+          "const": "default",
+          "description": "A plain character is always text.",
+          "type": "string"
+        },
+        {
+          "const": "vim",
+          "description": "Vim-style modes: a plain character is text in INSERT and a command in NORMAL.",
+          "type": "string"
+        }
+      ]
+    },
     "EmptyResult": {
       "description": "The result of a method that answers only that it was done.",
       "type": "object"
@@ -3994,6 +4009,10 @@
           "$ref": "#/$defs/CommandLevel",
           "description": "How much of a command the surface shows by default."
         },
+        "editing_mode": {
+          "$ref": "#/$defs/EditingMode",
+          "description": "How keys edit the line in the prompt field."
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
@@ -4006,7 +4025,8 @@
       "required": [
         "commands",
         "transcript",
-        "submit_while_running"
+        "submit_while_running",
+        "editing_mode"
       ],
       "type": "object"
     },

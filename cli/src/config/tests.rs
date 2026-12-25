@@ -463,3 +463,37 @@ fn the_editor_starts_a_new_file_as_the_other_writers_do() {
     let published = servo_agent_core::config_json_schema(&[]);
     assert_eq!(seed, json!({ "$schema": published["$id"] }));
 }
+
+#[test]
+fn a_resolved_listing_names_each_source_and_what_waits_for_trust() {
+    let (dir, sources, path) = home(Some(r#"{"tui": {"bash_verbosity": "output"}}"#));
+    fs::create_dir_all(dir.path().join(".git")).unwrap();
+    let project = dir.path().join(".servo.json");
+    fs::write(&project, r#"{"secrets": {}}"#).unwrap();
+    let sources = sources
+        .with_env("SERVO_HOME", &dir.path().join("home").to_string_lossy())
+        .with_project_config(servo_agent_core::ProjectConfigPolicy::SkipUntrusted);
+
+    let (settings, skipped) = resolved(&sources).unwrap();
+    assert_eq!(skipped.len(), 1);
+    let rows: Vec<Value> = settings.iter().map(resolved_json).collect();
+    let row = |key: &str| {
+        rows.iter()
+            .find(|row| row["key"] == key)
+            .unwrap_or_else(|| panic!("{key} is listed: {rows:?}"))
+    };
+    let set = row("tui.bash_verbosity");
+    assert_eq!(set["value"], "output");
+    assert_eq!(set["source"], path.display().to_string());
+    assert_eq!(set["waits_for_trust"], false);
+    let waiting = row("secrets");
+    assert_eq!(waiting["waits_for_trust"], true);
+
+    let table = resolved_table(&settings);
+    assert!(table.starts_with("KEY"), "{table}");
+    assert!(table.contains("(waits for trust)"), "{table}");
+    let about: Vec<&ResolvedSetting> = settings.iter().collect();
+    let lines = sources_of(&about);
+    assert_eq!(lines[0], format!("Set by {}", path.display()));
+    assert!(lines[1].starts_with("Waits for trust: "), "{lines:?}");
+}

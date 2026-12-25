@@ -776,7 +776,7 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
         |root| {
             crate::checkouts::write(
                 &root.join("home/.servo/config.json"),
-                r#"{"tui": {"submit_while_running": "queue"}}"#,
+                r#"{"tui": {"submit_while_running": "queue", "editing_mode": "vim"}}"#,
             );
             let project = trusted_project(root);
             let before = servo_agent_core::project_walks(&project);
@@ -788,6 +788,7 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
             assert!(!chosen.commands.is_empty(), "a line typed early has a menu");
             let shown = super::manager::presentation_of(&tui);
             assert_eq!(shown.submit_while_running, SubmitWhileRunning::Queue);
+            assert_eq!(shown.editing_mode, servo_agent_sdk::EditingMode::Vim);
             assert_eq!(shown.transcript, TranscriptVerbosity::Full);
             assert_ne!(
                 shown.commands,

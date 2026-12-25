@@ -37,6 +37,18 @@ fn the_alternate_submit_does_the_other_thing_and_twice_is_the_same() {
     }
 }
 
+#[test]
+fn every_editing_mode_is_named_by_its_config_value() {
+    assert_eq!(EditingMode::default(), EditingMode::Default);
+    for mode in EditingMode::ALL {
+        assert_eq!(EditingMode::parse(mode.as_str()), Some(mode));
+        assert_eq!(mode.to_string(), mode.as_str());
+    }
+    for name in ["", "Vim", "vi", "emacs"] {
+        assert_eq!(EditingMode::parse(name), None, "{name:?}");
+    }
+}
+
 struct Plain;
 
 #[async_trait]

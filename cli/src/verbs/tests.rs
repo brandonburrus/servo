@@ -391,8 +391,10 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::McpLs,
         HelpTopic::McpTools,
         HelpTopic::McpAdd,
+        HelpTopic::McpAddJson,
         HelpTopic::McpRm,
         HelpTopic::McpLogin,
+        HelpTopic::McpLogout,
         HelpTopic::McpApprove,
         HelpTopic::McpEnable,
         HelpTopic::McpDisable,
@@ -449,8 +451,10 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::McpLs => "mcp ls",
             HelpTopic::McpTools => "mcp tools",
             HelpTopic::McpAdd => "mcp add",
+            HelpTopic::McpAddJson => "mcp add-json",
             HelpTopic::McpRm => "mcp rm",
             HelpTopic::McpLogin => "mcp login",
+            HelpTopic::McpLogout => "mcp logout",
             HelpTopic::McpApprove => "mcp approve",
             HelpTopic::McpEnable => "mcp enable",
             HelpTopic::McpDisable => "mcp disable",
@@ -625,8 +629,8 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         ),
         (
             &["mcp", "bogus"][..],
-            "mcp bogus is not a sub-command (the sub-commands are ls, tools, add, \
-             rm, login, approve, enable, and disable)",
+            "mcp bogus is not a sub-command (the sub-commands are ls, tools, add, add-json, \
+             rm, login, logout, approve, enable, and disable)",
         ),
         (
             &["sandbox", "bogus"][..],
@@ -689,7 +693,7 @@ fn an_agent_refusal_names_the_verbs_it_covers() {
     );
     assert_eq!(
         Denial::McpAdmin.fail().message(),
-        "servo mcp add, rm, login, approve, enable, and disable are not available from a \
+        "servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a \
          bash tool call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
          what is configured)"
     );
@@ -808,8 +812,10 @@ const LINES: &[&str] = &[
     "mcp ls",
     "mcp tools a",
     "mcp add a -- b",
+    "mcp add-json a {}",
     "mcp rm a",
     "mcp login a",
+    "mcp logout a",
     "mcp approve a",
     "mcp enable github",
     "mcp disable github",
@@ -832,6 +838,7 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("session", "session ls"),
     ("session --all", "session ls"),
     ("session --json", "session ls"),
+    ("session --limit 3", "session ls"),
     ("secret", "secret ls"),
     ("secret --json", "secret ls"),
     ("trust", "trust status"),
@@ -842,6 +849,7 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("skill", "skill ls"),
     ("config", "config ls"),
     ("config --json", "config ls"),
+    ("config --resolved", "config ls"),
 ];
 
 fn invoked(line: &str) -> args::Invocation {
@@ -939,6 +947,14 @@ fn a_command_line_needs_what_its_verb_reads() {
             needs(under(SkipUntrusted), listing, false, true),
         ),
         (
+            "mcp add-json a -",
+            needs(under(SkipUntrusted), listing, false, true),
+        ),
+        (
+            "mcp logout a",
+            needs(under(SkipUntrusted), listing, false, false),
+        ),
+        (
             "mcp rm a",
             needs(under(SkipUntrusted), listing, false, true),
         ),
@@ -947,6 +963,15 @@ fn a_command_line_needs_what_its_verb_reads() {
             needs(under(SkipUntrusted), listing, false, false),
         ),
         ("config get a", needs(Trust::Unread, None, false, true)),
+        // What is in force takes the layers, and writes to none of them.
+        (
+            "config ls --resolved",
+            needs(under(SkipUntrusted), None, false, false),
+        ),
+        (
+            "config get --resolved a",
+            needs(under(SkipUntrusted), None, false, false),
+        ),
         ("config edit", needs(Trust::Unread, None, false, true)),
         ("doctor", needs(under(SkipUntrusted), None, false, false)),
         // A page or the version answers from the command line alone.
@@ -972,7 +997,7 @@ fn only_a_verb_that_declares_one_gets_an_async_runtime() {
 fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
-        "-c does not apply to servo config, servo mcp add|rm|enable|disable, or servo plugin \
+        "-c does not apply to servo config, servo mcp add|add-json|rm|enable|disable, or servo plugin \
          enable|disable (-c changes one run; these read and write the user config file)"
     );
 }

@@ -91,6 +91,9 @@ impl Invocation {
     pub(crate) fn needs(&self) -> verbs::Needs {
         match self.command {
             Command::Help(_) | Command::Version => verbs::NOTHING,
+            Command::Config(
+                ConfigArgs::Get { resolved: true, .. } | ConfigArgs::List { resolved: true, .. },
+            ) => verbs::RESOLVED_CONFIG,
             _ => self.verb.needs,
         }
     }
@@ -331,6 +334,8 @@ pub(crate) enum SessionArgs {
     Ls {
         all: bool,
         json: bool,
+        /// `--limit`: only this many of the newest.
+        limit: Option<usize>,
     },
     /// Bring a stored session back in the terminal, as `servo --resume` does.
     Resume(TerminalArgs),
@@ -497,7 +502,17 @@ pub(crate) enum McpArgs {
         name: String,
         scope: ConfigScope,
     },
+    /// A server from the JSON its documentation gives.
+    AddJson {
+        name: Option<String>,
+        /// The JSON, or `-` to read it from stdin.
+        json: String,
+        scope: ConfigScope,
+    },
     Login {
+        name: String,
+    },
+    Logout {
         name: String,
     },
     Approve {
@@ -551,10 +566,22 @@ pub(crate) enum DoctorArgs {
 /// to core, which the terminal surface's `/config` shares.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ConfigArgs {
-    Get { key: String },
-    Set { key: String, value: String },
-    List { json: bool },
-    Unset { key: String },
+    /// `resolved` reads every layer in place of the user file.
+    Get {
+        key: String,
+        resolved: bool,
+    },
+    Set {
+        key: String,
+        value: String,
+    },
+    List {
+        json: bool,
+        resolved: bool,
+    },
+    Unset {
+        key: String,
+    },
     Edit,
 }
 
@@ -603,8 +630,10 @@ pub(crate) enum HelpTopic {
     McpLs,
     McpTools,
     McpAdd,
+    McpAddJson,
     McpRm,
     McpLogin,
+    McpLogout,
     McpApprove,
     McpEnable,
     McpDisable,
@@ -1712,15 +1741,43 @@ fn worktree_conflict() -> Fail {
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
     let mut json = line.lead == Some("json");
+    let mut limit = None;
+    if line.lead == Some("limit") {
+        session_limit(&mut limit, line.parser)?;
+    }
     while let Some(arg) = line.parser.next()? {
         match arg {
             Long("all") => all = true,
             Long("json") => json = true,
+            Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Ls { all, json }))
+    Ok(Command::Session(SessionArgs::Ls { all, json, limit }))
+}
+
+/// Read the number after `--limit`, which is given once.
+fn session_limit(limit: &mut Option<usize>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    const HINT: &str = "pass how many sessions to list, such as --limit 10";
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new("--limit takes a number", HINT))?;
+    let typed = value.to_string_lossy();
+    let number = typed
+        .parse()
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| {
+            Fail::new(
+                format!("--limit {typed} is not a whole number of at least 1"),
+                HINT,
+            )
+        })?;
+    if limit.replace(number).is_some() {
+        return Err(Fail::new("--limit was given twice", "give it once"));
+    }
+    Ok(())
 }
 
 pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -2063,18 +2120,7 @@ fn mcp_scoped(line: &mut Line<'_>) -> Result<Option<(String, ConfigScope)>, Fail
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(None),
-            Long("scope") => {
-                let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        "--scope takes user or project",
-                        format!("see servo mcp {sub} --help"),
-                    )
-                })?;
-                let parsed = parse_scope(&value).map_err(mcp_fail)?;
-                if scope.replace(parsed).is_some() {
-                    return Err(Fail::new("--scope was given twice", "give it once"));
-                }
-            }
+            Long("scope") => mcp_scope(&mut scope, parser, sub)?,
             Value(value) => mcp_name(&mut name, value, sub)?,
             other => return Err(other.unexpected().into()),
         }
@@ -2083,6 +2129,67 @@ fn mcp_scoped(line: &mut Line<'_>) -> Result<Option<(String, ConfigScope)>, Fail
         mcp_needs_name(name, sub)?,
         scope.unwrap_or(ConfigScope::User),
     )))
+}
+
+/// Read the value of `--scope`, which is given once.
+fn mcp_scope(
+    scope: &mut Option<ConfigScope>,
+    parser: &mut lexopt::Parser,
+    sub: &str,
+) -> Result<(), Fail> {
+    let value = parser.value()?.into_string().map_err(|_| {
+        Fail::new(
+            "--scope takes user or project",
+            format!("see servo mcp {sub} --help"),
+        )
+    })?;
+    let parsed = parse_scope(&value).map_err(mcp_fail)?;
+    if scope.replace(parsed).is_some() {
+        return Err(Fail::new("--scope was given twice", "give it once"));
+    }
+    Ok(())
+}
+
+/// `servo mcp add-json [<name>] <json|-> [--scope user|project]`: the last word is the
+/// JSON, and one before it the name.
+pub(crate) fn mcp_add_json(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut words = Vec::new();
+    let mut scope = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAddJson)),
+            Long("scope") => mcp_scope(&mut scope, line.parser, "add-json")?,
+            Value(value) => words.push(value.into_string().map_err(|_| {
+                Fail::new(
+                    "a server's name and its JSON have to be text",
+                    "see servo mcp add-json --help",
+                )
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let mut words = words.into_iter();
+    let (name, json) = match (words.next(), words.next(), words.next()) {
+        (Some(json), None, _) => (None, json),
+        (Some(name), Some(json), None) => (Some(name), json),
+        (None, ..) => {
+            return Err(Fail::new(
+                "mcp add-json needs the server's JSON",
+                "pass it as one quoted word, or - to read it from standard input",
+            ));
+        }
+        _ => {
+            return Err(Fail::new(
+                "mcp add-json takes a name and the server's JSON, and nothing after them",
+                "quote the JSON whole, as in servo mcp add-json github '{ ... }'",
+            ));
+        }
+    };
+    Ok(Command::Mcp(McpArgs::AddJson {
+        name,
+        json,
+        scope: scope.unwrap_or(ConfigScope::User),
+    }))
 }
 
 /// `servo mcp add <name> [flags] [-- <command> [args...]]`.
@@ -2330,9 +2437,43 @@ pub(crate) fn plugin_named(
     Ok(Command::Plugin(command(name, json)))
 }
 
+/// `servo config ls`, whose flags may also stand on bare `servo config`.
+pub(crate) fn config_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut json = line.lead == Some("json");
+    let mut resolved = line.lead == Some("resolved");
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("json") => json = true,
+            Long("resolved") => resolved = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Config(ConfigArgs::List { json, resolved }))
+}
+
+pub(crate) fn config_get(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut resolved = false;
+    config_key(line, Some(&mut resolved), |key| ConfigArgs::Get {
+        key,
+        resolved: false,
+    })
+    .map(|command| match command {
+        Command::Config(ConfigArgs::Get { key, .. }) => {
+            Command::Config(ConfigArgs::Get { key, resolved })
+        }
+        other => other,
+    })
+}
+
+pub(crate) fn config_unset(line: &mut Line<'_>) -> Result<Command, Fail> {
+    config_key(line, None, |key| ConfigArgs::Unset { key })
+}
+
 /// The one key `config get` and `config unset` take.
-pub(crate) fn config_key(
+fn config_key(
     line: &mut Line<'_>,
+    mut resolved: Option<&mut bool>,
     command: fn(String) -> ConfigArgs,
 ) -> Result<Command, Fail> {
     let (parser, verb, topic) = (&mut *line.parser, line.verb.name, line.verb.topic);
@@ -2349,6 +2490,11 @@ pub(crate) fn config_key(
                         format!("config {verb} takes one key"),
                         "quote a key segment that holds a space",
                     ));
+                }
+            }
+            Long("resolved") if resolved.is_some() => {
+                if let Some(resolved) = &mut resolved {
+                    **resolved = true;
                 }
             }
             other => return Err(other.unexpected().into()),
@@ -2894,8 +3040,9 @@ checkouts.
 Aliases: `list`.
 
 Options:
-  --all     List sessions from every directory
-  --json    Print one JSON object per session
+  --all        List sessions from every directory
+  --limit N    List only the N newest of them
+  --json       Print one JSON object per session
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\
@@ -3304,8 +3451,10 @@ Sub-commands:
   ls [options]             List every server with its status and tool count (alias: list)
   tools <name> [options]   List one server's tools
   add <name> [options]     Add a server to the config
+  add-json [<name>] <json> Add a server from the JSON its documentation gives
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
+  logout <name>            Delete a server's stored login and keep its entry
   approve <name>           Approve one project server's exact definition
   enable <name>            Turn a disabled server back on
   disable <name>           Keep a server's entry and stop using it
@@ -3393,6 +3542,27 @@ Options:
                              Listen for the login callback on this port
 ";
 
+pub(crate) const MCP_ADD_JSON_HELP: &str = "\
+Usage: servo mcp add-json [<name>] <json|-> [options]
+
+Add a server from the JSON that its documentation gives: one server's object, or an
+`mcpServers` object that holds one server, whose name is used when <name> is left
+out. An object with a `url` and no `type` is an `http` server. The entry is checked
+and written as `servo mcp add` does it, and a field Servo does not have is refused.
+
+A value in the JSON is written to the config as it stands. Keep a secret out of it:
+store it with `servo secret set <name>`, and write `{ \"secret\": \"<name>\" }` where
+the value goes.
+
+Arguments:
+  <name>    What to call the server, in place of the name in `mcpServers`
+  <json>    The JSON as one quoted word. `-` reads it from stdin.
+
+Options:
+  --scope SCOPE    Write to the `user` config (default), or to the trusted
+                   project's `.servo.json`
+";
+
 pub(crate) const MCP_RM_HELP: &str = "\
 Usage: servo mcp rm <name> [options]
 
@@ -3416,6 +3586,14 @@ credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
 server.
 ";
 
+pub(crate) const MCP_LOGOUT_HELP: &str = "\
+Usage: servo mcp logout <name>
+
+Delete a server's stored OAuth login and keep its entry in the config. Without a
+login it says so, and exits 0. The service may still list the access it gave Servo:
+only the service can revoke that, in its own settings.
+";
+
 pub(crate) const MCP_APPROVE_HELP: &str = "\
 Usage: servo mcp approve <name>
 
@@ -3429,11 +3607,12 @@ pub(crate) const CONFIG_HELP: &str = "\
 Usage: servo config <cmd>
 
 Read and write the user config file: `~/.servo/config.json`, or `$SERVO_CONFIG`.
-A project's `.servo.json` is never read or written here. Without a command, list
-the keys the file sets.
+Without a command, list the keys the file sets. With `--resolved`, `ls` and `get`
+read every layer instead: project files, the environment, and `-c` too. A project's
+`.servo.json` is never written here.
 
 Sub-commands:
-  get <key>              Print the value the user config sets at a key
+  get <key> [options]    Print the value the user config sets at a key
   set <key> <value>      Set a key, keeping comments and formatting
   ls [options]           List every key the user config sets (alias: list)
   unset <key>            Remove a key
@@ -3445,11 +3624,15 @@ dot, `providers.openai.models.\"gpt-4.1\".context_window`, or bracket it,
 ";
 
 pub(crate) const CONFIG_GET_HELP: &str = "\
-Usage: servo config get <key>
+Usage: servo config get <key> [options]
 
 Print the value the user config file sets at <key>: a string as it is, anything
 else as JSON. Exits 1 with no output when the file does not set the key, and 2
 when this build does not read that key.
+
+Options:
+  --resolved    Print the value in force in this folder, whichever layer sets it,
+                and say on stderr what set it. `-c` before `config` counts.
 ";
 
 pub(crate) const CONFIG_SET_HELP: &str = "\
@@ -3471,10 +3654,15 @@ pub(crate) const CONFIG_LIST_HELP: &str = "\
 Usage: servo config ls [options]
 
 List every key the user config file sets, with its value as JSON. Project files,
-the environment, and `-c` are not shown. Aliases: `list`.
+the environment, and `-c` are shown only with `--resolved`. Aliases: `list`.
 
 Options:
-  --json    Print one JSON object per key, with `key` and `value`
+  --resolved    List every key that any layer sets in this folder, with the value in
+                force and its source: a file, an environment variable, or `-c`,
+                which goes before `config`. What a project that is not trusted sets
+                is listed as waiting for trust. Defaults are not listed.
+  --json        Print one JSON object per key, with `key` and `value`, and with
+                `--resolved` also `source` and `waits_for_trust`
 ";
 
 pub(crate) const CONFIG_UNSET_HELP: &str = "\
