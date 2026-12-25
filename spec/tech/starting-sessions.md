@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Starting and resuming sessions
 
 **Status**: Approved by the owner on 2026-12-24, except [what is still open](#still-open); not on `main` yet · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F169`, `F172`) · **Decisions**: [ADR-0092](../adr/0092-a-session-is-found-from-its-checkout.md), [ADR-0093](../adr/0093-a-run-can-be-trusted-without-saving-it.md)
 
 `servo run` can continue a session, choose a model, and make a worktree. Plain `servo` can do none
 of these when it starts, and neither can work in a folder other than the one it was typed in. This
@@ -152,8 +152,10 @@ line says so.
 - On `servo` and `servo run`. No command can write to the project, as for a [read-only
   agent](subagents.md#read-only-agents), and the agents it starts are read-only too.
 - **The sandbox enforces it.** Where it cannot, as with the `none` executor, the start is refused with exit code `2`.
+  `agents.allow_unenforced_read_only` is about agents and changes nothing here.
 - It is stored with the session, so a resume stays read-only without the flag. With `-r` it can be added to a
-  session but not taken away. A fork of the session can write again.
+  session but not taken away. A fork does not take over the record, so it can write again. `--agent` with a definition
+  that is `read_only` is stored the same way.
 - It is refused with `--worktree`, as for agents.
 
 ### `--fork`
@@ -182,14 +184,15 @@ line says so.
 
 Servo starts without what the owner or the project added to it, to tell whether that is the cause of a problem.
 
-- **Off**: skills, hooks, MCP servers, instruction files, agent definitions, and every plugin that is not
-  named below.
-- **Still on**: the model and its provider, themes and keys, and all that protects the owner: the
-  sandbox, permission rules, secrets and their redaction, and budget limits. A project's own rules that only
-  tighten these still apply.
+- **Still on**: `core`, `tui`, `secrets`, `sandbox`, `budgeting`, `compaction`, `context`, and the plugin of the model's
+  provider, with their settings. So the sandbox, permission rules, redaction, and budget limits hold, and a stored
+  session reads as it did. A project's own rules that only tighten these still apply.
+- **Off**: every other plugin, and with them skills, hooks, MCP servers, instruction files, and agents.
+- **Hooks are off, also one that blocks commands.** That is the one protection `--simple` drops.
 - A plugin that another flag needs stays on, such as `worktree` with `--worktree`.
-- The terminal says `Simple start: skills, hooks, MCP servers, and instructions are off` for as long as it is open.
-- **Refused from a `bash` call**, because a hook of the owner's may be what stops a command.
+- The terminal says `Simple start: skills, hooks, MCP servers, and instructions are off` for as long as it is open, and
+  `servo run` says it once on stderr.
+- **Refused from a `bash` call**, because of those hooks.
 - It is for one start and is not stored. `-r --simple` opens an existing session that way.
 
 ### `--trust`
@@ -197,9 +200,9 @@ Servo starts without what the owner or the project added to it, to tell whether 
 `servo run` exits `2` in a project that is not trusted and whose config needs it. `servo trust grant` is saved, which a
 CI job or a one-time look at a repository does not want.
 
-- **On `servo run` only**, for that run and the agents it starts. Nothing is written to the trust store. Plain
-  `servo` asks.
-- It covers the project's content as it is when the run starts, and a worktree that the run makes from it.
+- **On `servo run` only**, for that run and the agents it starts. Nothing is written to the trust store, also not for a
+  worktree that the run makes. A line on stderr says that the project is trusted for this run. Plain `servo` asks.
+- It covers the project's content as it is when the run starts, and such a worktree while its trusted files are the same.
 - **It does not approve the project's MCP servers.** Each still needs `servo mcp approve`.
 - **Refused from a `bash` call**, as `servo trust` is.
 
@@ -207,14 +210,17 @@ CI job or a one-time look at a repository does not want.
 
 - **On `servo run` only**, repeatable. Each adds one entry to `permissions.commands` for that run, with the
   [same globs](permissions.md#configuration), and is what `-c` can do today with a JSON object.
-- **A `deny` wins, as everywhere.** `--allow` replaces the owner's own entry for exactly the same glob and no
-  other. A project's entries stay.
+- **Any other `deny` still wins.** `--allow` replaces only the owner's own entry for exactly the same glob, a `deny`
+  included, since the owner typed both. A project's entries stay.
 - The same glob in both exits `2`, and so does an invalid one.
 - They are not stored, so a resume does not have them.
 - **From a `bash` call** `--deny` is taken and `--allow` is refused, because a nested run gets no more than its
   parent.
 
 ## Still open
+
+**The event that records `--read-only`** goes to the owner before it is built. Today only an agent's record can say that
+it is read-only. A nested run of such a session has to be read-only too.
 
 **The SDK types** that carry these choices go to the owner before they change: `ResumeTarget` knows only the
 latest session and an ID, and `FrontendStart` has a model but no effort level or worktree. The title
@@ -250,7 +256,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F169`, 
 | Titles only where a person is looking | A script should not act on a near match |
 | A forgotten task is an error | It costs a request and puts a stray message in the session |
 | `--cwd` only after `run` from `bash` | A permission entry must not be passed by with a flag in front |
-| `--simple` keeps every rule that protects | A flag for finding problems must not be a way around a rule |
+| `--simple` keeps the sandbox, permission rules, redaction, and budgets | A flag for finding problems must not be a way around them. Hooks go, since they are often the problem |
 | `--cwd` is global | Trust, skills, the sandbox, and `servo doctor` all answer for a folder |
 
 ## Out of scope

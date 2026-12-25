@@ -20,13 +20,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and point it at a new place with `servo session move <id> <dir>` (contract open).
   - [ ] **S772** — Open the terminal with a first message with `servo --prompt` (contract open).
   - [ ] **S773** — Stop a headless run after a time with `servo run --max-time` (contract open).
-- [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([spec](../../tech/starting-sessions.md#further-options))
+- [ ] **F172 — Further start options** (M12) (P2) (after `F169`) ([ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
   - [ ] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
   - [ ] **S783** — Start or continue a session that cannot write to the project with `--read-only`, held by the sandbox and stored with the session.
   - [ ] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
   - [ ] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
   - [ ] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.
-  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping every rule that protects the owner.
+  - [ ] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping the sandbox, permission rules, redaction, and budgets.
   - [ ] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
   - [ ] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
 - [ ] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface))

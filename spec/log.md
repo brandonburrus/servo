@@ -2,8 +2,9 @@
 
 ## 2026-12-24
 
+- Drafted [installing skills](tech/installing-skills.md) (`F174`) for the owner to decide on. Nothing in it is approved.
 - The owner compared Servo's commands with those of six other agents and approved thirteen additions:
-  [further start options](tech/starting-sessions.md#further-options) (`F172`), `config ls --resolved`,
+  [further start options](tech/starting-sessions.md#further-options) (`F172`, [ADR-0093](adr/0093-a-run-can-be-trusted-without-saving-it.md)), `config ls --resolved`,
   `mcp logout`, `mcp add-json`, and `session ls --limit` (`F170`), and [`servo uninstall`](tech/distribution.md#servo-uninstall) (`F173`).
 - The owner reviewed every command. Approved [start and resume options](tech/starting-sessions.md) (`F169`) with
   [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md): `servo -r`, `--cwd`, and sessions found from anywhere in a
