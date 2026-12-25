@@ -37,6 +37,9 @@ A resumed session resolves project layers from the session's stored working
 directory, not from where the resume command was typed. The surface it opens
 comes from those same layers.
 
+A session that is running keeps the environment and the `-c` settings it was started with,
+whichever terminal shows it. `/reload` reads the config files again.
+
 Objects merge recursively; scalars and arrays replace the earlier value whole. A
 replacing value drops the old subtree's provenance. Errors name the file that
 supplied the offending value.
@@ -803,6 +806,30 @@ config read by core, accepted even in a build without the TUI plugin linked.
 plugin. An invalid verbosity names its accepted values. Unknown `tui` keys are
 errors naming the key.
 
+### Notifications
+
+`notifications.detached` is `system`, the default, or `off`, and is user-only. A session that
+no terminal shows then tells you through a notification of the system: with `osascript` on
+macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop.
+
+```jsonc title="~/.servo/config.json"
+{ "tui": { "notifications": { "detached": "off" } } }
+```
+
+The title is that of the session. The text is one of these lines, and never quotes the
+conversation:
+
+| Line | When |
+|---|---|
+| `Needs you: permission` | A command waits for your permission. |
+| `Needs you: question` | The model asks you something. |
+| `Needs you: keychain` | The OS keychain waits to be unlocked. |
+| `Stopped: error` | A turn failed. |
+| `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
+
+Other open Servo terminals show a line about the session with either value.
+
 ## `theme`
 
 A string: the name of the theme Servo draws with. It is user-only, so a project
@@ -878,6 +905,34 @@ without a warning. A resumed or forked session is not titled again, and a name
 you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
 a generated one. A summarizer on a different provider than the default model is
 reached at that provider's own endpoint and key.
+
+Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
+user-only, so a project cannot decide it for you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "on_disconnect": "detach",
+    "on_ask_detached": "1h"
+  }
+}
+```
+
+- `on_disconnect` is for a terminal that is lost: its window is closed, its connection drops,
+  or it is killed. It counts only when no other terminal shows the session, and does not apply
+  to `/detach` or `/quit`.
+- `on_ask_detached` is for a question that comes up, or is still open, while no terminal shows
+  the session: a command that needs permission, a rerun the sandbox made necessary, or a
+  question of the model. `wait` is the default and has no limit. `refuse` answers no at once,
+  also to a question that is open when the last terminal leaves.
+
+  A time such as `90s`, `30m`, or `1h` waits that long and then refuses. It runs from when the
+  last terminal left, or from the question if that came later, and stops when a terminal shows
+  the session. The model is told that nobody is available.
+
+`servo session send` and `servo session wait` do not count as a terminal for either key. In a
+detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run) overrides
+`on_ask_detached`.
 
 ## `trust`
 

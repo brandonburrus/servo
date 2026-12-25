@@ -40,7 +40,8 @@ value runs through `sh` so it may carry arguments (`code --wait`). `TMPDIR`
 names the directory the `Ctrl+E` draft file is written in (`/tmp` when unset);
 a `bash` command always receives the session's private `tmp/` instead.
 
-[`/copy`](/reference/slash-commands/copy/) reads `SSH_CONNECTION` and `SSH_TTY`
+[`/copy`](/reference/slash-commands/copy/) reads, from the terminal you type it in,
+`SSH_CONNECTION` and `SSH_TTY`
 (either one set means Servo runs at the far end of an `ssh` session, so the
 terminal is asked to copy), and `WAYLAND_DISPLAY` and `DISPLAY` (set, they
 select `wl-copy` or `xclip` when that tool is on `PATH`). Credentials use
@@ -58,6 +59,18 @@ credential variables are removed, and then Servo sets its own values below.
 Servo's values are never removed by the allowlist or strip list. Use
 [`env_allow`](/reference/configuration/config-json/#sandbox) to pass any other
 inherited variable to a command.
+
+A session runs in a process of its own, which has the environment of the terminal it was
+started from. Five variables follow the terminal that shows the session: `SSH_AUTH_SOCK`,
+`SSH_CONNECTION`, `DISPLAY`, `WAYLAND_DISPLAY`, and `XAUTHORITY`.
+
+- A command that starts after you open the session elsewhere gets the values of that terminal,
+  so an ssh agent works after you connect again. With several terminals, the last one that
+  joined and is still there counts. A variable it does not have is unset.
+- `sandbox.env_allow` still decides whether a command gets a variable at all. The default list
+  has none of the five.
+- Hooks, MCP servers, and everything else keep the environment the session was started with. To
+  change another variable, end the session and resume it from a shell that has the new value.
 
 Variables Servo sets in every session command and command shim, overriding
 inherited values:
