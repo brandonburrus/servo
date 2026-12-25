@@ -528,6 +528,7 @@ only way to have it and is not undone.
 - **The draft comes back each time**, with its pasted blocks. Words that are not sent, such as those of
   a dropped message or a change that was left, go to the input history.
 - **Leaving with a message open** keeps its words in the input history, and so does a change of session.
+  One that was asked for and has not come yet is kept too.
 - **A message that somebody else was faster with** is said to be gone in one line, and the draft stays
   as it is. The list is read again to tell that from a refusal, which leaves the message where it is
   and says why. A session in another process refuses to give back one with files.
@@ -537,11 +538,21 @@ only way to have it and is not undone.
 - **While a slash command runs** nothing can be opened or sent back, since the command can put another
   session up.
 
-**Lines that the session does not take come back together.** An interrupt refuses all that wait for the
-[provider's key](sessions.md#messages-that-wait), each in the answer to its own call. The first refusal
-waits for the other answers, 250 ms at most. The lines then return to the prompt in the order they
-were sent, with the held lines behind them and one feedback message. The errors are shown only when it
-was not the person who stopped the session.
+**Lines that no turn reads come back together.** An interrupt ends the wait for the
+[provider's key](sessions.md#messages-that-wait) of every message. The terminal hears of each in the
+answer to its own call, or at the end of the turn that was to read it. The first to be heard of waits for
+the rest, 250 ms at most. The lines then return to the prompt in the order they were sent, with the held
+lines behind them and one feedback message. The errors are shown only when it was not the person who
+stopped the session.
+
+- **A message that a hook refuses** returns too, under the hook's reason. One whose skill cannot be loaded
+  stays in the transcript, marked as failed.
+- **Only a line from this terminal returns to it.** One is not given back when events were dropped on the
+  way here, because a turn may have read it.
+- **Files return with the words of a message that was edited.** They stay in the field until the next
+  message takes them or the field is cleared, and a `/` or `!` command leaves them there. The files of an
+  unsent message that was sent unchanged are only in the session, so a warning says that those did not
+  come back.
 
 ### Work beside the loop
 

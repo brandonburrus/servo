@@ -163,8 +163,13 @@ the input history. The draft you had returns each time.
 A message whose attached file is gone cannot be sent. It opens empty, so that
 `Enter` drops it and `Esc` keeps it.
 
-If you stop a turn that waits for the OS keychain, the messages you sent behind it
-return to the prompt, in the order you sent them.
+If you stop a turn that waits for the OS keychain, its message returns to the prompt
+with the ones you sent behind it, in the order you sent them. A message that a
+[hook](/docs/customize/hooks/) refuses returns too, below the reason.
+
+Files attached to an edited message return with it. The edge of the prompt counts them,
+and they go with the next message you send. `Ctrl+C` clears them with the text, and a
+`/` or `!` command leaves them in place.
 
 ## Lines that wait
 
