@@ -2,6 +2,11 @@
 
 ## 2026-12-25
 
+- A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
+  sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
+  `0500`, and every wait for a lock has a limit.
+- What a [host file](tech/detached-sessions.md#finding-and-starting-a-host) says is checked as it is read, since any program of
+  the owner can write one. The spec lists all of its fields, and how long a start waits for an update.
 - The terminal draws before it looks at the project (`F168`,
   [ADR-0097](adr/0097-draw-before-trust.md)). One walk of the tree decides on trust for a whole
   start, `SessionControl::startup()` replaces `startup_question()`, a line entered early is held,

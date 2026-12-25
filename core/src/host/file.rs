@@ -14,9 +14,10 @@ use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::{RUN_DIR, SessionId};
 
-use super::record::{HOST_SCHEMA, HostRecord, Undecoded};
+use super::record::{HOST_SCHEMA, HostRecord, LINE_CHARS, Undecoded, one_line};
 use super::{lock_at, temp_beside, temp_target};
 use crate::durable;
+use crate::socket::check_private_dir;
 use crate::store::{ensure_private_dir, is_at};
 
 /// The host files, below the runtime folder of Servo's home.
@@ -64,13 +65,13 @@ impl fmt::Display for HostError {
                 path.display()
             ),
             Self::Unreadable { path, reason } => write!(f, "{}: {reason}", path.display()),
-            Self::OtherSession { path, session } => {
-                write!(
-                    f,
-                    "{} and session {session} do not belong together",
-                    path.display()
-                )
-            }
+            // The session can be what a file says, and so what anyone wrote.
+            Self::OtherSession { path, session } => write!(
+                f,
+                "{} and session {} do not belong together",
+                path.display(),
+                one_line(session.as_str(), LINE_CHARS)
+            ),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
     }
@@ -130,22 +131,24 @@ impl HostFiles {
     /// A host that is running and whose file cannot be read is an error, so that nobody
     /// takes it for none and starts a second one.
     pub fn find(&self, session: &SessionId) -> Result<Option<HostRecord>, HostError> {
-        look(&self.path(session)?, session)
+        let path = self.path(session)?;
+        if self.has_folder()? {
+            look(&path, session)
+        } else {
+            Ok(None)
+        }
     }
 
     /// Every running host, by session. One whose file cannot be read is listed as that, and
     /// does not keep the others from being found.
     pub fn list(&self) -> Result<HostList, HostError> {
         let mut list = HostList::default();
-        let entries = match fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(list),
-            Err(error) => return Err(HostError::io(&self.dir, error)),
-        };
-        for entry in entries {
-            let name = entry
-                .map_err(|error| HostError::io(&self.dir, error))?
-                .file_name();
+        if !self.has_folder()? {
+            return Ok(list);
+        }
+        let failed = |error| HostError::io(&self.dir, error);
+        for entry in fs::read_dir(&self.dir).map_err(failed)? {
+            let name = entry.map_err(failed)?.file_name();
             let Some(session) = name
                 .to_str()
                 .and_then(|name| name.strip_suffix(SUFFIX))
@@ -162,6 +165,16 @@ impl HostFiles {
         list.hosts.sort_by(|a, b| a.session.cmp(&b.session));
         list.unreadable.sort_by(|(a, _), (b, _)| a.cmp(b));
         Ok(list)
+    }
+
+    /// Whether there is a folder to look into, which there is once a host has run. One that
+    /// others can reach is an error: what is in it could be theirs.
+    fn has_folder(&self) -> Result<bool, HostError> {
+        match check_private_dir(&self.dir) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(HostError::io(&self.dir, error)),
+        }
     }
 
     /// Remove what a host that crashed while it wrote its file left behind.

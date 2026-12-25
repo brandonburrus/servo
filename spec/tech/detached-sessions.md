@@ -329,9 +329,22 @@ terminal instead of the host.
 
 ### Finding and starting a host
 
-**Each host has a file** that names its session, process, version, socket, folder, title, state,
-and since when, with one redacted line of what it does or waits for, and its
-number of agents. The host holds a lock on that file for as long as it lives, and the system frees
+**Each host has a file**, `~/.servo/run/hosts/<session>.json`, that only the owner can read:
+
+| Field | What it says |
+|---|---|
+| `schema` | The version of this format, `1`. A newer one is refused by its number, whatever else the file has. Fields a reader does not know are passed over |
+| `session`, `pid` | The session, and the process of its host |
+| `protocol`, `version` | The [protocol number](#versions-and-updates) the host speaks, and the Servo version it is |
+| `program` | The [copy of the program](#versions-and-updates) it runs from |
+| `socket`, `cwd` | Where it listens, and the folder the session works in |
+| `title` | The session's title, if it has one |
+| `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when |
+| `line` | One redacted line of what it does or waits for, if there is something to say |
+| `agents`, `surfaces` | How many agents are at work, and how many surfaces are attached |
+| `news` | The last thing the owner should hear of, if any: `at`, `kind` (`needs_you`, `error`, or `finished`), and a redacted `line` |
+
+The host holds a lock on that file for as long as it lives, and the system frees
 it however the host dies. A host that ends normally removes its file while it still holds the
 session's lock.
 
@@ -344,6 +357,13 @@ session's lock.
   file it holds with the one now under that name, by device and inode, and looks again if they differ.
   In a trial with a host that updated its file without a pause, 3 of 100 looks called it dead without
   this check, and none of 327,000 with it.
+- **What a file says is checked as it is read**, because any program of the owner can write one. Text
+  becomes one line without control or invisible characters, cut to a length, as when a host writes it.
+  A process number of 0 or 1, or above 2,147,483,647, is refused: a signal to it could reach a whole
+  group of processes. An error repeats nothing of the file but the number of its format and a session
+  ID, cleaned in the same way. Paths stay as they are written, and whoever shows one cleans it.
+- **The folder is checked too.** When `hosts/` is a link, belongs to someone else, or is open to other
+  users, looking for a host is an error. When it is missing, no host runs.
 - In a trial with three readers in a loop, 4,000 starts and 4,000 updates had no refused start, no
   running host that could not be found, and no half-written file. Testing the session's lock and
   removing files that look dead, as a first design did, failed about one start in 200.
@@ -379,11 +399,26 @@ running, so any client can at least say what a host is and end it.
   again. The box names what would be interrupted.
 - **An older client**, still open after an update: it says to start `servo` again.
 - **Updating Servo does not disturb a host.** Its commands are links to the `servo` program, and would
-  suddenly run the new one, or nothing. So each version of the program that is in use is kept once, as
-  a copy in Servo's own folder, where the sandbox lets no command write, and sessions link to that. A
-  copy is 33 MB and took 4 ms as a clone on macOS and 55 ms in full. Every process that uses one holds
-  a lock on it, and a host that starts removes the copies that nobody holds. [Storage](storage.md#everything-else)
+  suddenly run the new one, or nothing. So a host runs from a copy of the program that no update
+  touches, and its session links to that.
+- **The copies are in `~/.servo/programs/`**, where the sandbox lets no command write. There is one for
+  each version and program file. The folder of a copy is named after the version and a key made from the
+  file's device, inode, size, times, and name, so two builds of one version have a copy each. A copy is
+  33 MB and took 4 ms as a clone on macOS and 55 ms in full. [Storage](storage.md#everything-else)
   counts them.
+- **A copy is only as trustworthy as the owner's account.** It has mode `0500`, and a start that finds it
+  checks its size and nothing else. There is no checksum: a program that can rewrite the copy could
+  rewrite that too.
+- **A program is copied once it has not changed for 200 ms**, since an update may still be writing it. If
+  it goes on changing, the start is refused after about 2 seconds. A copy that exists is used at once.
+- **A copy is never seen half made or half removed.** Its folder is filled under a temporary name and
+  renamed when it is whole, and it is renamed again before it is removed.
+- **A lock says that a copy is in use**, and a host that starts removes the copies that nobody holds. The
+  lock is on a file in `~/.servo/run/programs/`, one for each copy, which the sandbox lets no command
+  open. It is not on the copy: commands can read that, and whoever can read a file can lock it. Every
+  process that uses a copy or makes it holds the lock together with others. The one that removes it
+  holds the lock alone, and removes the copy, what a crash left under temporary names of it, and last
+  the lock's file. A start waits about 2 seconds for such a removal and is then refused.
 
 ### The environment
 
@@ -425,6 +460,9 @@ last and is still there, and otherwise from the host's own environment. `PATH` a
 |---|---|
 | The host cannot start | The client shows its error. Nothing is left behind |
 | The host crashes | Each client says so and offers to open the session again, which recovers as after any crash |
+| The program goes on changing while a host starts | The start is refused after about 2 seconds, and says to try again when the update is done |
+| A process that removes a copy of the program is stopped in the middle | A start that needs that copy is refused after about 2 seconds. It names the lock's file and says to end that process |
+| A copy of the program is incomplete | The next start makes it again. While another process uses it, the start is refused and says to end that process |
 | The host does not answer | After 5 seconds the client says so and names `servo session stop` |
 | A client crashes | As a lost terminal. The session is not affected |
 | The socket's path is too long | The shorter shared folder is used, as for the dispatcher |

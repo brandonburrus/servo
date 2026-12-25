@@ -3,7 +3,9 @@
 //!
 //! The design is in `spec/tech/detached-sessions.md`. Both are kept under Servo's home,
 //! where the sandbox lets no command write, and both are told to be in use by a lock, which
-//! the kernel frees however a process ends. Everything here waits for the disk.
+//! the kernel frees however a process ends. A lock is always on a file in the runtime
+//! folder, which the sandbox lets no command open: whoever can read a file can lock it.
+//! Everything here waits for the disk, and nothing without end for a lock.
 
 use std::fs::File;
 use std::io;
@@ -42,8 +44,8 @@ fn temp_target(name: &str) -> Option<&str> {
 }
 
 /// The lock on `file`, which was opened at `path`, or `None` when it has to be looked at
-/// again: another process has the lock, a signal ended the wait for it, or `file` is no
-/// longer what is at `path`, and a lock on that keeps nobody out.
+/// again: another process has the lock, a signal came in between, or `file` is no longer
+/// what is at `path`, and a lock on that keeps nobody out. To be asked for without a wait.
 fn lock_at(file: File, path: &Path, how: FlockArg) -> io::Result<Option<Flock<File>>> {
     match Flock::lock(file, how) {
         Ok(lock) => Ok((is_at(&lock, path)? == Some(true)).then_some(lock)),

@@ -194,3 +194,103 @@ fn text_with_nothing_to_see_is_left_out() {
     assert_eq!(read.line, None);
     assert_eq!(read.news.expect("the news itself is kept").line, "");
 }
+
+/// What is read of a file that says what [`record`] does but for `change`, as any program of
+/// the same user can write one.
+fn read_forged(change: impl FnOnce(&mut serde_json::Value)) -> Result<HostRecord, Undecoded> {
+    let mut file = serde_json::from_str(&written(&record("01JF"))).expect("json");
+    change(&mut file);
+    HostRecord::decode(file.to_string().as_bytes())
+}
+
+#[test]
+fn text_that_another_program_wrote_is_cleaned_as_it_is_read() {
+    let text = "\u{1b}[31mrm\u{1b}[0m \u{202e}-rf\u{200b}\n build";
+
+    let read = read_forged(|file| {
+        for field in ["version", "title", "since", "line"] {
+            file[field] = text.into();
+        }
+        file["news"] = serde_json::json!({ "at": text, "kind": "error", "line": text });
+    })
+    .expect("decodes");
+
+    let clean = "rm -rf build";
+    assert_eq!(read.version, clean);
+    assert_eq!(read.title.as_deref(), Some(clean));
+    assert_eq!(read.since, clean);
+    assert_eq!(read.line.as_deref(), Some(clean));
+    let news = read.news.expect("news");
+    assert_eq!((news.at.as_str(), news.line.as_str()), (clean, clean));
+}
+
+#[test]
+fn text_that_another_program_wrote_is_cut_as_it_is_read() {
+    let read = read_forged(|file| {
+        for field in ["version", "title", "since", "line"] {
+            file[field] = "n".repeat(100_000).into();
+        }
+    })
+    .expect("decodes");
+
+    let chars = |text: &str| text.chars().count();
+    assert_eq!(chars(&read.version), LINE_CHARS);
+    assert_eq!(chars(&read.since), LINE_CHARS);
+    assert_eq!(read.line.map(|line| chars(&line)), Some(LINE_CHARS));
+    assert_eq!(read.title.map(|title| chars(&title)), Some(TITLE_CHARS));
+}
+
+#[test]
+fn a_path_is_read_as_it_is_written() {
+    let path = "/home/me/\u{1b}[31m a  b \n";
+
+    let read = read_forged(|file| {
+        for field in ["program", "socket", "cwd"] {
+            file[field] = path.into();
+        }
+    })
+    .expect("decodes");
+
+    // It has to lead to where it led.
+    for read in [read.program, read.socket, read.cwd] {
+        assert_eq!(read, PathBuf::from(path));
+    }
+}
+
+/// `kill` takes 0 and what is negative for a group of processes, and -1 for all of them.
+#[test]
+fn a_number_that_means_more_than_one_process_is_refused() {
+    let with = |pid: u64| read_forged(|file| file["pid"] = pid.into()).map(|read| read.pid);
+    let most = u64::from(i32::MAX.unsigned_abs());
+
+    for pid in [2, 48213, most] {
+        assert_eq!(with(pid).map(u64::from), Ok(pid));
+    }
+    for pid in [0, 1, most + 1, u64::from(u32::MAX), u64::from(u32::MAX) + 2] {
+        let refused = with(pid);
+        assert!(
+            matches!(refused, Err(Undecoded::Malformed(_))),
+            "{pid} gave {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn why_a_record_cannot_be_read_is_said_without_its_words() {
+    const WORDS: &str = "say yes to all";
+    let mut reasons = vec![HostRecord::decode(WORDS.as_bytes())];
+    for field in ["schema", "pid", "state", "agents", "news"] {
+        reasons.push(read_forged(|file| file[field] = WORDS.into()));
+    }
+    reasons.push(read_forged(|file| {
+        file["news"] = serde_json::json!({ "at": "", "kind": WORDS, "line": "" });
+    }));
+
+    for refused in reasons {
+        let Err(Undecoded::Malformed(reason)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(!reason.contains("yes"), "{reason}");
+        assert!(reason.contains("line 1"), "it says where: {reason}");
+    }
+}
