@@ -141,7 +141,7 @@ the repositories of sessions that closed since the last pass.
 - **A session and its agents are one unit**, used, kept, and trimmed together. The lock of the session
   is held throughout. Each agent's is taken to see that nobody has it, and again while something is
   removed from it: a session can have 1,000 agents, and a process cannot hold that many files open.
-- **A session can be kept**, with `servo session keep <id>`. Planned: `/sessions keep` protects the current
+- **A session can be kept**, with `servo session keep <id>`. `/sessions keep` protects the current
   one until `/sessions keep off`. The words that act on a session come before `/sessions <id>`, which opens
   one, and no ID reads like one of them.
 - **`delete` skips a session that holds work**, and names it: a worktree with unmerged or uncommitted
@@ -201,7 +201,9 @@ Next trim: 41 sessions unused for 30 days, about 380 MiB
 - `--json` writes one object with `schema_version` 1, sizes in bytes, and the ten largest sessions.
 - Planned: folders that a [workflow](workflows.md) prepared are listed outside the limit. They are in
   `cache/workflows/`, and go after 30 unused days.
-- Planned: `/storage` shows the same in the terminal, with the largest sessions, and can trim or keep one.
+- `/storage` prints the same in the terminal, then offers the ten largest sessions in a pick, where one
+  can be trimmed or kept. `/storage trim [--older-than <days>] [<kind>...]` always shows what goes and asks.
+  Both reach core through [`StorageAdmin`](plugin-system.md#session-api).
 - `trim` with no arguments does what the daily pass would, without its time limit. A `KIND` that is
   not in the `trim` setting is allowed here, since the owner named it, and the age and size rules still
   choose the sessions. `--older-than` chooses them by age alone. It lists what goes and asks first,
@@ -305,9 +307,10 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 ## Order of work
 
 **Built**: the daily pass by age and size, the `limit`, `over_limit`, `trim`, and `trim_after_days`
-settings, `servo storage`, `servo session keep`, and the line in `servo doctor`.
+settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, and the line in `servo
+doctor`.
 
-Next are `/storage` and `/sessions keep`, then the limits for an open session, the temporary folder, and
+Next are the limits for an open session, the temporary folder, and
 the logs, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
 [turn snapshots](fork-worktrees.md#turn-snapshots) and [workflows](workflows.md).
 

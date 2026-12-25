@@ -635,7 +635,7 @@ pub struct FrontendStart {
 ## Session API
 
 A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
-`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, and `WorktreeAdmin` are each
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, and `StorageAdmin` are each
 optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
 slash command the same set, so a consumer depends on no capability it does not
 use.
@@ -771,6 +771,24 @@ pub trait WorktreeAdmin: Send + Sync + 'static {
     /// Remove a worktree Servo created. `force` deletes uncommitted work, and is
     /// passed only once a person has confirmed losing it.
     async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved>;
+}
+
+#[async_trait]
+pub trait StorageAdmin: Send + Sync + 'static {      // storage.md
+    /// The total and the limit, what the total is made of, the ten largest sessions, and
+    /// what the next cleanup removes in a sentence.
+    async fn storage(&self) -> Result<StorageReport>;
+    /// Trim what `request` names; its default is what the host does by itself. With
+    /// `preview` nothing is removed, and a person sees that answer first.
+    async fn trim(&self, request: TrimRequest) -> Result<TrimReport>;
+    /// Keep a session and its agents from being trimmed, or stop; whether that changed anything.
+    async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool>;
+}
+pub struct TrimRequest {
+    pub kinds: Vec<String>,                // empty: what the settings list
+    pub older_than_days: Option<u64>,      // whatever the settings say about age and size
+    pub session: Option<SessionId>,        // this one and its agents, however recent
+    pub preview: bool,
 }
 
 pub struct SettingEdit {
