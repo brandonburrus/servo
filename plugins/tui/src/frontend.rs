@@ -768,11 +768,18 @@ impl Attended<'_> {
         match landed.came {
             Came::Done { done: Ok(()), .. } | Came::Closed(Ok(())) => return,
             Came::Closed(Err(error)) => {
-                let hint = crate::error_hint::hint(
-                    &error,
-                    "the replacement session is running; check the session directory is writable and no other servo process holds the old session",
-                );
-                self.shared.app().warning(unclosed(&error), hint);
+                let mut app = self.shared.app();
+                match &error {
+                    // It runs in a process of its own, which hangs, and the error says that.
+                    Error::Timeout(said) => app.warning(said, ends_it(&landed.session.id())),
+                    _ => {
+                        let hint = crate::error_hint::hint(
+                            &error,
+                            "the replacement session is running; check the session directory is writable and no other servo process holds the old session",
+                        );
+                        app.warning(unclosed(&error), hint);
+                    }
+                }
             }
             Came::Sent { ticket, taken } => {
                 if let Err(error) = sent(&self.shared, ticket, taken) {
@@ -1003,6 +1010,11 @@ impl Attended<'_> {
         Some(more)
     }
 
+    /// Whether the session has a turn to finish, by its own word or by what is on screen.
+    fn at_work(&self) -> bool {
+        self.shared.app().status.busy() || self.session.wait_idle().now_or_never().is_none()
+    }
+
     /// What leaving now would end, `turn` being whether the session is at work.
     fn going(&self, turn: bool) -> Going {
         let app = self.shared.app();
@@ -1028,9 +1040,7 @@ impl Attended<'_> {
         if self.shared.app().leaving.is_none() {
             return false;
         }
-        let turn =
-            self.shared.app().status.busy() || self.session.wait_idle().now_or_never().is_none();
-        let going = self.going(turn);
+        let going = self.going(self.at_work());
         if self.stays_for(&going).is_none() {
             return true;
         }
@@ -1289,7 +1299,7 @@ async fn outcome_on_leaving(
 fn say_unclosed(palette: &Palette, id: &SessionId, what: &str, error: &Error) {
     // It runs in a process of its own, which hangs, and the error says that by itself.
     let (problem, hint) = match error {
-        Error::Timeout(said) => (said.clone(), format!("end it with servo session stop {id}")),
+        Error::Timeout(said) => (said.clone(), ends_it(id)),
         _ => (
             format!("{what}: {error}"),
             "check that the session directory is writable, then run it again".to_owned(),
@@ -1648,6 +1658,11 @@ impl Beside {
         app.surfaces = self.surfaces;
         app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents)
     }
+}
+
+/// What ends the session `id` when its process does not answer.
+fn ends_it(id: &SessionId) -> String {
+    format!("end it with servo session stop {id}")
 }
 
 /// What is said of a session put away that did not close properly.

@@ -24,4 +24,5 @@ mod desk;
 mod host;
 mod late;
 mod pages;
+mod switching;
 mod waits;

@@ -2,14 +2,15 @@
 //!
 //! Leaving ends the turn, the agents, and the jobs of a session that runs in this
 //! process, so a person who asks to leave is told what that is and says so. One that has a
-//! process of its own can go on, and is offered to. What is going is counted again on every
+//! process of its own can go on, and is offered to, and goes on without a question when
+//! another session takes its place. What is going is counted again on every
 //! tick while the question stands: work that ends by itself leaves nothing to ask about.
 
 use std::cell::Cell;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use servo_agent_sdk::StartupQuestion;
+use servo_agent_sdk::{SessionId, StartupQuestion};
 
 use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};
@@ -32,6 +33,42 @@ impl Going {
     }
 
     fn said(self) -> String {
+        match self.counted() {
+            // Such as an answer of an agent that the model has not read yet.
+            None => "This session is not done yet".to_owned(),
+            Some(counted) => format!("Still running: {counted}"),
+        }
+    }
+
+    /// What is said of the session `id` in the one that took its place, when it stays as it
+    /// was. `resting` is one that has nothing left to do, and `named` one that the command
+    /// which opened the other has said already how to come back to.
+    pub(crate) fn left(
+        self,
+        id: &SessionId,
+        title: Option<&str>,
+        resting: bool,
+        named: bool,
+    ) -> Option<String> {
+        let name = title.unwrap_or("The previous session");
+        let what = match self.counted() {
+            Some(counted) => format!("{name} goes on: {counted}."),
+            None if !resting => format!("{name} is not done yet."),
+            None if named => return None,
+            None => {
+                return Some(format!(
+                    "The previous session is {id}; /resume {id} opens it again."
+                ));
+            }
+        };
+        Some(match named {
+            true => what,
+            false => format!("{what} /resume {id} goes back to it."),
+        })
+    }
+
+    /// Each kind of work and how much there is of it, or none when there is nothing.
+    fn counted(self) -> Option<String> {
         let counted: Vec<String> = [
             (self.turns, "turn"),
             (self.commands, "command"),
@@ -42,11 +79,7 @@ impl Going {
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
         .collect();
-        match counted.is_empty() {
-            // Such as an answer of an agent that the model has not read yet.
-            true => "This session is not done yet".to_owned(),
-            false => format!("Still running: {}", counted.join(", ")),
-        }
+        (!counted.is_empty()).then(|| counted.join(", "))
     }
 }
 

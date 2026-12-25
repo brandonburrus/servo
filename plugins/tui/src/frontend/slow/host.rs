@@ -210,6 +210,7 @@ impl SlowHost {
             gates: Arc::clone(&self.gates),
             did: Arc::clone(&self.did),
             mode: Mutex::default(),
+            title: Mutex::default(),
             shown: AtomicBool::default(),
         });
         opened.push(Arc::clone(&session));
@@ -251,6 +252,9 @@ impl Sessions for SlowHost {
     }
 
     async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        let left = self.gates.pass(Call::Close).await;
+        // The one way it goes wrong is that nobody answers.
+        left.map_err(|why| Error::Timeout(why.to_string()))?;
         lock(&self.did).push(format!("leave {}", session.id()));
         Ok(())
     }
@@ -359,6 +363,7 @@ pub(super) struct SlowSession {
     gates: Arc<Gates>,
     did: Arc<Mutex<Vec<String>>>,
     pub(super) mode: Mutex<PermissionMode>,
+    pub(super) title: Mutex<Option<String>>,
     /// Whether the surface has asked for it to be put on screen.
     shown: AtomicBool,
 }
@@ -373,6 +378,10 @@ impl SlowSession {
 impl SessionRef for SlowSession {
     fn id(&self) -> SessionId {
         self.id.clone()
+    }
+
+    fn title(&self) -> Option<String> {
+        lock(&self.title).clone()
     }
 
     fn depth(&self) -> u8 {

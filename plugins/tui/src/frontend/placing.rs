@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, EventStream, Input, Opened, Placed, Result, SessionHandle, SessionSurfaces,
+    EndReason, Error, EventStream, Input, Opened, Placed, Result, SessionHandle, SessionSurfaces,
 };
 
 use super::command::{Job, Ran};
@@ -226,7 +226,12 @@ impl Attended<'_> {
         let moved = said.is_some();
         // Taken off the old session now that nothing can keep the new one from the screen.
         app.blocks.extend(said.into_iter().flatten());
-        app.blocks.extend(self.shared.app().take_own());
+        let own = self.shared.app().take_own();
+        let left = self.left_behind(&own);
+        app.blocks.extend(own);
+        if let Some(left) = left {
+            app.feedback(left);
+        }
         Beside::of(&*next).show(&mut app);
         app.placed |= moved;
         self.shows(next, app, stream);
@@ -248,7 +253,28 @@ impl Attended<'_> {
         Ok(())
     }
 
-    /// Put `app` up for `next`, and close the session it takes the place of.
+    /// What to say of the session on screen when another takes its place, and it goes on
+    /// without this surface. `own` is what the command that opened the other one said.
+    fn left_behind(&self, own: &[Block]) -> Option<String> {
+        let (activity, standing) = (self.session.activity(), self.session.standing());
+        // One that was never used ends as it is left, and nothing of it is kept.
+        let stays = activity.surfaces.is_some() && !activity.ended;
+        if !stays || (!standing.used && standing.empty) {
+            return None;
+        }
+        super::refresh_background(&self.shared, &**self.session);
+        let id = self.session.id();
+        let names = |block: &Block| match block {
+            Block::Note { text, .. } => text.contains(id.as_str()),
+            _ => false,
+        };
+        let going = self.going(self.at_work());
+        let title = self.session.title();
+        going.left(&id, title.as_deref(), standing.empty, own.iter().any(names))
+    }
+
+    /// Put `app` up for `next`, and put away the session it takes the place of: that one goes
+    /// on where it can, and is closed where it cannot.
     pub(super) fn shows(
         &mut self,
         next: Arc<dyn SessionHandle>,
@@ -289,7 +315,13 @@ impl Attended<'_> {
         let left = Arc::clone(&old);
         let ended = async move { ended_as(&*left, logged).await };
         let sessions = Arc::clone(&self.caps.sessions);
-        self.monitor.calls.close(old, sessions, ended);
+        match old.activity().surfaces {
+            Some(_) => self
+                .monitor
+                .calls
+                .leave(old, sessions, EndReason::Completed),
+            None => self.monitor.calls.close(old, sessions, ended),
+        }
     }
 
     /// Send `outgoing` to the session on screen, which is where it belongs.
