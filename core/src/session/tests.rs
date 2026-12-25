@@ -4846,6 +4846,39 @@ async fn a_reload_keeps_hook_state_and_pairs_each_plugins_start_with_an_end() {
     assert_eq!(said(&heard), ["kept session_end 2", "new session_end 2"]);
 }
 
+/// A reload makes a new shell, and the person is still where they were.
+#[tokio::test]
+async fn a_reload_leaves_commands_on_the_screen_of_whoever_is_attached() {
+    use servo_agent_sdk::protocol::connection::SurfaceEnv;
+
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = session_with_settings(
+        cwd.path(),
+        &Keeps::default(),
+        settings(cwd.path()),
+        Arc::new(UnusedProvider),
+    );
+    session.join(crate::child::Place::default());
+    let folder = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&folder, reload_prompt("after"));
+        let mut commands = ShellSettings::new(&folder);
+        commands.env_allow = vec!["DISPLAY".to_owned()];
+        let own = [("DISPLAY".to_owned(), "own".to_owned())];
+        fresh.shell = Shell::with_env(Arc::new(LocalExecutor::new()), commands, own);
+        Ok(fresh)
+    })));
+    let theirs = |name: &str| (name == "DISPLAY").then(|| "theirs".to_owned());
+    let attached = session.place().tree.attached_env();
+    let _surface = attached.attach(SurfaceEnv::of(theirs));
+    session.reload().await.expect("the reload succeeds");
+
+    let show = super::ShellCall::new("call_test", "printf \"[$DISPLAY]\"");
+    let ran = session.shell.run(show, &CancellationToken::new()).await;
+    let output = ran.expect("the command runs").output;
+    assert!(output.contains("[theirs]"), "{output}");
+}
+
 #[tokio::test]
 async fn a_reload_before_the_session_starts_announces_nothing() {
     let cwd = tempfile::tempdir().expect("temp dir");
@@ -9647,6 +9680,36 @@ async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warni
     );
 }
 
+/// The note stands inside the lines around the text, as the file did.
+#[tokio::test]
+async fn a_file_from_elsewhere_that_a_model_cannot_take_is_left_out_too() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let captures = Arc::new(Captures::default());
+    let provider = Plays::new([saying("no picture here", FinishReason::STOP)]);
+    let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+    session.settings.reasoning.parts = Some(std::collections::BTreeSet::new());
+    let from = Some("acme/app#7".to_owned());
+    let input = servo_agent_sdk::Input::new("what is this?").with_from(from);
+    let mut message = super::Accepted::plain(input);
+    message.files = vec![png_part()];
+    session
+        .send_accepted("turn_1".into(), message, None, &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let asked = provider.asked();
+    let Message::Outside { content, .. } = &asked[0].messages[0] else {
+        panic!("it is not the owner's: {:?}", asked[0].messages);
+    };
+    let note = "[image shot.png omitted: model test does not accept images]";
+    assert_eq!(
+        servo_agent_sdk::outside_words(content),
+        [text_part(note), text_part("what is this?")]
+    );
+    assert_eq!(attachment_warnings(&keeps).len(), 1);
+}
+
 /// A PDF is left out the same way, by its own name for the kind.
 #[tokio::test]
 async fn a_pdf_a_model_cannot_take_is_left_out_naming_pdfs() {
@@ -12990,6 +13053,41 @@ async fn the_first_message_is_titled_by_the_summarizer() {
             .contains("You write short titles"),
         "the main model is not the title's"
     );
+}
+
+/// A title a model made of it would not say whose words it is about, so the session keeps
+/// the one that does, also once its owner writes in it.
+#[tokio::test]
+async fn text_from_elsewhere_is_not_titled_by_the_summarizer() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let main = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+    let mut session = session_with_settings(&cwd, &keeps, set, main);
+    session.set_auto_title(true);
+
+    let from = Some("acme/app#7".to_owned());
+    let input = servo_agent_sdk::Input::new("it crashes").with_from(from);
+    let cancel = CancellationToken::new();
+    session
+        .send_accepted(
+            "turn_1".into(),
+            super::Accepted::plain(input),
+            None,
+            &cancel,
+        )
+        .await
+        .expect("a turn");
+    session.send("fix that", &cancel).await.expect("a turn");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    assert!(generated(&keeps).is_empty());
+    assert!(summarizer.asked().is_empty());
 }
 
 /// Only the first message of a session is sent: the second is part of a

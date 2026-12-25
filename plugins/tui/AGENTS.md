@@ -37,6 +37,11 @@ gotcha there unless it spans files.
 - **A switch closes a session that ends with this process and leaves any other.** What
   is said of one that is left is counted before the switch (`left_behind` in
   `frontend/placing.rs`), so a command says nothing of it: it cannot know.
+- **A session can also go on somewhere else**, when another terminal sent its first message.
+  So a stream that is over is asked about once, with the call that places a session
+  (`Attended::follows`): it says where to go, that there is nowhere to go, or fails, and that
+  is how a session whose process died is told from one that ended. What was typed is kept in
+  each case.
 - **A close outlives the switch.** `Calls::close` runs on its own task and is the one
   answer still heard after a switch. A session holds its log until it is closed, so a
   slash command waits for it first (`until_closed`), or `/resume` finds the log taken.
@@ -70,11 +75,16 @@ gotcha there unless it spans files.
   it here. A line sent from here has a `Ticket` and shows until the list or the turn has
   it, and the ticket has to be answered: `answered`, or `Attended::refuse`, which also
   gives the line back. A send path without either shows its line for ever or loses it.
+- **An answered line is still the person's until a turn reads it** (`queue/taken.rs`). A
+  turn can end with its message in no log, so an event that says what became of a message
+  has to reach `Queue`, or the line comes back though it was read, or never does.
 - **A queued message that is open in the prompt is nowhere else** (`app/editing.rs`):
   `take_queued` removed it. So each path that ends the edit, or the surface, sends it
   back or puts its words in the history. An unsent one stays in the session, because
   taking it cannot be undone.
-- **A new send path calls `App::wire` once**, or what the line names is lost.
+- **Files are in the field and not in its text** (`Input::files`). Only sending a message or
+  clearing the field takes them away, so what replaces the text has to leave them.
+- **A new send path calls `App::wire` once**, or what the line names is lost, and its files.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
   no turn behind it: do not start the turn monitor for it.
@@ -164,7 +174,7 @@ one:
   `frontend/command.rs`: a slash command at work beside the loop.
   `frontend/placing.rs`: where a session belongs, and putting another one up.
   `frontend/queue.rs`: asking the session to give up, send, or drop what waits.
-  `frontend/refused.rs`: the lines it did not take, on their way back to the prompt.
+  `frontend/refused.rs`: the lines that no turn read, on their way back to the prompt.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `joining.rs`: showing a session that exists already, for `opening.rs` and `placing.rs`.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
@@ -180,9 +190,10 @@ one:
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (the files the session
   offers), `mention.rs` (where a line names something), `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
-- `queue.rs`: what waits in the session, as the dock shows it. `queue/fake.rs`: that of a
-  fake session. `app/queue.rs`: a line on its way there and back. `app/editing.rs`: a
-  message that waits, open in the prompt.
+- `queue.rs`: what waits in the session, as the dock shows it. `queue/taken.rs`: the lines
+  that it took and no turn has read yet. `queue/fake.rs`: the queue of a fake session.
+  `app/queue.rs`: a line on its way there and back. `app/editing.rs`: a message that
+  waits, open in the prompt.
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).

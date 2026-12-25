@@ -183,7 +183,7 @@ fn a_process_that_is_not_the_host_is_never_killed() {
             let _other = UnixListener::bind(&elsewhere).expect("bound");
             for (socket, why) in [
                 (unheard, "could not be reached"),
-                (ours, "another process"),
+                (ours, "listens at its socket, and not its own"),
                 (elsewhere, "folder"),
             ] {
                 let mut record = record(&root, pid, socket);

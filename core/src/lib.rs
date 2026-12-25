@@ -15,6 +15,7 @@ pub mod admin;
 mod agents;
 mod aside;
 mod ask_user;
+mod attached_env;
 mod attachment;
 mod attention;
 mod background;
@@ -38,6 +39,7 @@ mod inspect;
 mod logging;
 mod names;
 mod observation;
+mod outside;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -66,8 +68,9 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
-pub use actor::{Closer, LastTurn, Started, start};
+pub use actor::{Closer, Held, LastTurn, Started, start};
 pub use agents::{AgentTable, AgentWork};
+pub use attached_env::AttachedEnv;
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
@@ -114,6 +117,7 @@ pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
 pub use names::FirstNames;
+pub use outside::check_outside_name;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
 };
@@ -145,6 +149,8 @@ pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
     ShellError, ShellSettings, Stop, Truncation, command_env, result_header,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use socket::Strangers;
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,
     NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError, UnsavedRun,

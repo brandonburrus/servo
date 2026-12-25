@@ -154,8 +154,15 @@ pub(super) async fn launch(
     }
     match serde_json::from_str(&line) {
         Ok(Answer::Ready(ready)) => Ok(Launched::Ready(starting, ready)),
-        Ok(Answer::Locked) => Ok(Launched::Locked),
-        Ok(Answer::Failed { problem, hint }) => Err(Fail::new(problem, hint)),
+        // Those were its last words, and it is ending.
+        Ok(Answer::Locked) => {
+            starting.let_go();
+            Ok(Launched::Locked)
+        }
+        Ok(Answer::Failed { problem, hint }) => {
+            starting.let_go();
+            Err(Fail::new(problem, hint))
+        }
         Err(error) => Err(cannot(format!(
             "what the session's process answered could not be understood: {error}"
         ))),

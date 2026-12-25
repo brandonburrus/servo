@@ -2,7 +2,7 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
-    Transcript, split_mentions,
+    Transcript, outside_words, split_mentions,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -509,6 +509,7 @@ impl Conversation {
                 // The transcript a reader is looking at is missing events, and
                 // nothing else on the surface says so: the surface carried on, but
                 // not with everything it was given.
+                self.queue.missed_some();
                 self.push_block(Block::Warning {
                     message: format!(
                         "{dropped} events were dropped: this surface could not keep up"
@@ -615,6 +616,12 @@ impl Conversation {
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
             EventPayload::UserMessage { content, .. } => {
+                for part in content {
+                    Self::safe_content(part);
+                }
+            }
+            EventPayload::OutsideMessage { content, from, .. } => {
+                Self::safe(from);
                 for part in content {
                     Self::safe_content(part);
                 }
@@ -831,7 +838,21 @@ impl Conversation {
             } => self.agent_report(&content, &agents),
             EventPayload::UserMessage {
                 steered, queue_id, ..
-            } => self.user_message(change, steered, queue_id.is_some()),
+            } => {
+                let listed = queue_id.is_some();
+                self.queue.heard(queue_id, steered);
+                self.user_message(change, steered, listed)
+            }
+            EventPayload::OutsideMessage {
+                content,
+                from,
+                steered,
+                queue_id,
+                ..
+            } => {
+                self.queue.heard(queue_id, steered);
+                self.outside_message(&from, outside_words(&content))
+            }
             EventPayload::TurnStarted { turn_id } => {
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
@@ -1173,6 +1194,33 @@ impl Conversation {
                 expanded: false,
             });
         }
+        self.reply = None;
+        true
+    }
+
+    /// Text that came `from` somewhere else, under where that was. It has no mark of a line
+    /// of the person's, because it is none.
+    fn outside_message(&mut self, from: &str, content: &[ContentPart]) -> bool {
+        let words = content.iter().filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.trim()),
+            _ => None,
+        });
+        let words = words.collect::<Vec<_>>().join("\n");
+        let files = content.iter().filter_map(Attachment::of);
+        let files: Vec<String> = files
+            .map(|file| file.name.unwrap_or_else(|| "a file".to_owned()))
+            .collect();
+        let mut title = format!("From {from}");
+        if !files.is_empty() {
+            title.push_str(&format!(", with {}", files.join(", ")));
+        }
+        self.push_block(Block::Report {
+            title,
+            words,
+            state: None,
+            took_ms: None,
+            expanded: false,
+        });
         self.reply = None;
         true
     }
@@ -1640,7 +1688,7 @@ impl Conversation {
         // Only this turn's: a line the next turn has already taken is that
         // turn's to read, and this `turn.finished` may be still on its way
         // to a surface the session has moved past.
-        self.queue.over(&turn_id);
+        self.queue.over(&turn_id, reason);
         // Queued turns are counted by their own `TurnStarted`, so finishing
         // one must not decrement another turn's place in the queue. A turn
         // that started before this one finished is already streaming, and

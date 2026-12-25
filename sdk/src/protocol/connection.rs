@@ -36,6 +36,11 @@ use crate::session::{
     ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
     TurnOutcome,
 };
+use crate::warning::Warning;
+
+mod surface_env;
+
+pub use surface_env::SurfaceEnv;
 
 /// The version of this protocol. It moves only when two sides that disagree could
 /// not work together: a new method or field does not move it. A new value of an enum does,
@@ -135,6 +140,7 @@ methods! {
         Hello => "hello" -> Welcome,
         Open => "open" -> Moment,
         History => "history" -> HistoryPage,
+        Place => "place" -> Settled,
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
         TakeQueued => "queue.take" -> Taken,
@@ -191,7 +197,7 @@ methods! {
 /// client has open, until [`AgentClosed`]. [`History`] reads it whether or not it is
 /// open. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the
 /// message before its next model request, and one that has ended goes on with it. They
-/// carry no attachments and name nothing to read. [`Interrupt`] ends the agent, with its
+/// carry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its
 /// jobs and everything it started, and is answered when it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -275,6 +281,10 @@ pub struct Hello {
     /// The Servo version the client is.
     pub version: String,
     pub client: ClientKind,
+    /// What the commands of the session are to have of a surface's environment, for as long
+    /// as it is the last one that connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SurfaceEnv>,
 }
 
 impl Hello {
@@ -285,10 +295,14 @@ impl Hello {
             protocol: PROTOCOL,
             version: version.into(),
             client,
+            env: None,
         }
     }
 
-    with_fields!(with_protocol => protocol: u32);
+    with_fields!(
+        with_protocol => protocol: u32,
+        with_env => env: Option<SurfaceEnv>,
+    );
 }
 
 /// What a host answers [`Hello`] with, whatever protocol the client speaks.
@@ -398,6 +412,78 @@ impl History {
     with_fields!(with_limit => limit: Option<usize>);
 }
 
+/// Settle where the session goes on, which a surface asks right before the first message
+/// it sends. A new session can move to a worktree of its own then, as another session of the
+/// same host.
+///
+/// Whatever else is sent to the session waits until that is settled and goes to the session
+/// that is left. Asked again, it answers the same. If it fails, nothing has moved, and the
+/// next one that asks tries again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Place {
+    /// The session that the next message of this client was typed in, when this one took its
+    /// place. What the message names is read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SessionId>,
+}
+
+impl Place {
+    with_fields!(with_from => from: Option<SessionId>);
+}
+
+/// Where the session goes on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Settled {
+    /// What to tell the person: which worktree it got, or why it got none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The session that took its place. Nothing when it stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Moved>,
+}
+
+impl Settled {
+    with_fields!(
+        with_note => note: Option<String>,
+        with_moved => moved: Option<Moved>,
+    );
+}
+
+/// The session that took the place of another. Its host is running, and is found as the one
+/// of any session is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Moved {
+    pub session_id: SessionId,
+    /// The folder it works in. Nothing for one that is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// What there is to say of how it was opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
+}
+
+impl Moved {
+    #[must_use]
+    pub fn new(session_id: SessionId) -> Self {
+        Self {
+            session_id,
+            cwd: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_cwd => cwd: Option<PathBuf>,
+        with_warnings => warnings: Vec<Warning>,
+    );
+}
+
 /// Send a message as a turn of its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -419,6 +505,10 @@ pub struct SendInput {
     /// and takes no notice of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub front: bool,
+    /// Where the text came from, when it is not the sender's own: see
+    /// [`Input::from`](crate::Input::from).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl SendInput {
@@ -430,6 +520,7 @@ impl SendInput {
             attachments: Vec::new(),
             expand: Vec::new(),
             front: false,
+            from: None,
         }
     }
 
@@ -437,6 +528,7 @@ impl SendInput {
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
         with_front => front: bool,
+        with_from => from: Option<String>,
     );
 }
 
@@ -468,6 +560,9 @@ pub struct SteerInput {
     /// As for [`SendInput::expand`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// As for [`SendInput::from`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl SteerInput {
@@ -478,12 +573,14 @@ impl SteerInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            from: None,
         }
     }
 
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_from => from: Option<String>,
     );
 }
 

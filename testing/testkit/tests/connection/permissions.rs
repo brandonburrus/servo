@@ -397,6 +397,28 @@ async fn globs_the_terminal_would_not_offer_are_refused_and_the_question_stays()
     assert_eq!(one.settled().await.0, [PermissionDecision::Once]);
 }
 
+/// The model reads the reason, and the log keeps it.
+#[tokio::test]
+async fn a_reason_to_refuse_has_a_length_and_a_longer_one_answers_nothing() {
+    let host = asking(None);
+    let (mut one, _two, id) = both_asked(&host, "touch made").await;
+    let because = |reason: &str| PermissionAnswer::deny(Some(reason.to_owned()));
+    let longest = "\u{e9}".repeat(2048);
+
+    let refused = one.answer(&id, because(&format!("{longest}."))).await;
+
+    invalid(refused, "a reason cannot be longer than 4096 bytes");
+    assert_eq!(
+        one.open().await.waiting.len(),
+        1,
+        "it can still be answered"
+    );
+    one.answer(&id, because(&longest)).await.expect("it fits");
+    host.model.say(1, "very well").await;
+    assert_eq!(one.settled().await.0, [PermissionDecision::Deny]);
+    assert!(!host.made("made"));
+}
+
 /// The longest glob, in letters of any script.
 #[tokio::test]
 async fn a_long_glob_that_can_be_read_is_taken() {

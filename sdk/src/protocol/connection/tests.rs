@@ -9,7 +9,7 @@ use crate::protocol::{
 };
 use crate::{
     AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
-    PermissionModeSource, Role, StoredSession,
+    PermissionModeSource, ProjectMode, Role, StoredSession,
 };
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
@@ -98,6 +98,17 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
         "steer",
         named,
     );
+    let from = json!({"text": "it crashes", "from": "acme/app#7"});
+    called(
+        &SendInput::new("it crashes").with_from(Some("acme/app#7".to_owned())),
+        "send",
+        from.clone(),
+    );
+    called(
+        &SteerInput::new("it crashes").with_from(Some("acme/app#7".to_owned())),
+        "steer",
+        from,
+    );
     called(
         &TakeQueued::new(QueueId::new("queue_1")),
         "queue.take",
@@ -122,6 +133,37 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
     called(&Reload {}, "reload", json!({}));
     called(&Leave {}, "leave", json!({}));
+}
+
+#[test]
+fn where_a_session_goes_on_is_asked_and_told() {
+    called(&Place::default(), "place", json!({}));
+    called(
+        &Place::default().with_from(Some(SessionId::new("one"))),
+        "place",
+        json!({"from": "one"}),
+    );
+    shaped(&Settled::default(), json!({}));
+    shaped(
+        &Settled::default().with_note(Some("there is no commit yet".to_owned())),
+        json!({"note": "there is no commit yet"}),
+    );
+    shaped(
+        &Settled::default().with_moved(Some(Moved::new(SessionId::new("two")))),
+        json!({"moved": {"session_id": "two"}}),
+    );
+    let moved = Moved::new(SessionId::new("two"))
+        .with_cwd(Some("/trees/two".into()))
+        .with_warnings(vec![Warning::new("it is not trusted", "trust it")]);
+    shaped(
+        &Settled::default()
+            .with_note(Some("in a worktree".to_owned()))
+            .with_moved(Some(moved)),
+        json!({"note": "in a worktree", "moved": {
+            "session_id": "two", "cwd": "/trees/two",
+            "warnings": [{"message": "it is not trusted", "hint": "trust it"}],
+        }}),
+    );
 }
 
 #[test]
@@ -301,7 +343,10 @@ fn a_state_says_what_decides_the_commands() {
     let report = PermissionReport {
         mode: PermissionMode::Manual,
         mode_source: PermissionModeSource::Config("~/.servo/config.json".to_owned()),
-        project_mode: Some((PermissionMode::Manual, ".servo/config.json".to_owned())),
+        project_mode: Some(ProjectMode::new(
+            PermissionMode::Manual,
+            ".servo/config.json",
+        )),
         entries: vec![PermissionEntry::new(
             PermissionPattern::command("git push"),
             PermissionVerdict::Ask,
@@ -316,7 +361,7 @@ fn a_state_says_what_decides_the_commands() {
         json!({"permissions": {
             "mode": "manual",
             "mode_source": {"config": "~/.servo/config.json"},
-            "project_mode": ["manual", ".servo/config.json"],
+            "project_mode": {"mode": "manual", "file": ".servo/config.json"},
             "entries": [{
                 "pattern": {"kind": "command", "pattern": "git push"},
                 "verdict": "ask", "source": "-c",

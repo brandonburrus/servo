@@ -5,6 +5,13 @@
 - A command that opens another session [leaves the one on screen](tech/detached-sessions.md#leaving-and-coming-back) as
   `/detach` does when that one has a process of its own, and the new one says what goes on there. `/fork` works during a
   turn there. A host waits for a slash command that is still at work after its session [ended](tech/detached-sessions.md#when-a-host-ends).
+- A message whose own turn is stopped while it waits for the provider's key, or that a hook refuses, returns to the
+  [prompt](tech/surfaces.md#messages-that-wait) with the ones behind it. The files of an edited message return with
+  its words. The words of one that is on its way to the prompt when the terminal quits go to the input history.
+- [`servo session send`](tech/detached-sessions.md#sending-from-a-script) gives a running or saved session a message, and
+  [`servo session wait`](tech/detached-sessions.md#waiting-from-a-script) waits until one is finished and exits as a run would.
+  `--from NAME`, on `servo run` too, marks text from somewhere else: an `outside.message`, a kind of its own that is never the
+  owner speaking. The owner approved the commands, their output, and the event.
 - A person [leaves a session](tech/detached-sessions.md#leaving-and-coming-back) that has a process of its own with
   `/detach`, or with the new first row of the `/quit` question, and `session.on_disconnect` says what a lost terminal
   does. That process [ends by itself](tech/detached-sessions.md#when-a-host-ends) when nobody needs it, and in order at a
@@ -19,6 +26,12 @@
   stop` ends them, and `servo session resume` joins one that runs. A start says in a line what else runs. The program that ships
   starts no session in a process of its own yet, so these find none there. Whoever connects to a session
   [makes sure of its process](tech/detached-sessions.md#security) first.
+- A session that gets a worktree with its first message [moves inside its host](tech/detached-sessions.md#finding-and-starting-a-host),
+  and every terminal goes along. [`place`](tech/protocols.md#where-a-session-goes-on) asks for it, and is approved. Moving
+  is a switch to another session that the same process serves, so no connection has to outlive the session it is of. In one
+  process too, the name and the messages that wait now go along.
+- Commands reach the SSH agent and the screen of the [terminal that attached last](tech/detached-sessions.md#the-environment)
+  and is still there. `hello` has an `env` for five variables, which is approved, and only a surface sends it.
 - No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
   included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
   wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,
@@ -64,6 +77,25 @@
   [read beside the loop](DESIGN.md#page).
 - The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
   rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
+- An [interrupt over a connection](tech/protocols.md#session-connection) reaches every message sent before it, as it does in one
+  process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
+- What changed in `state` while a client opens a session is [told after the events](tech/protocols.md#session-connection) that
+  led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
+- A session whose log cannot be written says [no more events](tech/protocols.md#session-connection), so a client takes the end of
+  a turn from `state` alone then. It waited forever for a turn that a job had started.
+- Listing the [stored secrets](tech/surfaces.md) waits for nobody. The names are read from a file that is only ever
+  replaced as a whole, so no lock is needed to read it.
+- Servo does not stay for the [keychain](tech/quality.md#failure-modes) when it ends. A read of a secret that still
+  waits, for another Servo or at the system's own prompt, is given up. A change of one, like everything else that is
+  being written, is still seen through, and `servo run` then says so and ends at a second signal.
+- A host that was killed leaves its [sockets](tech/detached-sessions.md#finding-and-starting-a-host), and the next
+  host that starts clears them. All sockets of a process now share the first part of their name.
+- A [client that misbehaves](tech/protocols.md#session-connection) has limits: 256 calls that wait for their answers,
+  and 4 KiB for the reason to refuse a command. When a session ends, whatever a client still waits for shares one
+  deadline of 5 seconds, so it hears of the ending rather than taking its host for lost.
+- The mode a project asks for is an [object with names](tech/protocols.md#session-connection) in what a host tells of
+  its permissions, `{mode, file}` in place of an array of two, which could never gain a field. In the SDK it is
+  `ProjectMode`.
 
 ## 2026-12-24
 

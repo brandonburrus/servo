@@ -784,7 +784,7 @@ fn another_session_takes_over_what_the_person_was_writing() {
         app.waiting.push(crate::held::Line {
             draft: crate::input::Draft {
                 text: "held".to_owned(),
-                pasted: Vec::new(),
+                ..crate::input::Draft::default()
             },
             alternate: false,
         });

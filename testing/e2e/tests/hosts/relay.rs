@@ -10,9 +10,11 @@ use super::*;
 
 /// Stands where the socket of a host was, and passes on what is said there.
 ///
-/// Whoever connected before goes on without it.
+/// Whoever connected before goes on without it. A terminal talks only to the process that the
+/// file of the host names, so the file names this one until the host writes it again.
 pub(crate) struct Relay {
     heard: Arc<Mutex<Heard>>,
+    _file: HostFile,
 }
 
 #[derive(Default)]
@@ -24,7 +26,10 @@ struct Heard {
 }
 
 impl Relay {
-    pub(crate) fn before(host: &HostRecord) -> Self {
+    /// `host` has no terminal, and so nothing to write in its file until one comes.
+    pub(crate) fn before(home: &Home) -> Self {
+        eventually("nobody shows it", || home.host().surfaces == 0);
+        let mut host = home.host();
         let behind = host.socket.with_extension("behind");
         std::fs::rename(&host.socket, &behind).expect("the socket moves");
         let listener = UnixListener::bind(&host.socket).expect("it takes its place");
@@ -38,7 +43,12 @@ impl Relay {
                 }
             }
         });
-        Self { heard }
+        host.pid = std::process::id();
+        let file = HostFiles::new(&home.servo()).publish(&host);
+        Self {
+            heard,
+            _file: file.expect("it is published"),
+        }
     }
 
     /// How many times the method of `C` was called.

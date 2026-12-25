@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{
-    Aside, Print, Progress, ShowPage, SlashEnded, SlashOutcome,
+    Aside, Call, Print, Progress, ShowPage, SlashEnded, SlashOutcome,
 };
 use servo_agent_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, Page, PickItem,
@@ -17,12 +17,18 @@ use servo_agent_sdk::{
 };
 
 use super::link::{Link, Unanswered};
+use super::placing::Ready;
 use super::server::Shared;
 
 /// The surface at the other end of `link`, for one slash command.
 pub(super) struct Services {
     link: Arc<Link>,
+    /// The host of the session it runs in.
     host: Arc<Shared>,
+    /// The one its client is connected to, which can be another.
+    typed_at: Arc<Shared>,
+    /// Held while it is at work, so that no other session takes the place of its own.
+    stays: tokio::sync::Mutex<Option<Ready>>,
     /// Turns the command asked for, which are sent only if it succeeds.
     submitted: Mutex<Vec<String>>,
     /// Whether the command said that it did what was asked of it.
@@ -30,13 +36,27 @@ pub(super) struct Services {
 }
 
 impl Services {
-    pub(super) fn new(link: Arc<Link>, host: Arc<Shared>) -> Self {
+    pub(super) fn new(link: Arc<Link>, typed_at: Arc<Shared>, ready: Ready) -> Self {
         Self {
             link,
-            host,
+            host: Arc::clone(&ready.host),
+            typed_at,
+            stays: tokio::sync::Mutex::new(Some(ready)),
             submitted: Mutex::default(),
             done: AtomicBool::new(false),
         }
+    }
+
+    /// Ask the person, who may take for ever, so what others send does not wait for that.
+    /// If another session took the place of this one meanwhile, nobody answered.
+    async fn ask_person<C: Call>(&self, call: &C) -> std::result::Result<C::Reply, Unanswered> {
+        let mut stays = self.stays.lock().await;
+        *stays = None;
+        let answer = self.link.ask(call).await;
+        let ready = self.typed_at.ready().await;
+        let same = Arc::ptr_eq(&ready.host, &self.host);
+        *stays = Some(ready);
+        if same { answer } else { Err(Unanswered::Left) }
     }
 
     /// How the command ended, now that it has succeeded.
@@ -118,7 +138,7 @@ impl FrontendServices for Services {
     /// cannot ask gives the same.
     async fn ask(&self, question: &str) -> Result<String> {
         let asked = AskParams::new(self.link.session(), question);
-        Ok(match self.link.ask(&asked).await {
+        Ok(match self.ask_person(&asked).await {
             Ok(reply) => reply.answer,
             Err(_) => String::new(),
         })
@@ -127,7 +147,7 @@ impl FrontendServices for Services {
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
         let rows = items.len();
         let asked = PickParams::new(self.link.session(), title, items);
-        Ok(match self.link.ask(&asked).await {
+        Ok(match self.ask_person(&asked).await {
             Ok(reply) => reply.index.filter(|index| *index < rows),
             Err(_) => None,
         })
@@ -137,7 +157,7 @@ impl FrontendServices for Services {
         let page_id = self.link.number();
         let shown = ShowPage::new(page_id, &page);
         self.link.show(page_id, page);
-        let closed = self.link.ask(&shown).await;
+        let closed = self.ask_person(&shown).await;
         self.link.hide(page_id);
         match closed {
             Ok(_) | Err(Unanswered::Left) => Ok(()),

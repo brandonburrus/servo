@@ -24,6 +24,8 @@ struct Hosting {
     ended: JoinHandle<()>,
     /// How it ended, once it has.
     reason: Arc<Mutex<Option<EndReason>>>,
+    /// Held to the end, as by a session that this one took the place of.
+    _server: Server,
 }
 
 impl Hosting {
@@ -40,14 +42,13 @@ impl Hosting {
         let listener = server.listen(&socket_path()).expect("a socket");
         let socket = listener.path().to_path_buf();
         let attendance = server.attendance();
-        drop(server);
         let staying = staying(&manager, session, &listener, attendance, patience);
         let staying = staying.expect("it is open");
         let reason = Arc::new(Mutex::new(None));
         let said = Arc::clone(&reason);
         let ended = tokio::spawn(async move {
             tokio::join!(listener.serve(), async {
-                let ended = staying.keep(None).await;
+                let ended = staying.keep(CancellationToken::new()).await;
                 *said.lock().unwrap_or_else(PoisonError::into_inner) = Some(ended);
             });
         });
@@ -56,6 +57,7 @@ impl Hosting {
             socket,
             ended,
             reason,
+            _server: server,
         }
     }
 
@@ -121,6 +123,20 @@ fn an_unused_session_ends_when_its_last_surface_leaves() {
                 assert_eq!(reason, EndReason::Completed);
                 assert!(!is_stored(&root, &id), "it leaves nothing");
             }
+        },
+    );
+}
+
+#[test]
+fn a_session_that_somebody_ended_is_over() {
+    at_home(
+        "host::staying::tests::a_session_that_somebody_ended_is_over",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let hosting = Hosting::of(stored(), patience(NEVER)).await;
+            let surface = hosting.joined_by(ClientKind::Surface).await;
+            surface.stop().await.expect("it ends");
+            hosting.ends("it was told to").await;
         },
     );
 }

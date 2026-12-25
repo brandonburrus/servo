@@ -600,6 +600,18 @@ fn a_config_lock_that_is_never_let_go_of_is_named_after_a_while() {
     }
 }
 
+#[test]
+fn a_config_write_gives_up_on_its_lock_after_ten_seconds() {
+    let dir = tree(&[("config.json", "{}")]);
+    let path = dir.path().join("config.json");
+    let _held = crate::durable::tests::hold(&dir.path().join("config.json.lock"));
+    let written = path.clone();
+    let refused =
+        crate::durable::tests::given_up(move || super::set_plugin_disabled(&written, "jobs", true));
+    assert!(refused.problem().contains("lock"), "{}", refused.problem());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+}
+
 #[cfg(unix)]
 #[test]
 fn set_plugin_disabled_refuses_to_write_when_it_cannot_lock() {

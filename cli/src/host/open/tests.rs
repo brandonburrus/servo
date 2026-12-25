@@ -13,6 +13,7 @@ use super::super::tests::{
     scripted, stored,
 };
 use super::*;
+use crate::sessions::running::tests::host;
 use crate::tests::store_session;
 
 fn hosts(root: &Path) -> Hosts {
@@ -436,7 +437,8 @@ fn nothing_is_said_to_a_process_that_is_not_the_host() {
             let (file, listener) = posing(&root, std::os::unix::process::parent_id());
             let why = refused(&hosts(&root), &start).await;
             assert!(why.contains(STORED), "{why}");
-            assert!(why.contains("another process"), "{why}");
+            let us = format!("process {} listens at its socket", std::process::id());
+            assert!(why.contains(&us), "{why}");
             let (mut stream, _) = listener.accept().expect("somebody connected");
             let mut heard = String::new();
             stream.read_to_string(&mut heard).expect("it is closed");
@@ -472,6 +474,57 @@ fn a_session_opens_at_the_very_moment_its_host_ends() {
                     .session;
             }
             end(&root, &session).await;
+        },
+    );
+}
+
+/// A script has something to tell a session, or waits for it. It is no surface of it, and
+/// only the first of the two starts anything.
+#[test]
+fn a_script_reaches_the_session_that_runs_and_is_no_surface_of_it() {
+    at_home(
+        "host::open::tests::a_script_reaches_the_session_that_runs_and_is_no_surface_of_it",
+        |root| async move {
+            saved(&root);
+            let id = SessionId::new(STORED);
+            let mut hosts = hosts(&root).of(ClientKind::Script);
+            hosts.patience = Duration::from_millis(300);
+            assert!(hosts.running(&id).await.expect("a look").is_none());
+            assert!(
+                files(&root).find(&id).expect("a look").is_none(),
+                "none is started"
+            );
+
+            let held = hold(&root);
+            let refused = hosts.running(&id).await.map(drop).unwrap_err();
+            let pid = std::process::id().to_string();
+            assert!(refused.message().contains(&pid), "{refused:?}");
+            drop(held);
+
+            // One that is ending takes as long as its hooks do.
+            let ending = host(STORED, HostState::Ending);
+            let file = files(&root).publish(&ending).expect("published");
+            let looks = timeout(hosts.patience * 3, hosts.running(&id)).await;
+            assert!(looks.is_err(), "it is not over");
+            file.remove().expect("removed");
+            assert!(hosts.running(&id).await.expect("a look").is_none());
+
+            let policy = ProjectConfigPolicy::RequireTrust;
+            let opened = hosts.open_stored(id.clone(), Vec::new(), policy).await;
+            let opened = opened.expect("it opens").session;
+            let joined = hosts.running(&id).await.expect("a look").expect("it runs");
+            assert_eq!(joined.id(), id);
+            // The two of them are told of before the one that shows it.
+            let surface = Hosts::new(root.join("home/.servo"), program(&root));
+            let shown = surface.open_stored(id.clone(), Vec::new(), policy).await;
+            let _shown = shown.expect("it is joined");
+            let surfaces = || {
+                let host = files(&root).find(&id).expect("a look");
+                host.expect("it runs").surfaces
+            };
+            eventually("the surface is counted", || surfaces() > 0).await;
+            assert_eq!(surfaces(), 1);
+            end(&root, &opened).await;
         },
     );
 }

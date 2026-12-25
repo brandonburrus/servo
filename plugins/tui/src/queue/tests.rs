@@ -1,4 +1,6 @@
-use servo_agent_sdk::{Delivery, QueueId, QueuedInput, TurnId, UnsentInput};
+use servo_agent_sdk::{
+    Delivery, QueueId, QueuedInput, TurnId, TurnReason, UnsentInput, Withdrawal,
+};
 
 use super::{Queue, Ticket};
 use crate::held::Line;
@@ -197,7 +199,7 @@ fn what_a_turn_that_is_over_did_not_read_is_next() {
         steers("queue_2", "t1", "unread"),
         waits("queue_1", "t2", "one"),
     ]);
-    here.over(&turn("t1"));
+    here.over(&turn("t1"), TurnReason::Completed);
     assert!(here.steering().is_empty());
     assert_eq!(here.queued(), ["unread", "one"]);
     let requeued = vec![
@@ -240,10 +242,10 @@ fn a_message_is_shown_with_nothing_in_it_that_a_terminal_acts_on() {
 fn a_message_that_was_withdrawn_is_gone_before_the_list_says_so() {
     let mut here = listing(vec![waits("queue_1", "t2", "one")]);
     assert!(here.owes());
-    here.withdrawn(&QueueId::new("queue_1"));
+    here.withdrawn(&QueueId::new("queue_1"), Withdrawal::Dropped);
     assert!(here.queued().is_empty());
     assert!(!here.owes());
-    here.withdrawn(&QueueId::new("queue_9"));
+    here.withdrawn(&QueueId::new("queue_9"), Withdrawal::Dropped);
 }
 
 /// A send that is on its way when the session is found to be at rest is not owed a turn,
@@ -293,7 +295,7 @@ fn a_steered_line_that_is_not_listed_goes_as_the_turn_reads_it() {
 fn what_a_refused_message_said_is_known_until_the_reason_is_told() {
     let mut here = listing(vec![waits("queue_1", "t2", "run /fix now")]);
     here.listed(Vec::new());
-    here.withdrawn(&QueueId::new("queue_1"));
+    here.withdrawn(&QueueId::new("queue_1"), Withdrawal::Refused);
     assert_eq!(here.taken_off(None).as_deref(), Some("run /fix now"));
     assert_eq!(here.taken_off(None), None, "it is told once");
 
@@ -332,7 +334,7 @@ fn what_was_not_sent_is_listed_by_itself_and_is_not_owed_a_turn() {
     here.left_unsent(vec![left("queue_3", "later")]);
     assert_eq!(here.queued(), ["left over"]);
     assert_eq!(here.unsent(None), ["later"]);
-    here.withdrawn(&QueueId::new("queue_3"));
+    here.withdrawn(&QueueId::new("queue_3"), Withdrawal::Dropped);
     assert!(here.unsent(None).is_empty());
 }
 
@@ -343,7 +345,8 @@ fn an_unsent_message_that_is_sent_is_shown_once() {
     let mut here = Queue::default();
     here.left_unsent(vec![UnsentInput::new(QueueId::new("queue_1"), "left over")]);
     let send = |here: &mut Queue| {
-        here.sent_after_all(QueueId::new("queue_1"), line("left over"), "left over")
+        let found = here.decidable(None).remove(0);
+        here.sent_after_all(&found, line("left over"))
     };
     let ticket = send(&mut here);
     assert_eq!(
@@ -368,5 +371,257 @@ fn an_unsent_message_that_is_sent_is_shown_once() {
     assert_eq!(
         (here.unsent(None), here.queued()),
         (vec![], vec!["left over"])
+    );
+}
+
+/// What of the lines from here is to be given back, and how the turn ended for each.
+fn unread(here: &mut Queue) -> Vec<(String, TurnReason)> {
+    let unread = here.unread().into_iter();
+    unread
+        .map(|(returned, ended)| (returned.line.draft.text, ended))
+        .collect()
+}
+
+/// The message `id` was withdrawn because nobody read it, and left the list.
+fn refuses(here: &mut Queue, id: &str, why: Withdrawal) {
+    here.withdrawn(&QueueId::new(id), why);
+    here.listed(Vec::new());
+}
+
+/// The answer to the send comes before all of it, in the middle, or after the turn is over.
+#[test]
+fn a_line_is_given_back_once_when_its_turn_ends_without_it() {
+    for listed in [false, true] {
+        for answered in 0..5 {
+            let mut here = Queue::default();
+            let sent = here.sent(line("mine"), "mine", false);
+            let answers = |here: &mut Queue, at: i32| {
+                let begun = at > 2;
+                if at == answered {
+                    here.answered(sent, &Delivery::Queued(turn("t1")), begun);
+                }
+            };
+            answers(&mut here, 0);
+            if listed {
+                here.listed(vec![waits("queue_1", "t1", "mine")]);
+            }
+            answers(&mut here, 1);
+            if listed {
+                refuses(&mut here, "queue_1", Withdrawal::Interrupted);
+            }
+            answers(&mut here, 2);
+            here.begun(&turn("t1"));
+            answers(&mut here, 3);
+            assert!(here.is_undecided(None), "listed {listed}, {answered}");
+            assert!(unread(&mut here).is_empty(), "listed {listed}, {answered}");
+            here.over(&turn("t1"), TurnReason::Interrupted);
+            answers(&mut here, 4);
+            assert_eq!(
+                unread(&mut here),
+                [("mine".to_owned(), TurnReason::Interrupted)],
+                "listed {listed}, {answered}"
+            );
+            assert!(!here.is_undecided(None));
+            assert!(here.queued().is_empty());
+            here.over(&turn("t1"), TurnReason::Interrupted);
+            assert!(unread(&mut here).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_line_that_a_turn_read_is_not_given_back() {
+    for listed in [None, Some(QueueId::new("queue_1"))] {
+        for answered_late in [false, true] {
+            let mut here = Queue::default();
+            let sent = here.sent(line("mine"), "mine", false);
+            let answer = Delivery::Queued(turn("t1"));
+            if listed.is_some() {
+                here.listed(vec![waits("queue_1", "t1", "mine")]);
+                here.listed(Vec::new());
+            }
+            if !answered_late {
+                here.answered(sent, &answer, false);
+            }
+            here.heard(listed.clone(), false);
+            here.begun(&turn("t1"));
+            if !answered_late {
+                assert!(!here.is_undecided(Some(&turn("t1"))));
+            }
+            here.over(&turn("t1"), TurnReason::Interrupted);
+            here.answered(sent, &answer, true);
+            assert!(unread(&mut here).is_empty(), "{listed:?} {answered_late}");
+            assert!(!here.is_undecided(None));
+        }
+    }
+}
+
+/// The answer names the message, so the same words from somebody else are not given back here,
+/// and those from here are not lost with theirs.
+#[test]
+fn only_the_message_that_the_answer_names_is_given_back() {
+    let mut here = Queue::default();
+    let sent = here.sent(line("again"), "again", false);
+    here.listed(vec![waits("queue_1", "t1", "again")]);
+    refuses(&mut here, "queue_1", Withdrawal::Interrupted);
+    here.begun(&turn("t1"));
+    here.over(&turn("t1"), TurnReason::Interrupted);
+    here.answered(sent, &Delivery::Queued(turn("t2")), false);
+    assert!(unread(&mut here).is_empty());
+    assert_eq!(here.queued(), ["again"]);
+    here.begun(&turn("t2"));
+    here.over(&turn("t2"), TurnReason::Stopped);
+    assert_eq!(
+        unread(&mut here),
+        [("again".to_owned(), TurnReason::Stopped)]
+    );
+}
+
+/// Somebody has it, or meant it to be gone.
+#[test]
+fn a_message_that_a_person_took_is_not_given_back() {
+    for why in [Withdrawal::Taken, Withdrawal::Dropped] {
+        let mut here = Queue::default();
+        let sent = here.sent(line("mine"), "mine", false);
+        here.answered(sent, &Delivery::Queued(turn("t2")), false);
+        here.listed(vec![waits("queue_1", "t2", "mine")]);
+        refuses(&mut here, "queue_1", why);
+        here.over(&turn("t1"), TurnReason::Completed);
+        assert!(unread(&mut here).is_empty(), "{why:?}");
+        assert!(!here.is_undecided(None));
+    }
+}
+
+/// Of the lines that steer a turn only the one that a hook refused comes back. The others are
+/// read by the turns that follow.
+#[test]
+fn a_steered_line_that_is_refused_is_given_back_by_itself() {
+    let mut here = Queue::default();
+    here.begun(&turn("t1"));
+    for text in ["my key is 1234", "use tabs"] {
+        let sent = here.steered(line(text));
+        here.answered(sent, &Delivery::Steered(turn("t1")), true);
+    }
+    here.listed(vec![
+        steers("queue_1", "t1", "my key is 1234"),
+        steers("queue_2", "t1", "use tabs"),
+    ]);
+    assert!(!here.is_undecided(Some(&turn("t1"))));
+    here.withdrawn(&QueueId::new("queue_1"), Withdrawal::Refused);
+    here.refused(&turn("t1"));
+    here.listed(vec![steers("queue_2", "t1", "use tabs")]);
+    here.over(&turn("t1"), TurnReason::Stopped);
+    let refused = ("my key is 1234".to_owned(), TurnReason::Stopped);
+    assert_eq!(unread(&mut here), [refused]);
+
+    here.listed(vec![waits("queue_2", "t2", "use tabs")]);
+    assert!(here.is_undecided(None), "it opens a turn of its own");
+    refuses(&mut here, "queue_2", Withdrawal::Interrupted);
+    here.begun(&turn("t2"));
+    here.over(&turn("t2"), TurnReason::Interrupted);
+    let stopped = ("use tabs".to_owned(), TurnReason::Interrupted);
+    assert_eq!(unread(&mut here), [stopped]);
+}
+
+/// The session names the message that a hook refused, so a line that it has not listed yet is
+/// not that one.
+#[test]
+fn a_line_on_its_way_into_the_list_is_not_the_one_that_was_refused() {
+    let mut here = listing(vec![steers("queue_1", "t1", "theirs")]);
+    let sent = here.steered(line("mine"));
+    here.answered(sent, &Delivery::Steered(turn("t1")), true);
+    here.withdrawn(&QueueId::new("queue_1"), Withdrawal::Refused);
+    here.refused(&turn("t1"));
+    assert_eq!(here.steering(), ["mine"]);
+}
+
+/// Its line is on the screen with the reason, so the words are not lost.
+#[test]
+fn a_line_whose_skill_does_not_load_is_not_given_back() {
+    for listed in [false, true] {
+        let mut here = Queue::default();
+        let sent = here.sent(line("run /fix"), "run /fix", false);
+        if listed {
+            here.listed(vec![waits("queue_1", "t1", "run /fix")]);
+            refuses(&mut here, "queue_1", Withdrawal::Refused);
+        }
+        assert_eq!(here.taken_off(None).as_deref(), Some("run /fix"));
+        here.answered(sent, &Delivery::Queued(turn("t1")), false);
+        here.begun(&turn("t1"));
+        here.over(&turn("t1"), TurnReason::Stopped);
+        assert!(unread(&mut here).is_empty(), "listed {listed}");
+    }
+
+    // The turn it was to steer goes on, and that of the next line is its own.
+    let mut here = Queue::default();
+    here.begun(&turn("t1"));
+    let steered = here.steered(line("use /fix"));
+    here.answered(steered, &Delivery::Steered(turn("t1")), true);
+    here.listed(vec![steers("queue_1", "t1", "use /fix")]);
+    refuses(&mut here, "queue_1", Withdrawal::Refused);
+    here.taken_off(Some(&turn("t1")));
+    let next = here.sent(line("next"), "next", false);
+    here.answered(next, &Delivery::Queued(turn("t2")), false);
+    here.over(&turn("t1"), TurnReason::Completed);
+    assert!(unread(&mut here).is_empty());
+    here.begun(&turn("t2"));
+    here.over(&turn("t2"), TurnReason::Interrupted);
+    let stopped = ("next".to_owned(), TurnReason::Interrupted);
+    assert_eq!(unread(&mut here), [stopped]);
+}
+
+/// Words that were read and come back would be sent twice.
+#[test]
+fn nothing_is_given_back_of_which_the_session_was_not_heard() {
+    // The message was among the events that were dropped.
+    let mut here = Queue::default();
+    let sent = here.sent(line("mine"), "mine", false);
+    here.answered(sent, &Delivery::Queued(turn("t1")), false);
+    here.missed_some();
+    here.begun(&turn("t1"));
+    here.over(&turn("t1"), TurnReason::Interrupted);
+    assert!(unread(&mut here).is_empty());
+
+    // The turn had begun by then.
+    let sent = here.sent(line("mine"), "mine", false);
+    here.answered(sent, &Delivery::Queued(turn("t2")), false);
+    here.begun(&turn("t2"));
+    here.missed_some();
+    here.over(&turn("t2"), TurnReason::Interrupted);
+    assert!(unread(&mut here).is_empty());
+
+    // Its beginning is not heard of.
+    let mut here = Queue::default();
+    let sent = here.sent(line("mine"), "mine", false);
+    here.answered(sent, &Delivery::Queued(turn("t1")), false);
+    here.listed(vec![waits("queue_1", "t1", "mine")]);
+    here.over(&turn("t1"), TurnReason::Interrupted);
+    assert!(unread(&mut here).is_empty());
+}
+
+/// A session at rest says nothing more of a turn, but the end of the one that refused a
+/// message can still be on its way.
+#[test]
+fn a_line_that_was_given_up_is_undecided_only_while_its_turn_may_end() {
+    let mut here = Queue::default();
+    let sent = here.sent(line("mine"), "mine", false);
+    here.answered(sent, &Delivery::Queued(turn("t1")), false);
+    here.begun(&turn("t1"));
+    assert!(here.is_undecided(None));
+    here.give_up();
+    assert!(!here.is_undecided(None));
+
+    let sent = here.sent(line("mine"), "mine", false);
+    here.answered(sent, &Delivery::Queued(turn("t2")), false);
+    here.listed(vec![waits("queue_1", "t2", "mine")]);
+    here.give_up();
+    assert!(here.is_undecided(None));
+    refuses(&mut here, "queue_1", Withdrawal::Interrupted);
+    here.give_up();
+    here.begun(&turn("t2"));
+    here.over(&turn("t2"), TurnReason::Interrupted);
+    assert_eq!(
+        unread(&mut here),
+        [("mine".to_owned(), TurnReason::Interrupted)]
     );
 }

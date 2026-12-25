@@ -10,7 +10,13 @@ use super::*;
 
 /// Store a session with one answer in `home`, and give its ID.
 pub(crate) fn saved(home: &Home, mock: &Mock) -> String {
+    saved_in(home.path(), home, mock)
+}
+
+/// [`saved`], of a session that works in `folder`.
+fn saved_in(folder: &Path, home: &Home, mock: &Mock) -> String {
     let ran = harness::command(home.path(), &mock.base_url())
+        .current_dir(folder)
         .args(["run", "say something"])
         .output()
         .expect("it runs");
@@ -41,7 +47,28 @@ fn two_terminals_that_open_a_session_at_once_show_the_same_one() {
     other.type_at("/quit\r");
     assert_eq!(other.wait_for_exit(), 0, "{}", other.last_words());
     eventually("the host ended", || !runs(host.pid));
-    drop(one);
+    assert_eq!(one.wait_for_exit(), 0, "{}", one.last_words());
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+/// Whoever is first ends the session for the other, which is leaving as well.
+#[test]
+fn two_terminals_that_leave_a_session_at_once_both_end_well() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer.")]);
+    let id = saved(&home, &mock);
+    let open = || Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let mut terminals = [open(), open()];
+    for terminal in &mut terminals {
+        terminal.wait_until_ready();
+        terminal.wait_for("The first answer.");
+    }
+    for terminal in &mut terminals {
+        terminal.type_at("/quit\r");
+    }
+    for terminal in &mut terminals {
+        assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    }
     eventually("nothing is left", || home.nothing_runs());
 }
 
@@ -138,6 +165,68 @@ fn a_project_is_asked_about_before_its_session_has_a_host() {
     let asked = mock.requests()[0].to_string();
     assert!(asked.contains("What the project knows."), "{asked}");
     home.host();
+    terminal.wait_until_idle();
+    terminal.type_at("/quit\r");
+    assert_eq!(terminal.wait_for_exit(), 0);
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+/// The host is told where the project's files were, so that it need not look for them again.
+/// One that is new since then was not there when the project was trusted, so its text must
+/// not reach a model.
+#[test]
+fn a_skill_that_came_after_the_terminal_looked_is_not_opened_by_the_host() {
+    let home = Home::new();
+    let slow = Reply {
+        delay_ms: 60_000,
+        ..says("Never heard.")
+    };
+    let mock = Mock::start(vec![
+        says("The first answer."),
+        slow,
+        says("The last answer."),
+    ]);
+    let project = project(&home);
+    let trusted = harness::command(home.path(), &mock.base_url())
+        .current_dir(&project)
+        .args(["trust", "grant"])
+        .output()
+        .expect("it runs");
+    assert!(trusted.status.success(), "{trusted:?}");
+    let id = saved_in(&project, &home, &mock);
+    let asked = mock.requests()[0].to_string();
+    assert!(asked.contains("What the project knows."), "{asked}");
+    // For as long as another process has the session, the terminal has no host.
+    let mut run = harness::command(home.path(), &mock.base_url())
+        .current_dir(&project)
+        .args(["run", &format!("--resume={id}"), "take your time"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it runs");
+    eventually("the run asks its model", || mock.received() == 2);
+    let program = harness::binary("servo-fixture");
+    let resume = ["session", "resume", &id];
+    let mut terminal = Terminal::of(&program, home.path(), &mock, &resume, |command| {
+        command.cwd(&project);
+    });
+    terminal.wait_for("Opening the session");
+
+    let new = project.join(".servo/skills/brand-new");
+    std::fs::create_dir(&new).expect("a skill's directory");
+    std::fs::write(
+        new.join("SKILL.md"),
+        "---\nname: brand-new\ndescription: Nobody has seen this.\n---\nBody.\n",
+    )
+    .expect("a skill");
+    run.kill().expect("it is ended");
+    run.wait().expect("it ended");
+
+    terminal.wait_for("were not loaded because it is not trusted");
+    terminal.type_at("say more\r");
+    terminal.wait_for("The last answer.");
+    let asked = mock.requests()[2].to_string();
+    assert!(!asked.contains("Nobody has seen this."), "{asked}");
     terminal.wait_until_idle();
     terminal.type_at("/quit\r");
     assert_eq!(terminal.wait_for_exit(), 0);

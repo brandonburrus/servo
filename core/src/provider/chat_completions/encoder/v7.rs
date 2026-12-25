@@ -152,25 +152,10 @@ fn wire_message(
     dialect: Dialect,
 ) -> Result<Value> {
     let mut wire = match message {
-        Message::User { content, .. } => match (content.as_slice(), marking) {
-            ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
-            (parts, marking) => {
-                let mut parts = parts
-                    .iter()
-                    .map(|part| wire_part(part, media))
-                    .collect::<Result<Vec<_>>>()?;
-                if marking == Some(true)
-                    && let Some(Value::Object(last)) = parts.last_mut()
-                    && last
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .is_some_and(|text| !text.is_empty())
-                {
-                    last.insert("cache_control".to_owned(), cache_control());
-                }
-                json!({ "role": "user", "content": parts })
-            }
-        },
+        Message::User { content, .. } => user_message(content, marking, media)?,
+        // The lines Servo puts around the words are one text with them, as the words of an
+        // agent are.
+        Message::Outside { content, .. } => user_message(&run_together(content), marking, media)?,
         Message::Developer { content } => json!({
             "role": "developer",
             "content": match marking {
@@ -287,6 +272,43 @@ fn wire_message(
         object.insert("name".to_owned(), json!(name));
     }
     Ok(wire)
+}
+
+fn user_message(content: &[ContentPart], marking: Option<bool>, media: &Media) -> Result<Value> {
+    let (parts, marking) = match (content, marking) {
+        ([ContentPart::Text { text }], None) => {
+            return Ok(json!({ "role": "user", "content": text }));
+        }
+        content_and_marking => content_and_marking,
+    };
+    let mut parts = parts
+        .iter()
+        .map(|part| wire_part(part, media))
+        .collect::<Result<Vec<_>>>()?;
+    if marking == Some(true)
+        && let Some(Value::Object(last)) = parts.last_mut()
+        && last
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    {
+        last.insert("cache_control".to_owned(), cache_control());
+    }
+    Ok(json!({ "role": "user", "content": parts }))
+}
+
+/// `content` with each run of texts in it made one.
+fn run_together(content: &[ContentPart]) -> Vec<ContentPart> {
+    let mut parts: Vec<ContentPart> = Vec::new();
+    for part in content {
+        match (parts.last_mut(), part) {
+            (Some(ContentPart::Text { text: said }), ContentPart::Text { text }) => {
+                said.push_str(text);
+            }
+            _ => parts.push(part.clone()),
+        }
+    }
+    parts
 }
 
 fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {

@@ -16,12 +16,12 @@
 //! did not read stays there until the actor queues it, and nothing logged after the end
 //! was steered into that turn.
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, TurnId, Withdrawal};
-use tokio::sync::OwnedMutexGuard;
+use servo_agent_sdk::{ContentPart, Error, Input, QueueId, Result, SessionId, TurnId, Withdrawal};
 
 use crate::attention::Moment;
 use crate::names::{Elsewhere, Names};
@@ -47,22 +47,43 @@ pub(crate) struct Accepted {
     pub(crate) elsewhere: Option<Elsewhere>,
 }
 
+/// A message that came over a connection, for as long as the session is handed it.
+#[derive(Default)]
+pub(crate) struct Remote {
+    /// What keeps back whatever comes after it, until it is [`handed_over`].
+    behind: Mutex<Option<Box<dyn Any + Send>>>,
+    /// The session it was typed in, when that is not this one.
+    typed_in: Option<SessionId>,
+}
+
+impl Remote {
+    pub(crate) fn new(behind: impl Send + 'static, typed_in: Option<SessionId>) -> Self {
+        Self {
+            behind: Mutex::new(Some(Box::new(behind))),
+            typed_in,
+        }
+    }
+}
+
 tokio::task_local! {
     /// Set while the session is handed a message that came over a connection, which is
     /// then in the log before its sender is answered even when it does not have to wait.
-    ///
-    /// It holds what keeps the next message from there back until this one is
-    /// [`handed_over`].
-    pub(crate) static REMOTE: Mutex<Option<OwnedMutexGuard<()>>>;
+    pub(crate) static REMOTE: Remote;
 }
 
 /// The session's task has the message, and so the order it came in, but its sender may
 /// have to wait minutes for an answer. What was sent after it is not kept back that long.
 pub(crate) fn handed_over() {
-    let _ = REMOTE.try_with(|next| {
-        let mut next = next.lock().unwrap_or_else(PoisonError::into_inner);
-        *next = None;
+    let _ = REMOTE.try_with(|remote| {
+        let mut behind = remote.behind.lock().unwrap_or_else(PoisonError::into_inner);
+        *behind = None;
     });
+}
+
+/// The session that the message at hand was typed in, if it came over a connection and says
+/// so. The outer `None` is a message from this process.
+pub(crate) fn typed_in() -> Option<Option<SessionId>> {
+    REMOTE.try_with(|remote| remote.typed_in.clone()).ok()
 }
 
 impl Accepted {
@@ -222,13 +243,14 @@ impl Steering {
         Ok(turn)
     }
 
-    /// The words of the oldest input still waiting with what they name, and what it is
-    /// listed as. It goes on waiting until it is [`read`](Self::read).
-    pub(crate) fn next(&self) -> Option<(String, Names, Option<QueueId>)> {
+    /// The words of the oldest input still waiting with what they name, where they came
+    /// from, and what it is listed as. It goes on waiting until it is [`read`](Self::read).
+    pub(crate) fn next(&self) -> Option<(String, Names, Option<String>, Option<QueueId>)> {
         let inbox = self.inbox();
         let waits = inbox.pending.front()?;
-        let text = waits.input.text.clone();
-        Some((text, waits.names(), waits.queue_id.clone()))
+        let Input { text, from, .. } = &waits.input;
+        let listed = waits.queue_id.clone();
+        Some((text.clone(), waits.names(), from.clone(), listed))
     }
 
     /// Take the oldest input for the turn, if it is still the one listed as `id`: a

@@ -336,3 +336,11 @@ fn an_input_names_only_what_its_ranges_say() {
     let input = Input::new("read @notes.txt").with_expand(vec![typed]);
     assert_eq!(&input.text[input.expand[0].clone()], "@notes.txt");
 }
+
+#[test]
+fn an_input_is_the_senders_own_unless_it_says_where_it_came_from() {
+    assert_eq!(Input::new("hi").from, None);
+    let from = Input::new("hi").with_from(Some("acme/app#7".to_owned()));
+    assert_eq!(from.from.as_deref(), Some("acme/app#7"));
+    assert_eq!(from.with_from(None), Input::new("hi"));
+}

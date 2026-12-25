@@ -881,3 +881,56 @@ async fn a_surface_draws_what_the_plugins_of_the_host_say_now() {
     eventually("and are as they were", || drawn() == idle).await;
     assert!(Arc::ptr_eq(&kept[0], &session.statuses()[0]));
 }
+
+/// The host asks a command's surface for a session the same way as it sends every surface
+/// to the session that took the place of this one. Their order on the wire tells them apart.
+#[tokio::test]
+async fn where_a_session_went_is_not_what_the_command_before_it_asked_for() {
+    let (mut host, session) = Scripted::join().await;
+    host.say(&[commands(&["do"])]).await;
+    eventually("it is told", || session.slash_commands().len() == 1).await;
+    let person = Arc::new(Person::who(&["shown"]));
+    let ending = start(&session, &person);
+    let run = host.asked("slash.run").await;
+    let to = |id: u64, session: &str| {
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "ui.switch",
+            "params": {"type": "stored", "id": session},
+        })
+    };
+    host.say(&[to(1, "sess_asked_for")]).await;
+    assert_eq!(host.answered(1).await["result"]["id"], "shown");
+    assert!(!session.is_moved());
+    let done = answer(&run, serde_json::json!({"outcome": "done"}));
+    host.say(&[done, to(2, "sess_next")]).await;
+    assert_eq!(host.answered(2).await["result"]["id"], "sess_next");
+    soon("it ends", ending).await.unwrap().expect("it is done");
+    assert!(session.is_moved());
+    let saw = person.saw();
+    assert!(
+        saw.len() == 1 && saw[0].contains("sess_asked_for"),
+        "{saw:?}"
+    );
+}
+
+/// A session that moved goes on elsewhere, however its connection ends. Once the surface has
+/// let go of it because nothing goes on, it is over all the same.
+#[tokio::test]
+async fn a_session_that_moved_has_ended_once_nothing_of_it_goes_on() {
+    let (mut host, session) = Scripted::join().await;
+    let moved = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "ui.switch",
+        "params": {"type": "stored", "id": "sess_next"},
+    });
+    host.say(&[moved]).await;
+    host.answered(1).await;
+    eventually("it is told", || session.is_moved()).await;
+    drop(host);
+    soon("the connection is lost", async {
+        while session.interrupt().await.is_ok() {}
+    })
+    .await;
+    assert!(!session.activity().ended, "it goes on elsewhere");
+    session.hang_up(true);
+    assert!(session.activity().ended, "its host was lost");
+}

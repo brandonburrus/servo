@@ -87,6 +87,7 @@ impl AsideSeed {
             matches!(
                 event.payload,
                 EventPayload::UserMessage { .. }
+                    | EventPayload::OutsideMessage { .. }
                     | EventPayload::DeveloperMessage { .. }
                     | EventPayload::AgentReport { .. }
                     | EventPayload::ShellFinished { .. }

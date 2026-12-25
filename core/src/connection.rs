@@ -14,6 +14,7 @@ mod client;
 mod completing;
 mod link;
 mod permission;
+mod placing;
 mod remote;
 mod server;
 mod services;
@@ -22,5 +23,6 @@ mod wire;
 
 pub use attendance::{Attendance, Door, Left};
 pub use client::{Answering, Client, Connected, FromHost, HostSaid};
-pub use remote::RemoteSession;
+pub use placing::{Asker, Goes, Placing};
+pub use remote::{RemoteSession, Waited};
 pub use server::{Listener, Server, socket_path};

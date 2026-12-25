@@ -24,9 +24,7 @@ async fn working() -> Desk {
     desk.ready().await;
     desk.sends("go");
     desk.until("sent", |desk| desk.host.took() == ["go"]).await;
-    desk.host.session().commit(CommittedPayload::TurnStarted {
-        turn_id: TurnId::new("turn"),
-    });
+    desk.host.session().begins();
     desk.until("running", |desk| desk.shared.app().turn.is_some())
         .await;
     desk

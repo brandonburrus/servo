@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use servo_agent_core::connection::{Attendance, Door, Left};
 use servo_agent_core::{Closer, LastTurn, OnDisconnect};
-use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{EndReason, SessionHandle, Sessions, TurnId};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
+use tokio_util::sync::CancellationToken;
 
 /// How often the session is looked at while nobody is there. No event says that it has become
 /// empty.
@@ -65,19 +65,11 @@ enum Lost {
 }
 
 impl Staying {
-    /// Keep the session for as long as it has a reason to run and `signals` brings none to
-    /// stop, and then end it. Says how it ended.
-    pub(super) async fn keep(mut self, signals: Option<SignalWatcher>) -> EndReason {
-        let stopped = async {
-            if let Some(mut signals) = signals
-                && signals.recv().await.is_some()
-            {
-                return;
-            }
-            std::future::pending().await
-        };
+    /// Keep the session for as long as it has a reason to run and nobody says `stop`, and
+    /// then end it. Says how it ended.
+    pub(super) async fn keep(mut self, stop: CancellationToken) -> EndReason {
         let (reason, _last) = tokio::select! {
-            () = stopped => (self.stopped(), None),
+            () = stop.cancelled() => (self.stopped(), None),
             over = self.until_over() => over,
         };
         let _ = self.sessions.close(self.session, reason).await;
@@ -100,6 +92,11 @@ impl Staying {
         // Whether what the user wants done for the terminal that was lost last is done.
         let mut settled = false;
         loop {
+            // Somebody else ended it. What it is served with can be held for longer, by the
+            // session that it took the place of.
+            if self.session.activity().ended {
+                return (EndReason::Completed, None);
+            }
             let now = *self.attendance.borrow_and_update();
             if now.surfaces > 0 {
                 (empty, settled) = (None, false);

@@ -1545,7 +1545,7 @@ impl RedactionFamily {
 /// out, which counts per string and so differs between a block and a run of
 /// blocks. Another redactor's notice stays, which only makes two results look
 /// different, and different results are treated as the unsafe case.
-fn without_notices(text: &str) -> String {
+pub(crate) fn without_notices(text: &str) -> String {
     let mut parts = text.split("\n[redacted ");
     let mut kept = parts.next().unwrap_or_default().to_owned();
     for part in parts {
@@ -1791,6 +1791,15 @@ impl RedactionPass {
         (copied > 0).then(|| redacted + &text[copied..])
     }
 
+    /// Redact a name in place. It stays one line, so nothing says how much was taken out.
+    pub(crate) fn name(&self, name: &mut String) -> bool {
+        let changed = self.text(name);
+        if changed {
+            *name = without_notices(name);
+        }
+        changed
+    }
+
     /// Redact an optional string in place.
     pub(crate) fn optional(&self, text: &mut Option<String>) -> bool {
         text.as_mut().is_some_and(|text| self.text(text))
@@ -1865,6 +1874,15 @@ impl RedactionPass {
         match message {
             Message::User { content, name } => {
                 let mut changed = self.optional(name);
+                for part in content {
+                    if let ContentPart::Text { text } = part {
+                        changed |= self.text(text);
+                    }
+                }
+                changed
+            }
+            Message::Outside { content, from } => {
+                let mut changed = self.name(from);
                 for part in content {
                     if let ContentPart::Text { text } = part {
                         changed |= self.text(text);

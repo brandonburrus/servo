@@ -808,6 +808,7 @@ fn opens_work(payload: &EventPayload) -> bool {
     matches!(
         payload,
         EventPayload::UserMessage { steered: false, .. }
+            | EventPayload::OutsideMessage { steered: false, .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::ShellStarted { .. }
     )
@@ -1060,6 +1061,15 @@ impl Fanout {
     pub fn title(&self) -> Option<String> {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.title.text.clone()
+    }
+
+    /// Call the session `title` before its log says so.
+    pub(crate) fn call(&self, title: &str) {
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.title.apply(&EventPayload::SessionRenamed {
+            title: title.to_owned(),
+            generated: false,
+        });
     }
 
     /// Whether the session has recorded something its owner did.

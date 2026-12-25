@@ -7,11 +7,11 @@ use futures::FutureExt as _;
 
 use super::scripted::Scripted;
 use super::*;
-use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::connection::{RemoteSession, Waited};
 use servo_agent_core::{ModelChoice, Providers, ReasoningProfile};
 use servo_agent_sdk::{
-    Attachment, CommittedPayload, Delivery, EventStream, HistoryPage, Input, ModelInfo,
-    PermissionAnswer, PermissionMode, SessionDriver as _, mention_block,
+    Attachment, BackgroundWakeEvent, CommittedPayload, Delivery, EventStream, HistoryPage, Input,
+    ModelInfo, PermissionAnswer, PermissionMode, SessionDriver as _, mention_block,
 };
 
 /// A remote session on `host`, and the host's end of its connection.
@@ -37,6 +37,8 @@ pub(super) async fn eventually(what: &str, wanted: impl Fn() -> bool) {
 async fn a_remote_session_says_of_itself_what_the_host_says() {
     let host = Host::start();
     let (session, _left) = joined(&host).await;
+    // Only a surface needs to know how many there are.
+    let shown = || host.session.activity().with_surfaces(Some(1));
     assert_eq!(session.id(), host.session.id());
     assert_eq!(session.depth(), 0);
     assert_eq!(session.model(), host.session.model());
@@ -45,7 +47,7 @@ async fn a_remote_session_says_of_itself_what_the_host_says() {
     assert_eq!(session.reasoning(), host.session.reasoning());
     assert_eq!(session.sandbox(), host.session.sandbox());
     assert_eq!(session.approval_report(), host.session.approval_report());
-    assert_eq!(session.activity(), host.session.activity());
+    assert_eq!(session.activity(), shown());
     assert_eq!(session.title(), None);
 
     session.send("hello".into()).await.expect("it is taken");
@@ -58,7 +60,7 @@ async fn a_remote_session_says_of_itself_what_the_host_says() {
     let last = soon("the turn ends", session.wait_idle()).await.unwrap();
     assert_eq!(last, host.session.wait_idle().await.unwrap());
     assert_eq!(last.text, "hello yourself");
-    assert_eq!(session.activity(), host.session.activity());
+    assert_eq!(session.activity(), shown());
 }
 
 /// The events of a turn that somebody else started arrive before the `state` that says so.
@@ -474,6 +476,43 @@ async fn a_message_is_steered_into_the_running_turn_or_queued() {
     assert_eq!(opened, joined);
 }
 
+/// Whether it opens a turn, is steered into it, or waits behind it, and however it is
+/// decided about afterwards.
+#[tokio::test]
+async fn text_from_elsewhere_is_sent_as_that() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let from = |name: &str, text: &str| Input::new(text).with_from(Some(name.to_owned()));
+    session.send(from("mail", "one")).await.expect("it starts");
+    host.model.reply(0).await;
+    session.steer(from("chat", "two")).await.expect("it joins");
+    session
+        .send(from("issue/7", "three"))
+        .await
+        .expect("queued");
+    let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    let waits = watched.moment.queue.last().expect("it waits");
+    assert_eq!(waits.text, "from issue/7: three");
+    invalid(session.take_queued(&waits.id).await, "issue/7");
+    let refused = session.send(from("two words", "four")).await;
+    invalid(refused, "40 letters, digits, and -_./#:");
+
+    for n in 0..3 {
+        host.model.say(n, "done").await;
+    }
+    soon("the turns end", session.wait_idle()).await.unwrap();
+    let log = session.history(u64::MAX, 100).await.unwrap().events;
+    let came: Vec<_> = log
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::OutsideMessage { from, steered, .. } => Some((from.as_str(), *steered)),
+            EventPayload::UserMessage { .. } => panic!("the owner wrote nothing: {event:?}"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(came, [("mail", false), ("chat", true), ("issue/7", false)]);
+}
+
 #[tokio::test]
 async fn files_go_with_a_message_and_do_not_come_back() {
     let host = Host::start();
@@ -564,6 +603,49 @@ async fn a_message_that_two_clients_take_goes_to_one_of_them() {
     soon("the turn ends", one.wait_idle()).await.unwrap();
     let log = one.history(u64::MAX, 100).await.unwrap();
     assert_eq!(names::said(&log.events), ["go"]);
+}
+
+/// Once a write fails the session records nothing more, and so tells no event of the turns
+/// that follow. They end all the same.
+#[tokio::test]
+async fn a_session_whose_log_failed_is_idle_when_its_turns_are_over() {
+    for in_a_turn in [false, true] {
+        let host = Host::start();
+        let (session, _left) = joined(&host).await;
+        session.send("go".into()).await.expect("it is taken");
+        host.model.reply(0).await;
+        if !in_a_turn {
+            host.model.say(0, "yes").await;
+            soon("the turn ends", session.wait_idle()).await.unwrap();
+        }
+        host.disk_full.store(true, Ordering::SeqCst);
+        if in_a_turn {
+            host.model.say(0, "yes").await;
+            soon("the turn ends", session.wait_idle()).await.unwrap();
+        }
+        let first = host
+            .session
+            .activity()
+            .last
+            .expect("it ended")
+            .turn_id
+            .clone();
+        host.owner
+            .closer
+            .wake(&BackgroundWakeEvent::new(Vec::new()));
+        let theirs = || {
+            host.session
+                .activity()
+                .last
+                .map(|last| last.turn_id.clone())
+        };
+        eventually("another turn is over", || theirs() != Some(first.clone())).await;
+        let ours = || session.activity().last.map(|last| last.turn_id.clone());
+        eventually("that is told", || ours() == theirs()).await;
+        let last = soon("it is idle", session.wait_idle()).await.unwrap();
+        assert_eq!(Some(last.turn_id), theirs());
+        assert!(!session.activity().busy);
+    }
 }
 
 /// Only the surface knows which names the person typed, and only the host has the files.
@@ -886,6 +968,55 @@ async fn stopping_ends_the_session_and_gives_its_last_events() {
 }
 
 #[tokio::test]
+async fn a_session_is_waited_for_until_it_is_finished() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    let nothing = soon("it is known", session.until_finished()).await;
+    assert_eq!(nothing, Waited::Finished(None), "nothing has run");
+
+    let first = session.send("go".into()).await.unwrap();
+    let second = session.send("and again".into()).await.unwrap();
+    assert!(session.until_finished().now_or_never().is_none());
+    host.model.say(0, "one").await;
+    // The message behind it is still to be answered.
+    let finished = {
+        let waited = session.until_finished();
+        futures::pin_mut!(waited);
+        host.model.reply(1).await;
+        assert!(waited.as_mut().now_or_never().is_none());
+        host.model.say(1, "two").await;
+        soon("it is finished", waited).await
+    };
+    assert_eq!(finished, Waited::Finished(Some(second)));
+    assert_ne!(finished, Waited::Finished(Some(first)));
+}
+
+/// Whoever waits is told the end of a session apart from the end of its host.
+#[tokio::test]
+async fn a_wait_ends_with_the_session_and_with_its_host() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.send("go".into()).await.unwrap();
+    let (other, _left) = joined(&host).await;
+    let (waited, stopped) = tokio::join!(
+        soon("the wait ends", session.until_finished()),
+        soon("it ends", other.stop()),
+    );
+    stopped.expect("it ends");
+    assert_ne!(waited, Waited::Lost, "it was ended");
+    let again = soon("it is known", session.until_finished()).await;
+    assert_eq!(again, Waited::Ended);
+
+    let lost = Mute::lose(None, |session| async move {
+        match session.until_finished().await {
+            Waited::Lost => Err::<(), _>(Error::Other("it was lost".to_owned())),
+            _ => Ok(()),
+        }
+    });
+    assert_eq!(lost.await.message(), "it was lost");
+}
+
+#[tokio::test]
 async fn a_session_that_another_client_ends_is_over_for_all() {
     let host = Host::start();
     let (one, _left) = joined(&host).await;
@@ -1125,5 +1256,20 @@ async fn a_session_that_was_let_go_has_ended_only_if_it_does_not_go_on() {
         .expect("it ends");
     eventually("it is told", || surface.activity().ended).await;
     surface.leave().await.expect("there is nothing to leave");
+    assert!(surface.activity().ended);
+}
+
+/// Its process was killed, so nothing goes on, whatever a surface that is lost would leave
+/// it to.
+#[tokio::test]
+async fn a_session_whose_host_is_lost_does_not_go_on_when_it_is_let_go() {
+    let host = Host::start();
+    let (surface, serving) = joined(&host).await;
+    serving.abort();
+    soon("the connection is lost", async {
+        while surface.interrupt().await.is_ok() {}
+    })
+    .await;
+    surface.hang_up(true);
     assert!(surface.activity().ended);
 }

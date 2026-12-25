@@ -21,8 +21,8 @@ pub(super) enum Pressed {
     /// It waits until then for the lines that show to be in the list of the session: the
     /// person means what they see.
     Waits(Ask, Instant),
-    /// The message it is for was asked for.
-    Takes,
+    /// This message was asked for, which the session may have given up by now.
+    Takes(Found),
 }
 
 /// Why the session did not do with a message what it was asked to.
@@ -111,8 +111,8 @@ impl Attended<'_> {
                 self.monitor.watch(Arc::clone(self.session));
             }
             // A second `Enter` finds it taken already.
-            Ask::Take(found) if !matches!(self.pressed, Some(Pressed::Takes)) => {
-                self.pressed = Some(Pressed::Takes);
+            Ask::Take(found) if !matches!(self.pressed, Some(Pressed::Takes(_))) => {
+                self.pressed = Some(Pressed::Takes(found.clone()));
                 self.call(Kind::Ask, |session| async move {
                     let taken = of(&*session, &found.id, session.take_queued(&found.id)).await;
                     Came::Queue(Answer::Taken { found, taken })
@@ -160,11 +160,20 @@ impl Attended<'_> {
         if found.unsent {
             return self.shared.app().open_left(found);
         }
-        self.pressed = Some(Pressed::Takes);
+        self.pressed = Some(Pressed::Takes(found.clone()));
         self.call(Kind::Ask, |session| async move {
             let taken = of(&*session, &found.id, session.take_queued(&found.id)).await;
             Came::Queue(Answer::Opened { found, end, taken })
         });
+    }
+
+    /// Let go of the key that is not done yet, for there is no prompt any more to open its
+    /// message in. The words of one that was asked for are kept to be recalled: the session
+    /// may not have it any more, and what it answers comes too late.
+    pub(super) fn keep_taken(&mut self) {
+        if let Some(Pressed::Takes(found)) = self.pressed.take() {
+            self.shared.app().recall(&found.typed().text);
+        }
     }
 
     /// Nothing was found for a key. That is only news when a line shows.

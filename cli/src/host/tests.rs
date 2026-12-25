@@ -237,7 +237,8 @@ fn a_host_has_no_file_once_the_session_is_free() {
             let second = launch(Command::new(program(&root)), &asked(stored()), SOON).await;
             assert!(matches!(second, Ok(Launched::Locked)), "{second:?}");
             let record = files(&root).find(&ready.session).expect("read");
-            let title = record.expect("it is still there").title;
+            let record = record.expect("it is still there");
+            let title = record.title;
             assert_eq!(title.as_deref(), Some("tidy the shed"));
 
             let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
@@ -256,6 +257,7 @@ fn a_host_has_no_file_once_the_session_is_free() {
             });
             session.stop().await.expect("it ends");
             assert!(!looking.join().expect("it looked"));
+            eventually("the host is gone", || !runs(record.pid)).await;
         },
     );
 }

@@ -2604,6 +2604,37 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A summarizer reads it, so it is told whose words these are not.
+#[tokio::test]
+async fn reading_context_says_where_a_message_from_elsewhere_came_from() {
+    let dir = tempdir("child-context-text-outside");
+    let shared = super::SharedContext::default();
+    let part = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let message = Message::outside(
+        "acme/app#7",
+        vec![
+            part("Not the owner's.\n"),
+            part("it crashes"),
+            part("\n[ends]"),
+        ],
+    );
+    shared.sync_transcript(&[TranscriptEntry::new(Some("msg_2".into()), message)]);
+    let current = CurrentSession {
+        lineage: Lineage {
+            hosting: Hosting::new("sess_parent".into(), 0, &dir).with_context(shared),
+            ..lineage(&dir)
+        },
+    };
+    let text = current.context_text(&["msg_2".into()]).await;
+    assert_eq!(
+        text.expect("readable"),
+        "[msg_2 outside, from acme/app#7]\nNot the owner's.\nit crashes\n[ends]\n"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn only_text_over_the_limit_loses_its_middle() {
     let fits = "x".repeat(super::READ_LIMIT);
@@ -2917,4 +2948,11 @@ fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
         &RedactionBoundary::default(),
     );
     assert_eq!(default.model_role, None);
+}
+
+#[test]
+fn an_answer_to_text_from_elsewhere_is_not_taken_from_before_it() {
+    let asked = Message::outside("acme/app#7", Vec::new());
+    let messages = [Message::user("one"), Message::assistant("first"), asked];
+    assert_eq!(since(&messages, 0), None);
 }

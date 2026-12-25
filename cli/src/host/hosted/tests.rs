@@ -1,3 +1,6 @@
+mod environment;
+mod moving;
+
 use std::path::Path;
 use std::time::Duration;
 

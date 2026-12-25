@@ -7,8 +7,8 @@ use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{
     CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, FrontendHost,
     PermissionAnswer, PermissionCause, PermissionItem, PermissionMode, PermissionModeSource,
-    PermissionPattern, PermissionReport, PermissionVerdict, Result, SessionDriver, SessionHandle,
-    SessionRef, SessionSnapshot, StreamItem, ThemeAdmin, ThemeList, Transcript,
+    PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, Result, SessionDriver,
+    SessionHandle, SessionRef, SessionSnapshot, StreamItem, ThemeAdmin, ThemeList, Transcript,
 };
 
 use super::super::*;
@@ -137,6 +137,7 @@ async fn attended<'a>(
         signals: Arc::new(Signals::raised()),
         stream,
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor: Monitor::default(),
@@ -441,7 +442,7 @@ async fn a_mode_that_cannot_be_changed_is_reported_and_stays() {
 
 fn project_asks_for_manual() -> PermissionReport {
     let mut report = PermissionReport::default();
-    report.project_mode = Some((PermissionMode::Manual, ".servo.json".to_owned()));
+    report.project_mode = Some(ProjectMode::new(PermissionMode::Manual, ".servo.json"));
     report
 }
 
@@ -625,7 +626,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
             app.waiting.push(crate::held::Line {
                 draft: crate::input::Draft {
                     text: text.to_owned(),
-                    pasted: Vec::new(),
+                    ..crate::input::Draft::default()
                 },
                 alternate: false,
             });

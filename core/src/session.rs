@@ -69,6 +69,7 @@ use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::names::{self, Elsewhere, FirstNames, Names};
+use crate::outside;
 use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
@@ -722,6 +723,8 @@ pub(crate) enum TurnOrigin {
         refused: Option<Error>,
         /// What they named in it.
         names: Names,
+        /// Where it came from, when these are not the owner's words.
+        from: Option<String>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -735,6 +738,14 @@ impl TurnOrigin {
     fn queue_id(&self) -> Option<&QueueId> {
         match self {
             Self::User { queue_id, .. } => queue_id.as_ref(),
+            Self::Developer { .. } | Self::Mail => None,
+        }
+    }
+
+    /// Where the turn's message came from, if that is not the owner.
+    fn from(&self) -> Option<&str> {
+        match self {
+            Self::User { from, .. } => from.as_deref(),
             Self::Developer { .. } | Self::Mail => None,
         }
     }
@@ -788,6 +799,9 @@ pub struct Session {
     redaction: RedactionBoundary,
     /// Where the names in a message are looked up.
     names: names::Lookup,
+    /// The name the owner gave the session this one takes the place of, which goes into the
+    /// log with the first record.
+    called: Option<String>,
     /// The record that names this session, and the latch that says it is written.
     ///
     /// Shared with the handle a command spawns children through, because a child
@@ -936,10 +950,12 @@ impl Session {
         settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
-        shell: Shell,
+        mut shell: Shell,
         emitter: Emitter,
         written: bool,
     ) -> Self {
+        let place = Place::default();
+        shell.lent_by(place.tree.attached_env());
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
         Self {
@@ -954,6 +970,7 @@ impl Session {
                 root: PathBuf::from(&settings.cwd),
                 protected: shell.posture().protected_paths,
             }),
+            called: None,
             settings,
             prompt,
             prompt_sha256,
@@ -970,7 +987,7 @@ impl Session {
             reasoning: ReasoningMemory::new(),
             ids: Ids::new(),
             turn: TurnState::new(),
-            place: Place::default(),
+            place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_usage: None,
@@ -1203,6 +1220,7 @@ impl Session {
             place.tree.clone(),
             self.settings.session_id.clone(),
         )));
+        self.shell.lent_by(place.tree.attached_env());
         self.place = place;
     }
 
@@ -1770,11 +1788,20 @@ impl Session {
     /// What the first commit writes: `session.created` for the model in use,
     /// then, when levels were chosen on other models before the first message,
     /// the switches that replay them and the return to this one. `session.created`
-    /// holds one level, so a resume would otherwise forget the rest.
+    /// holds one level, so a resume would otherwise forget the rest. The name comes
+    /// last, for a session that had one before it had a log.
     fn identity_records(&self) -> Vec<CommittedPayload> {
         let current = (self.settings.provider.clone(), self.settings.model.clone());
         let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         records.extend(self.reasoning.records(&self.settings, &current));
+        records.extend(
+            self.called
+                .clone()
+                .map(|title| CommittedPayload::SessionRenamed {
+                    title,
+                    generated: false,
+                }),
+        );
         records
     }
 
@@ -1998,6 +2025,18 @@ impl Session {
         self.names.set_first(first);
     }
 
+    /// Call this session what its owner called the one it takes the place of. It is said of
+    /// the session from here on, and recorded once there is a log to record it in.
+    pub fn set_name(&mut self, title: String) {
+        self.called = Some(title);
+        self.identity.seal(self.identity_records());
+    }
+
+    /// The name that is to be recorded with the first record.
+    pub(crate) fn called(&self) -> Option<&str> {
+        self.called.as_deref()
+    }
+
     /// Where names are looked up, shared with the handles that take messages.
     pub(crate) fn lookup(&self) -> names::Lookup {
         self.names.clone()
@@ -2152,6 +2191,7 @@ impl Session {
         // Adopt the surviving background service only once nothing fallible is
         // left: a failed reload must leave the old shell's service untouched.
         refresh.shell.adopt_background(self.shell.background());
+        refresh.shell.lent_by(self.place.tree.attached_env());
         self.shell = refresh.shell;
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
@@ -2438,6 +2478,7 @@ impl Session {
             queue_id: None,
             refused: None,
             names: Names::default(),
+            from: None,
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -2462,6 +2503,7 @@ impl Session {
             sent: message.sent,
             queue_id: message.queue_id,
             refused,
+            from: message.input.from,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -2672,24 +2714,26 @@ impl Session {
     }
 
     /// Run the user-message point, with configured handlers seeing the edits the
-    /// plugin hooks made to the input.
+    /// plugin hooks made to the input. Input that came `from` somewhere else is said to be
+    /// from outside, whatever its `source`.
     async fn user_message_hooks(
         &self,
         input: &mut String,
         source: &str,
+        from: Option<&str>,
         cancel: &CancellationToken,
     ) -> Verdict {
-        let (edited, verdict) = self
-            .hooks
-            .run_user_message(UserMessageInput::new(std::mem::take(input)), Some(cancel))
-            .await;
+        let from = from.map(str::to_owned);
+        let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
+        let (edited, verdict) = self.hooks.run_user_message(read, Some(cancel)).await;
         *input = edited.input;
         if !matches!(verdict, Verdict::Continue) {
             return verdict;
         }
         let mut payload = self.hook_payload(HookPoint::UserMessage);
         payload.prompt = Some(input.clone());
-        payload.source = Some(source.to_owned());
+        payload.source = Some(if from.is_some() { "outside" } else { source }.to_owned());
+        payload.name = from;
         self.hooks.observe(payload, Some(cancel)).await
     }
 
@@ -3110,7 +3154,8 @@ impl Session {
         )
     }
 
-    /// Commit `text` as a message from the person and add it to the transcript.
+    /// Commit `text` as a message from the person and add it to the transcript, or as one
+    /// `from` somewhere else, which the model is told is not theirs.
     ///
     /// The one place a person's words enter the log, so the message that opens a
     /// turn and one steered into it are redacted and recorded alike. `steered` says
@@ -3120,6 +3165,7 @@ impl Session {
     /// `attachments` are the stored files that came with it. They go first, ahead
     /// of the text, which is how the model reads them and how an endpoint expects
     /// them; redaction is a text pass and never reads them.
+    #[allow(clippy::too_many_arguments)]
     fn record_user_message(
         &mut self,
         mut text: String,
@@ -3127,25 +3173,41 @@ impl Session {
         steered: bool,
         sent: Option<Moment>,
         queue_id: Option<QueueId>,
+        mut from: Option<String>,
     ) -> String {
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
         if let Some(sent) = sent
             && self.depth() == 0
+            && from.is_none()
         {
             self.place.tree.attention().owner_spoke(sent);
         }
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
+            if let Some(from) = &mut from {
+                pass.name(from);
+            }
         }
         let msg_id = MsgId::from(self.mint("msg"));
-        let mut content = attachments;
-        content.push(ContentPart::Text { text: text.clone() });
-        let payload = CommittedPayload::UserMessage {
-            msg_id,
-            content,
-            steered,
-            queue_id,
+        let payload = match from {
+            Some(from) => CommittedPayload::OutsideMessage {
+                msg_id,
+                content: outside::fenced(&from, attachments, text.clone()),
+                from,
+                steered,
+                queue_id,
+            },
+            None => {
+                let mut content = attachments;
+                content.push(ContentPart::Text { text: text.clone() });
+                CommittedPayload::UserMessage {
+                    msg_id,
+                    content,
+                    steered,
+                    queue_id,
+                }
+            }
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -3216,7 +3278,7 @@ impl Session {
     fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
         let mut left_out = BTreeSet::new();
         for message in messages {
-            let Message::User { content, .. } = message else {
+            let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
                 continue;
             };
             for part in content {
@@ -3248,7 +3310,9 @@ impl Session {
             messages
                 .iter()
                 .filter_map(|message| match message {
-                    Message::User { content, .. } => Some(content),
+                    Message::User { content, .. } | Message::Outside { content, .. } => {
+                        Some(content)
+                    }
                     _ => None,
                 })
                 .flatten()
@@ -3303,7 +3367,7 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((text, names, queue_id)) = self.turn.steering.next()
+            && let Some((text, names, from, queue_id)) = self.turn.steering.next()
         {
             // An interrupt while it is read leaves it as it was typed, for the turn that
             // the task driving the session makes of it.
@@ -3324,7 +3388,9 @@ impl Session {
             };
             let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
-                let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
+                let verdict = self
+                    .user_message_hooks(&mut text, "steered", from.as_deref(), cancel)
+                    .await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
                 // cannot be committed as though they had: it stays as typed, for
@@ -3350,7 +3416,14 @@ impl Session {
                 self.warn_blocked_user_message(&verdict);
                 return ControlFlow::Break(verdict);
             }
-            self.record_user_message(text, message.files, true, message.sent, message.queue_id);
+            let Accepted {
+                input,
+                files,
+                sent,
+                queue_id,
+                ..
+            } = message;
+            self.record_user_message(text, files, true, sent, queue_id, input.from);
             self.warn_unread(warning);
             delivered = true;
         }
@@ -3564,7 +3637,9 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Option<Turn> {
         if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
-            let verdict = self.user_message_hooks(text, "user", cancel).await;
+            let verdict = self
+                .user_message_hooks(text, "user", origin.from(), cancel)
+                .await;
             if cancel.is_cancelled() {
                 return Some(self.finish_unread(turn_id, origin).await);
             }
@@ -3599,16 +3674,23 @@ impl Session {
     /// Commit the message that opens a turn.
     fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
         match origin {
-            TurnOrigin::User { sent, queue_id, .. } => {
+            TurnOrigin::User {
+                sent,
+                queue_id,
+                from,
+                ..
+            } => {
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
-                // brings a person's history with it and keeps the title it has.
-                let first = !self
-                    .transcript
-                    .entries()
-                    .iter()
-                    .any(|entry| matches!(entry.message, Message::User { .. }));
-                let text = self.record_user_message(text, attachments, false, sent, queue_id);
+                // brings a person's history with it and keeps the title it has. One that
+                // began with text from somewhere else is called by where that came from,
+                // which a title a model made of it would not say.
+                let written = |message: &Message| {
+                    matches!(message, Message::User { .. } | Message::Outside { .. })
+                };
+                let entries = self.transcript.entries();
+                let first = from.is_none() && !entries.iter().any(|entry| written(&entry.message));
+                let text = self.record_user_message(text, attachments, false, sent, queue_id, from);
                 if first {
                     self.title_from(&text);
                 } else {
@@ -4896,9 +4978,13 @@ fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
     }
 }
 
-/// Whether a message from the person holds an attachment.
+/// Whether a message holds an attachment that came with it.
 fn carries_attachment(message: &Message) -> bool {
-    matches!(message, Message::User { content, .. } if content.iter().any(|part| attachment_of(part).is_some()))
+    matches!(
+        message,
+        Message::User { content, .. } | Message::Outside { content, .. }
+            if content.iter().any(|part| attachment_of(part).is_some())
+    )
 }
 
 /// What the model is told in place of an attachment it is declared not to take.

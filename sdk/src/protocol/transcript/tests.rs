@@ -149,3 +149,45 @@ fn two_moves_are_told_as_one_and_a_move_back_is_not_told() {
     back.apply(&said("after"));
     assert!(notes(&back).is_empty());
 }
+
+#[test]
+fn a_message_from_elsewhere_is_read_as_one_and_never_as_the_users() {
+    let mut transcript = Transcript::new();
+    let said = |id: &str, text: &str, steered: bool| EventPayload::OutsideMessage {
+        msg_id: MsgId::from(id),
+        content: vec![ContentPart::Text {
+            text: text.to_owned(),
+        }],
+        from: "acme/app#7".to_owned(),
+        steered,
+        queue_id: None,
+    };
+    let change = transcript.apply(&said("msg_1", "it \u{1b}[31mcrashes", false));
+    assert_eq!((change.first_changed, change.appended), (Some(0), 1));
+    transcript.apply(&said("msg_2", "still", true));
+
+    let snapshot = transcript.snapshot();
+    let read = |text: &str| {
+        let text = text.to_owned();
+        Message::outside("acme/app#7", vec![ContentPart::Text { text }])
+    };
+    assert_eq!(snapshot.messages, [read("it crashes"), read("still")]);
+    assert!(!transcript.is_steered(&MsgId::from("msg_1")));
+    assert!(transcript.is_steered(&MsgId::from("msg_2")));
+}
+
+#[test]
+fn a_message_from_elsewhere_comes_after_word_of_a_move() {
+    let mut transcript = Transcript::new();
+    transcript.apply(&moved("/a", "/b"));
+    transcript.apply(&EventPayload::OutsideMessage {
+        msg_id: MsgId::from("msg_1"),
+        content: Vec::new(),
+        from: "mail".to_owned(),
+        steered: false,
+        queue_id: None,
+    });
+    let messages = transcript.snapshot().messages;
+    assert!(messages[0].text().starts_with(FOLDER_MOVED_NOTE));
+    assert_eq!(messages[1], Message::outside("mail", Vec::new()));
+}

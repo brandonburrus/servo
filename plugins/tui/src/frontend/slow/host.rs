@@ -212,6 +212,7 @@ impl SlowHost {
             mode: Mutex::default(),
             title: Mutex::default(),
             shown: AtomicBool::default(),
+            ended: Mutex::default(),
         });
         opened.push(Arc::clone(&session));
         Opened::new(session)
@@ -366,9 +367,16 @@ pub(super) struct SlowSession {
     pub(super) title: Mutex<Option<String>>,
     /// Whether the surface has asked for it to be put on screen.
     shown: AtomicBool,
+    ended: Mutex<bool>,
 }
 
 impl SlowSession {
+    /// Say no more, as a session does whose host is gone.
+    pub(super) fn ends(&self) {
+        *lock(&self.ended) = true;
+        self.tree.falls_silent();
+    }
+
     fn does(&self, what: impl Into<String>) {
         lock(&self.did).push(what.into());
     }
@@ -394,7 +402,9 @@ impl SessionRef for SlowSession {
     }
 
     fn activity(&self) -> Activity {
-        self.tree.activity()
+        let activity = self.tree.activity();
+        let ended = activity.ended || *lock(&self.ended);
+        activity.with_ended(ended)
     }
 
     fn standing(&self) -> Standing {

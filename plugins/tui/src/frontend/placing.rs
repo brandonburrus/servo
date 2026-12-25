@@ -11,10 +11,11 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    EndReason, Error, EventStream, Input, Opened, Placed, Result, SessionHandle, SessionSurfaces,
+    EndReason, Error, EventStream, Input, Opened, Placed, Result, SessionControl, SessionHandle,
+    SessionSurfaces,
 };
 
-use super::command::{Job, Ran};
+use super::command::{Job, Ran, Refused};
 use super::{Attended, Beside, SEND_AGAIN, STEER_AGAIN, apply_presentation, ended_as};
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
@@ -29,6 +30,9 @@ pub(super) const PLACING: &str = "Preparing the session";
 
 /// What the surface says while a session is read before it is shown.
 pub(super) const OPENING: &str = "Opening the session";
+
+/// What to do about a session that is gone before it is known where it belongs.
+const GONE: &str = "run servo again";
 
 /// Something to send, once the session is where it belongs.
 #[derive(Debug)]
@@ -103,9 +107,32 @@ impl Attended<'_> {
             self.shared.app().placed = true;
             return self.send_now(outgoing);
         };
+        self.places(control, Some(outgoing));
+    }
+
+    /// Go to the session that took the place of this one, when that is why it says no more:
+    /// another surface can have sent it its first message. Says whether that is looked at.
+    /// It is also how a session that is lost is told from one that has ended.
+    pub(super) fn follows(&mut self) -> bool {
+        if self.followed {
+            return false;
+        }
+        let Some(control) = self.caps.control.clone() else {
+            return false;
+        };
+        self.followed = true;
+        self.dirty = true;
+        // Still why the session went, if it went nowhere.
+        let fell = self.fell.take();
+        self.places(control, None);
+        self.fell = fell;
+        true
+    }
+
+    fn places(&mut self, control: Arc<dyn SessionControl>, outgoing: Option<Outgoing>) {
         // What was said before this stays with the session that is left.
         self.shared.app().begin_placing();
-        self.begins(Job::Place(Some(outgoing)), None);
+        self.begins(Job::Place(outgoing), None);
         self.on_a_thread(
             |died| Ran::Placed(Err(Error::Other(died))),
             |_, session| async move { Ran::Placed(control.before_first_send(&session).await) },
@@ -121,6 +148,11 @@ impl Attended<'_> {
                     &error,
                     "nothing was sent; press Enter to try placing the session again",
                 );
+                // For when the session is gone, and nobody can try that.
+                self.fell = Some(Refused {
+                    problem: error.to_string(),
+                    hint: crate::error_hint::hint(&error, GONE),
+                });
                 let mut app = self.shared.app();
                 let Some(outgoing) = outgoing else {
                     return app.report(error.to_string(), hint);
@@ -227,7 +259,8 @@ impl Attended<'_> {
         // Taken off the old session now that nothing can keep the new one from the screen.
         app.blocks.extend(said.into_iter().flatten());
         let own = self.shared.app().take_own();
-        let left = self.left_behind(&own);
+        // One that moved goes on as this one.
+        let left = (!moved).then(|| self.left_behind(&own)).flatten();
         app.blocks.extend(own);
         if let Some(left) = left {
             app.feedback(left);
@@ -305,7 +338,7 @@ impl Attended<'_> {
         self.reads(stream);
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();
-        self.pressed = None;
+        self.keep_taken();
         self.stopped = false;
         self.monitor.put_away();
         // Closed once the replacement is up, so nothing running is lost to a switch that

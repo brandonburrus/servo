@@ -27,7 +27,7 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
     Writer {
         mode,
         stream: true,
-        context: context(),
+        context: Some(context()),
         out_ink: Ink::of(Palette::none()),
         err_ink: Ink::of(Palette::none()),
         out: Vec::new(),
@@ -237,7 +237,7 @@ fn an_answer_is_drawn_after_the_output_queued_before_it() {
             commands: CommandLevel::Output,
         },
         stream: true,
-        context: context(),
+        context: Some(context()),
         out_ink: Ink::of(Palette::none()),
         err_ink: Ink::of(Palette::none()),
         out: Slow(log.clone(), Duration::from_millis(20)),
@@ -1434,7 +1434,7 @@ fn a_line_of_the_log_that_was_not_written_is_remembered() {
         let mut writer = Writer {
             mode,
             stream: true,
-            context: context(),
+            context: Some(context()),
             out_ink: Ink::of(Palette::none()),
             err_ink: Ink::of(Palette::none()),
             out: Gone,

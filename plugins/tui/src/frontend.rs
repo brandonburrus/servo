@@ -253,6 +253,7 @@ async fn attend(
         signals,
         stream,
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor,
@@ -290,6 +291,8 @@ struct Attended<'a> {
     /// Whether the session said the last it will. A command can close it before it shows
     /// the next one, as removing the worktree it works in does.
     over: bool,
+    /// Whether it was asked where the session went, once that said the last it will.
+    followed: bool,
     /// Why the last command failed, for whoever finds that the session went with it.
     fell: Option<command::Refused>,
     /// The mode chosen while a command, or what puts another session up, was at work.
@@ -356,7 +359,7 @@ impl Attended<'_> {
         loop {
             // First, so that a line that waited for a command is let go by how it ended.
             self.finish()?;
-            if self.over && self.running.is_none() {
+            if self.over && self.running.is_none() && !self.follows() {
                 break;
             }
             self.answer_leaving();
@@ -459,6 +462,7 @@ impl Attended<'_> {
     fn reads(&mut self, next: EventStream) {
         self.stream = next;
         self.over = false;
+        self.followed = false;
     }
 
     /// Send the next line that was held, once it can go, and say whether anything was
@@ -711,8 +715,12 @@ impl Attended<'_> {
             }
         }
         // Looked at on every pass, and the clock makes one of those at every tick.
+        // A message that was refused before it had a turn has no end to wait for.
+        let turnless = !self.shared.app().is_owed_a_turn();
         let settling = self.monitor.settling.as_ref();
-        if settling.is_some_and(|settling| settling.patience.over()) {
+        if settling.is_some_and(|settling| {
+            settling.patience.over() || (turnless && settling.outcome.is_none())
+        }) {
             self.settle();
         }
         // A prompt a locked send left owed is stored on any pass that finds
@@ -877,7 +885,7 @@ impl Attended<'_> {
                 self.send_placed(Outgoing::Skills { input, steer });
             }
             Action::Interrupt => {
-                self.stopped = self.shared.app().queue.is_owed_an_answer();
+                self.stopped = self.shared.app().is_undecided();
                 self.call(Kind::Ask, |session| async move {
                     Came::Done {
                         done: session.interrupt().await,
@@ -1060,6 +1068,8 @@ impl Attended<'_> {
         // surface last, which can be a command that is still at work.
         self.shared.give_back().await;
         self.shared.app().hang_up();
+        // First, for what its message was changed to is kept with the edit.
+        self.keep_taken();
         self.shared.app().keep_edit();
         self.keep_refused();
         let mut unclosed = Vec::new();

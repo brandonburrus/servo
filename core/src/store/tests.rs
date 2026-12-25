@@ -2087,6 +2087,53 @@ fn a_title_is_folded_without_bidi_controls_from_either_source() {
     }
 }
 
+fn from_elsewhere(seq: u64, from: &str, words: &str) -> Event {
+    let part = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    Event::committed(
+        seq,
+        "2026-12-09T10:00:01.000Z",
+        CommittedPayload::OutsideMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![part("Not the owner's.\n"), part(words), part("\n[ends]")],
+            from: from.to_owned(),
+            steered: false,
+            queue_id: None,
+        },
+    )
+}
+
+/// Every listing draws it, so it says that these are not the owner's words.
+#[test]
+fn a_session_that_began_with_text_from_elsewhere_is_called_by_where_it_came_from() {
+    let id = named("titled");
+    let first = from_elsewhere(2, "acme/app#7", "it \u{202e}crashes\nat the start");
+    let (meta, _) = rebuild_meta(&id, std::slice::from_ref(&first));
+    assert_eq!(meta.title.as_deref(), Some("from acme/app#7: it crashes"));
+    let (meta, _) = rebuild_meta(&id, &[first, user(3, "fix that")]);
+    assert_eq!(meta.title.as_deref(), Some("from acme/app#7: it crashes"));
+
+    let (meta, _) = rebuild_meta(&id, &[from_elsewhere(2, "mail\u{1b}[2J", " \n")]);
+    assert_eq!(meta.title.as_deref(), Some("from mail"), "it says nothing");
+    let long = "x".repeat(200);
+    let (meta, _) = rebuild_meta(&id, &[from_elsewhere(2, "mail", &long)]);
+    let title = meta.title.expect("a title");
+    assert_eq!(title.chars().count(), TITLE_CHARS);
+    assert!(title.starts_with("from mail: xxx"), "{title}");
+}
+
+#[test]
+fn text_from_elsewhere_does_not_rename_a_session_that_has_a_title() {
+    let id = named("titled");
+    let events = [
+        user(2, "fix the parser"),
+        from_elsewhere(3, "mail", "hello"),
+    ];
+    let (meta, _) = rebuild_meta(&id, &events);
+    assert_eq!(meta.title.as_deref(), Some("fix the parser"));
+}
+
 #[test]
 fn a_first_line_of_only_bidi_controls_is_not_the_title() {
     let message = user(2, "\u{202e}\u{2069}\nthe real line");
@@ -4030,6 +4077,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         expand: Vec::new(),
         steering: false,
         front: false,
+        from: None,
     };
     let queued = Event::committed(2, "2026-12-18T10:00:00.000Z", queued);
     append(&dir, &jsonl(&[created(&id, "/work"), queued.clone()]));

@@ -4,23 +4,28 @@
 
 mod commands;
 mod ending;
+mod environment;
+mod keychain;
 mod leaving;
 mod listing;
+mod moving;
 mod opening;
 mod paging;
 mod relay;
 mod resuming;
+mod sending;
 mod stopping;
 mod surviving;
 mod switching;
 mod terminal;
+mod waiting;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
-use servo_agent_core::host::{HostFiles, HostRecord, ProgramCopies};
+use servo_agent_core::host::{HostFile, HostFiles, HostRecord, ProgramCopies};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};

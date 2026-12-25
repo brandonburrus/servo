@@ -113,6 +113,28 @@ async fn a_host_can_find_the_session_taken_or_fail_in_its_own_words() {
     assert_eq!(failed.message(), "no such model (name another)");
 }
 
+/// It has nothing left to do but to end, and is not cut off at that.
+#[tokio::test]
+async fn a_host_that_has_said_why_there_is_no_session_ends_by_itself() {
+    for last_words in [
+        r#""locked""#,
+        r#"{"failed":{"problem":"no such model","hint":"name another"}}"#,
+    ] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let ended = dir.path().join("ended");
+        let script = format!(
+            "echo running; echo '{last_words}'; sleep 0.3; : > {}",
+            ended.display()
+        );
+        drop(launch(host(&script), &start(), SOON).await);
+        let give_up = Instant::now() + SOON;
+        while !ended.exists() {
+            assert!(Instant::now() < give_up, "it was ended after {last_words}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
 /// Whatever goes wrong before a host is ready, the caller hears of it in time and no
 /// process is left.
 #[tokio::test]

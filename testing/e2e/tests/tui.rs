@@ -3094,6 +3094,10 @@ fn a_budget_reaches_an_open_session_with_a_reload() {
     surface.wait_for(SETTLED);
     surface.type_at("go on\r");
     surface.wait_for("budget reached: 3 of 3 requests");
+    // The model never had it, so it is the person's to send again or to drop.
+    surface.wait_for("\u{2502} go on");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("\u{2502} go on");
     surface.wait_for(SETTLED);
 
     limit(4);
@@ -3410,6 +3414,21 @@ fn a_turn_blocked_on_the_keychain_says_it_is_waiting() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A home whose keychain is open, while another servo has the turn at it: gives back the
+/// keychain, and the lock which that turn is.
+fn keychain_of_another(home: &Path, mock: &Mock) -> (std::path::PathBuf, std::fs::File) {
+    let backend = locked_keychain(home, mock);
+    std::fs::remove_file(&backend).expect("no pipe");
+    std::fs::write(
+        &backend,
+        r#"{"servo-agent/provider/mock":"sk-surface-e2e"}"#,
+    )
+    .expect("an open keychain");
+    let lock = std::fs::File::create(home.join(".servo/secrets-index.lock")).expect("a lock file");
+    lock.lock().expect("a free lock");
+    (backend, lock)
+}
+
 /// The keychain can be held up by the prompt of another servo, whose lock is waited for.
 /// That is a wait for the person all the same.
 #[test]
@@ -3419,17 +3438,7 @@ fn a_turn_behind_the_keychain_prompt_of_another_servo_says_it_is_waiting() {
         text: Some("my turn now".to_owned()),
         ..Reply::default()
     }]);
-    let backend = locked_keychain(scratch.path(), &mock);
-    // The keychain itself is open. Only the turn at it is not this one's yet.
-    std::fs::remove_file(&backend).expect("no pipe");
-    std::fs::write(
-        &backend,
-        r#"{"servo-agent/provider/mock":"sk-surface-e2e"}"#,
-    )
-    .expect("an open keychain");
-    let lock = std::fs::File::create(scratch.path().join(".servo/secrets-index.lock"))
-        .expect("a lock file");
-    lock.lock().expect("a free lock");
+    let (backend, lock) = keychain_of_another(scratch.path(), &mock);
     let mut surface = start_locked(scratch.path(), &mock, &backend);
     surface.wait_for(SETTLED);
     surface.type_at("hello\r");
@@ -3443,8 +3452,46 @@ fn a_turn_behind_the_keychain_prompt_of_another_servo_says_it_is_waiting() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// Nobody needs the key once the person has left, however they do, and whoever has the
+/// keychain can keep it for hours.
+#[test]
+fn leaving_at_the_keychain_does_not_wait_for_it() {
+    type Leave = fn(&mut Surface) -> i32;
+    let leaves: [Leave; 2] = [
+        |surface| {
+            surface.type_at("/quit\r");
+            surface.wait_for("Still running: 1 turn");
+            surface.stop_and_leave()
+        },
+        |surface| {
+            signal(surface, "-TERM");
+            surface.wait_for_exit()
+        },
+    ];
+    for leave in leaves {
+        for ours in [false, true] {
+            let scratch = tempfile::TempDir::new().expect("a scratch directory");
+            let mock = Mock::start(Vec::new());
+            let (backend, _lock) = match ours {
+                true => (locked_keychain(scratch.path(), &mock), None),
+                false => {
+                    let (backend, lock) = keychain_of_another(scratch.path(), &mock);
+                    (backend, Some(lock))
+                }
+            };
+            let mut surface = start_locked(scratch.path(), &mock, &backend);
+            surface.wait_for(SETTLED);
+            surface.type_at("hello\r");
+            surface.wait_for(KEYCHAIN_WAIT);
+            assert_eq!(leave(&mut surface), 3, "our own prompt: {ours}");
+            assert_eq!(mock.received(), 0);
+        }
+    }
+}
+
 /// The surface still reads keys while the keychain is locked: what is typed shows in
-/// the field, and Ctrl-C stops the turn without a request being made.
+/// the field, and Ctrl-C stops the turn without a request being made. The message comes
+/// back ahead of what was typed.
 #[test]
 fn a_turn_blocked_on_the_keychain_can_be_stopped() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -3458,13 +3505,23 @@ fn a_turn_blocked_on_the_keychain_can_be_stopped() {
     surface.type_at("/qu");
     surface.wait_for("/qu");
     // Keys are answered in order, so the turn has been told to stop once what was
-    // typed after the Ctrl-C is on screen.
+    // typed after the Ctrl-C is in the field. The menu has had the word all along.
     surface.type_at("\u{3}it");
-    surface.wait_for("/quit");
+    surface.wait_for("\u{2502} hello");
+    surface.wait_for("\u{2502} /quit");
+    let shown = surface.screen.text();
+    let row = |line: &str| shown.lines().position(|row| row.contains(line));
+    assert_eq!(
+        row("\u{2502} /quit"),
+        row("\u{2502} hello").map(|row| row + 1)
+    );
 
     unlock(&backend);
     surface.wait_until_gone(KEYCHAIN_WAIT);
-    surface.type_at("\r");
+    surface.wait_until_idle();
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("\u{2502} hello");
+    surface.type_at("/quit\r");
     surface.wait_for_exit();
     assert_eq!(mock.received(), 0, "a stopped turn asks nothing");
 }
@@ -3487,14 +3544,15 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.wait_for("Steering Messages");
 
     surface.type_at("\u{3}");
-    surface.wait_for("2 messages were not sent because you asked to stop");
+    surface.wait_for("3 messages were not sent because you asked to stop");
     surface.wait_until_gone("Queued Messages");
     let shown = surface.screen.text();
     assert_eq!(shown.matches("not sent").count(), 1, "{shown}");
     let row = |line: &str| shown.lines().position(|row| row.contains(line));
-    let queued = row("\u{2502} queued words").expect("it is back in the prompt");
-    assert_eq!(row("\u{2502} steered words"), Some(queued + 1), "{shown}");
-    let log = session_log(scratch.path());
+    let first = row("\u{2502} hello").expect("it is back in the prompt");
+    assert_eq!(row("\u{2502} queued words"), Some(first + 1), "{shown}");
+    assert_eq!(row("\u{2502} steered words"), Some(first + 2), "{shown}");
+    let log = session_log_with_children(scratch.path());
     assert!(!log.contains("words"), "{log}");
 
     unlock(&backend);
@@ -3503,7 +3561,7 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.wait_until_idle();
     assert_eq!(
         last_message(&mock.requests()[0]).1,
-        "queued words\nsteered words"
+        "hello\nqueued words\nsteered words"
     );
     assert_eq!(mock.received(), 1);
     surface.type_at("/quit\r");
@@ -6090,18 +6148,26 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         .to_string_lossy()
         .into_owned();
     surface.wait_for(&format!("agents/{first}"));
-    let sessions = std::fs::read_dir(home.join(".servo/sessions"))
-        .expect("the session store")
-        .filter_map(|entry| {
-            let meta = entry.expect("an entry").path().join("meta.json");
-            std::fs::read_to_string(meta).ok()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        sessions.len(),
-        1,
-        "the unused session left nothing: {sessions:?}"
-    );
+    let stored = || {
+        std::fs::read_dir(home.join(".servo/sessions"))
+            .expect("the session store")
+            .filter_map(|entry| {
+                let meta = entry.expect("an entry").path().join("meta.json");
+                std::fs::read_to_string(meta).ok()
+            })
+            .collect::<Vec<_>>()
+    };
+    // It is closed behind the one that took its place.
+    let deadline = Instant::now() + PATIENCE;
+    let mut sessions = stored();
+    while sessions.len() > 1 {
+        assert!(
+            Instant::now() < deadline,
+            "the unused one is kept: {sessions:?}"
+        );
+        surface.settle(Duration::from_millis(10));
+        sessions = stored();
+    }
     assert!(
         sessions[0].contains(&*made[0].to_string_lossy()),
         "{}",

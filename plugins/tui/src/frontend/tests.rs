@@ -2800,6 +2800,7 @@ pub(super) fn attended_on<'a>(
         signals: Arc::new(signals),
         stream: Box::pin(futures::stream::pending()),
         over: false,
+        followed: false,
         fell: None,
         chosen: None,
         monitor: Monitor::default(),
@@ -3413,7 +3414,7 @@ pub(super) fn hold(shared: &Shared, text: &str) {
     shared.app().waiting.push(crate::held::Line {
         draft: crate::input::Draft {
             text: text.to_owned(),
-            pasted: Vec::new(),
+            ..crate::input::Draft::default()
         },
         alternate: false,
     });
