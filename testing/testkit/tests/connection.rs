@@ -4,6 +4,8 @@
 //! stream, so these tests hold the client's end and assert only on that. The session
 //! behind the host's end is a real one with a scripted model.
 
+#[path = "connection/agent_questions.rs"]
+mod agent_questions;
 #[path = "connection/agents.rs"]
 mod agents;
 #[path = "connection/commands.rs"]

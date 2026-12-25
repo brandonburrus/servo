@@ -15,6 +15,7 @@ use servo_agent_sdk::{
     ApprovalDecision, Capabilities, Denial, ExecChild, Executor, ExecutorInfo, ExitStatus,
     FileAccess, FileRule, Grant, PathGlob, PermissionAccess, Signal, SpawnSpec,
 };
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
@@ -465,6 +466,20 @@ enum Entries {
     Held,
 }
 
+impl Entries {
+    /// Say so to whoever waits, and give back what keeps them waiting.
+    fn come(self, there: oneshot::Sender<()>) -> Option<oneshot::Sender<()>> {
+        match self {
+            Self::Written => {
+                there.send(()).expect("it is waited for");
+                None
+            }
+            Self::Dropped => None,
+            Self::Held => Some(there),
+        }
+    }
+}
+
 /// Only what is in the config is recorded as "always", and a write that takes its time
 /// cannot hold up an interrupt.
 #[tokio::test(start_paused = true)]
@@ -486,7 +501,7 @@ async fn always_is_recorded_once_its_entries_are_there_and_for_the_session_other
 
         let answering = async {
             let id = log.question(0).await;
-            let (written, there) = tokio::sync::oneshot::channel();
+            let (written, there) = oneshot::channel();
             let globs = vec![PermissionPattern::command("sleep")];
             owner
                 .resolve_permission_always(&id, globs, there)
@@ -499,14 +514,7 @@ async fn always_is_recorded_once_its_entries_are_there_and_for_the_session_other
             // The turn has looked by now, and waits.
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert!(log.answers().is_empty(), "nothing is recorded yet");
-            match entries {
-                Entries::Written => {
-                    written.send(()).expect("it is waited for");
-                    None
-                }
-                Entries::Dropped => None,
-                Entries::Held => Some(written),
-            }
+            entries.come(written)
         };
         let (turn, _held) = tokio::join!(session.send("go", &cancel), answering);
 
@@ -1151,4 +1159,490 @@ async fn a_command_the_owner_typed_is_not_stopped_by_a_file_entry() {
 
     assert_eq!(guard.approved(), [["everything"]]);
     assert!(log.questions().is_empty());
+}
+
+/// A session somebody is at, and what its agents share with it.
+struct Above {
+    session: Session,
+    shared: Arc<Permissions>,
+    log: Log,
+    tree: crate::Tree,
+}
+
+impl Above {
+    fn new(permissions: &PermissionsConfig, asks: bool) -> Self {
+        let log = Log::default();
+        let session = session(&[], permissions, asks, &log);
+        Self {
+            shared: session.permissions(),
+            session,
+            log,
+            tree: crate::Tree::new(),
+        }
+    }
+
+    /// Agent `id` of it, which holds a slot.
+    async fn agent(&self, id: &str, commands: &[&str], log: &Log) -> Session {
+        let seat = self.tree.seat();
+        seat.take(crate::tree::Turnstile::Starting).await;
+        let mut agent = session(commands, &PermissionsConfig::default(), false, log);
+        agent.join(crate::Place {
+            tree: self.tree.clone(),
+            seat: Some(seat),
+            agent: Some(servo_agent_sdk::AskingAgent::new(id, "tidy up")),
+            ..crate::Place::default()
+        });
+        agent.inherit_permissions(Arc::clone(&self.shared));
+        agent
+    }
+
+    fn answer(&self, id: &PermissionId, answer: PermissionAnswer) {
+        self.session
+            .approvals()
+            .resolve_permission(id, answer)
+            .expect("the question is pending");
+    }
+}
+
+/// An agent's question is its owner's to answer, so it is asked and recorded in the
+/// session they have open, under the agent's name. Its own log holds only the command.
+#[tokio::test]
+async fn an_agents_question_goes_to_the_owner_of_the_session_above_it() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let log = Log::default();
+    let mut agent = above.agent("2.1", &["touch /dev/null"], &log).await;
+
+    let answering = async {
+        let id = above.log.question(0).await;
+        above.answer(&id, PermissionAnswer::Once);
+    };
+    tokio::join!(run(&mut agent), answering);
+
+    assert_eq!(log.started(), ["touch /dev/null"]);
+    assert!(log.questions().is_empty() && log.answers().is_empty());
+    let payloads = above.log.payloads();
+    let asked = payloads.iter().find_map(|payload| match payload {
+        EventPayload::PermissionRequested { agent, call_id, .. } => Some((agent, call_id)),
+        _ => None,
+    });
+    let Some((Some(asker), None)) = asked else {
+        panic!("it names the agent and none of its calls: {asked:?}");
+    };
+    assert_eq!(
+        (asker.id.as_str(), asker.label.as_str()),
+        ("2.1", "tidy up")
+    );
+    assert!(
+        asker
+            .dir
+            .as_deref()
+            .is_some_and(|dir| Path::new(dir).is_absolute())
+    );
+    assert_eq!(
+        above.log.answers(),
+        [(PermissionDecision::Once, ApprovalBy::User, None)]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_is_told_why_the_owner_refused_it() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+
+    let answering = async {
+        let id = above.log.question(0).await;
+        above.answer(
+            &id,
+            PermissionAnswer::deny(Some("not that file".to_owned())),
+        );
+    };
+    tokio::join!(run(&mut agent), answering);
+
+    assert!(log.started().is_empty());
+    let refusals = log.refusals();
+    assert!(refusals[0].contains("the owner refused"), "{refusals:?}");
+    assert!(refusals[0].contains("not that file"), "{refusals:?}");
+}
+
+/// A tree full of agents that wait for the owner must not keep the others from
+/// starting.
+#[tokio::test]
+async fn an_agent_holds_no_slot_while_the_owner_decides() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    above.tree.set_slots(1);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+
+    let other = async {
+        let id = above.log.question(0).await;
+        let seat = above.tree.seat();
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            seat.take(crate::tree::Turnstile::Starting),
+        )
+        .await
+        .expect("the slot is free");
+        above.answer(&id, PermissionAnswer::Once);
+        // The agent needs it back before it asks the model again.
+        seat.release();
+    };
+    let (turn, ()) = tokio::join!(run(&mut agent), other);
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+}
+
+/// Two agents wait, and the owner allows what the first one asked for the session.
+#[tokio::test]
+async fn one_answer_for_the_session_settles_every_question_it_covers() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let logs = [Log::default(), Log::default(), Log::default()];
+    let mut first = above.agent("1", &["touch /dev/null"], &logs[0]).await;
+    let mut second = above.agent("2", &["touch /dev/zero"], &logs[1]).await;
+    let mut third = above.agent("3", &["mkdir /dev/null"], &logs[2]).await;
+
+    let answering = async {
+        above.log.question(2).await;
+        let asked = |command: &str| {
+            let questions = above.log.questions();
+            let found = questions.into_iter().find(|(_, line, _)| line == command);
+            found.expect("it was asked").0
+        };
+        let touch = PermissionPattern::command("touch *");
+        above.answer(
+            &asked("touch /dev/null"),
+            PermissionAnswer::Session(vec![touch]),
+        );
+        while logs[1].started().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(above.log.answers().len(), 2, "the third still waits");
+        above.answer(&asked("mkdir /dev/null"), PermissionAnswer::deny(None));
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(
+            run(&mut first),
+            run(&mut second),
+            run(&mut third),
+            answering
+        )
+    })
+    .await
+    .expect("nobody is left waiting");
+
+    assert_eq!(logs[1].started(), ["touch /dev/zero"]);
+    assert_eq!(
+        above.log.answers(),
+        [
+            (PermissionDecision::Session, ApprovalBy::User, None),
+            (PermissionDecision::Session, ApprovalBy::User, None),
+            (PermissionDecision::Deny, ApprovalBy::User, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_is_stopped_takes_its_question_with_it() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+    let cancel = CancellationToken::new();
+
+    let stopping = async {
+        let id = above.log.question(0).await;
+        cancel.cancel();
+        id
+    };
+    let (turn, id) = tokio::join!(agent.send("go", &cancel), stopping);
+    turn.expect("the turn ends");
+
+    assert!(log.started().is_empty());
+    let answers = above.log.answers();
+    assert!(
+        matches!(
+            answers.as_slice(),
+            [(PermissionDecision::Deny, ApprovalBy::Policy, Some(_))]
+        ),
+        "{answers:?}"
+    );
+    let late = above
+        .session
+        .approvals()
+        .resolve_permission(&id, PermissionAnswer::Once);
+    assert!(late.is_err(), "nothing is left to answer");
+}
+
+/// Whoever answered an agent was told that it counts, as for the session's own question.
+/// The turn that is stopped is the agent's, and the record is the session's above it.
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_came_before_the_agent_was_stopped_stands_and_nothing_runs() {
+    use PermissionDecision::{Always, Once, Session as ForSession};
+    for (written, recorded) in [
+        (None, Once),
+        (Some(Entries::Written), Always),
+        (Some(Entries::Dropped), ForSession),
+        (Some(Entries::Held), ForSession),
+    ] {
+        let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+        let log = Log::default();
+        let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+        let cancel = CancellationToken::new();
+
+        let answering = async {
+            let id = above.log.question(0).await;
+            let Some(entries) = written else {
+                above.answer(&id, PermissionAnswer::Once);
+                cancel.cancel();
+                return None;
+            };
+            let (there, waits) = oneshot::channel();
+            let globs = vec![PermissionPattern::command("touch")];
+            let owner = above.session.approvals();
+            owner
+                .resolve_permission_always(&id, globs, waits)
+                .expect("pending");
+            cancel.cancel();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(above.log.answers().is_empty(), "nothing is recorded yet");
+            entries.come(there)
+        };
+        let (turn, _held) = tokio::join!(agent.send("go", &cancel), answering);
+
+        turn.expect("the turn ends");
+        assert!(log.started().is_empty(), "{recorded:?}");
+        assert_eq!(above.log.answers(), [(recorded, ApprovalBy::User, None)]);
+        let remembered = above.shared.report(false).answers.len();
+        assert_eq!(remembered, usize::from(recorded == ForSession));
+    }
+}
+
+/// An answer to one question covers another. One that has an answer of its own by then
+/// keeps it, and one that has none takes no other after.
+#[tokio::test]
+async fn a_question_that_another_answer_covers_is_settled_once() {
+    for claimed in [true, false] {
+        let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+        let logs = [Log::default(), Log::default()];
+        let mut first = above.agent("1", &["touch /dev/null"], &logs[0]).await;
+        let mut second = above.agent("2", &["touch /dev/zero"], &logs[1]).await;
+        let owner = above.session.approvals();
+        let always = |id: &PermissionId| {
+            let (there, waits) = oneshot::channel();
+            let globs = vec![PermissionPattern::command("touch /dev/zero")];
+            let taken = owner.resolve_permission_always(id, globs, waits);
+            taken.map(|()| there)
+        };
+
+        let answering = async {
+            above.log.question(1).await;
+            let questions = above.log.questions();
+            let asked = |line: &str| {
+                let found = questions.iter().find(|(_, asked, _)| asked == line);
+                found.expect("it was asked").0.clone()
+            };
+            let (one, two) = (asked("touch /dev/null"), asked("touch /dev/zero"));
+            let there = claimed.then(|| always(&two).expect("it is pending"));
+            let all = vec![PermissionPattern::command("touch *")];
+            above.answer(&one, PermissionAnswer::Session(all));
+            while logs[0].started().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let Some(there) = there else {
+                while logs[1].started().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert!(always(&two).is_err(), "it has been settled");
+                return;
+            };
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(above.log.answers().len(), 1, "its entry is not there yet");
+            there.send(()).expect("it is waited for");
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(run(&mut first), run(&mut second), answering)
+        })
+        .await
+        .expect("nobody is left waiting");
+
+        let second = if claimed {
+            PermissionDecision::Always
+        } else {
+            PermissionDecision::Session
+        };
+        assert_eq!(logs[1].started(), ["touch /dev/zero"]);
+        assert_eq!(
+            above.log.answers(),
+            [
+                (PermissionDecision::Session, ApprovalBy::User, None),
+                (second, ApprovalBy::User, None),
+            ]
+        );
+    }
+}
+
+/// A question that another answer may cover is looked at again, which takes a moment. An
+/// answer of its own that comes in that moment counts, and whoever gave it is told so.
+#[tokio::test]
+async fn an_answer_given_while_its_question_is_looked_at_again_counts() {
+    for moments in 0..60 {
+        let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+        let logs = [Log::default(), Log::default()];
+        let mut first = above.agent("1", &["touch /dev/null"], &logs[0]).await;
+        let mut second = above.agent("2", &["touch /dev/zero"], &logs[1]).await;
+        let owner = above.session.approvals();
+
+        let answering = async {
+            above.log.question(1).await;
+            let questions = above.log.questions();
+            let asked = |line: &str| {
+                let found = questions.iter().find(|(_, asked, _)| asked == line);
+                found.expect("it was asked").0.clone()
+            };
+            let all = vec![PermissionPattern::command("touch *")];
+            above.answer(&asked("touch /dev/null"), PermissionAnswer::Session(all));
+            for _ in 0..moments {
+                tokio::task::yield_now().await;
+            }
+            owner.resolve_permission(&asked("touch /dev/zero"), PermissionAnswer::Once)
+        };
+        let (.., taken) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(run(&mut first), run(&mut second), answering)
+        })
+        .await
+        .expect("nobody is left waiting");
+
+        let second = if taken.is_ok() {
+            PermissionDecision::Once
+        } else {
+            PermissionDecision::Session
+        };
+        assert_eq!(
+            above.log.answers(),
+            [
+                (PermissionDecision::Session, ApprovalBy::User, None),
+                (second, ApprovalBy::User, None),
+            ],
+            "after {moments}: {taken:?}"
+        );
+    }
+}
+
+/// With nobody at the session above there is nobody to ask, and the refusal stays in
+/// the agent's own log.
+#[tokio::test]
+async fn an_agent_of_a_session_nobody_is_at_is_refused() {
+    let above = Above::new(&config(PermissionMode::Manual, &[]), false);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+
+    run(&mut agent).await;
+
+    assert!(above.log.questions().is_empty());
+    assert_eq!(
+        log.answers(),
+        [(PermissionDecision::Deny, ApprovalBy::Policy, None)]
+    );
+    assert!(log.refusals()[0].contains("nobody can give it"));
+}
+
+/// What the sandbox stopped an agent at is the owner's question too, and allowing the
+/// file for the session runs the agent's command again.
+#[tokio::test]
+async fn a_guarded_file_an_agent_ran_into_is_asked_about_above_it() {
+    let above = Above::new(&guarding(&[("/guarded/**", PermissionVerdict::Ask)]), true);
+    let guard = Guard::refusing(&["/guarded/a"]);
+    let logs = [Log::default(), Log::default()];
+    let mut agents = Vec::new();
+    for (id, log) in ["1", "2"].into_iter().zip(&logs) {
+        let mut agent = session_over(
+            Arc::new(guard.clone()),
+            &["echo ran"],
+            &PermissionsConfig::default(),
+            ApprovalReport::new(ApprovalPolicy::Never),
+            log,
+        );
+        agent.join(crate::Place {
+            tree: above.tree.clone(),
+            agent: Some(servo_agent_sdk::AskingAgent::new(id, "tidy up")),
+            ..crate::Place::default()
+        });
+        agent.inherit_permissions(Arc::clone(&above.shared));
+        agents.push(agent);
+    }
+    let [first, second] = agents.as_mut_slice() else {
+        unreachable!("two were made");
+    };
+
+    let answering = async {
+        above.log.question(1).await;
+        let (id, ..) = above.log.questions().remove(0);
+        let file = PermissionPattern::file("/guarded/a", PermissionAccess::Write);
+        above.answer(&id, PermissionAnswer::Session(vec![file]));
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(run(first), run(second), answering)
+    })
+    .await
+    .expect("one answer is enough");
+
+    assert_eq!(above.log.reruns(), 2);
+    for log in &logs {
+        let results = log.results();
+        assert!(results[0].1.contains("The owner allowed it"), "{results:?}");
+    }
+}
+
+/// A hook answers for an agent before its owner is troubled, and the agent's own log
+/// says so.
+#[tokio::test]
+async fn a_hook_answers_an_agents_question_before_its_owner() {
+    struct Allows;
+
+    #[async_trait]
+    impl servo_agent_sdk::ConfiguredHook for Allows {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::PermissionRequest
+        }
+
+        fn handler_id(&self) -> String {
+            "command#0".to_owned()
+        }
+
+        fn timeout(&self) -> Duration {
+            crate::DEFAULT_HOOK_TIMEOUT
+        }
+
+        async fn call(
+            &self,
+            _: servo_agent_sdk::HookPayload,
+            _: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            Ok(servo_agent_sdk::HookOutcome::Allow {
+                reason: "fine".to_owned(),
+            })
+        }
+    }
+
+    let above = Above::new(&config(PermissionMode::Manual, &[]), true);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+    agent.hooks = crate::HookChain::new(
+        &[servo_agent_sdk::RegisteredHook::configured(
+            "gate",
+            Arc::new(Allows),
+        )],
+        &std::collections::BTreeMap::new(),
+        "sess_1".into(),
+        std::env::temp_dir(),
+        agent.emitter.clone(),
+    );
+
+    run(&mut agent).await;
+
+    assert_eq!(log.started(), ["touch /dev/null"]);
+    assert!(above.log.questions().is_empty());
+    assert_eq!(
+        log.answers(),
+        [(PermissionDecision::Once, ApprovalBy::Hook, None)]
+    );
 }

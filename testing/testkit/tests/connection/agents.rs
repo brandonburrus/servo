@@ -18,8 +18,8 @@ use super::*;
 
 /// One opening of an agent's session.
 #[derive(Clone)]
-struct Opening {
-    model: Arc<Model>,
+pub(super) struct Opening {
+    pub(super) model: Arc<Model>,
     /// The session as its own commands have it.
     ops: Arc<dyn SessionOps>,
     fanout: Arc<Fanout>,
@@ -35,6 +35,8 @@ struct Team {
     opened: tokio::sync::Notify,
     /// What the next sessions run.
     hooks: Mutex<Vec<RegisteredHook>>,
+    /// What decides the commands of the session, and of its agents with it.
+    permissions: Mutex<Option<Arc<Permissions>>>,
 }
 
 impl Team {
@@ -46,6 +48,7 @@ impl Team {
             logs: Mutex::default(),
             opened: tokio::sync::Notify::new(),
             hooks: Mutex::default(),
+            permissions: Mutex::default(),
         })
     }
 
@@ -123,6 +126,9 @@ impl ChildHost for Team {
         let (depth, place) = (open.child.depth, open.child.place.clone());
         let parent = Some(open.child.parent);
         let (mut session, fanout, model) = self.session(&id, depth, parent, place.clone());
+        if let Some(permissions) = &*self.permissions.lock().unwrap() {
+            session.inherit_permissions(Arc::clone(permissions));
+        }
         let ops = CurrentSession::handle(
             Hosting::new(id, depth, self.cwd.clone())
                 .with_identity(session.identity())
@@ -154,8 +160,10 @@ impl ChildHost for Team {
 }
 
 /// A host whose session can start agents.
-struct Tree {
-    host: Host,
+pub(super) struct Tree {
+    pub(super) host: Host,
+    /// What the session above the agents has recorded.
+    pub(super) top: Arc<Fanout>,
     team: Arc<Team>,
     /// The session as its own commands have it.
     ops: Arc<dyn SessionOps>,
@@ -163,18 +171,25 @@ struct Tree {
 
 impl Tree {
     fn new() -> Self {
-        Self::keeping(RedactionBoundary::default(), None)
+        Self::keeping(RedactionBoundary::default(), None, None)
     }
 
-    /// A tree that tells nobody what `redaction` takes out.
-    fn keeping(redaction: RedactionBoundary, permissions: Option<&PermissionsConfig>) -> Self {
+    /// A tree that tells nobody what `redaction` takes out, and writes what the owner
+    /// always allows to `config`.
+    pub(super) fn keeping(
+        redaction: RedactionBoundary,
+        permissions: Option<&PermissionsConfig>,
+        config: Option<Arc<dyn ConfigAdmin>>,
+    ) -> Self {
         let team = Team::new();
         let id = SessionId::from("sess_top");
         let place = Place::default();
         let (mut session, fanout, model) = team.session(&id, 0, None, place.clone());
         session.set_redaction(redaction.clone());
         if let Some(permissions) = permissions {
-            session.set_permissions(Arc::new(Permissions::new(permissions)));
+            let permissions = Arc::new(Permissions::new(permissions));
+            session.set_permissions(Arc::clone(&permissions));
+            *team.permissions.lock().unwrap() = Some(permissions);
             session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
         }
         let children = team.children.clone();
@@ -192,6 +207,7 @@ impl Tree {
         );
         session.set_session_handle(Arc::clone(&ops));
         let hosted = CurrentSession::surface(hosting, child_host, emitter, children.clone());
+        let top = Arc::clone(&fanout);
         let started = servo_agent_core::start(session, hosted, children, fanout);
         let owner = Arc::new(Owner {
             closer: started.closer,
@@ -199,7 +215,10 @@ impl Tree {
             adornments: Vec::new(),
             statuses: Vec::new(),
         });
-        let frontend = FrontendHost::new(owner as Arc<dyn Sessions>);
+        let mut frontend = FrontendHost::new(owner as Arc<dyn Sessions>);
+        if let Some(config) = config {
+            frontend = frontend.with_config(config);
+        }
         let host = Host {
             cwd: team.cwd.clone(),
             server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
@@ -207,11 +226,16 @@ impl Tree {
             sink: RecordingSink::new(),
             session: started.session,
         };
-        Self { host, team, ops }
+        Self {
+            host,
+            top,
+            team,
+            ops,
+        }
     }
 
     /// Start an agent on `task`, and give its first opening: the `n`th of the tree.
-    async fn agent(&self, task: &str, n: usize) -> Opening {
+    pub(super) async fn agent(&self, task: &str, n: usize) -> Opening {
         start(&self.ops, task).await;
         self.team.opening(n).await
     }
@@ -223,7 +247,7 @@ async fn start(ops: &Arc<dyn SessionOps>, task: &str) {
         .expect("it starts");
 }
 
-fn about<T>(agent: &str, call: T) -> ForAgent<T> {
+pub(super) fn about<T>(agent: &str, call: T) -> ForAgent<T> {
     ForAgent::new(agent, call)
 }
 
@@ -234,7 +258,7 @@ impl Opening {
 }
 
 impl Surface {
-    async fn open_agent(&self, agent: &str) -> Moment {
+    pub(super) async fn open_agent(&self, agent: &str) -> Moment {
         let open = about(agent, Open::default());
         self.client.call(open).await.expect("it opens")
     }
@@ -245,7 +269,7 @@ impl Surface {
     }
 
     /// The events of `agent` up to its session's end. Nothing else is said meanwhile.
-    async fn agent_events(&mut self, agent: &str) -> Vec<Event> {
+    pub(super) async fn agent_events(&mut self, agent: &str) -> Vec<Event> {
         let mut seen = Vec::new();
         loop {
             match self.next().await.expect("the host goes on") {
@@ -970,7 +994,7 @@ async fn a_secret_in_a_task_or_a_glob_is_not_told() {
         }],
         ..PermissionsConfig::default()
     };
-    let tree = Tree::keeping(redaction.with_seeds([SECRET]), Some(&permissions));
+    let tree = Tree::keeping(redaction.with_seeds([SECRET]), Some(&permissions), None);
     tree.agent(&format!("log in with {SECRET}"), 0).await;
     let mut surface = tree.host.join().await;
     surface.open().await;

@@ -1538,6 +1538,17 @@
     {
       "type": "object",
       "properties": {
+        "agent": {
+          "description": "The agent that asks, when the question comes from one below the session\nthat records it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "call_id": {
           "description": "The call the line belongs to. Absent for a Servo command that was\ninvoked outside a call the session is still running.",
           "anyOf": [
@@ -2171,6 +2182,31 @@
     "ApprovalId": {
       "description": "Identifies one approval request, so an answer applies to that request\nand no other.",
       "type": "string"
+    },
+    "AskingAgent": {
+      "description": "The agent a permission question comes from.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "The folder the line runs in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its number as the session that records the question calls it, such as `2`, or\n`2.1` for an agent of that one.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What it is called.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
     },
     "AssistantBlock": {
       "description": "One ordered piece of an assistant message.\n\nThe order is the provider's: a reasoning block may follow or precede text,\nand a tool call sits where the provider emitted it. Each block carries the\nprovider metadata its dialect needs to return it on a later request.",

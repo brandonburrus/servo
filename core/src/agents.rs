@@ -21,10 +21,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, AgentState, BackgroundEntry, ChildHandle, ChildSpawnSpec,
-    ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage, ReportedAgent,
-    Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, WatchFrom, Watched, format_usd,
-    read_only_mark,
+    AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, BackgroundEntry, ChildHandle,
+    ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage,
+    ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, WatchFrom, Watched,
+    format_usd, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -418,6 +418,17 @@ impl Agent {
             }),
             changed,
         }
+    }
+
+    /// What the top session above `lineage`'s calls this agent, unless something other
+    /// than an agent is in between.
+    fn named_below(&self, lineage: &Lineage) -> Option<AskingAgent> {
+        let id = match &lineage.hosting.place().agent {
+            Some(above) => format!("{}.{}", above.id, self.number),
+            None if lineage.hosting.depth() == 0 => self.number.to_string(),
+            None => return None,
+        };
+        Some(AskingAgent::new(id, self.label.clone()))
     }
 
     fn cell(&self) -> MutexGuard<'_, Cell> {
@@ -952,6 +963,7 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         agents: below.unwrap_or_default(),
         read_only: recorded.read_only,
         max_depth: Some(recorded.max_depth),
+        agent: agent.named_below(lineage),
     };
     let spec = spec_from(&recorded, task);
     let lent = lineage.lend();

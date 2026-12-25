@@ -144,7 +144,7 @@ Every log's `session.created` names its `schema_version` and the `servo_version`
 | `context.edit` | yes | `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids` [msg_id], `text?` (the summary, for `summarize` only). A change to the model's view of the transcript, committed by the `context` command or any plugin holding the session's handle ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). Every id names a logged message; a tool result has none and is edited with the message that made its call. |
 | `approval.requested` | yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` {`exit_code?`, `denials` [{`operation`, `target`}], `grant?` {`write?`, `network?`}, `guarded?` (true when a file the owner's entries refuse is among the denials, so a run without the sandbox is not on offer)} |
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`\|`hook`) |
-| `permission.requested` | yes | `permission_id`, `call_id?`, `line`, `items?` [`PermissionItem`], `unreadable?`, `rerun?` (true when the line already ran once). `call_id` is absent for a Servo command invoked outside a running call, such as from a background job. |
+| `permission.requested` | yes | `permission_id`, `call_id?`, `line`, `items?` [`PermissionItem`], `unreadable?`, `rerun?` (true when the line already ran once), `agent?` `{id, label, dir?}` (the agent that asks, by its number under the top session, such as `2.1`). `call_id` is absent for a Servo command invoked outside a running call, such as from a background job, and for an agent's question. |
 | `permission.resolved` | yes | `permission_id`, `answer` (`deny`\|`once`\|`session`\|`always`), `by` (`user`\|`policy`\|`hook`), `reason?` |
 | `permission.remembered` | yes | `kind` (`command`\|`file`), `pattern`, `access?` (`read`\|`write`, for a file) |
 | `permission.forgotten` | yes | `kind?`, `pattern?`, `access?`; all absent when everything was forgotten |
@@ -331,19 +331,25 @@ agent the session does not have, and one spelled in another way than `state` spe
 | `send`, `steer` | Both do the same: a working agent reads the message before its next model request, and one that has ended goes on with it. One that is closing is waited for. They carry no files | `delivery` (`queued`\|`delivered`\|`continued`) |
 | `interrupt` | Ends the agent, with its jobs and everything it started. Refused for one that has ended | The agent as `state` lists it, once it has ended |
 
-**Permission answers.** The first one to reach the session counts. A `permission_request` hook, an interrupt, and another
-client close a question too, and an answer that comes after is refused. For `session` and `always` the globs are checked as
-the terminal's own are: each has to parse, be of a kind and a use the question asks about, and hold no character that
-[cannot be seen](permissions.md#security). A glob is at most 4 KiB. There are no more of them than things the question asks
-about. None is taken for a line that could not be read whole, and `always` is refused where [an `allow` entry would not
-settle it](permissions.md#asking-the-owner). A refused answer leaves the question open and writes nothing. A glob that does
-not cover the command is taken, as in the terminal, so the client has to show that it does not.
+**Permission answers.** The first one to reach the session counts. A `permission_request` hook, an interrupt, another
+client, and an answer to another question that covers this one close it too, and an answer that comes after is refused. For
+`session` and `always` the globs are checked as the terminal's own are: each has to parse, be of a kind and a use the
+question asks about, and hold no character that [cannot be seen](permissions.md#security). A glob is at most 4 KiB. There
+are no more of them than things the question asks about. None is taken for a line that could not be read whole, and `always`
+is refused where [an `allow` entry would not settle it](permissions.md#asking-the-owner). A refused answer leaves the
+question open and writes nothing. A glob that does not cover the command is taken, as in the terminal, so the client has to
+show that it does not.
 
 Only for an `always` that counts does the host write the entries to the owner's config. The client is answered, and the turn
 goes on, once they are there. They are written also when the client has left in between. If a write fails, the answer holds
 for the session only, and the client that gave it is told why with `ui.warn`. An interrupt that comes after the answer stops
 the command but not the answer. The turn then waits for the entries for at most 500 ms, and records an answer for the
 session if they are not there by then, though they are still written.
+
+[An agent's question](permissions.md#questions-from-agents) is the session's. It comes with the session's own events and in
+its `waiting`, with `agent` in it, and is answered without naming the agent. All of the above holds for it, with the agent's
+end in place of the interrupt. A client that has only the agent open sees the command wait, and then what came of it, but not
+the question. So one that is to answer opens the session as well.
 
 **One moment.** `open` is answered from one hold of the lock every event is recorded under. `live` is the reply and
 command output that no committed event holds yet, as `model.delta`, `tool.output`, and `shell.output` events with their

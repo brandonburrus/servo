@@ -282,6 +282,7 @@ fn permission() -> CommittedPayload {
         )],
         unreadable: None,
         rerun: false,
+        agent: None,
     }
 }
 

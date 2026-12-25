@@ -15,7 +15,7 @@ use super::*;
 
 /// What becomes of a write.
 #[derive(Clone, Debug)]
-enum Write {
+pub(super) enum Write {
     Works,
     /// The entry for this glob cannot be written.
     Fails(&'static str),
@@ -26,16 +26,16 @@ enum Write {
 }
 
 /// The owner's config, with what was written to it.
-struct Config {
+pub(super) struct Config {
     write: Write,
     written: Mutex<Vec<(String, String)>>,
     /// Whose checkout each write was for.
-    sessions: Mutex<Vec<SessionId>>,
-    called: Notify,
+    pub(super) sessions: Mutex<Vec<SessionId>>,
+    pub(super) called: Notify,
 }
 
 impl Config {
-    fn new(write: Write) -> Arc<Self> {
+    pub(super) fn new(write: Write) -> Arc<Self> {
         Arc::new(Self {
             write,
             written: Mutex::default(),
@@ -44,7 +44,7 @@ impl Config {
         })
     }
 
-    fn written(&self) -> Vec<String> {
+    pub(super) fn written(&self) -> Vec<String> {
         let written = self.written.lock().unwrap();
         written
             .iter()
@@ -131,7 +131,7 @@ fn asking_with(config: Option<Arc<Config>>, commands: Vec<CommandRule>) -> Host 
     })
 }
 
-fn commands(globs: &[&str]) -> Vec<PermissionPattern> {
+pub(super) fn commands(globs: &[&str]) -> Vec<PermissionPattern> {
     let command = |glob: &&str| PermissionPattern::command(*glob);
     globs.iter().map(command).collect()
 }
@@ -148,7 +148,7 @@ impl Host {
 
 impl Surface {
     /// Read up to the next permission question.
-    async fn asked(&mut self) -> PermissionId {
+    pub(super) async fn asked(&mut self) -> PermissionId {
         loop {
             if let EventPayload::PermissionRequested { permission_id, .. } =
                 self.event().await.payload
@@ -158,7 +158,7 @@ impl Surface {
         }
     }
 
-    async fn answer(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
+    pub(super) async fn answer(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
         let permission_id = id.clone();
         let answer = Answer::Permission {
             permission_id,

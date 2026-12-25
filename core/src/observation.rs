@@ -693,9 +693,11 @@ impl<'a> Observation<'a> {
                 items,
                 unreadable,
                 rerun,
+                agent,
             } => new("permission.requested", LogLevel::Info)
                 .log("permission_id", permission_id.as_str())
                 .log("call_id", call_id.as_ref().map(CallId::as_str))
+                .log("agent", agent.as_ref().map(|agent| agent.id.as_str()))
                 .log("items", items.len() as u64)
                 .log("unreadable", unreadable.is_some().then_some(true))
                 .log("rerun", rerun.then_some(true))
