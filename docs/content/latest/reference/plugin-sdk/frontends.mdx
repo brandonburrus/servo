@@ -78,7 +78,7 @@ terminal interface
 `Ok` from a command that refused, so a line held behind a command goes out only
 when the command was seen to do its work:
 
-- It called `submit`, `switch_to`, or `quit`, or gave a
+- It called `submit`, `switch_to`, `quit`, or `done`, or gave a
   `NoticeKind::Compaction` notice.
 - It called `print` or `page`, and asked nothing with `ask` or `pick`.
 - It called `aside`, and the reply came back `Ok`.
@@ -87,6 +87,9 @@ Otherwise the held lines come back unsent. A returned error, an `ask` or `pick`
 the person backed out of, and a `NoticeKind::Feedback` notice on its own all do
 that. So does a `warn` from a command whose `cancellable` is `true`, which reads
 as its work having failed.
+
+A command that says it worked with a `NoticeKind::Feedback` notice gives the held
+lines back unless it calls `done` as well, as `/rename` does.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
@@ -121,6 +124,7 @@ process starts, so it is the same in every workspace the surface opens
 | `warn` | Show a `Warning` (`message` and a required `hint`) as a warning, drawn the way the frontend draws its own. The TUI draws `▲ Warning:` with a `✦ Hint:` row below; the default prints `Warning: <message>`. |
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is what became of a compaction, and `NoticeKind::Feedback` is a short status, such as what a command did or why it did nothing. The TUI draws the first behind a dim `▰` and the second behind a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
+| `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
@@ -143,12 +147,17 @@ process starts, so it is the same in every workspace the surface opens
 `Registry::slash_command_with(command, options)` registers a command with a
 `SlashCommandOptions`, and `Registry::slash_command` registers it with the
 defaults. A frontend receives each one as a `SlashCommandEntry`, which pairs the
-command with its options and answers `yields()` and `kind()`.
+command with its options and answers `yields()`, `kind()`, and
+`is_for_surface()`.
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
 completed, and list that kind's commands in a table of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
+
+A command is for the session unless it says otherwise, so any frontend can offer
+it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
+frontend that runs it, as the terminal's `/theme` and `/copy` do.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
@@ -442,6 +451,7 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
     fn activity(&self) -> Activity;
+    fn standing(&self) -> Standing;
 }
 
 #[async_trait]
@@ -532,6 +542,15 @@ that wake into a developer message the model reads as a developer-role turn. The
 [jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
 lifecycle.
 
+`standing` says whether the session still has work in hand. It is `finished` when
+no turn runs or is queued, no agent works, no `job wake` is armed, and every
+agent's answer has been read. It is `empty` when, besides, no job and no `!`
+command runs. It is `used` once the session has recorded something the person
+did, such as a message, a `!` command, or an agent they started.
+
+A slash command runs in the frontend, which the session does not see, so `empty`
+does not cover one. A handle that cannot say answers `false` to all three.
+
 `redact_text` removes what the host would scrub from text a plugin read itself,
 such as a job log, before showing it to a person or the model. `sandbox` returns
 the selected executor's posture for a live session and `None` when the handle
@@ -571,7 +590,9 @@ first. `EventStream` yields `StreamItem::Event { event, queued_at_unix_us }` or
 `StreamItem::Lagged { dropped }`. `queued_at_unix_us` is when the session queued
 the event, in microseconds since the Unix epoch, and `None` for a replayed one;
 read a wait that comes out negative as zero, since the wall clock can step
-backwards. `StreamItem` serializes with a `type` of `event` or `lagged`, and
+backwards. A reader that falls behind loses pieces of replies and of output, which
+`dropped` counts. It is still given every committed event, the last `queue.changed`,
+and the last `session.attention`. `StreamItem` serializes with a `type` of `event` or `lagged`, and
 omits `queued_at_unix_us` when it is `None`. `ask` on a session's own turn
 returns `Error::Reentrant`.
 
@@ -602,7 +623,9 @@ and is refused, so it is either edited or run.
 
 `activity` answers without waiting: `busy` while a turn or a person's command runs,
 a turn is queued, or the session is ending; `ended` once its hooks have run and its
-log is closed; `turn_ms`, how long the current turn has run; and `last`, a shared
+log is closed; `turn_ms`, how long the current turn has run;
+`turn_started_at_ms`, when it started, in milliseconds since the Unix epoch, for a
+reader on another clock; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
 
 Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
@@ -764,10 +787,10 @@ cannot approve its own rerun.
 
 #### Permissions
 
-Four `SessionDriver` methods let a frontend show and settle
+Five `SessionDriver` methods let a frontend show and settle
 [command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
-All of them work while a turn runs. The defaults return an error, and the last
-three refuse a caller running inside the session.
+All of them work while a turn runs. The defaults return an error, and all but
+`permissions` refuse a caller running inside the session.
 
 | Method | Purpose |
 |---|---|
@@ -775,6 +798,7 @@ three refuse a caller running inside the session.
 | `set_permission_mode` | Choose `PermissionMode::All` or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |
+| `resolve_permission_always` | Answer it with `Always(patterns)`, and run the `write` you pass to add the entries only once this answer is the one that counts. An id that is not pending is refused, and `write` does not run. |
 
 `PermissionReport` carries:
 
@@ -793,7 +817,7 @@ three refuse a caller running inside the session.
 | `Deny { reason }`, built with `PermissionAnswer::deny(reason)` | The line does not run, and the model reads the reason. | Never. |
 | `Once` | The line runs. | Never. |
 | `Session(patterns)` | It runs, and the session remembers each `PermissionPattern`. | The line could not be read, an item has no `suggested` glob, a pattern is invalid, or there is none. |
-| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config first, through `ConfigAdmin`. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
+| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config through `ConfigAdmin`, or let `resolve_permission_always` do it at the right moment. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
 
 Show the whole `line` with control characters spelled out, because the person
 answers on what they see. `CommandGlob::covers` and `PathGlob` say whether an
@@ -918,6 +942,8 @@ pub trait ChildHandle: Send + Sync {
     async fn wait(&self) -> Result<AgentOutcome>;
     async fn events(&self) -> Result<Vec<Event>>;
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn watch(&self, from: WatchFrom) -> Result<Watched>;
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
 }
 ```
 
@@ -928,6 +954,9 @@ pub trait ChildHandle: Send + Sync {
 - `wait` waits until it ends. The waiting session holds no slot meanwhile.
 - `events` returns what its session has committed. `subscribe` watches them, and
   is refused while it has no open session.
+- `watch` and `history` do for an agent what they do for a session. `watch` is
+  refused while the agent has no open session. `history` also reads one that has
+  ended. Both return an error unless the host implements them.
 - `start_notes` has the host's remarks about the start, only on the handle
   `start_child` returned.
 

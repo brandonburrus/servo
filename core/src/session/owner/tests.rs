@@ -1,8 +1,13 @@
 use std::sync::Mutex as StdMutex;
 
-use servo_agent_sdk::{ApprovalDecision, ApprovalId, CallId, Event, QuestionId, QuestionReply};
+use servo_agent_sdk::{
+    ApprovalDecision, ApprovalId, CallId, Event, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
+    PermissionVerdict, QuestionId, QuestionReply,
+};
+use tokio::sync::oneshot;
 
-use super::OwnerRequests;
+use super::{Given, OwnerRequests};
 use crate::events::DiscardEvents;
 use crate::events::{Emitter, EventSink};
 
@@ -465,4 +470,78 @@ fn a_choice_answered_as_a_surface_shows_it_is_the_one_that_was_offered() {
 
     assert_eq!(receiver.blocking_recv().unwrap(), answer(&[&offered]));
     drop(guard);
+}
+
+/// A question about running `touch` and about writing `said`, which `readable` says
+/// could be read whole.
+fn asked(requests: &OwnerRequests, readable: bool) -> (PermissionId, oneshot::Receiver<Given>) {
+    let id = PermissionId::from("perm_1");
+    let ask = PermissionVerdict::Ask;
+    let by = || PermissionCause::mode(PermissionMode::Manual, None);
+    let touch = PermissionItem::command(vec![Some("touch".to_owned())], ask, by());
+    let said = PermissionItem::file("said", PermissionAccess::Write, ask, by());
+    let items = vec![touch.suggesting("touch"), said.suggesting("said")];
+    let answer = requests.wait_for_permission(id.clone(), items, readable);
+    (id, answer)
+}
+
+#[test]
+fn only_what_a_permission_question_asks_can_be_remembered() {
+    let requests = OwnerRequests::default();
+    let (id, mut answer) = asked(&requests, true);
+    let touch = || PermissionPattern::command("touch");
+    let said = |access| PermissionPattern::file("said", access);
+    let write = PermissionAccess::Write;
+    for (patterns, why) in [
+        (vec![], "only be refused or allowed once"),
+        (vec![PermissionPattern::command("a\nb")], "one line"),
+        (vec![touch(), said(PermissionAccess::Read)], "file glob"),
+        (vec![touch(), said(write), touch()], "more globs"),
+    ] {
+        let given = PermissionAnswer::Session(patterns);
+        let refused = requests.resolve_permission(&id, given).unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+    // An entry would not settle a file, whoever writes it.
+    let (_written, entries) = oneshot::channel();
+    let always = requests.resolve_permission_always(&id, vec![touch()], entries);
+    let refused = always.unwrap_err().to_string();
+    assert!(refused.contains("would not settle"), "{refused}");
+    assert!(answer.try_recv().is_err(), "it still waits");
+
+    let given = PermissionAnswer::Session(vec![touch(), said(write)]);
+    requests.resolve_permission(&id, given.clone()).unwrap();
+    assert_eq!(answer.try_recv().unwrap().answer, given);
+}
+
+#[test]
+fn a_line_that_was_not_read_whole_is_answered_once_or_not_at_all() {
+    let requests = OwnerRequests::default();
+    let (id, mut answer) = asked(&requests, false);
+    let kept = PermissionAnswer::Session(vec![PermissionPattern::command("touch")]);
+    let refused = requests.resolve_permission(&id, kept).unwrap_err();
+    assert!(refused.to_string().contains("allowed once"), "{refused}");
+    requests
+        .resolve_permission(&id, PermissionAnswer::Once)
+        .unwrap();
+    assert_eq!(answer.try_recv().unwrap().answer, PermissionAnswer::Once);
+}
+
+/// A question goes to one answer, and to none when nobody waits for one any more.
+#[test]
+fn a_permission_question_that_is_settled_takes_no_answer() {
+    let requests = OwnerRequests::default();
+    let once = |id: &PermissionId| requests.resolve_permission(id, PermissionAnswer::Once);
+    let (id, answer) = asked(&requests, true);
+    once(&id).unwrap();
+    assert!(once(&id).is_err(), "it was answered");
+    drop(answer);
+
+    let (id, _answer) = asked(&requests, true);
+    requests.forget_permission(&id);
+    assert!(once(&id).is_err(), "it was closed");
+
+    let (id, answer) = asked(&requests, true);
+    drop(answer);
+    assert!(once(&id).is_err(), "whoever asked is gone");
 }

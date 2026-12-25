@@ -1004,8 +1004,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     ) -> Result<()>;
 }
 
-/// How a slash command is registered: whether its names are fixed, and what a
-/// listing calls it.
+/// How a slash command is registered: whether its names are fixed, what a listing
+/// calls it, and which side it is for.
 ///
 /// These are properties of the registration rather than of the command itself:
 /// a command's code answers what it does, while the plugin that installs it
@@ -1015,6 +1015,7 @@ pub trait SlashCommand: Send + Sync + 'static {
 pub struct SlashCommandOptions {
     yields: bool,
     kind: Option<String>,
+    for_surface: bool,
 }
 
 impl SlashCommandOptions {
@@ -1047,6 +1048,17 @@ impl SlashCommandOptions {
         self
     }
 
+    /// Say that this command acts on the surface it is typed in, such as its colours,
+    /// its keys, the clipboard, or which session it shows.
+    ///
+    /// A command is for the session unless its registration says this: it acts on the
+    /// session through its [`SessionHandle`], and works the same in any surface.
+    #[must_use]
+    pub fn for_surface(mut self) -> Self {
+        self.for_surface = true;
+        self
+    }
+
     /// Whether this command gives way to another plugin's command.
     #[must_use]
     pub fn yields(&self) -> bool {
@@ -1057,6 +1069,12 @@ impl SlashCommandOptions {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.kind.as_deref()
+    }
+
+    /// Whether this command acts on the surface rather than on the session.
+    #[must_use]
+    pub fn is_for_surface(&self) -> bool {
+        self.for_surface
     }
 }
 
@@ -1106,6 +1124,12 @@ impl SlashCommandEntry {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.options.kind.as_deref()
+    }
+
+    /// Whether this command acts on the surface rather than on the session.
+    #[must_use]
+    pub fn is_for_surface(&self) -> bool {
+        self.options.is_for_surface()
     }
 }
 
@@ -1168,6 +1192,20 @@ pub trait FrontendServices: Send + Sync {
     fn progress(&self, kind: NoticeKind, message: &str) {
         let _ = (kind, message);
     }
+
+    /// Say that the command did what was asked of it, when nothing else shows that it did.
+    ///
+    /// [`SlashCommand::run`] answers `Ok` for a command that refused as well as for one
+    /// that did its work, and a [`notice`](Self::notice) can say either. So a command
+    /// whose only sign of success is a notice calls this too, once the work is done or
+    /// was done already, and never when it refused. One that submitted a turn, switched
+    /// sessions, or printed or showed a page without asking the person anything has shown
+    /// it already.
+    ///
+    /// A surface may hold the lines a person sends while a command runs. Without a sign
+    /// that the command did its work, it gives them back unsent. The default does
+    /// nothing, for a surface that holds none.
+    fn done(&self) {}
 
     /// Send `text` to the model as the next turn, once the command has returned.
     ///

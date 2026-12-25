@@ -34,13 +34,18 @@ impl fmt::Display for NameRefusal {
 
 /// A line of text cut to the length a title is shown at.
 pub(crate) fn shorten(line: &str) -> String {
-    if line.chars().count() <= TITLE_CHARS {
+    cut(line, TITLE_CHARS)
+}
+
+/// A line of text cut to `limit` characters.
+pub(crate) fn cut(line: &str, limit: usize) -> String {
+    if line.chars().count() <= limit {
         return line.to_owned();
     }
-    // An ellipsis says the text goes on; a bare cut looks like a short title.
-    let mut title: String = line.chars().take(TITLE_CHARS - 1).collect();
-    title.push('…');
-    title
+    // An ellipsis says the text goes on; a bare cut looks like a short line.
+    let mut kept: String = line.chars().take(limit - 1).collect();
+    kept.push('…');
+    kept
 }
 
 /// A name a person typed, as a listing will show it.

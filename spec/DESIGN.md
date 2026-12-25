@@ -1055,7 +1055,7 @@ the line already ran once and was stopped at a guarded file.
   always there. When earlier commands in that shell changed variables, a `DIM` row names them,
   because one of them can change what the line does.
 - **A question from an agent** has an `Agent:` row above the line, with the agent's number in `ACCENT`
-  and its name, and always shows the folder. While one waits, the status row says
+  and its name, and always shows the folder, as the one any link leads to. While one waits, the status row says
   `1 agent needs permission` in `WARN` and teaches `Ctrl+Y Answer`. The box never opens over a draft
   ([when it opens](tech/permissions.md#questions-from-agents)).
 - **What cannot be seen is written out.** Control characters, unusual spaces, and zero-width

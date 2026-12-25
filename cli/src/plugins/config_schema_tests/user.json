@@ -97,6 +97,7 @@
   "checkpoints": { "max_history": 20, "exclude": ["*.log"] },
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
+  "commands": {},
   "voice": { "language": "de-DE", "record": "hold", "max_recording_s": 60 },
   "context_files": {
     "files": ["AGENTS.md"],

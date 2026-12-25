@@ -1480,7 +1480,7 @@ pub(crate) fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> 
 
 /// Put what `session`'s plugins contribute on the surface, leaving in place
 /// whatever the host cannot say.
-pub(crate) fn install_surfaces(
+fn install_surfaces(
     services: &dyn FrontendServices,
     surfaces: &dyn SessionSurfaces,
     session: &Arc<dyn SessionHandle>,

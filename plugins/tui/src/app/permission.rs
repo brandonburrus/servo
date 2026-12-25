@@ -30,7 +30,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
     ApprovalBy, AskingAgent, AskingShell, CallId, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, PermissionPattern, PermissionReport, ToolCallDelta,
+    PermissionMode, PermissionPattern, PermissionReport, ToolCallDelta, is_hidden,
 };
 
 use super::{
@@ -40,7 +40,6 @@ use crate::input::Input;
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::view::permission::Row;
 use glob::Field;
-use spell::hidden;
 
 /// One question, waiting in the prompt slot.
 pub(crate) struct Ask {
@@ -395,7 +394,7 @@ fn type_line(input: &mut Input, text: &str) {
             space if space.is_whitespace() => ' ',
             other => other,
         })
-        .filter(|character| !hidden(*character))
+        .filter(|character| !is_hidden(*character))
         .collect();
     input.insert(&line);
 }

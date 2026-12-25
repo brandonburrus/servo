@@ -202,9 +202,8 @@ shows the same conversation.
 | `blob.read` | An attached file or an image, to show it |
 | `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
 | `send_id?` in `send` and `steer` | An ID the client made, kept in the log. A second message with it is not sent, and gets the answer of the first |
-| `ui.progress` | What a long slash command such as `/compact` is doing. It is dropped today |
 | `warnings` in the answer to `open` | What startup had to say |
-| `data` for changes, cost, and agents | What `Changes` and `Agents` show. They come with `F125` and `F136`, as [planned](detached-sessions.md#the-connection) |
+| `data` for changes and cost | What `Changes` shows. They come with `F125`, as [planned](detached-sessions.md#the-connection). `Agents` reads the group `state` has |
 | `view.*` | The blocks above |
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,

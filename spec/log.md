@@ -2,6 +2,14 @@
 
 ## 2026-12-25
 
+- A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
+  sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
+  `0500`, and every wait for a lock has a limit.
+- A [question from an agent](tech/permissions.md#questions-from-agents) shows its name cut to 40 characters without
+  spaces, since a model chose it, and the folder a link leads to. A reader that falls behind is told the last
+  [`session.attention`](tech/protocols.md) again.
+- What a [host file](tech/detached-sessions.md#finding-and-starting-a-host) says is checked as it is read, since any program of
+  the owner can write one. The spec lists all of its fields, and how long a start waits for an update.
 - A plugin can write spoken text into the prompt field through `Registry::dictation`
   ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
   (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are
@@ -52,12 +60,21 @@
   in place of 150 ([quality](tech/quality.md#performance-targets)).
   Commands, placing, and opening a session run [beside the loop](tech/surfaces.md#work-beside-the-loop),
   so keys and frames go on, and every box of a command takes an answer only once it has stood.
+- `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
+  [lines held behind it](tech/surfaces.md#held-lines) go out.
 
 ## 2026-12-24
 
+- The owner ruled out `servo session attach`, also as an alias: `servo session resume` will join a session that is running and
+  open one that is saved ([ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md)). Detached sessions (`F136`) no longer wait for notifications (`F154`).
 - [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
   `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
+- The [session connection](tech/protocols.md#session-connection) carries agents, permission answers, the permission mode, and
+  the progress line of a slash command. `state` gained `permissions`, `agents`, and `surfaces`, and `hello` counts agents and
+  slash commands. The host writes what "always" allows, once the session has taken that answer: a hook or an interrupt that
+  was first leaves no entry behind. Session limits are not a group of their own: the status line has them.
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.
@@ -82,6 +99,13 @@
   is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
   `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
   commands it had left out.
+- Built `S579`: the slash commands that act on a session are the `commands` plugin, linked with or without the terminal, and
+  a command says [which side it is for](tech/detached-sessions.md#slash-commands-move) when it registers.
+- Built the events behind [notifications](tech/visibility.md#notifications) (`F154`): core decides when a session needs its
+  owner, stopped with an error, or has finished, and broadcasts `session.attention`. `Needs you: keychain` joins the fixed
+  lines. `SessionRef::standing()` gives [finished and empty](tech/detached-sessions.md#what-counts-as-running), and `servo run`
+  uses it. The work counts from the owner's last message or the last agent they started, and an agent's own session
+  announces like any other when the owner opens it. The terminal does not show a notification yet.
 - Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
   tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
   owner decision. In `manual`, a tool that a read-only agent may not call is refused

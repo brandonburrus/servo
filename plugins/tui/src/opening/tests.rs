@@ -1053,7 +1053,7 @@ async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
 #[tokio::test(start_paused = true)]
 async fn a_command_behind_early_lines_leaves_the_startup_warnings_up() {
     let desk = warned(&["fix it", "then test it"]).await;
-    desk.sends("/permissions");
+    desk.sends("/help");
     desk.host.session().finish_turn(TurnReason::Completed);
     desk.until("the second is sent", |desk| desk.host.took().len() == 2)
         .await;
@@ -1458,6 +1458,7 @@ async fn words_sent_after_a_failed_command_are_held_to_their_own_turn() {
 enum Did {
     Nothing,
     Says,
+    SaysDone,
     Warns,
     Prints,
     WarnsAndPrints,
@@ -1492,6 +1493,10 @@ impl SlashCommand for Does {
         match self.0 {
             Did::Nothing => {}
             Did::Says => services.notice(NoticeKind::Feedback, "nothing was changed"),
+            Did::SaysDone => {
+                services.done();
+                services.notice(NoticeKind::Feedback, "it is changed");
+            }
             Did::Warns => services.warn(&warning),
             Did::Prints => services.print("the report"),
             Did::WarnsAndPrints => {
@@ -1538,7 +1543,12 @@ fn behind_does(did: Did) -> Desk {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_command_seen_to_do_its_work_is_sent() {
-    for did in [Did::Prints, Did::WarnsAndPrints, Did::Floats(true)] {
+    for did in [
+        Did::SaysDone,
+        Did::Prints,
+        Did::WarnsAndPrints,
+        Did::Floats(true),
+    ] {
         let desk = behind_does(did);
         desk.until("sent", |desk| !desk.host.took().is_empty())
             .await;
@@ -1617,8 +1627,6 @@ async fn what_waits_behind_a_page_and_a_question_comes_back() {
 async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
     for (line, said) in [
         ("/resume nosuchsession", "There is no session"),
-        ("/fork", "This session has no finished turn to fork"),
-        ("/model no/such", "could not be switched"),
         ("/theme bogus", "No theme is named bogus"),
         ("/changelog", "No changelog is installed"),
         ("/help nosuch", "There is no command named /nosuch"),
@@ -1634,16 +1642,7 @@ async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_builtin_that_does_its_work_is_sent() {
-    for line in [
-        "/model",
-        "/effort",
-        "/help",
-        "/help quit",
-        "/sandbox",
-        "/permissions",
-        "/theme light",
-        "/agents",
-    ] {
+    for line in ["/help", "/help quit", "/theme light", "/agents"] {
         let desk = released_command(line);
         desk.until(line, |desk| !desk.host.took().is_empty()).await;
         assert_eq!(desk.host.took(), ["then this"], "{line}");

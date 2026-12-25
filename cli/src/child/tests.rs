@@ -1,7 +1,7 @@
 use crate::version::VERSION as SERVO_VERSION;
 use async_trait::async_trait;
 use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION, TELEMETRY_WARNING_CODE};
-use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
+use servo_agent_sdk::{ApprovalBy, BlobRef, PermissionDecision, SessionId, Sha256Hex, TurnReason};
 use servo_agent_sdk::{
     ChildSpec, Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, ModelRole,
     PluginConfig, RegisteredCommand, Registry,
@@ -1321,6 +1321,74 @@ fn a_childs_relative_directory_is_resolved_against_its_parents() {
                 .expect("built");
 
             assert_eq!(Path::new(&child.cwd), factory.project.join("other"));
+        },
+    );
+}
+
+/// A whole streamed reply that runs `command`.
+fn runs(command: &str) -> Option<(u16, String)> {
+    let arguments = serde_json::json!({"command": command, "description": "Run it"}).to_string();
+    let call = serde_json::json!({"index": 0, "id": "call_1", "type": "function",
+        "function": {"name": "bash", "arguments": arguments}});
+    let delta = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]});
+    let finish =
+        serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+    let reply = format!("data: {delta}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
+    Some((200, reply))
+}
+
+/// The session above has an owner to ask, but no surface shows them what this one asks. It
+/// would wait for an answer for good, so it is refused what needs permission instead.
+#[test]
+fn a_session_built_below_one_with_an_owner_asks_nobody() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_session_built_below_one_with_an_owner_asks_nobody",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            let manual = servo_agent_sdk::PermissionMode::Manual;
+            factory.host.permissions.choose(manual).expect("a mode");
+            let spec = ChildSpec::new("make it");
+            let redaction = RedactionBoundary::new(None, None);
+            for agent in [false, true] {
+                let (url, _) = crate::run::tests::model(vec![
+                    runs("touch made"),
+                    crate::run::tests::says("it was refused"),
+                ]);
+                let config = FACTORY_CONFIG.replace("http://127.0.0.1:9", &url);
+                std::fs::write(root.join("home/.servo/config.json"), config).expect("config");
+                let events = factory.runtime.block_on(async {
+                    let request = factory.request(&spec, &redaction, &[]);
+                    let host = factory.host.clone();
+                    let mut session = if agent {
+                        let recorded = ChildSpawnSpec::new("make it");
+                        let open = AgentOpen {
+                            child: request,
+                            recorded: &recorded,
+                            session: None,
+                        };
+                        host.open_agent(open).await.expect("an agent").session
+                    } else {
+                        host.build(request).await.expect("a session")
+                    };
+                    let cancel = tokio_util::sync::CancellationToken::new();
+                    let turn = session.send("make it", &cancel);
+                    let turn = tokio::time::timeout(std::time::Duration::from_secs(20), turn);
+                    let turn = turn.await.expect("nobody is waited for");
+                    assert_eq!(turn.expect("a turn").reason, TurnReason::Completed);
+                    factory.host.stored(session.id()).expect("a log")
+                });
+                let answers: Vec<_> = events
+                    .into_iter()
+                    .filter_map(|event| match event.payload {
+                        EventPayload::PermissionResolved { answer, by, .. } => Some((answer, by)),
+                        _ => None,
+                    })
+                    .collect();
+                let refused = (PermissionDecision::Deny, ApprovalBy::Policy);
+                assert_eq!(answers, [refused]);
+                assert!(!factory.project.join("made").exists());
+            }
         },
     );
 }

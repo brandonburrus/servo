@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{ContentPart, Input, QueueId, Result, TurnId};
 
+use crate::attention::Moment;
 use crate::queue::Board;
 
 /// Input the session has accepted, for the running turn or for one of its own.
@@ -29,6 +30,8 @@ pub(crate) struct Accepted {
     pub(crate) files: Vec<ContentPart>,
     /// What a surface is told it waits as, once it does.
     pub(crate) listed: Option<QueueId>,
+    /// When its owner sent it, for input that is theirs.
+    pub(crate) sent: Option<Moment>,
 }
 
 impl Accepted {
@@ -38,6 +41,15 @@ impl Accepted {
             input,
             files: Vec::new(),
             listed: None,
+            sent: None,
+        }
+    }
+
+    /// [`plain`](Self::plain) input that the owner sends now.
+    pub(crate) fn from_owner(input: Input) -> Self {
+        Self {
+            sent: Some(Moment::now()),
+            ..Self::plain(input)
         }
     }
 }

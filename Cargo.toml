@@ -10,6 +10,7 @@ members = [
   "plugins/budgeting",
   "plugins/btw",
   "plugins/checkpoints",
+  "plugins/commands",
   "plugins/compaction",
   "plugins/context",
   "plugins/context-files",
@@ -53,6 +54,7 @@ servo-agent-plugin-agents = { path = "plugins/agents", version = "0.13.0" }
 servo-agent-plugin-btw = { path = "plugins/btw", version = "0.13.0" }
 servo-agent-plugin-budgeting = { path = "plugins/budgeting", version = "0.13.0" }
 servo-agent-plugin-checkpoints = { path = "plugins/checkpoints", version = "0.13.0" }
+servo-agent-plugin-commands = { path = "plugins/commands", version = "0.13.0" }
 servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.13.0" }
 servo-agent-plugin-context = { path = "plugins/context", version = "0.13.0" }
 servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.13.0" }

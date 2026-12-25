@@ -4362,6 +4362,47 @@ fn held_commands_behind_a_failed_turn_do_not_run() {
     leave_from(&mut surface, 1);
 }
 
+/// The commands that act on the session are a plugin's, so what they say of their own work
+/// is all the surface has to go on. Each of these answers with a word and holds the next.
+#[test]
+fn held_lines_behind_session_commands_that_did_their_work_are_sent() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("understood"), saying("done with that")]);
+
+    let lines = [
+        "hello there",
+        "/rename parser",
+        "/model",
+        "/effort",
+        "say it",
+    ];
+    let mut surface = sent_early(scratch.path(), &mock, &lines);
+    surface.wait_for("done with that");
+    let sent = last_message(&mock.requests()[1]);
+    assert_eq!(sent.1, "say it", "it went once every command had said so");
+    surface.wait_until_idle();
+    leave_from(&mut surface, 0);
+}
+
+/// Each refusal is `Ok` with a word, which is no sign that the work was done.
+#[test]
+fn a_held_line_behind_a_session_command_that_refused_comes_back() {
+    for (line, said) in [
+        ("/rename parser", "could not be renamed"),
+        ("/effort enormous", "could not be set to enormous"),
+        ("/fork", "This session has no finished turn to fork"),
+    ] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let mock = Mock::start(Vec::new());
+        let mut surface = sent_early(scratch.path(), &mock, &[line, "say it"]);
+        surface.wait_for(said);
+        surface.wait_for("1 message was not sent");
+        surface.settle(Duration::from_millis(500));
+        assert_eq!(mock.received(), 0, "{line}:\n{}", surface.screen.text());
+        leave_from(&mut surface, 0);
+    }
+}
+
 /// Lines can come back while the person is writing the next one and has gone to look at
 /// what they sent before. What they were writing is kept, under what came back.
 #[test]
@@ -5910,8 +5951,12 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         "the refused switch changed nothing"
     );
 
-    // `/worktree ls` lists the three checkouts.
+    // `/worktree ls` lists the three checkouts. The title row names this one already, so
+    // only the table's own edge says that the listing is done. A command typed before that
+    // is held, and a list opened by a held line has no row marked for `Enter` to choose.
+    assert!(!surface.screen.text().contains('┴'), "no table is up yet");
     surface.type_at("/worktree ls\r");
+    surface.wait_for("┴");
     surface.wait_for("agents/second");
 
     // The first worktree is free now but dirty: removing it names the file and
@@ -7562,6 +7607,30 @@ fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
     surface.type_at("/btw is it flaky\r");
     surface.wait_for("there is no /btw");
     assert_eq!(mock.received(), 1, "nothing was asked of the model");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A build with the plugin off has none of the session's own commands, and keeps the
+/// terminal's.
+#[test]
+fn a_session_with_the_commands_plugin_disabled_keeps_the_terminals_commands() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a servo home");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"commands": {"disabled": true}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/model\r");
+    surface.wait_for("there is no /model");
+    surface.type_at("/help theme\r");
+    surface.wait_for("/theme [name]");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

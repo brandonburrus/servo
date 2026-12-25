@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, BackgroundEntry, ChildHandle,
-    ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
-    ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, format_usd,
-    read_only_mark,
+    ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage,
+    ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, WatchFrom, Watched,
+    format_usd, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -33,13 +33,14 @@ pub(crate) use mail::{Doorbell, Mail, Report};
 use record::{Owed, Recorded};
 
 use crate::actor::{Settled, Started};
+use crate::attention::Moment;
 use crate::background::Background;
 use crate::child::{
     AgentOpen, By, ChildHost, CurrentSession, Lineage, Place, child_depth, child_hosting,
     link_child, spec_from, spec_json,
 };
 use crate::clock::now_ms;
-use crate::events::Fanout;
+use crate::events::{DiscardEvents, Fanout};
 use crate::spending::{count, count_limited, count_unread, stored_events};
 use crate::tree::{Seat, Tree, Turnstile, Used};
 
@@ -253,6 +254,23 @@ impl AgentTable {
         self.mail().waiting()
     }
 
+    /// How many have ended since `ms`. What ended an agent in an earlier process is not
+    /// always known, and was before.
+    pub(crate) fn ended_since(&self, ms: u64) -> usize {
+        self.all()
+            .iter()
+            .filter(|agent| agent.cell().ended_at_ms.is_some_and(|ended| ended >= ms))
+            .count()
+    }
+
+    /// Whether the owner stopped one that ended since `ms`.
+    pub(crate) fn owner_stopped_since(&self, ms: u64) -> bool {
+        self.all().iter().any(|agent| {
+            let cell = agent.cell();
+            cell.stopped == Some(Stop::Owner) && cell.ended_at_ms.is_some_and(|ended| ended >= ms)
+        })
+    }
+
     /// The agents as the background service lists them.
     pub(crate) fn entries(&self) -> Vec<BackgroundEntry> {
         self.all()
@@ -428,7 +446,7 @@ impl Agent {
             None if lineage.hosting.depth() == 0 => self.number.to_string(),
             None => return None,
         };
-        Some(AskingAgent::new(id, self.label.clone()))
+        Some(AskingAgent::new(id, name(&self.label)))
     }
 
     fn cell(&self) -> MutexGuard<'_, Cell> {
@@ -559,6 +577,7 @@ fn with_use(info: AgentInfo, used: Used) -> AgentInfo {
 
 /// Start an agent below `lineage`'s session.
 pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<AgentHandle> {
+    let asked = Moment::now();
     // Held until the agent is in the log, so a shutdown that begins now waits for it.
     let building = lineage.children.begin_build()?;
     let hosting = &lineage.hosting;
@@ -643,6 +662,9 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
             "The owner started agent {number} ({}): {}",
             agent.label, spec.task
         ));
+        // Once there is an agent to wait for, so the work is not taken for over at once,
+        // and before its first step, so the turn that reads its answer is part of it.
+        place.tree.attention().owner_spoke(asked);
     }
     put_to_work(lineage, &agent);
     Ok(AgentHandle {
@@ -1129,8 +1151,8 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     }
 }
 
-/// `label` as a name in Servo's own message. A model chose it, so it may not be a
-/// sentence there.
+/// `label` as a name in Servo's own message, or above a command the owner is asked to
+/// allow. A model chose it, so it may not be a sentence there.
 fn name(label: &str) -> String {
     const LONGEST: usize = 40;
     let mut name = String::new();
@@ -1301,11 +1323,28 @@ pub(crate) struct AgentHandle {
 }
 
 impl AgentHandle {
+    fn open(&self) -> Result<Arc<Open>> {
+        self.agent.cell().open.clone().ok_or_else(|| {
+            Error::Invalid(format!(
+                "agent {} is not at work: it can be watched once it is listed as running",
+                self.id
+            ))
+        })
+    }
+
     fn stop_by(&self) -> Stop {
         match (self.by, self.above) {
             (By::Owner, _) => Stop::Owner,
             (By::Model, true) => Stop::Ancestor,
             (By::Model, false) => Stop::Parent,
+        }
+    }
+
+    /// The agent has what was said to it at `asked`, which starts the clock if it was the
+    /// owner who said it.
+    fn heard(&self, asked: Moment) {
+        if self.by == By::Owner {
+            self.tree.attention().owner_spoke(asked);
         }
     }
 
@@ -1327,7 +1366,7 @@ impl AgentHandle {
     }
 
     /// Put an agent that has ended back to work. `false` when someone else did first.
-    async fn continue_with(&self, message: &str) -> Result<bool> {
+    async fn continue_with(&self, message: &str, asked: Moment) -> Result<bool> {
         let agent = &self.agent;
         let Some(parent) = &self.parent else {
             return Err(Error::Invalid(format!(
@@ -1397,6 +1436,8 @@ impl AgentHandle {
         agent.seat.stands(AgentState::Queued);
         agent.changed.send_replace(AgentState::Queued);
         drop(building);
+        // Before its first step, as for a new agent.
+        self.heard(asked);
         put_to_work(parent, agent);
         Ok(true)
     }
@@ -1418,15 +1459,20 @@ impl ChildHandle for AgentHandle {
         if message.trim().is_empty() {
             return Err(Error::Invalid("there is nothing to send".to_owned()));
         }
+        let asked = Moment::now();
         let sent = loop {
             match self.agent.take_message(message) {
-                Reached::Queued => break AgentSent::Queued,
+                Reached::Queued => {
+                    self.heard(asked);
+                    break AgentSent::Queued;
+                }
                 Reached::Open(open) if open.started.tell(message).await? => {
+                    self.heard(asked);
                     break AgentSent::Delivered;
                 }
                 // It is closing, so there is nothing to tell until it has.
                 Reached::Open(_) | Reached::Closing => self.agent.ended().await,
-                Reached::Ended if self.continue_with(message).await? => {
+                Reached::Ended if self.continue_with(message, asked).await? => {
                     break AgentSent::Continued;
                 }
                 Reached::Ended => {}
@@ -1473,13 +1519,22 @@ impl ChildHandle for AgentHandle {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        let open = self.agent.cell().open.clone();
-        open.map(|open| open.fanout.subscribe(since))
-            .ok_or_else(|| {
-                Error::Invalid(format!("agent {} has no open session to watch", self.id))
-            })
+        Ok(self.open()?.fanout.subscribe(since))
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        self.open()?.fanout.watch(from)
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        if let Ok(open) = self.open() {
+            return Ok(open.fanout.history(before, limit));
+        }
+        let stored = self.events().await?;
+        let nobody = || Arc::new(DiscardEvents);
+        Ok(Fanout::new(nobody(), nobody(), 1, stored).history(before, limit))
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -428,9 +428,9 @@ async fn the_permissions_are_asked_for_without_holding_the_loop() {
     desk.is_live("two").await;
 
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    desk.sends("/system-prompt");
+    desk.sends("/help");
     desk.until("the command ran", |desk| {
-        desk.recall().contains(&"/system-prompt".to_owned())
+        desk.recall().contains(&"/help".to_owned())
     })
     .await;
     desk.is_live("three").await;

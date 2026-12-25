@@ -2096,6 +2096,46 @@
         "type",
         "queue"
       ]
+    },
+    {
+      "description": "Broadcast only: the session needs its owner, stopped with an error, or has\nfinished. A session with nobody to tell, such as a headless run's, sends none.",
+      "type": "object",
+      "properties": {
+        "agents": {
+          "description": "How many agents of the session ended during the work, on `finished`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "description": "What to show, which is one of a few fixed lines and never holds a command, a\nquestion, or an answer.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.attention"
+        },
+        "work_ms": {
+          "description": "How long the work took, on `finished`: from the owner's last message that was\nread, by the session or by an agent, or from the last agent they started.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "line"
+      ]
     }
   ],
   "$defs": {
@@ -2240,7 +2280,7 @@
       "type": "object",
       "properties": {
         "dir": {
-          "description": "The folder the line runs in.",
+          "description": "The folder the line runs in, as the one any link leads to.",
           "type": [
             "string",
             "null"
@@ -2251,7 +2291,7 @@
           "type": "string"
         },
         "label": {
-          "description": "What it is called.",
+          "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
         }
       },

@@ -123,7 +123,7 @@ its own ID.
 ## Archiving
 
 An archived session is hidden from `servo session ls` and from `/sessions` until something is typed.
-`servo session attach` and `servo run --resume` pass over it when they are given no ID. `servo
+`servo session resume` and `servo run --resume` pass over it when they are given no ID. `servo
 session ls --archived` lists them.
 
 - Nothing is deleted. [Trimming](storage.md#when-it-happens) treats it like any other.

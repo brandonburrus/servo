@@ -785,7 +785,11 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
                 .expect("the person's own config is enough");
 
             assert_eq!(chosen.id, "tui");
-            assert!(!chosen.commands.is_empty(), "a line typed early has a menu");
+            let offers = |name: &str| chosen.commands.iter().any(|entry| entry.name() == name);
+            assert!(
+                offers("help") && offers("model"),
+                "a line typed early has a menu"
+            );
             let shown = super::manager::presentation_of(&tui);
             assert_eq!(shown.submit_while_running, SubmitWhileRunning::Queue);
             assert_eq!(shown.editing_mode, servo_agent_sdk::EditingMode::Vim);

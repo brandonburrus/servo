@@ -86,7 +86,7 @@ fn a_character_that_draws_as_nothing_is_spelled_out() {
         "a\\u{e0049}\\u{e0067}b\\u{200b}c\\u{2060}d\\u{feff}e\\u{2028}f\\u{61c}g\\u{ad}h"
     );
     // Nothing but the spelled text is left to draw as nothing.
-    assert!(spell(hidden).chars().all(|ch| !invisible(ch)));
+    assert!(spell(hidden).chars().all(|ch| !is_invisible(ch)));
 }
 
 #[test]

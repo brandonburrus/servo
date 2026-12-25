@@ -328,9 +328,9 @@ pub struct AskingAgent {
     /// Its number as the session that records the question calls it, such as `2`, or
     /// `2.1` for an agent of that one.
     pub id: String,
-    /// What it is called.
+    /// What it is called: a name and never a sentence, since a model chose it.
     pub label: String,
-    /// The folder the line runs in.
+    /// The folder the line runs in, as the one any link leads to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
 }

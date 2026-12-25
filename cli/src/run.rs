@@ -284,7 +284,7 @@ pub(crate) async fn run(
         draws: !json && schema.is_none(),
         saved: !no_session,
     };
-    let waiting = || background.as_ref().is_some_and(|b| b.has_more_to_say());
+    let waiting = || background.is_some() && !session.standing().finished;
     let clock = max_time
         .as_ref()
         .map(|limit| Clock::start(limit.after, cancel.clone()));
@@ -1541,4 +1541,4 @@ pub(crate) async fn exit_on_signal() {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

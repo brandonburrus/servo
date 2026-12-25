@@ -1035,7 +1035,7 @@ fn a_background_failure_does_not_mark_the_foreground_unsettled() {
 /// A chat-completions endpoint that answers each request with the next of
 /// `replies`, hanging up after it, and counts what it was asked. A reply of
 /// `None` is never answered.
-fn model(replies: Vec<Option<(u16, String)>>) -> (String, Arc<Mutex<Vec<String>>>) {
+pub(crate) fn model(replies: Vec<Option<(u16, String)>>) -> (String, Arc<Mutex<Vec<String>>>) {
     use std::io::{BufRead as _, Read as _, Write as _};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let url = format!("http://{}/v1", listener.local_addr().expect("an address"));
@@ -1082,7 +1082,7 @@ fn model(replies: Vec<Option<(u16, String)>>) -> (String, Arc<Mutex<Vec<String>>
 }
 
 /// A whole streamed reply saying `text`.
-fn says(text: &str) -> Option<(u16, String)> {
+pub(crate) fn says(text: &str) -> Option<(u16, String)> {
     let delta = serde_json::json!({"choices": [{"index": 0, "delta": {"content": text}}]});
     let finish =
         serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
@@ -1501,6 +1501,21 @@ fn a_json_run_streams_one_event_per_line_up_to_the_finished_turn() {
         .find(|event| event["type"] == "turn.finished")
         .unwrap_or_else(|| panic!("no finished turn in {}", ran.stdout));
     assert_eq!(finished["reason"], "completed");
+}
+
+/// Nobody sits at a run, so whoever reads its events gets no word of what a person would
+/// be told, however the run ends.
+#[test]
+fn a_json_run_never_asks_for_its_owners_attention() {
+    for (reply, code) in [(says("done"), 0), (refuses(), 1)] {
+        let (url, _) = model(vec![reply; TO_SPARE]);
+        let home = home_asking(&url);
+        let ran = home
+            .servo_with(&["run", "--json", "go"], &KEY, "")
+            .exits(code);
+        assert!(ran.stdout.contains("\"turn.finished\""), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("session.attention"), "{}", ran.stdout);
+    }
 }
 
 #[test]

@@ -1,8 +1,9 @@
 # AGENTS.md
 
 `servo-agent-tui` (plugin id `tui`) is the terminal frontend: one session on the
-whole screen, drawn with ratatui, and the built-in slash commands. It holds view
-state only; the conversation is what the SDK's `SessionHandle` says. The look is
+whole screen, drawn with ratatui, and the slash commands that act on the terminal.
+Those that act on the session are in `plugins/commands/`. It holds view state only;
+the conversation is what the SDK's `SessionHandle` says. The look is
 `spec/DESIGN.md` and the behavior is `spec/tech/surfaces.md`. The reasons behind
 each file are in its comments: read them before you change it, and put a new
 gotcha there unless it spans files.
@@ -44,8 +45,8 @@ gotcha there unless it spans files.
   holds a placeholder for a large paste.
 - **A held line holds the rest until its work says it went well** (`held.rs`);
   saying nothing sends none of them. `SlashCommand::run` answers `Ok` for a refusal
-  too, so a built-in whose only sign of success is a word calls `seen::done`, or
-  the lines behind it come back. Work whose outcome lands later has to hold what is
+  too, so a command whose only sign of success is a word calls `seen::done` here, or
+  `FrontendServices::done` from another plugin, or the lines behind it come back. Work whose outcome lands later has to hold what is
   sent meanwhile: `Attended::ahead` and `Kind::ahead` say what a line that is held waits
   for, and the queue keeps that with the line, since nobody knows it any more once the
   hold is over. A hold for an answer (`Ahead::Answer`) also gives back what was sent since
@@ -134,16 +135,19 @@ one:
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
   `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
-- `commands.rs`: the built-in slash commands. `keybinds.rs`: the `/keybinds`
-  screen, which `frontend.rs` opens by name.
+- `commands.rs`: the slash commands that act on the terminal, and the order of every
+  built-in one in `/help` (`LISTED`) and its completion (`OFFERED`), the `commands`
+  plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
+  cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
+  opens by name.
 - Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
   only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion), `files.rs` (workspace index),
   `mention.rs`, `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
-  `view/permission.rs` (the box), `frontend/permission.rs` (answers, the mode) and
-  `commands/permissions.rs`. The contract is `spec/tech/permissions.md`.
+  `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).
+  `/permissions` is in `plugins/commands/`. The contract is `spec/tech/permissions.md`.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.

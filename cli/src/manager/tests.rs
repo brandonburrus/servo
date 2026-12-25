@@ -21,7 +21,7 @@ fn tempdir() -> PathBuf {
 
 /// A handle that names a session, and nothing else: the identity a close is
 /// decided on is the allocation, so the rest of the trait is not reached.
-struct Named(SessionId);
+pub(crate) struct Named(pub(crate) SessionId);
 
 use servo_agent_sdk::{
     ChildSpec, EventStream, ModelInfo, SessionDriver, SessionOps, SessionRef, Spawned, TurnOutcome,

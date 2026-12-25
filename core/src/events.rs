@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, watch};
 
 mod live;
 
+use crate::attention::by_owner;
 use crate::clock::utc_now;
 use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
@@ -713,7 +714,11 @@ struct Record {
     live: live::Live,
     /// The slot the list of waiting messages was last broadcast in.
     queue_told: u64,
+    /// What last wanted the owner's attention, and the slot it was broadcast in.
+    attention_told: Option<(u64, Arc<Event>)>,
     title: Title,
+    /// Whether the owner did any of it.
+    used: bool,
 }
 
 /// What a listing calls the session, kept as its events land.
@@ -904,6 +909,7 @@ impl Fanout {
         let (ended, _) = watch::channel(false);
         let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
         let title = Title::of(&history);
+        let used = history.iter().any(|event| by_owner(&event.payload));
         let committed = history.into_iter().map(Recorded::stored).collect();
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
@@ -916,7 +922,9 @@ impl Fanout {
                 transcript,
                 live: live::Live::default(),
                 queue_told: 0,
+                attention_told: None,
                 title,
+                used,
             }),
             log: OnceLock::new(),
         })
@@ -934,6 +942,7 @@ impl Fanout {
         }
         record.transcript = transcript;
         record.title = title;
+        record.used |= history.iter().any(|event| by_owner(&event.payload));
         let since = std::mem::take(&mut record.committed);
         record.committed = history
             .into_iter()
@@ -991,11 +1000,26 @@ impl Fanout {
         record.live.turn_ms()
     }
 
+    /// When the current turn started, in milliseconds since the Unix epoch.
+    #[must_use]
+    pub fn turn_started_at_ms(&self) -> Option<u64> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.live.turn_started_at_ms()
+    }
+
     /// What a listing calls the session, once something has given it a title.
     #[must_use]
     pub fn title(&self) -> Option<String> {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record.title.text.clone()
+    }
+
+    /// Whether the session has recorded something its owner did.
+    pub(crate) fn used(&self) -> bool {
+        self.record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .used
     }
 
     /// Say where the log this fanout records for is kept, so a surface that shows
@@ -1221,15 +1245,19 @@ impl EventSink for Fanout {
         record.sent += 1;
         let at = record.sent;
         record.live.apply(&shared);
-        if matches!(
-            shared.payload,
-            EventPayload::Transient(TransientPayload::QueueChanged { .. })
-        ) {
-            record.queue_told = at;
+        match &shared.payload {
+            EventPayload::Transient(TransientPayload::QueueChanged { .. }) => {
+                record.queue_told = at;
+            }
+            EventPayload::Transient(TransientPayload::Attention { .. }) => {
+                record.attention_told = Some((at, Arc::clone(&shared)));
+            }
+            _ => {}
         }
         if shared.seq().is_some() {
             record.transcript.apply(&shared.payload);
             record.title.apply(&shared.payload);
+            record.used |= by_owner(&shared.payload);
             record.committed.push(Recorded {
                 at,
                 event: Arc::clone(&shared),
@@ -1317,23 +1345,27 @@ impl Watching {
         let first = self.seen;
         let last = first.saturating_add(dropped);
         self.seen = last;
-        let (replayed, queue) = {
+        let (replayed, again) = {
             let record = self
                 .fanout
                 .record
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             // Broadcast only, but not a piece of anything later: a reader that missed
-            // the last list would go on showing the one before it.
-            let lost_queue = first < record.queue_told && record.queue_told <= last;
-            (
-                record.committed_between(first, last),
-                lost_queue.then(|| record.live.queue()),
-            )
+            // the last list would go on showing the one before it, and one that missed
+            // the last call for the owner would never pass it on.
+            let lost = |at: u64| first < at && at <= last;
+            let queue = lost(record.queue_told).then(|| {
+                let queue = record.live.queue();
+                Event::transient(TransientPayload::QueueChanged { queue })
+            });
+            let attention = record.attention_told.as_ref();
+            let attention = attention.filter(|(at, _)| lost(*at));
+            let attention = attention.map(|(_, event)| Event::clone(event));
+            let again: Vec<Event> = queue.into_iter().chain(attention).collect();
+            (record.committed_between(first, last), again)
         };
-        let count = u64::try_from(replayed.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(u64::from(queue.is_some()));
+        let count = u64::try_from(replayed.len() + again.len()).unwrap_or(u64::MAX);
         for event in replayed {
             if let Some(seq) = event.seq() {
                 // A subscriber that started from a cursor already has these: the
@@ -1354,9 +1386,9 @@ impl Watching {
                 dropped: dropped - count,
             });
         }
-        if let Some(queue) = queue {
+        for event in again {
             self.pending.push_back(StreamItem::Event {
-                event: Box::new(Event::transient(TransientPayload::QueueChanged { queue })),
+                event: Box::new(event),
                 queued_at_unix_us: None,
             });
         }

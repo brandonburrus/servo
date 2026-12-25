@@ -208,7 +208,7 @@ fn a_key_before_the_session_does_not_make_its_frame_ready() {
 /// models, daily drivers, security, then configuration and updates.
 #[test]
 fn completion_offers_the_commands_in_the_canonical_order() {
-    let names: Vec<String> = candidates(&crate::commands::builtins())
+    let names: Vec<String> = candidates(&crate::commands::testing::shipped())
         .into_iter()
         .map(|candidate| candidate.name)
         .collect();

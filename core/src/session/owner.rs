@@ -6,16 +6,18 @@
 //! question can never resolve an approval or a permission, or the other way
 //! around.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    PermissionAnswer, PermissionId, QuestionId, QuestionOutcome, QuestionReply, Result,
-    display_safe,
+    OwnerNeed, PermissionAnswer, PermissionId, PermissionItem, PermissionPattern, QuestionId,
+    QuestionOutcome, QuestionReply, Result, display_safe,
 };
 use tokio::sync::oneshot;
 
+use crate::attention::Attention;
 use crate::events::Emitter;
 use crate::permissions::Allowed;
 
@@ -29,12 +31,57 @@ pub(crate) struct PendingApproval {
 }
 
 pub(crate) struct PendingPermission {
-    /// Whether a glob can describe what was asked about, without which it can
-    /// only be refused or run once.
-    memorable: bool,
-    /// Whether an `allow` entry would settle it.
-    always: bool,
-    answer: oneshot::Sender<PermissionAnswer>,
+    /// What it asks about, as the owner is shown it.
+    items: Vec<PermissionItem>,
+    /// Whether the whole line could be read.
+    readable: bool,
+    answer: oneshot::Sender<Given>,
+}
+
+impl PendingPermission {
+    /// Refuse what the owner could not be offered for question `id`: a glob for more
+    /// than it asks about, of another kind, or where none can describe it.
+    fn check(&self, id: &PermissionId, patterns: &[PermissionPattern], always: bool) -> Result<()> {
+        let refused = |problem: String| Err(Error::Invalid(problem));
+        let memorable = self.readable && self.items.iter().all(|item| item.suggested.is_some());
+        if !memorable || patterns.is_empty() {
+            return refused(format!(
+                "permission {id} can only be refused or allowed once"
+            ));
+        }
+        for pattern in patterns {
+            Allowed::read(pattern)?;
+        }
+        if always && !self.items.iter().all(PermissionItem::can_be_always) {
+            return refused(format!("an allow entry would not settle permission {id}"));
+        }
+        if patterns.len() > self.items.len() {
+            return refused(format!(
+                "there are more globs than permission {id} asks about"
+            ));
+        }
+        for pattern in patterns {
+            let asked =
+                |item: &PermissionItem| item.kind == pattern.kind && item.access == pattern.access;
+            if !self.items.iter().any(asked) {
+                return refused(format!(
+                    "permission {id} does not ask what the {} glob {:?} would allow",
+                    pattern.kind.as_str(),
+                    pattern.pattern
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The one answer a permission question was given.
+#[derive(Debug)]
+pub(crate) struct Given {
+    pub(crate) answer: PermissionAnswer,
+    /// For an "always" whose entries are only being written now: says when they are in
+    /// the config, and is dropped without a word when they are not going to be.
+    pub(crate) entries: Option<oneshot::Receiver<()>>,
 }
 
 /// The requests a session is waiting on, shared with the handle that answers
@@ -44,6 +91,9 @@ pub(crate) struct OwnerRequests {
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
+    /// How the owner is told that one waits, and the ones they were told of.
+    attention: OnceLock<Attention>,
+    told: Mutex<HashSet<String>>,
 }
 
 pub(crate) struct PendingQuestion {
@@ -71,6 +121,8 @@ impl OwnerRequests {
             approvals: Mutex::default(),
             permissions: Mutex::default(),
             questions: Mutex::default(),
+            attention: OnceLock::new(),
+            told: Mutex::default(),
         }
     }
 
@@ -85,6 +137,22 @@ impl OwnerRequests {
     /// Change who answers approvals, for the requests that come after.
     pub(crate) fn set_report(&self, report: ApprovalReport) {
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
+    }
+
+    /// Have the owner told through `attention` that something waits for them.
+    pub(crate) fn tell_through(&self, attention: Attention) {
+        let _ = self.attention.set(attention);
+    }
+
+    /// Tell the owner that the question `id` waits for them, once.
+    pub(crate) fn waits(&self, id: &impl fmt::Display, need: OwnerNeed) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if !told.insert(id.to_string()) {
+            return;
+        }
+        if let Some(attention) = self.attention.get() {
+            attention.needs_you(need);
+        }
     }
 
     fn approvals(&self) -> MutexGuard<'_, HashMap<ApprovalId, PendingApproval>> {
@@ -166,15 +234,15 @@ impl OwnerRequests {
     pub(crate) fn wait_for_permission(
         &self,
         id: PermissionId,
-        memorable: bool,
-        always: bool,
-    ) -> oneshot::Receiver<PermissionAnswer> {
+        items: Vec<PermissionItem>,
+        readable: bool,
+    ) -> oneshot::Receiver<Given> {
         let (answer, receiver) = oneshot::channel();
         self.permissions().insert(
             id,
             PendingPermission {
-                memorable,
-                always,
+                items,
+                readable,
                 answer,
             },
         );
@@ -192,30 +260,45 @@ impl OwnerRequests {
         id: &PermissionId,
         answer: PermissionAnswer,
     ) -> Result<()> {
+        self.give(id, answer, None)
+    }
+
+    /// Answer it with "always" before the entries for `patterns` are in the config, so
+    /// that nobody writes one for a question that has another answer. `entries` says
+    /// when they are.
+    pub(crate) fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        entries: oneshot::Receiver<()>,
+    ) -> Result<()> {
+        self.give(id, PermissionAnswer::Always(patterns), Some(entries))
+    }
+
+    /// Give question `id` its answer. The first one it can take is the only one: every
+    /// check is made in the same hold of the lock that takes the question away, which a
+    /// turn that stops asking does too.
+    fn give(
+        &self,
+        id: &PermissionId,
+        answer: PermissionAnswer,
+        entries: Option<oneshot::Receiver<()>>,
+    ) -> Result<()> {
+        let gone = || Error::Invalid(format!("no permission {id} is pending"));
         let mut pending = self.permissions();
-        let Some(request) = pending.get(id) else {
-            return Err(Error::Invalid(format!("no permission {id} is pending")));
-        };
-        if let PermissionAnswer::Session(patterns) | PermissionAnswer::Always(patterns) = &answer {
-            if !request.memorable || patterns.is_empty() {
-                return Err(Error::Invalid(format!(
-                    "permission {id} can only be refused or allowed once"
-                )));
-            }
-            for pattern in patterns {
-                Allowed::read(pattern)?;
-            }
-            if matches!(answer, PermissionAnswer::Always(_)) && !request.always {
-                return Err(Error::Invalid(format!(
-                    "an allow entry would not settle permission {id}"
-                )));
-            }
+        let request = pending.get(id).ok_or_else(gone)?;
+        match &answer {
+            PermissionAnswer::Session(patterns) => request.check(id, patterns, false)?,
+            PermissionAnswer::Always(patterns) => request.check(id, patterns, true)?,
+            _ => {}
         }
-        if let Some(request) = pending.remove(id) {
-            // Whoever asked may have just been cancelled.
-            let _ = request.answer.send(answer);
-        }
-        Ok(())
+        let request = pending.remove(id).ok_or_else(gone)?;
+        // Whoever asked may have gone without closing the question, and then nothing
+        // comes of the answer.
+        request
+            .answer
+            .send(Given { answer, entries })
+            .map_err(|_| gone())
     }
 
     /// Register one question and return both the receiver of its reply and the

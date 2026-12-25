@@ -77,10 +77,6 @@ impl Role {
         matches!(self, Self::Child { no_tools: true, .. })
     }
 
-    pub(crate) fn is_top(&self) -> bool {
-        matches!(self, Self::Top { .. })
-    }
-
     /// Whether it can be held to limits its own config does not have.
     pub(crate) fn held(&self) -> bool {
         !matches!(
@@ -519,6 +515,15 @@ impl SessionPlan {
 
     pub(crate) fn install(&self, session: &mut Session) {
         session.join(self.place.clone());
+        // Not by its role: the owner can open a session that another one started.
+        if self.permissions.own {
+            let installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let statuses = installed.statuses.clone();
+            self.place.tree.watch_statuses(statuses);
+        }
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
         if self.role.owner() {
@@ -671,7 +676,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         .as_ref()
         .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
     let shell = prepared.shell_over(executor, Path::new(workspace), Some(open), &extra_env);
-    let approval = if role.is_top() {
+    let approval = if permissions.own {
         effective_approval(asks, approve, &prepared.config.permissions)
     } else {
         let mut approval = headless

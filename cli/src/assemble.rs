@@ -1240,13 +1240,14 @@ impl SessionRefresher for CliRefresher {
         let headless = Arc::clone(&self.headless);
         let sandbox = Arc::clone(&self.sandbox);
         let refreshed_sandbox = prepared.config.sandbox.clone();
-        let update_headless = self.role.is_top();
+        let own = self.permissions.own;
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
         let prices = prepared.config.price_table();
+        let statuses = refreshed.statuses.clone();
         let on_commit = Box::new(move || {
             *installed
                 .lock()
@@ -1257,7 +1258,8 @@ impl SessionRefresher for CliRefresher {
             // An agent is judged by this from its next request on.
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);
-            if update_headless {
+            if own {
+                tree.watch_statuses(statuses);
                 *headless
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = shared_approval;

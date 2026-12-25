@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
+use crate::attention::Standing;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
@@ -27,9 +28,10 @@ use crate::protocol::{
 use async_trait::async_trait;
 
 use crate::warning::Warning;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionReport, Result};
+use crate::{PermissionAnswer, PermissionPattern, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -213,6 +215,9 @@ pub struct Activity {
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
+    /// When the current turn started, in milliseconds since the Unix epoch, for a reader
+    /// on another clock than this one.
+    pub turn_started_at_ms: Option<u64>,
     /// The turn that ended last, when one has. Shared, because its text can be long and
     /// this is read often.
     pub last: Option<Arc<TurnOutcome>>,
@@ -223,6 +228,7 @@ impl Activity {
         with_busy => busy: bool,
         with_ended => ended: bool,
         with_turn_ms => turn_ms: Option<u64>,
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
     );
 }
@@ -349,6 +355,13 @@ pub trait SessionRef: Send + Sync {
     /// cannot say answers with an idle session that has finished nothing.
     fn activity(&self) -> Activity {
         Activity::default()
+    }
+    /// Whether the session's work is over and anything is left in it.
+    ///
+    /// Unlike [`activity`](Self::activity) it counts what will still have the session take
+    /// a turn, such as an agent that works. A handle that cannot say claims nothing.
+    fn standing(&self) -> Standing {
+        Standing::default()
     }
 }
 
@@ -589,6 +602,23 @@ pub trait SessionDriver: SessionOps {
         &self,
         permission_id: &PermissionId,
         _answer: PermissionAnswer,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve permission {permission_id}"
+        )))
+    }
+    /// Answer it with [`PermissionAnswer::Always`], and add the entries for `patterns` to
+    /// the owner's config with `write` only once the question is this answer's.
+    ///
+    /// For a host that writes on behalf of someone else: writing first would leave an entry
+    /// behind for a question that a hook, an interrupt, or another surface settled in the
+    /// meantime. Answers when `write` is done. One that fails says so itself, and the
+    /// answer then holds for this session. It goes on when the returned future is dropped.
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        _patterns: Vec<PermissionPattern>,
+        _write: BoxFuture<'static, Result<()>>,
     ) -> Result<()> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot resolve permission {permission_id}"

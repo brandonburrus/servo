@@ -881,6 +881,10 @@ impl FrontendServices for Shared {
         }
     }
 
+    fn done(&self) {
+        seen::done();
+    }
+
     /// Ask, and give back what was typed up to Enter.
     ///
     /// An empty line, Escape, or ctrl-c is no answer at all: the command that

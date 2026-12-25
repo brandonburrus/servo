@@ -648,7 +648,7 @@ fn a_failed_or_panicking_backend_operation_clears_the_wait() {
 #[test]
 fn a_wait_in_one_store_is_visible_from_another_with_the_same_tracker() {
     let dir = tempdir().unwrap();
-    let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let waiting = Waits::default();
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let backend: Arc<dyn SecretBackend> = Arc::new(BlockingBackend {
@@ -660,7 +660,7 @@ fn a_wait_in_one_store_is_visible_from_another_with_the_same_tracker() {
     let blocked = KeychainStore::lazy_with_waiting(
         move || Ok(Arc::clone(&supplied)),
         Some(dir.path().join("secrets-index.json")),
-        Arc::clone(&waiting),
+        waiting.clone(),
     );
     let ui = KeychainStore::lazy_with_waiting(
         || {
@@ -692,8 +692,8 @@ fn overlapping_backend_waits_clear_only_when_the_last_finishes() {
     );
     assert!(!store.waiting_for_user());
     {
-        let first = store.inner.begin_wait();
-        let second = store.inner.begin_wait();
+        let first = store.inner.waiting.begin();
+        let second = store.inner.waiting.begin();
         assert!(store.waiting_for_user());
         drop(first);
         assert!(store.waiting_for_user(), "one operation is still waiting");

@@ -8,8 +8,10 @@
 //! Nothing here decides when a session runs apart from its surface: a host does, and
 //! this is what it serves.
 
+mod agents;
 mod client;
 mod link;
+mod permission;
 mod server;
 mod services;
 mod state;
