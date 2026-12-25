@@ -81,25 +81,18 @@ Its second phase, after the release pull request merges:
   `attestations: write` for the attestation. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
-- **The `dist` profile uses thin LTO with 16 codegen units**, so that each job stays under the
-  10 minute cap of [quality](quality.md). Measured on 2026-12-24 on a 10-core M1 Pro, from nothing:
+- **The `dist` profile uses 16 codegen units and no LTO**, so that each job stays under the 10 minute
+  cap of [quality](quality.md). Each pair was built from nothing on one machine:
 
-  | Setting | Build | Binary | Archive |
-  |---|---|---|---|
-  | Full LTO, one unit | 7m 26s | 25.2 MiB | 12.5 MiB |
-  | Thin LTO, 16 units | 2m 53s | 34.7 MiB | 15.2 MiB |
+  | Machine | Setting | Build | Binary | Archive |
+  |---|---|---|---|---|
+  | 10-core M1 Pro, for Apple silicon | Full LTO, one unit | 7m 26s | 25.2 MiB | 12.5 MiB |
+  | The same | Thin LTO, 16 units | 2m 53s | 34.7 MiB | 15.2 MiB |
+  | 4-core Linux, for x86_64 | Thin LTO, 16 units | 5m 22s | 45.4 MiB | 18.9 MiB |
+  | The same | No LTO, 16 units | 3m 35s | 46.2 MiB | 19.0 MiB |
 
-  The first run on GitHub's runners, on 2026-12-25 with thin LTO, took this long for the whole job:
-
-  | Target | Job | Archive |
-  |---|---|---|
-  | `aarch64-apple-darwin` | 7m 12s | 16.5 MiB |
-  | `x86_64-apple-darwin` | 8m 02s | 17.6 MiB |
-  | `aarch64-unknown-linux-musl` | 5m 02s | 17.5 MiB |
-  | `x86_64-unknown-linux-musl` | 7m 04s | 18.9 MiB |
-
-  Full LTO would pass the cap there. The Intel Mac job is at the 8 minute soft cap, and the largest
-  archive is 1.1 MiB under its [limit](#performance-targets).
+  With thin LTO, two runs on GitHub's Mac runners took from 6m 06s to 9m 13s for the whole job. The
+  largest archive is 1.0 MiB under its [limit](#performance-targets).
 
 ## The install script
 
@@ -280,7 +273,7 @@ local server in place of GitHub, through a build of the test binary and never th
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
 | `update.check` is user-only | A project must not decide whether the owner's machine makes a request |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
-| Thin LTO for release binaries | Full LTO took 2.6 times as long for an archive 2.7 MiB smaller, and the job cap is not raised |
+| No LTO for release binaries | Thin LTO took half as long again for an archive of the same size and came within 47 seconds of the job cap, which is not raised. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |
 | No Apple signature yet | It needs a paid developer account. [ADR-0081](../adr/0081-release-binaries-built-in-ci.md) says when to look again |
 
 ## Out of scope
