@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
+use crate::attention::Standing;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
@@ -349,6 +350,13 @@ pub trait SessionRef: Send + Sync {
     /// cannot say answers with an idle session that has finished nothing.
     fn activity(&self) -> Activity {
         Activity::default()
+    }
+    /// Whether the session's work is over and anything is left in it.
+    ///
+    /// Unlike [`activity`](Self::activity) it counts what will still have the session take
+    /// a turn, such as an agent that works. A handle that cannot say claims nothing.
+    fn standing(&self) -> Standing {
+        Standing::default()
     }
 }
 

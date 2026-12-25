@@ -16,6 +16,7 @@ mod agents;
 mod aside;
 mod ask_user;
 mod attachment;
+mod attention;
 mod background;
 mod child;
 mod clock;

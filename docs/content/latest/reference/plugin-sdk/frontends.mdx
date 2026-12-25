@@ -441,6 +441,7 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
     fn activity(&self) -> Activity;
+    fn standing(&self) -> Standing;
 }
 
 #[async_trait]
@@ -530,6 +531,15 @@ installed with `set_wake_listener` when the selected jobs settle; the host turns
 that wake into a developer message the model reads as a developer-role turn. The
 [jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
 lifecycle.
+
+`standing` says whether the session still has work in hand. It is `finished` when
+no turn runs or is queued, no agent works, no `job wake` is armed, and every
+agent's answer has been read. It is `empty` when, besides, no job and no `!`
+command runs. It is `used` once the session has recorded something the person
+did, such as a message, a `!` command, or an agent they started.
+
+A slash command runs in the frontend, which the session does not see, so `empty`
+does not cover one. A handle that cannot say answers `false` to all three.
 
 `redact_text` removes what the host would scrub from text a plugin read itself,
 such as a job log, before showing it to a person or the model. `sandbox` returns

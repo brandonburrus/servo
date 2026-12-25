@@ -6,6 +6,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::attention::AttentionKind;
 use crate::protocol::{
     AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AssistantBlock, ContentPart, Dialect,
     Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess,
@@ -1066,6 +1067,22 @@ pub enum TransientPayload {
     /// changes.
     #[serde(rename = "queue.changed")]
     QueueChanged { queue: Vec<QueuedInput> },
+    /// Broadcast only: the session needs its owner, stopped with an error, or has
+    /// finished. A session with nobody to tell, such as a headless run's, sends none.
+    #[serde(rename = "session.attention")]
+    Attention {
+        kind: AttentionKind,
+        /// What to show, which is one of a few fixed lines and never holds a command, a
+        /// question, or an answer.
+        line: String,
+        /// How long the work took, on `finished`: from the owner's last message that was
+        /// read, by the session or by an agent, or from the last agent they started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work_ms: Option<u64>,
+        /// How many agents of the session ended during the work, on `finished`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents: Option<usize>,
+    },
 }
 
 impl TransientPayload {
@@ -1079,6 +1096,7 @@ impl TransientPayload {
             Self::ShellOutput { .. } => "shell.output",
             Self::Progress { .. } => "session.progress",
             Self::QueueChanged { .. } => "queue.changed",
+            Self::Attention { .. } => "session.attention",
         }
     }
 }
@@ -1090,6 +1108,7 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "shell.output",
     "session.progress",
     "queue.changed",
+    "session.attention",
 ];
 
 event_payload! {

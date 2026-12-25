@@ -13,6 +13,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::EventSink;
+use crate::attention::tests::Heard;
 use crate::session::owner::OwnerRequests;
 
 /// A sink that keeps what was committed, so a test can read the log.
@@ -996,4 +997,33 @@ fn enum_and_one_of_labels_become_selection_values() {
         fields[1].choices(),
         ["Small".to_owned(), "Large".to_owned()]
     );
+}
+
+/// Each field is a question of its own.
+#[tokio::test]
+async fn the_owner_is_told_of_each_field_that_waits() {
+    let harness = harness(true, Vec::new());
+    let heard = Heard::by(&harness.requests);
+    let task = ask(
+        &harness,
+        form_request(json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "email": { "type": "string" }
+            },
+            "propertyOrder": ["name", "email"],
+            "required": ["name", "email"]
+        })),
+    );
+    for (nth, answer) in ["Ada", "ada@example.test"].into_iter().enumerate() {
+        let id = wait_question(&harness.log, nth).await;
+        harness
+            .requests
+            .resolve_question(&id, QuestionReply::Answered(answer.to_owned()))
+            .expect("the owner answers");
+    }
+
+    assert_eq!(task.await.expect("task").action, "accept");
+    assert_eq!(heard.lines(), ["Needs you: question"; 2]);
 }

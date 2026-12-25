@@ -6,13 +6,13 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    AgentWorktree, BackgroundKind, BackgroundProcesses, BackgroundWake, CommandFilter,
-    Contributions, EventPayload, FinishReason, Input, Message, ModelDelta, ModelRequest,
-    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv,
-    Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    SessionHandle, SessionOps, SpendLimits, TextDelta, TurnStartAnswer, TurnStartHook,
-    TurnStartInput, Usage, UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger,
-    WireRequest,
+    AgentWorktree, ApprovalPolicy, ApprovalReport, BackgroundKind, BackgroundProcesses,
+    BackgroundWake, CommandFilter, Contributions, EventPayload, FinishReason, Input, Message,
+    ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable,
+    Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionHandle, SessionOps, SpendLimits, TextDelta, TransientPayload,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, WakeTrigger, WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -29,8 +29,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A model that answers by what it was last told.
 ///
-/// `hold:x` is answered once the test opens `x`. `fail` fails. Anything else is
-/// echoed, and a message that carries agents' answers is echoed as `read [...]`.
+/// `hold:x` is answered once the test opens `x`. `fail` fails and `panic` panics. Anything
+/// else is echoed, and a message that carries agents' answers is echoed as `read [...]`.
 struct Model(Arc<World>);
 
 #[async_trait]
@@ -72,6 +72,7 @@ impl Provider for Model {
             let gate = gate.lines().next().unwrap_or_default().trim().to_owned();
             self.0.gate(&gate).acquire().await.expect("open").forget();
         }
+        assert!(!asked.starts_with("panic"), "the model fell over");
         if asked.starts_with("fail") {
             return Err(Error::Invalid("the model is out".to_owned()));
         }
@@ -141,6 +142,24 @@ impl UserMessageHook for Delegate {
     }
 }
 
+/// Refuses the message `refuse`, and `refuse:x` once the test opens `x`.
+struct Refuse(Arc<World>);
+
+#[async_trait]
+impl UserMessageHook for Refuse {
+    async fn call(&self, input: UserMessageInput, _: &SessionCtx) -> Result<UserMessageAnswer> {
+        let Some(gate) = input.input.strip_prefix("refuse") else {
+            return Ok(UserMessageAnswer::unchanged());
+        };
+        if let Some(name) = gate.strip_prefix(':') {
+            self.0.asked(name);
+            let gate = self.0.gate(name);
+            gate.acquire().await.expect("open").forget();
+        }
+        Ok(UserMessageAnswer::stop("not now"))
+    }
+}
+
 /// Keeps sessions to their limits, as the budgeting plugin does.
 struct Gate;
 
@@ -203,15 +222,38 @@ impl SessionEndHook for Linger {
     }
 }
 
+/// Writes down what a session broadcast to get its owner's attention.
+struct Ear(SessionId, std::sync::Weak<World>);
+
+impl crate::EventSink for Ear {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if let EventPayload::Transient(payload @ TransientPayload::Attention { .. }) = event.payload
+            && let Some(world) = self.1.upgrade()
+        {
+            let mut wanted = world.wanted.lock().expect("wanted");
+            wanted.push((self.0.clone(), payload));
+        }
+        Ok(())
+    }
+}
+
 /// Every session of a test, and what its model was asked.
 #[derive(Default)]
-struct World {
+pub(crate) struct World {
+    /// Give the top session an owner who can be asked, and jobs of its own, as a surface
+    /// a person sits at does.
+    pub(crate) attended: AtomicBool,
+    pub(crate) jobs: AtomicBool,
+    /// Every broadcast that wants the owner's attention, with the session it came from.
+    pub(crate) wanted: Mutex<Vec<(SessionId, TransientPayload)>>,
+    /// What each session asks its owner through, in the order they opened.
+    pub(crate) owners: Mutex<Vec<Arc<crate::session::OwnerRequests>>>,
     logs: Mutex<HashMap<SessionId, Arc<Fanout>>>,
     /// Logs of sessions no process has open, which a restart leaves.
     kept: Mutex<HashMap<SessionId, Vec<Event>>>,
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
     asked: Mutex<Vec<String>>,
-    counts: Mutex<(usize, usize)>,
+    pub(crate) counts: Mutex<(usize, usize)>,
     minted: AtomicU64,
     /// Refuse to open an agent, and refuse to start one.
     broken: Mutex<Option<String>>,
@@ -221,7 +263,7 @@ struct World {
     unsendable: AtomicBool,
     unreadable: AtomicBool,
     /// End turns as they start, and take a while to close.
-    shut: AtomicBool,
+    pub(crate) shut: AtomicBool,
     lingers: AtomicBool,
     /// The worktrees that were settled, and whether each was to go.
     settled: Mutex<Vec<String>>,
@@ -238,7 +280,7 @@ impl World {
         )
     }
 
-    fn open(&self, name: &str) {
+    pub(crate) fn open(&self, name: &str) {
         self.gate(name).add_permits(1);
     }
 
@@ -246,11 +288,11 @@ impl World {
         self.asked.lock().expect("asked").push(what.to_owned());
     }
 
-    fn was_asked(&self) -> Vec<String> {
+    pub(crate) fn was_asked(&self) -> Vec<String> {
         self.asked.lock().expect("asked").clone()
     }
 
-    fn cwd(&self) -> PathBuf {
+    pub(crate) fn cwd(&self) -> PathBuf {
         let mut dir = self.dir.lock().expect("dir");
         dir.get_or_insert_with(|| tempfile::tempdir().expect("a directory"))
             .path()
@@ -270,7 +312,7 @@ impl World {
     }
 
     /// Forget every open session, as a killed process does, and keep its log.
-    fn crash(&self) {
+    pub(crate) fn crash(&self) {
         let logs = std::mem::take(&mut *self.logs.lock().expect("logs"));
         let mut kept = self.kept.lock().expect("kept");
         for (id, fanout) in logs {
@@ -288,7 +330,7 @@ impl World {
         let history = self.events(&id);
         let fanout = Fanout::new(
             Arc::new(DiscardEvents),
-            Arc::new(DiscardEvents),
+            Arc::new(Ear(id.clone(), Arc::downgrade(self))),
             1024,
             Vec::new(),
         );
@@ -312,6 +354,7 @@ impl World {
             dispatcher: None,
             hooks: vec![
                 RegisteredHook::user_message("delegate", Arc::new(Delegate)),
+                RegisteredHook::user_message("refuse", Arc::new(Refuse(Arc::clone(self)))),
                 RegisteredHook::model_request("gate", Arc::new(Gate)),
                 RegisteredHook::model_request("veto", Arc::new(Veto(Arc::clone(self)))),
                 RegisteredHook::turn_start("shut", Arc::new(Shut(Arc::clone(self)))),
@@ -337,6 +380,9 @@ impl World {
         let mut shell = ShellSettings::new(&cwd);
         shell.outputs_dir = Some(outputs);
         shell.inline_output_bytes = 400;
+        if depth == 0 && self.jobs.load(Ordering::SeqCst) {
+            shell.session_dir = Some(cwd.join(id.as_str()));
+        }
         let shell = Shell::new(Arc::new(LocalExecutor::new()), shell);
         let mut session = if history.is_empty() {
             Session::start(settings, prompt, provider, shell, emitter)
@@ -355,6 +401,12 @@ impl World {
             session
         };
         session.join(place);
+        let mut owners = self.owners.lock().expect("owners");
+        owners.push(session.approvals());
+        drop(owners);
+        if depth == 0 && self.attended.load(Ordering::SeqCst) {
+            session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
+        }
         self.logs
             .lock()
             .expect("logs")
@@ -460,24 +512,28 @@ fn children() -> Children {
 }
 
 /// The top session of a tree, driven as a surface drives it.
-struct Top {
-    world: Arc<World>,
-    session: Arc<dyn SessionHandle>,
-    closer: crate::Closer,
+pub(crate) struct Top {
+    pub(crate) world: Arc<World>,
+    pub(crate) session: Arc<dyn SessionHandle>,
+    pub(crate) closer: crate::Closer,
     /// The same session as a command inside it has it.
-    model: Arc<dyn SessionOps>,
-    id: SessionId,
+    pub(crate) model: Arc<dyn SessionOps>,
+    pub(crate) id: SessionId,
     tree: Tree,
     agents: AgentTable,
 }
 
 impl Top {
+    pub(crate) fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
     async fn new() -> Self {
         Self::over(Arc::new(World::default())).await
     }
 
     /// The top session of `world`, resumed when it has a log.
-    async fn over(world: Arc<World>) -> Self {
+    pub(crate) async fn over(world: Arc<World>) -> Self {
         let id = SessionId::from("sess_top");
         // A process of its own: the one before it took its children with it.
         CHILDREN.with(|children| *children.borrow_mut() = Children::new());
@@ -491,6 +547,9 @@ impl Top {
         let hosting = Hosting::new(id.clone(), 0, world.cwd())
             .with_identity(session.identity())
             .with_place(place);
+        if let Some(background) = session.background() {
+            hosting.set_background(background);
+        }
         let emitter = session.emitter().clone();
         if !history.is_empty() {
             CurrentSession::resume_agents(
@@ -544,14 +603,14 @@ impl Top {
 
     /// Let the session and everything below it send `requests`, at a dollar for a
     /// million tokens.
-    fn limit(&self, requests: Option<u64>) {
+    pub(crate) fn limit(&self, requests: Option<u64>) {
         let prices =
             PriceTable::new().with_provider("talk", Pricing::per_mtok(1.0, 1.0).expect("a price"));
         self.tree
             .configure(&self.id, SpendCap::new(requests, None, None), prices);
     }
 
-    async fn start(&self, task: &str) -> Arc<dyn ChildHandle> {
+    pub(crate) async fn start(&self, task: &str) -> Arc<dyn ChildHandle> {
         self.model
             .start_child(ChildSpec::new(task))
             .await
@@ -559,7 +618,7 @@ impl Top {
     }
 
     /// Wait until the session has been told of `count` agents.
-    async fn told(&self, count: usize) -> Vec<ReportedAgent> {
+    pub(crate) async fn told(&self, count: usize) -> Vec<ReportedAgent> {
         eventually(|| {
             let told: Vec<ReportedAgent> = self
                 .world
@@ -609,7 +668,7 @@ impl Top {
 }
 
 /// Poll `look` until it finds something.
-async fn eventually<T>(mut look: impl FnMut() -> Option<T>) -> T {
+pub(crate) async fn eventually<T>(mut look: impl FnMut() -> Option<T>) -> T {
     let give_up = tokio::time::Instant::now() + PATIENCE;
     loop {
         if let Some(found) = look() {
@@ -623,7 +682,7 @@ async fn eventually<T>(mut look: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-async fn in_state(agent: &Arc<dyn ChildHandle>, state: AgentState) -> AgentInfo {
+pub(crate) async fn in_state(agent: &Arc<dyn ChildHandle>, state: AgentState) -> AgentInfo {
     let give_up = tokio::time::Instant::now() + PATIENCE;
     loop {
         let info = agent.info().await;

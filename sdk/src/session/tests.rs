@@ -477,3 +477,10 @@ fn a_reload_report_without_a_prompt_hash_is_refused() {
         "{error}"
     );
 }
+
+/// A handle that cannot say how its session stands must not be read as one that is done.
+#[test]
+fn a_handle_that_cannot_say_claims_no_standing() {
+    let handle: &dyn SessionRef = &Rooted(None, None);
+    assert_eq!(handle.standing(), Standing::default());
+}

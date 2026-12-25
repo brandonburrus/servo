@@ -10,7 +10,7 @@ use std::sync::{Arc, Weak};
 
 use servo_agent_sdk::{
     ApprovalBy, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload, FileAccess,
-    FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess, PermissionAnswer,
+    FileRule, HookPayload, HookPoint, OwnerNeed, PathGlob, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
     PermissionVerdict,
 };
@@ -222,6 +222,7 @@ impl Gate {
             // A question the log could not take is never shown, so waiting for its
             // answer would hold the turn for good.
             (None, Some(waiting)) if self.emitter.failure().is_none() => {
+                self.owner.waits(&permission_id, OwnerNeed::Permission);
                 let answer = tokio::select! {
                     biased;
                     () = cancel.cancelled() => {

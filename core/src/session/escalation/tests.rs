@@ -15,6 +15,7 @@ use servo_agent_sdk::{CallId, Provider, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use super::Approvals;
+use crate::attention::tests::Heard;
 use crate::plugins::RedactionBoundary;
 use crate::{
     Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
@@ -1424,4 +1425,31 @@ async fn only_a_person_under_a_sandbox_with_the_program_linked_is_asked_ahead() 
     assert_eq!(run(&mut model).await, TurnReason::Completed);
     assert_eq!(executor.grants(), vec![None]);
     assert_eq!(keeps.resolutions(), Vec::new());
+}
+
+#[tokio::test]
+async fn the_owner_is_told_that_a_rerun_waits_for_permission() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let approvals = session.approvals();
+    let heard = Heard::by(&approvals);
+
+    tokio::join!(run(&mut session), async {
+        let id = keeps.requested().await;
+        approvals
+            .resolve_approval(&id, ApprovalDecision::Deny)
+            .expect("pending");
+    });
+
+    assert_eq!(heard.lines(), ["Needs you: permission"]);
+}
+
+#[tokio::test]
+async fn the_owner_is_not_told_of_a_rerun_that_the_policy_decides() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Always);
+    let heard = Heard::by(&session.approvals());
+    run(&mut session).await;
+    assert_eq!(keeps.resolutions().len(), 1);
+    assert_eq!(heard.lines(), [""; 0]);
 }

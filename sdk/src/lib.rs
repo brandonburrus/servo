@@ -41,6 +41,8 @@ mod admin;
 mod agents;
 #[cfg(feature = "plugin")]
 mod attachment;
+#[cfg(feature = "protocol")]
+mod attention;
 #[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
@@ -134,6 +136,8 @@ pub use agents::{
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
+#[cfg(feature = "protocol")]
+pub use attention::{AttentionKind, OwnerNeed, Standing};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
