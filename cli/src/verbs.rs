@@ -256,6 +256,10 @@ const DIAGNOSIS: Needs = Needs {
     ..NOTHING
 };
 
+/// `servo config ls|get --resolved` reads every layer, `-c` among them, where the same
+/// verbs without the flag read the user file.
+pub(crate) const RESOLVED_CONFIG: Needs = DIAGNOSIS;
+
 /// The plugin a verb is the command line of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
@@ -366,7 +370,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "json"]),
+        parse: |line| args::group(line, "ls", &["all", "json", "limit"]),
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
@@ -509,7 +513,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Config,
         access: denied(Denial::Config),
-        parse: |line| args::group(line, "ls", &["json"]),
+        parse: |line| args::group(line, "ls", &["json", "resolved"]),
         help: args::CONFIG_HELP,
         needs: USER_CONFIG,
         plugin: None,
@@ -802,6 +806,17 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Mcp,
+        name: "add-json",
+        aliases: &[],
+        topic: HelpTopic::McpAddJson,
+        access: denied(Denial::McpAdmin),
+        parse: args::mcp_add_json,
+        help: args::MCP_ADD_JSON_HELP,
+        needs: MCP_EDIT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
         name: "rm",
         aliases: REMOVE,
         topic: HelpTopic::McpRm,
@@ -820,6 +835,17 @@ pub(crate) const VERBS: &[Verb] = &[
         parse: |line| args::mcp_named(line, |name| McpArgs::Login { name }),
         help: args::MCP_LOGIN_HELP,
         needs: MCP_CONNECT,
+        plugin: MCP,
+    },
+    Verb {
+        parent: HelpTopic::Mcp,
+        name: "logout",
+        aliases: &[],
+        topic: HelpTopic::McpLogout,
+        access: denied(Denial::McpAdmin),
+        parse: |line| args::mcp_named(line, |name| McpArgs::Logout { name }),
+        help: args::MCP_LOGOUT_HELP,
+        needs: MCP_APPROVE,
         plugin: MCP,
     },
     Verb {
@@ -883,7 +909,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::ConfigGet,
         access: denied(Denial::Config),
-        parse: |line| args::config_key(line, |key| ConfigArgs::Get { key }),
+        parse: args::config_get,
         help: args::CONFIG_GET_HELP,
         needs: USER_CONFIG,
         plugin: None,
@@ -905,7 +931,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: LIST,
         topic: HelpTopic::ConfigList,
         access: denied(Denial::Config),
-        parse: |line| args::json_only(line, |json| Command::Config(ConfigArgs::List { json })),
+        parse: args::config_ls,
         help: args::CONFIG_LIST_HELP,
         needs: USER_CONFIG,
         plugin: None,
@@ -916,7 +942,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::ConfigUnset,
         access: denied(Denial::Config),
-        parse: |line| args::config_key(line, |key| ConfigArgs::Unset { key }),
+        parse: args::config_unset,
         help: args::CONFIG_UNSET_HELP,
         needs: USER_CONFIG,
         plugin: None,

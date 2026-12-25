@@ -83,3 +83,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and give a closed session and its agents another folder with `servo session move <id> <dir>`.
   - [x] **S772** — Open the terminal and send a message as if typed there, slash commands and `!` included, with `servo -p|--prompt`.
   - [x] **S773** — Stop a headless run after a time with `servo run --max-time`.
+- [x] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface), [config](../../../core/src/config/resolved.rs), [MCP](../../../plugins/mcp/src/surface.rs), [trust tests](../../../testing/e2e/tests/trust.rs), [MCP tests](../../../testing/e2e/tests/mcp.rs))
+  - [x] **S774** — List and remove worktrees with `servo worktree ls|rm`.
+  - [x] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>`.
+  - [x] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>`.
+  - [x] **S777** — Report one project's usage with `servo usage --here`.
+  - [x] **S778** — Say what decides a command with `servo permissions check`.
+  - [x] **S788** — Show every setting in force and where it came from with `servo config ls --resolved`.
+  - [x] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
+  - [x] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.
+  - [x] **S794** — Show only the newest sessions with `servo session ls --limit N`.

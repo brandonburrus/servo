@@ -84,8 +84,8 @@ fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
 /// one no longer than the operation it was read for.
 #[derive(Clone)]
 pub struct LoadedConfig {
-    sources: Sources,
-    layers: Layers,
+    pub(super) sources: Sources,
+    pub(super) layers: Layers,
     settings: Settings,
     /// Read by the first view that prices or sizes a model.
     catalog: OnceLock<ModelCatalog>,
@@ -312,7 +312,7 @@ impl LoadedConfig {
     pub fn prompt_setup(&self) -> PromptSetup {
         let env = &self.sources.env;
         let settings = &self.settings;
-        let (merged, origins) = (&self.layers.value, &self.layers.origins);
+        let merged = &self.layers.value;
         let mut sensitive_values = Vec::new();
         let push = |values: &mut Vec<String>, value: &str| {
             if !value.is_empty() {
@@ -346,17 +346,7 @@ impl LoadedConfig {
         sensitive_values.sort();
         sensitive_values.dedup();
         let env_provides = env_provides(env);
-        let default_provider = if let Some(value) = env_model(env, origins) {
-            model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
-                .ok()
-                .map(|resolved| resolved.provider)
-        } else if let Some(value) = merged.pointer("/model/default").and_then(Value::as_str) {
-            model::resolve(value, &settings.providers, env_provides, "model.default")
-                .ok()
-                .map(|resolved| resolved.provider)
-        } else {
-            None
-        };
+        let default_provider = self.default_provider();
         let role_providers = ["/model/summarizer", "/model/decision"]
             .iter()
             .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
@@ -385,6 +375,28 @@ impl LoadedConfig {
             runtime,
             pricing,
             tui: settings.tui.clone(),
+        }
+    }
+
+    /// The provider the default model is served by, when that model resolves.
+    pub(super) fn default_provider(&self) -> Option<String> {
+        let (env, settings) = (&self.sources.env, &self.settings);
+        let env_provides = env_provides(env);
+        if let Some(value) = env_model(env, &self.layers.origins) {
+            model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
+                .ok()
+                .map(|resolved| resolved.provider)
+        } else if let Some(value) = self
+            .layers
+            .value
+            .pointer("/model/default")
+            .and_then(Value::as_str)
+        {
+            model::resolve(value, &settings.providers, env_provides, "model.default")
+                .ok()
+                .map(|resolved| resolved.provider)
+        } else {
+            None
         }
     }
 
