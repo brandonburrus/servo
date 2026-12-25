@@ -204,7 +204,7 @@ fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
     let exact = Palette::new(Theme::dark(), true, false);
     assert_eq!(
         exact.paint(Role::Band),
-        Paint::Background(Tone::Rgb(0x26, 0x22, 0x2d))
+        Paint::Background(Tone::Rgb(0x23, 0x1f, 0x29))
     );
 }
 
@@ -214,7 +214,7 @@ fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
 #[test]
 fn the_page_is_painted_only_where_there_is_a_page_and_a_tone_to_paint_it() {
     for (name, page) in [
-        ("dark", Tone::Rgb(0x20, 0x1d, 0x26)),
+        ("dark", Tone::Rgb(0x17, 0x15, 0x1c)),
         ("light", Tone::Rgb(0xfd, 0xf6, 0xe3)),
         ("dark-high-contrast", Tone::Rgb(0, 0, 0)),
         ("light-high-contrast", Tone::Rgb(0xff, 0xff, 0xff)),
