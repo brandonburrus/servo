@@ -510,7 +510,11 @@ impl Attended<'_> {
     /// rather than the log: a switch made before the first turn commits no
     /// `model.changed`, and the row and `/model` must not disagree with the model
     /// the next turn will ask. A handle that cannot say leaves what is shown alone.
-    fn refresh_after_command(&self) {
+    ///
+    /// It can also have loaded the plugins again, and the lines behind it are read with the
+    /// commands that there are now.
+    fn refresh_after_command(&mut self) {
+        self.refresh_contributed();
         let model = asked(&**self.session, None);
         if !model.is_empty() {
             self.shared.app().model = model;

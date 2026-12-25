@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::PermissionMode;
 
+use super::command::says;
 use super::desk::Desk;
 use super::host::Call;
 
@@ -537,4 +538,36 @@ async fn words_sent_while_a_session_is_read_join_its_first_turn() {
     let did = desk.host.did();
     let sent: Vec<_> = did.iter().filter(|did| !did.starts_with("close")).collect();
     assert_eq!(sent, ["send fix it", "steer use tabs"]);
+}
+
+/// Whoever else has the session open can have it load its plugins again.
+#[tokio::test(start_paused = true)]
+async fn the_commands_of_plugins_that_are_loaded_again_are_there_without_being_asked_for() {
+    let desk = Desk::open().await;
+    desk.sends("/later");
+    desk.shows("there is no /later").await;
+    let again = vec![says("later", "it is there now")];
+    *desk.host.commands.lock().expect("not poisoned") = again;
+    desk.settles().await;
+    desk.sends("/later");
+    desk.shows("it is there now").await;
+    // Those that are gone go, and the surface's own stay.
+    desk.sends("/work");
+    desk.shows("there is no /work").await;
+    desk.sends("/help");
+    desk.shows("@ for file mentions").await;
+}
+
+/// A line that waits behind a command which loads the plugins again is read with the
+/// commands that there are then.
+#[tokio::test(start_paused = true)]
+async fn a_line_behind_a_command_finds_the_commands_it_leaves_behind() {
+    let desk = Desk::stuck_on(Call::Command).await;
+    desk.sends("/later");
+    desk.settles().await;
+    let again = vec![says("later", "it is there now")];
+    *desk.host.commands.lock().expect("not poisoned") = again;
+    // With no time in between for the clock to look at them.
+    desk.gates.let_go(Call::Command);
+    desk.shows("it is there now").await;
 }

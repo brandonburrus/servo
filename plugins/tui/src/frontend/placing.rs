@@ -15,10 +15,7 @@ use servo_agent_sdk::{
 };
 
 use super::command::{Job, Ran};
-use super::{
-    Attended, apply_presentation, asked, beside, drain, ended_as, failed, install_surfaces,
-    protected,
-};
+use super::{Attended, apply_presentation, asked, beside, drain, ended_as, failed, protected};
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::held::Work;
@@ -293,7 +290,7 @@ impl Attended<'_> {
         // Installed before the app goes up, which takes its completion list from
         // whatever is installed.
         if let Some(surfaces) = self.caps.surfaces.as_deref() {
-            install_surfaces(&*self.shared, surfaces, &next);
+            self.contributed.put_up(&*self.shared, surfaces, &next);
         }
         let old = std::mem::replace(self.session, next);
         let logged = self

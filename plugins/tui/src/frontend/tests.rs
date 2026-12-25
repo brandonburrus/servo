@@ -2814,6 +2814,7 @@ pub(super) fn attended_on<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        contributed: Contributed::default(),
         leaving: None,
         dirty: false,
         arrived: false,

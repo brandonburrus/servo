@@ -126,3 +126,34 @@ impl SlashCommand for Works {
         }
     }
 }
+
+/// A command called `name` that does nothing but say `words`.
+pub(super) fn says(name: &'static str, words: &'static str) -> Arc<SlashCommandEntry> {
+    Arc::new(SlashCommandEntry::ordinary(Arc::new(Says { name, words })))
+}
+
+struct Says {
+    name: &'static str,
+    words: &'static str,
+}
+
+#[async_trait]
+impl SlashCommand for Says {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn summary(&self) -> &str {
+        "says one thing"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        services.print(self.words);
+        Ok(())
+    }
+}

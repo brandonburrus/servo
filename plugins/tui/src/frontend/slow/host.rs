@@ -156,7 +156,9 @@ pub(super) struct SlowHost {
     did: Arc<Mutex<Vec<String>>>,
     /// Every session opened so far, the first one first.
     opened: Mutex<Vec<Arc<SlowSession>>>,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    /// Those of the session's plugins, which somebody else can have it load again.
+    pub(super) commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
     /// Whether the first prompt moves its session to a new worktree.
     pub(super) moves: Mutex<bool>,
 }
@@ -167,7 +169,8 @@ impl SlowHost {
             gates,
             did: Arc::default(),
             opened: Mutex::default(),
-            commands,
+            commands: Mutex::new(commands),
+            statuses: vec![Arc::new(Beat::default())],
             moves: Mutex::default(),
         }
     }
@@ -251,11 +254,11 @@ impl SessionSurfaces for SlowHost {
     }
 
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
-        Some(self.commands.clone())
+        Some(lock(&self.commands).clone())
     }
 
     fn statuses(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn StatusContribution>>> {
-        Some(vec![Arc::new(Beat::default())])
+        Some(self.statuses.clone())
     }
 }
 
