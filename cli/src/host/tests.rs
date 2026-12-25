@@ -67,7 +67,17 @@ pub(crate) fn scripted(root: &Path, script: &str) -> PathBuf {
 
 /// Run `body` with a home of its own, a config that names a model, and a runtime.
 pub(crate) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(PathBuf) -> F) {
-    in_throwaway_home(test, &[("SERVO_MODELS_DEV_URL", "")], |root| {
+    at_home_with(test, &[], body);
+}
+
+/// [`at_home`] with `env` set beside what it sets itself.
+pub(super) fn at_home_with<F: Future<Output = ()>>(
+    test: &str,
+    env: &[(&str, &str)],
+    body: impl FnOnce(PathBuf) -> F,
+) {
+    let env = [&[("SERVO_MODELS_DEV_URL", "")], env].concat();
+    in_throwaway_home(test, &env, |root| {
         std::fs::write(root.join("home/.servo/config.json"), CONFIG).expect("write");
         crate::driving_runtime()
             .expect("a runtime")

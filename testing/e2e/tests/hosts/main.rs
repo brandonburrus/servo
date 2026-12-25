@@ -6,6 +6,7 @@ mod commands;
 mod ending;
 mod listing;
 mod opening;
+mod resuming;
 mod stopping;
 mod surviving;
 mod terminal;

@@ -197,6 +197,21 @@ impl Terminal {
         window.reading.join().expect("the reader ended");
     }
 
+    /// Wait until `so`, or until the program has exited, which gives its code.
+    pub(crate) fn wait_until(&mut self, so: impl Fn() -> bool) -> Option<u32> {
+        let give_up = Instant::now() + PATIENCE;
+        while !so() {
+            if self.child.try_wait().expect("its status").is_some() {
+                return Some(self.wait_for_exit());
+            }
+            assert!(Instant::now() < give_up, "never so:\n{}", self.text());
+            // A program that has more to draw than fits in the pty waits for its reader.
+            self.written.extend(self.seen.try_iter().flatten());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+
     pub(crate) fn wait_for_exit(&mut self) -> u32 {
         let give_up = Instant::now() + PATIENCE;
         loop {

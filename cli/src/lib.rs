@@ -320,7 +320,7 @@ fn run_task(
 fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
     let resume = match &terminal.resume {
         None => None,
-        Some(Reopen::Latest) => Some(ResumeTarget::Latest),
+        Some(Reopen::Latest) => Some(sessions::resuming::unnamed()?),
         Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
     };
     Ok(FrontendStart::default()

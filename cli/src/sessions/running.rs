@@ -34,7 +34,7 @@ impl Running {
         })
     }
 
-    fn of_hosts(hosts: impl IntoIterator<Item = HostRecord>, hosted: bool) -> Self {
+    pub(super) fn of_hosts(hosts: impl IntoIterator<Item = HostRecord>, hosted: bool) -> Self {
         let hosts = hosts.into_iter();
         Self {
             hosts: hosts
@@ -52,6 +52,10 @@ impl Running {
             host.line = None;
         }
         self
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.hosts.is_empty()
     }
 
     /// What the process of `session` says, if the session runs and is not about to end.

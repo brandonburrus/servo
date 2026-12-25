@@ -10,13 +10,13 @@ use super::terminal::Terminal;
 use super::*;
 
 /// What a command said on standard error, once it is known that it failed.
-fn refusal(output: &Output) -> String {
+pub(crate) fn refusal(output: &Output) -> String {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     String::from_utf8(output.stderr.clone()).expect("text")
 }
 
 /// Open a session in `folder` and wait until it has answered its first message.
-fn answered(home: &Home, mock: &Mock, folder: &Path) -> (Terminal, HostRecord) {
+pub(crate) fn answered(home: &Home, mock: &Mock, folder: &Path) -> (Terminal, HostRecord) {
     let before: Vec<u32> = home.hosts().iter().map(|host| host.pid).collect();
     let program = harness::binary("servo-fixture");
     let args = ["-p", "say something"];

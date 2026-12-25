@@ -28,9 +28,10 @@ use tokio_util::sync::CancellationToken;
 use crate::answer::AnswerSchema;
 use crate::app;
 use crate::args::{Access, Fail, RunArgs, Task};
-use crate::assemble::{self, StartPermissions};
+use crate::assemble::{self, OpenError, StartPermissions};
 use crate::manager::{Manager, Unopened};
 use crate::relay::RelaySink;
+use crate::sessions;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
 use crate::table::printable_json;
@@ -97,9 +98,16 @@ pub(crate) async fn run(
     // wait. A task that is empty or cannot be read fails the run, so reading it
     // after the command is settled is also what leaves that command settled when
     // the task itself ends the run.
-    let mut opening = assemble::opening_without_blocking(resume, None)
-        .await
-        .map_err(crate::assemble::OpenError::into_fail)?;
+    let mut opening = match assemble::opening_without_blocking(resume.clone(), None).await {
+        Ok(opening) => opening,
+        Err(OpenError::Locked(held)) => {
+            return Err(match &resume {
+                Some(resume) => sessions::resuming::refused(resume, held, access),
+                None => held,
+            });
+        }
+        Err(error) => return Err(error.into_fail()),
+    };
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
     // What the reconciliation could not settle is a command that may still be
