@@ -991,11 +991,10 @@ async fn a_commands_turns_stop_at_the_one_that_is_refused() {
         turns: vec!["one".to_owned(), "two".to_owned()],
         line: "/both".to_owned(),
     });
-    let refused = texts(&attended.shared)
-        .iter()
-        .filter(|text| text.contains("no"))
-        .count();
-    assert_eq!(refused, 1, "{:?}", texts(&attended.shared));
+    let said = texts(&attended.shared);
+    let refused = said.iter().filter(|text| *text == "Invalid: no").count();
+    assert_eq!(refused, 1, "{said:?}");
+    assert_eq!(attended.shared.app().input.text(), "/both");
 }
 
 /// Nobody answers, so the command hears so and the surface ends.

@@ -77,6 +77,11 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&History::new(40), "history", json!({"before": 40}));
     called(&SendInput::new("hi"), "send", json!({"text": "hi"}));
     called(
+        &SendInput::new("hi").with_front(true),
+        "send",
+        json!({"text": "hi", "front": true}),
+    );
+    called(
         &SteerInput::new("hi").with_attachments(vec![AttachmentId::new("file_1")]),
         "steer",
         json!({"text": "hi", "attachments": ["file_1"]}),

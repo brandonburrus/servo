@@ -22,6 +22,40 @@ Queued messages wait until the turn ends, then each runs as a turn of its own.
 
 Set `tui.submit_while_running` to `"queue"` to swap the two keys.
 
+## Change a message before the model reads it
+
+A queued message is still yours until its turn starts. Say you queued
+"update the docs" and then remember that they are in French:
+
+1. Press `Alt+Up`, or `Option+Up` on macOS. The next message to be sent opens in
+   the prompt, and a draft you had there is set aside.
+2. Add "in French" and press `Enter`. The message goes back to its place in the
+   queue, and your draft returns.
+
+`Alt+Down` opens the newest message instead. The model cannot read a message while
+you have it open. If the running turn ends in the meantime, the message starts a
+turn when you press `Enter`.
+
+- To drop the open message, delete its text and press `Enter`.
+- To leave it as it was, press `Esc` or `Ctrl+C`. The turn goes on.
+- To drop every waiting message, press `Ctrl+X`. Press `Up` to find the text of
+  one again.
+
+A steering message cannot be opened, because the running turn has it already.
+
+## Send what was left from last time
+
+If you quit while messages wait, Servo keeps them and does not send them. When you
+[resume the session](/docs/use/sessions/#resume-a-session), each one is above the prompt, marked
+`Not sent`.
+
+They wait for your decision, because the work they were written for may have
+changed. Press `Alt+Up` to open the oldest one, then:
+
+- Press `Enter` to send it, with your changes if you made any.
+- Delete its text and press `Enter` to drop it.
+- Press `Esc` to decide later.
+
 ## Send before Servo is ready
 
 You can type as soon as the prompt appears, while Servo is still checking the
@@ -160,6 +194,8 @@ while keeping your draft, chosen options, and context.
 
 - Press `Enter` while a turn runs to steer it at the next step.
 - Press `Ctrl+Enter` to queue a message for the next turn.
+- Press `Alt+Up` or `Alt+Down` to change a message that waits, and `Ctrl+X` to drop
+  them all.
 - Send a line before the session is ready and it waits its turn.
 - Type `/btw` to ask something that should stay out of the conversation.
 - Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command

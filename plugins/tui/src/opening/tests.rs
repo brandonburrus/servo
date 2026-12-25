@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     CommandLevel, CommittedPayload, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind,
     Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
-    SlashCommand,
+    SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
@@ -20,6 +20,7 @@ use crate::agents::fake::FakeTree;
 use crate::app::SETTLE;
 use crate::commands::tests::{ThemeManager, meta};
 use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
+use crate::queue::fake::FakeQueue;
 use crate::terminal::Keyboard;
 
 /// Something the host is asked for, which takes until the test says what it came to.
@@ -274,6 +275,11 @@ impl Desk {
         }
     }
 
+    pub(crate) fn pastes(&self, text: &str) {
+        let paste = Input::Paste(text.to_owned());
+        self.typed.send(Ok(paste)).expect("the surface reads keys");
+    }
+
     /// Type `text` and send it.
     pub(crate) fn sends(&self, text: &str) {
         self.writes(text);
@@ -356,6 +362,57 @@ async fn the_directory_is_blank_until_a_resumed_session_says_it() {
     assert_ne!(desk.shared.app().cwd, "");
 }
 
+/// The log says what was sent and not what still waits, so the session is asked for that.
+#[tokio::test(start_paused = true)]
+async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
+    let holds = |session: &FakeTree, unsent: &str, queued: &str| {
+        let mut queue = FakeQueue::default();
+        queue.left(unsent.into());
+        queue.waits(queued.into(), TurnId::new("t2"));
+        *session.queue.lock().expect("not poisoned") = Some(queue);
+    };
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let session = desk.host.session();
+    holds(session, "left over", "theirs");
+    session.turn.send_replace(true);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("theirs").await;
+    desk.shows("Not sent · left over").await;
+    assert!(desk.shared.app().status.busy());
+
+    // The same for one that is opened in its place.
+    session.turn.send_replace(false);
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    let other = FakeTree::of([]);
+    holds(&other, "left there", "another");
+    *desk.host.other.lock().expect("not poisoned") = Some(other);
+    desk.host.open.comes_to(Ok(()));
+    desk.sends("/new");
+    desk.shows("another").await;
+    desk.shows("Not sent · left there").await;
+    assert!(!desk.screen().contains("theirs"));
+}
+
+/// Nothing sends one but the person, so the surface is at rest with it and leaves without a
+/// question.
+#[tokio::test(start_paused = true)]
+async fn what_was_not_sent_is_no_work_to_ask_about_on_leaving() {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let mut queue = FakeQueue::default();
+    queue.left("left over".into());
+    *desk.host.session().queue.lock().expect("not poisoned") = Some(queue);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("Not sent · left over").await;
+    assert!(!desk.shared.app().status.busy());
+    desk.sends("/quit");
+    assert_eq!(desk.ends().await.expect("it leaves"), 0);
+}
+
 /// The values come in without moving anything that was on the screen.
 #[tokio::test(start_paused = true)]
 async fn the_model_and_effort_are_blank_until_the_session_has_them() {
@@ -416,7 +473,7 @@ async fn lines_sent_early_go_to_the_session_in_order() {
         .await;
     desk.host.session().turn.send_replace(false);
     desk.until("sent both", |desk| {
-        desk.host.took().len() + desk.shared.app().queued.len() > 1
+        desk.host.took().len() + desk.shared.app().queue.queued().len() > 1
     })
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1338,9 +1395,12 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
     desk.until("given back", |desk| desk.waiting() == 0).await;
     settled().await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    desk.draft_is("fix it").await;
+    assert!(desk.recall().contains(&"!make".to_owned()));
+    let why = "of the error above";
     assert_eq!(
         desk.notices(),
-        ["1 command was not run because of the error above; it is back in the prompt"],
+        [unsent(why), unrun(why)],
         "no turn failed, for there was none"
     );
 }

@@ -14,7 +14,7 @@ use servo_agent_sdk::{
     CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry,
     CreateOpts, Delivery, EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter,
     Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
-    PermissionReport, Placed, Presentation, QuestionId, QuestionReply, Result, ResumeOpts,
+    PermissionReport, Placed, Presentation, QuestionId, QuestionReply, QueueId, Result, ResumeOpts,
     SessionControl, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
     SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, StatusContribution,
     ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
@@ -31,6 +31,8 @@ pub(super) const NAMED: &str = "src/named.rs";
 pub(super) enum Call {
     Send,
     Steer,
+    /// A message that waits, taken back.
+    Queue,
     Interrupt,
     Shell,
     Approval,
@@ -419,6 +421,12 @@ impl SessionDriver for SlowSession {
         self.gates.pass(Call::Steer).await?;
         self.does(format!("steer {}", input.text));
         Ok(Delivery::Steered(TurnId::new("turn")))
+    }
+
+    async fn take_queued(&self, id: &QueueId) -> Result<Input> {
+        self.gates.pass(Call::Queue).await?;
+        self.does(format!("take {id}"));
+        self.tree.take_queued(id).await
     }
 
     async fn run_shell(&self, command: &str) -> Result<CallId> {

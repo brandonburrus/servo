@@ -27,13 +27,16 @@ fixed.
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
 | `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all` or `manual`. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
+| `Alt+Up` | Open the next message to be sent [in the prompt](/reference/built-in-plugins/tui/#messages-that-wait), to change or drop it. On macOS, `Option+Up`. Your draft returns when you are done. Does nothing when no message waits. |
+| `Alt+Down` | Open the newest waiting message the same way. On macOS, `Option+Down`. |
+| `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
 | Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
-| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
+| `Esc` | Close the completion list if it is open. Put back a waiting message that is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
+| `Ctrl+C` | Put back a waiting message that is open. Otherwise interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
 
 A key held with more modifiers than a binding names does what the nearest
 binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
@@ -530,6 +533,9 @@ changed: naming it in the file is a warning.
 | `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
+| `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |
+| `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |
+| `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
 | `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
 | `cancel` | `esc` | Fixed | Interrupt a running turn, or collapse expanded output when idle. |
 

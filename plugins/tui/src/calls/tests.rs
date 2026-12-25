@@ -90,7 +90,8 @@ fn took(session: &FakeTree) -> Vec<String> {
 /// The lines in the steering dock, oldest first.
 fn steering(desk: &Desk) -> Vec<String> {
     let app = desk.shared.app();
-    app.steering.iter().map(|line| line.text.clone()).collect()
+    let steering = app.queue.steering().into_iter();
+    steering.map(str::to_owned).collect()
 }
 
 /// The turn read `text`, which was steered into it.
@@ -120,7 +121,7 @@ async fn two_steers_reach_the_session_in_the_order_they_were_sent() {
 
     session.answers("steer first", Ok(()));
     session.answers("steer second", Ok(()));
-    desk.until("booked", |desk| steering(desk).len() == 2).await;
+    desk.until("taken", |_| took(&session).len() == 3).await;
     assert_eq!(took(&session), ["go", "first", "second"]);
     assert_eq!(steering(&desk), ["first", "second"]);
 }

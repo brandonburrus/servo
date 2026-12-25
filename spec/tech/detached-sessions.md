@@ -155,8 +155,8 @@ crash, are not sent when it is opened again. The session lists them apart from t
 they had, and the owner sends, drops, or takes back each one. One that is not sent does not count as
 queued, so a session with one can be [finished](#what-counts-as-running). A fork leaves them out.
 
-The [records](protocols.md#event-schema) and [the rules for them](sessions.md#messages-that-wait) are built. That the
-terminal shows these messages is still planned.
+The [records](protocols.md#event-schema), [the rules for them](sessions.md#messages-that-wait), and
+[how the terminal shows and changes them](surfaces.md#messages-that-wait) are built.
 
 ## While nobody is attached
 
@@ -274,7 +274,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` and `front` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
+| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. *Later* (`F136`): `from` in a `send`, and `limits` for an [automation](automations.md#where-a-run-goes) |
 | Settling the worktree of a new session before its first message | Host | *later* (`F136`): `place` |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
@@ -305,7 +305,7 @@ exact messages. Marked below with *later* is what waits for the feature that nee
 - **`open` returns one moment**: the newest page of the conversation, the reply and output in progress,
   the queue, waiting questions, and a position. Events follow from that position, so none is missed
   or shown twice. The session keeps the reply in progress and a list of the queue for this. The terminal
-  still draws from its own copies until it is a client.
+  takes the queue from it, and still draws the rest from its own copies until it is a client.
 - **A client that lost its connection for a moment** sends its last position. Committed events are
   replayed from the log. Pieces of a reply are not, and come from the next `open`.
 - **A slow client never holds the session up.** Past 8 MiB of waiting data, and the 1,024 events the session

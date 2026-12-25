@@ -62,6 +62,15 @@ gotcha there unless it spans files.
   it was asked when it is a refusal (`give_back_since`).
   Whatever gives lines back says why (`App::give_back_after`, `give_back_because`), and
   says that work failed only when it did: `Ending::Unsaid` is no failure.
+- **What waits is the session's list** (`queue.rs`), replaced whole at each
+  `queue.changed`, because other terminals change it too. Never add to it or take from
+  it here. A line sent from here has a `Ticket` and shows until the list or the turn has
+  it, and the ticket has to be answered: `answered`, or `Attended::refuse`, which also
+  gives the line back. A send path without either shows its line for ever or loses it.
+- **A queued message that is open in the prompt is nowhere else** (`app/editing.rs`):
+  `take_queued` removed it. So each path that ends the edit, or the surface, sends it
+  back or puts its words in the history. An unsent one stays in the session, because
+  taking it cannot be undone.
 - **A new send path calls `App::wire` once**, or what the line names is lost.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
@@ -135,6 +144,8 @@ one:
   `calls.rs`: the calls that are out, and what each came to.
   `frontend/command.rs`: a slash command at work beside the loop.
   `frontend/placing.rs`: where a session belongs, and putting another one up.
+  `frontend/queue.rs`: asking the session to give up, send, or drop what waits.
+  `frontend/refused.rs`: the lines it did not take, on their way back to the prompt.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
 - `app.rs`, `app/conversation.rs`: state, key routing, event folding.
   `app/modal.rs`: the list, question or page a command shows, and its keys.
@@ -147,6 +158,9 @@ one:
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (the files the session
   offers), `mention.rs` (where a line names something), `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
+- `queue.rs`: what waits in the session, as the dock shows it. `queue/fake.rs`: that of a
+  fake session. `app/queue.rs`: a line on its way there and back. `app/editing.rs`: a
+  message that waits, open in the prompt.
 - Permissions, a module in each layer: `app/permission.rs` (the question, its queue
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).

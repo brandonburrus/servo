@@ -2,6 +2,9 @@
 
 ## 2026-12-25
 
+- The dock of the terminal shows the session's own [messages that wait](tech/surfaces.md#messages-that-wait), those of other
+  terminals and those that were never sent included. `edit_first_queued`, `edit_last_queued`, and `clear_queue` open and drop
+  them, and `send` has [`front`](tech/protocols.md#session-connection) for a client that puts one back. The owner approved the keys and the field.
 - No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
   included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
   wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,

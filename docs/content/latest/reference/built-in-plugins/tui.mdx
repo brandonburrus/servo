@@ -131,6 +131,41 @@ If you leave while a command that cannot be cancelled is at work, Servo asks fir
 gives the terminal back, and waits for the command. After a second it says what it is
 waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
 
+## Messages that wait
+
+What you send while a turn runs is listed above the prompt until the model reads
+it, two messages of each kind and a count of the rest:
+
+| Heading or label | What it holds |
+|---|---|
+| `Not sent` | Messages that still waited when the session was last closed. Servo never sends one by itself, and they do not count as work when you quit. |
+| `Steering Messages` | Messages for the running turn, which reads them at its next step. |
+| `Queued Messages` | Messages that each get a turn of their own, the next one first. |
+
+[`Alt+Up`, `Alt+Down`, and `Ctrl+X`](/reference/configuration/keybinds/#prompt) edit
+and drop the ones that are not sent or queued. For these keys the oldest unsent
+message is the first and the newest queued message is the last.
+
+While a message is open, the edge of the prompt names it, with the number of files
+attached to it. `Enter` then does one of these:
+
+| The open message | `Enter` |
+|---|---|
+| Queued | Puts it back at the end it came from, or starts a turn when none runs. |
+| Not sent | Sends it, behind the messages that are queued. |
+| Changed to a `/` or `!` command | Runs the command in its place. The original goes to the input history. |
+| Emptied | Drops it. The original goes to the input history. |
+
+`Esc` and `Ctrl+C` put the message back as it was, and `Alt+Up` and `Alt+Down` put it
+back with your changes before they open another one. Changes that are not sent go to
+the input history. The draft you had returns each time.
+
+A message whose attached file is gone cannot be sent. It opens empty, so that
+`Enter` drops it and `Esc` keeps it.
+
+If you stop a turn that waits for the OS keychain, the messages you sent behind it
+return to the prompt, in the order you sent them.
+
 ## Lines that wait
 
 A line you send before the session is open, or while a slash command runs, is held

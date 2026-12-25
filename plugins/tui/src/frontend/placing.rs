@@ -16,12 +16,15 @@ use servo_agent_sdk::{
 };
 
 use super::command::{Job, Ran};
-use super::{Attended, apply_presentation, asked, beside, drain, ended_as, failed};
+use super::{
+    Attended, SEND_AGAIN, STEER_AGAIN, apply_presentation, asked, beside, drain, ended_as,
+};
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::files::Asking;
 use crate::held::Work;
 use crate::history::History;
+use crate::queue::Ticket;
 
 /// What the surface says while the manager settles where a session belongs.
 pub(super) const PLACING: &str = "Preparing the session";
@@ -81,6 +84,7 @@ impl Next {
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::at(None));
         app.replay(drain(&mut stream), &[]);
+        app.read_queue(&**session).await;
         // A session that has run no turn has no log to say where it works, and one
         // made in a new worktree does not work where the surface was started.
         let cwd = app
@@ -268,7 +272,14 @@ impl Attended<'_> {
     }
 
     /// Put `app` up for `next`, and close the session it takes the place of.
-    fn shows(&mut self, next: Arc<dyn SessionHandle>, mut app: App, stream: EventStream) {
+    pub(super) fn shows(
+        &mut self,
+        next: Arc<dyn SessionHandle>,
+        mut app: App,
+        stream: EventStream,
+    ) {
+        // What the session on screen says of the others is not heard any more.
+        self.give_back_refused();
         // The theme is the person's and the process's, not the workspace's: a `/theme`
         // typed in this session is still in force in the one that replaces it.
         app.palette = self.shared.app().palette.clone();
@@ -297,6 +308,8 @@ impl Attended<'_> {
         self.reads(stream);
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();
+        self.pressed = None;
+        self.stopped = false;
         self.monitor.put_away();
         // Closed once the replacement is up, so nothing running is lost to a switch that
         // served nothing, and the way it ended: a `/new` typed after a turn failed is not
@@ -315,44 +328,48 @@ impl Attended<'_> {
         self.fell = None;
         match outgoing {
             Outgoing::Prompt(input) => {
-                self.shared.app().sent(input.text.clone());
-                self.starts(input);
+                let ticket = self.shared.app().sent(&input);
+                self.starts(ticket, input);
             }
             Outgoing::Shell(command) => self.call(Kind::Shell, |session| async move {
                 Came::Shell(session.run_shell(&command).await.map(drop))
             }),
             Outgoing::Turns { turns, line } => {
+                // Only one has a place: each goes ahead of the one before it.
+                let front = std::mem::take(&mut self.shared.app().front) && turns.len() == 1;
                 for turn in turns {
-                    self.shared.app().sent_by_command(line.clone());
-                    if !self.starts(Input::new(turn)) {
+                    let input = Input::new(turn).with_front(front);
+                    let ticket = self.shared.app().sent_by_command(&line, &input);
+                    if !self.starts(ticket, input) {
                         break;
                     }
                 }
             }
             Outgoing::Skills { input, steer: true } => {
-                self.shared.app().handing();
-                self.monitor.steer(&self.shared, self.session, input);
+                let ticket = self.shared.app().handing(&input.text);
+                let steered = self
+                    .monitor
+                    .steer(&self.shared, self.session, ticket, input);
+                if let Err(error) = steered {
+                    self.refuse(ticket, &error, STEER_AGAIN);
+                }
             }
             Outgoing::Skills { input, .. } => {
-                self.shared.app().sent_by_command(input.text.clone());
-                self.starts(input);
+                let ticket = self.shared.app().sent_by_command(&input.text, &input);
+                self.starts(ticket, input);
             }
         }
     }
 
     /// Start a turn on `input`. Says whether it was handed to the session.
-    fn starts(&mut self, input: Input) -> bool {
-        match self.monitor.send(self.session, input) {
+    pub(super) fn starts(&mut self, ticket: Ticket, input: Input) -> bool {
+        match self.monitor.send(&self.shared, self.session, ticket, input) {
             Ok(()) => {
                 self.monitor.watch(Arc::clone(self.session));
                 true
             }
             Err(error) => {
-                failed(
-                    &self.shared,
-                    &error,
-                    "check the session is still running, then send it again",
-                );
+                self.refuse(ticket, &error, SEND_AGAIN);
                 false
             }
         }

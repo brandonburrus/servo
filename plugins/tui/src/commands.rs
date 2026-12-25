@@ -265,6 +265,18 @@ fn shortcut_rows() -> Vec<Shortcut> {
             action: "to queue a message while a turn runs".to_owned(),
         },
         Shortcut {
+            key: format!(
+                "{} / {}",
+                key(KeyAction::EditFirstQueued),
+                key(KeyAction::EditLastQueued)
+            ),
+            action: "to edit a waiting message".to_owned(),
+        },
+        Shortcut {
+            key: key(KeyAction::ClearQueue),
+            action: "to drop waiting messages".to_owned(),
+        },
+        Shortcut {
             key: key(KeyAction::ToggleOutput),
             action: "to expand or collapse the newest output".to_owned(),
         },

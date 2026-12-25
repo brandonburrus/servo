@@ -32,6 +32,7 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::CyclePermissions => a_permission_mode_does_not_hold_the_surface,
     Action::ForceStop => stopping_jobs_does_not_hold_the_surface,
     Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
+    Action::Queue(_) => a_message_that_waits_does_not_hold_the_surface,
 };
 
 /// The check these tests rest on: with nothing stuck it finds a key drawn and frames.
@@ -214,4 +215,17 @@ async fn stopping_an_agent_does_not_hold_the_surface() {
 
     scout.stops.send_replace(true);
     desk.shows("Agent 1 was stopped").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_waits_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Queue).await;
+    desk.stays_up_during(Call::Queue).await;
+
+    desk.gates.let_go(Call::Queue);
+    desk.says_once("Editing queued message").await;
+    assert_eq!(desk.host.did(), ["send fix it", "take queue_1"]);
+    desk.press(KeyCode::Esc);
+    desk.settles().await;
+    desk.keeps_what_was_typed();
 }

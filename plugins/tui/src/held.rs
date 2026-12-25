@@ -347,8 +347,12 @@ impl Held {
         self.lines.drain(..).map(|waiting| waiting.line)
     }
 
-    /// Take back everything that waits, behind `failed` when a line did not go.
-    pub(crate) fn take_back(&mut self, failed: Option<Line>, field_is_empty: bool) -> Back {
+    /// Take back everything that waits, behind what `failed` to go.
+    pub(crate) fn take_back(
+        &mut self,
+        failed: impl IntoIterator<Item = Line>,
+        field_is_empty: bool,
+    ) -> Back {
         let lines = failed.into_iter().chain(self.drain()).collect();
         Back::of(lines, field_is_empty)
     }

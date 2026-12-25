@@ -269,6 +269,8 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                             "The session is not open yet",
                             "wait for the session to open, then change the permission mode",
                         ),
+                        // Nothing waits that is known of: a session says what does.
+                        Action::Queue(_) => {}
                         // No key asks for these yet: a line is held, and there is nothing
                         // running to stop and no box to answer. Named one by one so that an
                         // action a key can ask for is not dropped without a word.
@@ -568,6 +570,7 @@ async fn read(
     app.set_theme(start.theme.clone());
     let folded = std::time::Instant::now();
     app.replay(drain(&mut stream), warnings);
+    app.read_queue(&*session).await;
     // The replayed log says where the session runs, which a resume of
     // another project's session needs: the title belongs to the session,
     // not to the directory `servo` was typed in.

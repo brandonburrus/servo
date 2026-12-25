@@ -3644,6 +3644,10 @@
           },
           "type": "array"
         },
+        "front": {
+          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
+          "type": "boolean"
+        },
         "text": {
           "type": "string"
         }
@@ -5779,6 +5783,10 @@
             "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
+        },
+        "front": {
+          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
+          "type": "boolean"
         },
         "text": {
           "type": "string"

@@ -70,6 +70,12 @@ pub(crate) struct Aside {
     unsent: Option<Draft>,
 }
 
+impl Aside {
+    pub(super) fn draft(&self) -> Draft {
+        self.input.draft()
+    }
+}
+
 impl Shown {
     /// Whether nothing waits for it any more, the command that put it up being gone.
     fn abandoned(&self) -> bool {
@@ -153,7 +159,7 @@ impl App {
         out
     }
 
-    fn trade_field(&mut self, aside: &mut Aside) {
+    pub(super) fn trade_field(&mut self, aside: &mut Aside) {
         std::mem::swap(&mut self.input, &mut aside.input);
         std::mem::swap(&mut self.unsent, &mut aside.unsent);
         let walk = std::mem::take(&mut aside.walk);

@@ -36,11 +36,13 @@ use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving};
 use crate::mention;
 use crate::menu::{Candidate, Menu, Offered, Source};
+use crate::queue::{End, Queue, Ticket};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
+use editing::{Ask, Editing};
 use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
@@ -346,7 +348,7 @@ impl Tool {
 /// secret in it comes back with each one written `[redacted]` and the count the host
 /// appends after the words. The line is what the person wrote and the message is
 /// what the session kept, and the files of the second belong under the first.
-fn accepted(line: &str, sent: &str) -> bool {
+pub(crate) fn accepted(line: &str, sent: &str) -> bool {
     if line == sent {
         return true;
     }
@@ -840,17 +842,6 @@ impl Status {
     }
 }
 
-/// A line steered into a turn, waiting for the turn to commit it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SteeredLine {
-    /// The turn the session said took it. A turn that is already finishing while
-    /// the next one starts is told apart from it by this, not by arrival order.
-    pub(crate) turn: TurnId,
-    /// What was typed, which the committed message may differ from once redaction
-    /// and hooks have been through it.
-    pub(crate) text: String,
-}
-
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -886,6 +877,8 @@ pub(crate) enum Action {
     ForceStop,
     /// Do what the `/agents` screen asks of an agent.
     Agents(crate::agents::Ask),
+    /// Do what was decided about messages that wait.
+    Queue(editing::Ask),
 }
 
 /// The refusals an approval box names, at most.
@@ -1002,16 +995,20 @@ fn unsent_notice(count: usize, command: bool, why: Option<&str>, place: Place) -
         (false, _) => "messages were not sent",
     };
     let because = why.map(|why| format!(" because {why}")).unwrap_or_default();
+    format!("{count} {what}{because}; {}", whereabouts(count, place))
+}
+
+/// Where `count` lines went to.
+fn whereabouts(count: usize, place: Place) -> String {
     let (they_are, them) = match count {
         1 => ("it is", "it"),
         _ => ("they are", "them"),
     };
-    let place = match place {
+    match place {
         Place::Prompt => format!("{they_are} back in the prompt"),
         Place::History(None) => format!("{they_are} in input history"),
         Place::History(Some(key)) => format!("{key} brings {them} back from input history"),
-    };
-    format!("{count} {what}{because}; {place}")
+    }
 }
 
 /// `text` on one line, with nothing in it a terminal would act on and no run of
@@ -1322,9 +1319,6 @@ pub(crate) struct App {
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
     pub(crate) activity: Option<String>,
-    /// The lines handed to the running turn that the session has not said it took,
-    /// oldest first.
-    pub(crate) handed: Vec<Line>,
     /// Whether a command, or the skills of a line, are at work beside the loop.
     pub(crate) running: bool,
     /// Whether that is a command that `Esc` cancels, and has not been asked to stop yet.
@@ -1384,6 +1378,11 @@ pub(crate) struct App {
     unsent: Option<Draft>,
     /// The line read last, as it was typed: what goes back when it cannot be sent.
     sending: Option<Line>,
+    /// Whether the turn that the line read last asks for goes ahead of what is queued, as
+    /// the message did that it was typed over.
+    pub(crate) front: bool,
+    /// The message that waits and is open in the prompt, while one is.
+    editing: Option<Editing>,
     /// Whether the person has sent a line with this on screen. One that was sent while the
     /// session was opening goes to it all the same, and says nothing of what they have read.
     seen: bool,
@@ -1532,7 +1531,6 @@ impl App {
             palette: Palette::default(),
             plugin_status: None,
             activity: None,
-            handed: Vec::new(),
             running: false,
             cancellable: false,
             placing: None,
@@ -1554,6 +1552,8 @@ impl App {
             expand: Vec::new(),
             unsent: None,
             sending: None,
+            front: false,
+            editing: None,
             seen: false,
             workspace: PathBuf::new(),
             walk: None,
@@ -1625,6 +1625,8 @@ impl App {
     /// Take over what is the person's rather than the session's from the app this one goes
     /// up in place of.
     pub(crate) fn take_over(&mut self, from: &mut Self) {
+        // Before the history goes, which keeps its words.
+        let lost = from.keep_edit();
         // Including any key they moved in this surface.
         self.keymap = Arc::clone(&from.keymap);
         self.history = std::mem::replace(&mut from.history, History::at(None));
@@ -1641,6 +1643,10 @@ impl App {
         if !from.seen {
             self.conversation
                 .take_startup_warnings(&mut from.conversation);
+        }
+        if lost {
+            let why = Some("another session is open");
+            self.feedback(unsent_notice(1, false, why, Place::History(None)));
         }
     }
 
@@ -2203,21 +2209,14 @@ impl App {
         if self.input.is_empty() {
             return Action::None;
         }
-        let hides = !self.input.held().is_empty();
-        let draft = self.input.take_draft();
-        let line = Line { draft, alternate };
-        // A command that has text behind a placeholder in it is not run on the Enter that
-        // would have sent it: the line comes back with the text in full, so what runs is
-        // what was read. Text pasted from a page is not always the text the page showed,
-        // and a command is the one place that matters.
-        if hides && line.runs_a_command() {
-            self.warning(
-                "A pasted block is part of this command, so it is shown in full",
-                "read the command, then press Enter to run it",
-            );
-            self.input.replace(line.draft.text);
+        let line = Line {
+            draft: self.input.draft(),
+            alternate,
+        };
+        if self.shows_in_full(&line) {
             return Action::None;
         }
+        self.input.clear();
         if !self.waiting.takes() {
             // Nothing waits, so whatever is sent from here on they sent themselves.
             self.seen = true;
@@ -2237,6 +2236,24 @@ impl App {
         self.seen |= !line.is_command();
         self.waiting.push(line);
         Action::None
+    }
+
+    /// Put `line` in the field with every pasted block written out, when it is a command that
+    /// has one behind a placeholder, and say so.
+    ///
+    /// It is not run on the Enter that would have sent it, so what runs is what was read. Text
+    /// pasted from a page is not always the text the page showed, and a command is the one
+    /// place that matters.
+    fn shows_in_full(&mut self, line: &Line) -> bool {
+        let hides = !self.input.held().is_empty() && line.runs_a_command();
+        if hides {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full",
+                "read the command, then press Enter to run it",
+            );
+            self.input.replace(line.draft.text.clone());
+        }
+        hides
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
@@ -2259,6 +2276,7 @@ impl App {
     /// Turn a line into what it asks for, as the session it goes to now reads it.
     fn read_line(&mut self, line: Line) -> Action {
         let Line { draft, alternate } = line.clone();
+        self.front = false;
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
@@ -2318,14 +2336,14 @@ impl App {
         servo_agent_sdk::Input::new(line).with_expand(std::mem::take(&mut self.expand))
     }
 
-    /// Send what is in the line, if anything is.
+    /// The line read last goes to the session as `input`. The ticket is for its answer.
     ///
     /// A line typed while a reply is still arriving joins the queue: the reply it
     /// was typed over stays where it is, and the next turn's events establish the
     /// state of the next one.
-    pub(crate) fn sent(&mut self, line: String) {
-        self.history.push(&line).ok();
-        self.queue(line);
+    pub(crate) fn sent(&mut self, input: &servo_agent_sdk::Input) -> Ticket {
+        self.history.push(&input.text).ok();
+        self.enqueue(self.typed(&input.text), input)
     }
 
     /// A turn a command sent for the person, shown in the dock as the line they
@@ -2334,54 +2352,69 @@ impl App {
     /// The line is already in recall from [`App::slashed`], and what the session
     /// receives can be far longer than anything typed (a whole skill), so the dock
     /// names the command and the transcript shows the turn once it starts.
-    pub(crate) fn sent_by_command(&mut self, line: String) {
-        self.queue(line);
+    pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
+        self.enqueue(self.typed(line), input)
     }
 
-    fn queue(&mut self, line: String) {
+    fn enqueue(&mut self, line: Line, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
-        self.queued.push(line);
-        // The session owes a turn from the moment it is accepted. Nothing else
-        // says so until its `TurnStarted` arrives, and until then ctrl-c would
-        // quit the surface instead of stopping the turn.
+        let ticket = self.queue.sent(line, &input.text, input.front);
+        self.queue.carries(ticket, input.attachments.len());
+        self.awaits_a_turn();
+        ticket
+    }
+
+    /// The session owes a turn from the moment it is accepted. Nothing else says so until its
+    /// `TurnStarted` arrives, and until then ctrl-c would quit the surface instead of stopping
+    /// the turn.
+    fn awaits_a_turn(&mut self) {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
     }
 
-    /// The line read last is being handed to the running turn.
-    pub(crate) fn handing(&mut self) {
-        self.handed.extend(self.sending.take());
+    /// The line read last, if it is `line`, as it was typed.
+    fn typed(&self, line: &str) -> Line {
+        let read = self.sending.as_ref();
+        let read = read.filter(|read| read.draft.text == line);
+        read.cloned()
+            .unwrap_or_else(|| Line::plain(line.to_owned()))
     }
 
-    /// Take `line` out of the ones the session has yet to answer for, as it was typed.
-    pub(crate) fn answered_for(&mut self, line: &str) -> Option<Line> {
-        let mut handed = self.handed.iter();
-        let at = handed.position(|handed| handed.draft.text == line)?;
-        Some(self.handed.remove(at))
+    /// The line read last, which says `line`, goes to the running turn. The ticket is for its
+    /// answer.
+    pub(crate) fn handing(&mut self, line: &str) -> Ticket {
+        let line = self.typed(line);
+        self.sending = None;
+        self.queue.steered(line)
+    }
+
+    /// The session took the line of `ticket` for the turn that `delivery` names.
+    pub(crate) fn answered(&mut self, ticket: Ticket, delivery: &Delivery) -> Option<String> {
+        let (Delivery::Steered(turn) | Delivery::Queued(turn)) = delivery else {
+            return self.queue.answered(ticket, delivery, false);
+        };
+        let begun = self
+            .canonical
+            .turns()
+            .iter()
+            .any(|begun| begun.turn_id == *turn);
+        self.queue.answered(ticket, delivery, begun)
     }
 
     /// Book a line `steer` was handed where the session says it went.
     ///
-    /// A turn that had already decided its last reply, or none running at all,
-    /// cannot take a line, and the session queues it instead: it waits in the dock
-    /// a sent line does.
-    pub(crate) fn delivered(&mut self, line: String, delivery: &Delivery) {
-        match delivery {
-            Delivery::Steered(turn) => self.steered(line, turn.clone()),
-            Delivery::Queued(_) | _ => self.sent(line),
-        }
-    }
-
-    /// A line the running turn took: it waits in the steering dock until the turn
-    /// commits it, which can be a whole model round away.
-    ///
-    /// Unlike [`App::sent`] it starts nothing, so the status is the running
-    /// turn's own and stays that way.
-    pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+    /// The turn that runs reads it, which can be a whole model round away, and it starts
+    /// nothing. A turn that had already decided its last reply, or none running at all,
+    /// cannot take a line, and the session queues it instead.
+    pub(crate) fn delivered(&mut self, ticket: Ticket, delivery: &Delivery) {
         self.put_startup_warnings_away();
-        self.history.push(&line).ok();
-        self.steering.push(SteeredLine { turn, text: line });
+        if let Some(line) = self.answered(ticket, delivery) {
+            self.history.push(&line).ok();
+        }
+        if !matches!(delivery, Delivery::Steered(_)) {
+            self.awaits_a_turn();
+        }
     }
 
     /// A command begins, whose line is the block at `line` when it is shown.
@@ -2453,8 +2486,14 @@ impl App {
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
-        let typed = self.sending.take();
-        self.not_taken(typed, line, problem, hint);
+        // As it was typed, with what was pasted into it still marked, where `line` is
+        // only the words made of it.
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint: hint.into(),
+        });
+        self.give_back_because(Some(typed), ERROR_ABOVE);
     }
 
     /// Give back `line`, which the person took back before it was sent, with what waits
@@ -2462,35 +2501,6 @@ impl App {
     pub(crate) fn taken_back(&mut self, line: String, why: &str) {
         let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
         self.give_back_because(Some(typed), why);
-    }
-
-    /// [`App::unsent`], for a line that was handed to the running turn and that the session
-    /// says it did not take. Others can have been read since.
-    pub(crate) fn refused(
-        &mut self,
-        line: String,
-        problem: impl Into<String>,
-        hint: impl Into<String>,
-    ) {
-        let typed = self.answered_for(&line);
-        self.not_taken(typed, line, problem, hint);
-    }
-
-    fn not_taken(
-        &mut self,
-        typed: Option<Line>,
-        line: String,
-        problem: impl Into<String>,
-        hint: impl Into<String>,
-    ) {
-        self.push_block(Block::Failure {
-            problem: problem.into(),
-            hint: hint.into(),
-        });
-        // As it was typed, with what was pasted into it still marked, where `line` is
-        // only the words made of it.
-        let failed = typed.unwrap_or_else(|| Line::plain(line));
-        self.give_back_because(Some(failed), ERROR_ABOVE);
     }
 
     /// Give back every line that waits, which would otherwise be sent ahead of the one they
@@ -2507,29 +2517,26 @@ impl App {
     }
 
     /// [`App::give_back`], for a reason that is not how the work ahead ended.
-    pub(crate) fn give_back_because(&mut self, failed: Option<Line>, why: &str) {
+    pub(crate) fn give_back_because(&mut self, failed: impl IntoIterator<Item = Line>, why: &str) {
         self.take_back(failed, Some(why));
     }
 
     /// Give back the lines sent since `position`, for `why`, and leave the ones that waited
     /// then.
     pub(crate) fn give_back_since(&mut self, position: Position, why: &str) {
-        if self.modal.is_some() {
-            return self.beneath_modal(|app| app.give_back_since(position, why));
-        }
-        let field_is_empty = self.input.is_empty();
-        let back = self.waiting.take_back_since(position, field_is_empty);
-        self.come_back(back, Some(why));
+        self.at_the_draft(|app| {
+            let field_is_empty = app.input.is_empty();
+            let back = app.waiting.take_back_since(position, field_is_empty);
+            app.come_back(back, Some(why));
+        });
     }
 
-    /// Give back what will not be sent: `failed`, when a line did not go, and every line
-    /// waiting behind it.
-    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
-        if self.modal.is_some() {
-            return self.beneath_modal(|app| app.take_back(failed, why));
-        }
-        let back = self.waiting.take_back(failed, self.input.is_empty());
-        self.come_back(back, why);
+    /// Give back what will not be sent: what `failed` to go, and every line waiting behind it.
+    fn take_back(&mut self, failed: impl IntoIterator<Item = Line>, why: Option<&str>) {
+        self.at_the_draft(|app| {
+            let back = app.waiting.take_back(failed, app.input.is_empty());
+            app.come_back(back, why);
+        });
     }
 
     /// Put `back` where the person finds it. What goes to the field goes ahead of what has
@@ -2611,15 +2618,14 @@ impl App {
         if commands.is_empty() {
             return;
         }
-        if self.modal.is_some() {
-            return self.beneath_modal(|app| app.keep_to_recall(commands, why));
-        }
-        self.come_back_to_draft(false);
-        for command in commands {
-            self.history.push(command).ok();
-        }
-        let place = Place::History(self.recall_key());
-        self.feedback(unsent_notice(commands.len(), true, why, place));
+        self.at_the_draft(|app| {
+            app.come_back_to_draft(false);
+            for command in commands {
+                app.history.push(command).ok();
+            }
+            let place = Place::History(app.recall_key());
+            app.feedback(unsent_notice(commands.len(), true, why, place));
+        });
     }
 
     /// The key whose next press recalls the newest line kept, when there is one: it does
@@ -2829,8 +2835,7 @@ impl App {
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
-        self.queued.clear();
-        self.steering.clear();
+        self.queue.give_up();
     }
 
     /// What a keypress does.
@@ -3361,7 +3366,12 @@ impl App {
                 _ => {}
             }
         }
+        // The answer to an ask is written in the same field, and is no message.
+        let editing = self.editing.is_some() && self.modal.is_none();
         match keymap.focus(key) {
+            Some(KeyAction::Submit) if editing => self.submit_edit(false),
+            Some(KeyAction::SubmitAlternate) if editing => self.submit_edit(true),
+            Some(KeyAction::Interrupt | KeyAction::Cancel) if editing => self.leave_edit(),
             Some(action) => self.perform(action),
             None => {
                 self.type_key(key);
@@ -3478,6 +3488,9 @@ impl App {
             KeyAction::Edit => return self.edit(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::AnswerAgent => self.take_agents(),
+            KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
+            KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
+            KeyAction::ClearQueue => return self.ask_queue(Ask::Clear),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
             KeyAction::Cancel if self.background_jobs > 0 => {
@@ -3914,8 +3927,10 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod conversation;
+pub(crate) mod editing;
 pub(crate) mod modal;
 pub(crate) mod permission;
+mod queue;
 
 #[cfg(test)]
 mod tests;

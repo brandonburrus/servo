@@ -46,6 +46,7 @@ use crate::leaving::{Going, Leaving};
 use crate::notice;
 use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
+use crate::queue::Ticket;
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
 use command::Running;
@@ -228,14 +229,15 @@ async fn attend(
     // on an empty transcript nobody asked it to wait for.
     let mut monitor = Monitor::default();
     if let Some(task) = task {
-        {
+        let input = servo_agent_sdk::Input::new(task);
+        let ticket = {
             // Sent without asking where the session belongs, so it is placed: a
             // session that has run a turn must not be moved to a worktree after it.
             let mut app = shared.app();
             app.placed = true;
-            app.sent(task.clone());
-        }
-        if let Err(error) = monitor.send(session, servo_agent_sdk::Input::new(task)) {
+            app.sent(&input)
+        };
+        if let Err(error) = monitor.send(&shared, session, ticket, input) {
             shared.give_back().await;
             return Err(error);
         }
@@ -257,6 +259,10 @@ async fn attend(
         files: Asking::default(),
         contributed: Contributed::default(),
         leaving: None,
+        pressed: None,
+        refused: None,
+        stopped: false,
+        enter_again: false,
         dirty: true,
         arrived: false,
         resized: false,
@@ -303,6 +309,15 @@ struct Attended<'a> {
     contributed: Contributed,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
+    /// The key that was pressed for a message that waits, until it is done.
+    pressed: Option<queue::Pressed>,
+    /// Lines that the session did not take, until they are given back.
+    refused: Option<refused::Refused>,
+    /// The person stopped the session while it had lines from here that it had not taken,
+    /// which is why it takes none of them.
+    stopped: bool,
+    /// Whether the message that is open can be sent now, as `Enter` asked for before.
+    enter_again: bool,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -587,6 +602,13 @@ impl Attended<'_> {
         self.follow_turn();
         // Ahead of the release, which waits for the answer a box was floated for.
         self.reply.follow(&self.shared);
+        self.follow_queue();
+        self.follow_refused();
+        if std::mem::take(&mut self.enter_again) {
+            let action = self.shared.app().submit_edit(false);
+            self.act(action).await?;
+            return Ok(true);
+        }
         if self.release().await? {
             return Ok(true);
         }
@@ -706,13 +728,14 @@ impl Attended<'_> {
     fn land(&mut self, landed: Landed) {
         // A session that was put away has nothing to say in the one that took its place,
         // but that it did not close: this is where anyone would look for it. A command is the
-        // person's and not the session's.
-        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_));
-        if !heard && !Arc::ptr_eq(&landed.session, self.session) {
+        // person's and not the session's, and so is a message that was taken from it.
+        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_) | Came::Queue(_));
+        let shown = Arc::ptr_eq(&landed.session, self.session);
+        if !heard && !shown {
             return;
         }
         match landed.came {
-            Came::Sent(Ok(())) | Came::Done { done: Ok(()), .. } | Came::Closed(Ok(())) => return,
+            Came::Done { done: Ok(()), .. } | Came::Closed(Ok(())) => return,
             Came::Closed(Err(error)) => {
                 let hint = crate::error_hint::hint(
                     &error,
@@ -720,14 +743,19 @@ impl Attended<'_> {
                 );
                 self.shared.app().warning(unclosed(&error), hint);
             }
-            Came::Sent(Err(error)) => failed(
-                &self.shared,
-                &error,
-                "check the session is still running, then send it again",
-            ),
-            Came::Steered { line, taken } => {
-                steered(&self.shared, self.session, &mut self.monitor, line, taken);
+            Came::Sent { ticket, taken } => {
+                if let Err(error) = sent(&self.shared, ticket, taken) {
+                    self.refuse(ticket, &error, SEND_AGAIN);
+                }
             }
+            Came::Steered { ticket, taken } => {
+                let monitor = &mut self.monitor;
+                let steered = steered(&self.shared, self.session, monitor, ticket, taken);
+                if let Err(error) = steered {
+                    self.refuse(ticket, &error, STEER_AGAIN);
+                }
+            }
+            Came::Queue(answer) => self.decided(answer, shown),
             Came::Done {
                 done: Err(error),
                 hint,
@@ -790,10 +818,10 @@ impl Attended<'_> {
             }
             Action::Steer(line) => {
                 let input = self.shared.app().wire(&line);
-                self.shared.app().handing();
+                let ticket = self.shared.app().handing(&line);
                 self.call(Kind::Ask, |session| async move {
                     let taken = session.steer(input).await;
-                    Came::Steered { line, taken }
+                    Came::Steered { ticket, taken }
                 });
                 self.dirty = true;
             }
@@ -809,6 +837,7 @@ impl Attended<'_> {
                 self.send_placed(Outgoing::Skills { input, steer });
             }
             Action::Interrupt => {
+                self.stopped = self.shared.app().queue.is_owed_an_answer();
                 self.call(Kind::Ask, |session| async move {
                     Came::Done {
                         done: session.interrupt().await,
@@ -823,6 +852,7 @@ impl Attended<'_> {
                 self.agents.ask(ask, self.session);
                 self.dirty = true;
             }
+            Action::Queue(ask) => self.decide(ask),
             Action::Resolve(id, decision) => {
                 // Refused only when the request is no longer
                 // pending, which the reader should know.
@@ -948,6 +978,8 @@ impl Attended<'_> {
         // surface last, which can be a command that is still at work.
         self.shared.give_back().await;
         self.shared.app().hang_up();
+        self.shared.app().keep_edit();
+        self.keep_refused();
         let mut unclosed_before = Vec::new();
         let refused = self.see_command_out(&mut again, &mut unclosed_before).await;
         // The session went with a command that failed, and nobody asked to leave.
@@ -1231,39 +1263,43 @@ impl Monitor {
     /// already in hand is returned.
     fn send(
         &mut self,
+        shared: &Shared,
         session: &Arc<dyn SessionHandle>,
+        ticket: Ticket,
         input: servo_agent_sdk::Input,
     ) -> Result<()> {
-        let sent = self.calls.make(session, Kind::Ask, |session| async move {
-            Came::Sent(session.send(input).await.map(drop))
+        let sent_at_once = self.calls.make(session, Kind::Ask, |session| async move {
+            let taken = session.send(input).await;
+            Came::Sent { ticket, taken }
         });
-        match sent {
+        match sent_at_once {
             Some(Landed {
-                came: Came::Sent(taken),
+                came: Came::Sent { ticket, taken },
                 ..
-            }) => taken,
+            }) => sent(shared, ticket, taken),
             _ => Ok(()),
         }
     }
 
-    /// Hand `input` to the turn that is running in `session`, and go on.
+    /// Hand `input` to the turn that is running in `session`, and go on. A refusal already in
+    /// hand is returned.
     fn steer(
         &mut self,
         shared: &Shared,
         session: &Arc<dyn SessionHandle>,
+        ticket: Ticket,
         input: servo_agent_sdk::Input,
-    ) {
-        let line = input.text.clone();
+    ) -> Result<()> {
         let steered_at_once = self.calls.make(session, Kind::Ask, |session| async move {
             let taken = session.steer(input).await;
-            Came::Steered { line, taken }
+            Came::Steered { ticket, taken }
         });
-        if let Some(Landed {
-            came: Came::Steered { line, taken },
-            ..
-        }) = steered_at_once
-        {
-            steered(shared, session, self, line, taken);
+        match steered_at_once {
+            Some(Landed {
+                came: Came::Steered { ticket, taken },
+                ..
+            }) => steered(shared, session, self, ticket, taken),
+            _ => Ok(()),
         }
     }
 
@@ -1406,11 +1442,21 @@ pub(crate) fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
+/// Take in that the prompt of `ticket` has a turn, or say why it has none.
+fn sent(shared: &Shared, ticket: Ticket, taken: Result<TurnId>) -> Result<()> {
+    let turn = taken?;
+    shared.app().answered(ticket, &Delivery::Queued(turn));
+    Ok(())
+}
+
+/// What to do about a prompt the session did not take.
+const SEND_AGAIN: &str = "check the session is still running, then send it again";
+
 /// What to do about a steer the session did not take.
 const STEER_AGAIN: &str =
     "retry the steer once the turn is running, or send the message after it finishes";
 
-/// Take in where a line steered into the running turn went.
+/// Take in where a line steered into the running turn went, or say why it went nowhere.
 ///
 /// It is booked after the answer, which says which dock the line waits in: a turn that had
 /// already decided its last reply cannot take it.
@@ -1418,22 +1464,13 @@ fn steered(
     shared: &Shared,
     session: &Arc<dyn SessionHandle>,
     monitor: &mut Monitor,
-    line: String,
+    ticket: Ticket,
     taken: Result<Delivery>,
-) {
-    match taken {
-        Ok(delivery) => {
-            let mut app = shared.app();
-            app.answered_for(&line);
-            app.delivered(line, &delivery);
-            drop(app);
-            monitor.watch(Arc::clone(session));
-        }
-        Err(error) => {
-            let hint = crate::error_hint::hint(&error, STEER_AGAIN);
-            shared.app().refused(line, error.to_string(), hint);
-        }
-    }
+) -> Result<()> {
+    let delivery = taken?;
+    shared.app().delivered(ticket, &delivery);
+    monitor.watch(Arc::clone(session));
+    Ok(())
 }
 
 /// Report a session or provider failure with the hint for its cause.
@@ -1710,6 +1747,8 @@ pub(crate) mod command;
 mod contributed;
 mod permission;
 mod placing;
+pub(crate) mod queue;
+mod refused;
 
 #[cfg(test)]
 mod slow;

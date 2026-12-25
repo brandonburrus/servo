@@ -2251,8 +2251,12 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
         &["session", "resume"],
         &mock,
     );
-    resumed.wait_for(SETTLED);
-    turn(&mut resumed, "go on", "picked up");
+    resumed.wait_for("Not sent \u{b7} then update the docs");
+    resumed.wait_for("Not sent \u{b7} then sign in with ");
+    resumed.type_at("go on\r");
+    resumed.wait_for("picked up");
+    resumed.wait_until_idle();
+    resumed.wait_for("Not sent \u{b7} then update the docs");
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 
@@ -2272,6 +2276,127 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
         1,
         "nothing became of it: {log}"
     );
+}
+
+/// The keys that open the next of the messages that wait, and the newest of them.
+const OPEN_FIRST: &str = "\u{1b}[1;3A";
+const OPEN_LAST: &str = "\u{1b}[1;3B";
+
+/// Have `Enter` queue what is typed over a running turn.
+fn queues_by_default(home: &Path) {
+    std::fs::create_dir_all(home.join(".servo")).expect("a config directory");
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{"tui": {"submit_while_running": "queue"}}"#,
+    )
+    .expect("a user config");
+}
+
+/// Two messages wait behind a turn, and each is changed before the model reads it. They are
+/// read as they were changed, and in the order they were sent.
+#[test]
+fn messages_that_wait_can_be_changed_before_the_model_reads_them() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    queues_by_default(scratch.path());
+    let mock = Mock::start(vec![
+        running("until [ -e built ]; do sleep 0.05; done"),
+        saying("built"),
+        saying("documented"),
+        saying("tested"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("write the docs\r");
+    surface.wait_for("\u{25c6} write the docs");
+    surface.type_at("write the tests\r");
+    surface.wait_for("\u{25c6} write the tests");
+    surface.type_at("a draft");
+    surface.wait_for("\u{2502} a draft");
+
+    for (open, message, change) in [
+        (OPEN_FIRST, "write the docs", " in French"),
+        (OPEN_LAST, "write the tests", " twice"),
+    ] {
+        surface.type_at(open);
+        surface.wait_for("Editing queued message");
+        surface.wait_for(&format!("\u{2502} {message}"));
+        surface.wait_until_gone(&format!("\u{25c6} {message}"));
+        surface.type_at(change);
+        surface.wait_for(&format!("\u{2502} {message}{change}"));
+        surface.type_at("\r");
+        surface.wait_for(&format!("\u{25c6} {message}{change}"));
+        surface.wait_for("\u{2502} a draft");
+        surface.wait_until_gone("Editing queued message");
+    }
+
+    std::fs::write(scratch.path().join("built"), "").expect("the build ends");
+    surface.wait_for("tested");
+    surface.wait_until_idle();
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    let read: Vec<_> = requests[2..].iter().map(last_message).collect();
+    let said = |text: &str| ("user".to_owned(), text.to_owned());
+    assert_eq!(
+        read,
+        [
+            said("write the docs in French"),
+            said("write the tests twice")
+        ]
+    );
+    surface.wait_for("\u{2502} a draft");
+    surface.type_at("\u{3}\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Quitting sends nothing of what waits. It is there when the session is opened again, and
+/// goes when the person sends it.
+#[test]
+fn a_message_that_waited_at_the_quit_can_be_sent_after_a_resume() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    queues_by_default(scratch.path());
+    let mock = Mock::start(vec![slow_reply(), saying("documented")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("start the build\r");
+    surface.wait_for(&alternate_key());
+    surface.type_at("write the docs\r");
+    surface.wait_for("\u{25c6} write the docs");
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 turn");
+    surface.stop_and_leave();
+    assert_eq!(mock.received(), 1);
+
+    let resume = || {
+        let args = ["session", "resume"];
+        Surface::start_in(scratch.path(), scratch.path(), &args, &mock)
+    };
+    let mut resumed = resume();
+    resumed.wait_for("Not sent \u{b7} write the docs");
+    resumed.wait_until_idle();
+    assert_eq!(mock.received(), 1, "nothing sends it but a person");
+    resumed.type_at(OPEN_FIRST);
+    resumed.wait_for("Editing unsent message");
+    resumed.wait_for("\u{2502} write the docs");
+    resumed.type_at("\r");
+    resumed.wait_for("documented");
+    resumed.wait_until_idle();
+    assert!(!resumed.screen.text().contains("Not sent"));
+    assert_eq!(
+        last_message(&mock.requests()[1]),
+        ("user".to_owned(), "write the docs".to_owned())
+    );
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+
+    let mut again = resume();
+    again.wait_until_ready();
+    again.wait_for("documented");
+    assert!(!again.screen.text().contains("Not sent"));
+    again.type_at("\u{3}");
+    assert_eq!(again.wait_for_exit(), 0);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
 /// A terminal that cannot send Ctrl+Enter still reaches the alternate submit:
@@ -3362,17 +3487,13 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.wait_for("Steering Messages");
 
     surface.type_at("\u{3}");
-    surface.wait_for("was not sent because of the error above; it is back in the prompt");
+    surface.wait_for("2 messages were not sent because you asked to stop");
     surface.wait_until_gone("Queued Messages");
     let shown = surface.screen.text();
-    assert_eq!(
-        shown.matches("the message was not sent").count(),
-        2,
-        "{shown}"
-    );
-    assert!(shown.contains("\u{2502} steered words"), "{shown}");
-    surface.type_at("\u{1b}[A");
-    surface.wait_for("\u{2502} queued words");
+    assert_eq!(shown.matches("not sent").count(), 1, "{shown}");
+    let row = |line: &str| shown.lines().position(|row| row.contains(line));
+    let queued = row("\u{2502} queued words").expect("it is back in the prompt");
+    assert_eq!(row("\u{2502} steered words"), Some(queued + 1), "{shown}");
     let log = session_log(scratch.path());
     assert!(!log.contains("words"), "{log}");
 
@@ -3380,9 +3501,10 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     surface.type_at("\r");
     surface.wait_for("answered");
     surface.wait_until_idle();
-    let log = session_log(scratch.path());
-    assert!(log.contains("queued words"), "{log}");
-    assert!(!log.contains("steered words"), "{log}");
+    assert_eq!(
+        last_message(&mock.requests()[0]).1,
+        "queued words\nsteered words"
+    );
     assert_eq!(mock.received(), 1);
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);

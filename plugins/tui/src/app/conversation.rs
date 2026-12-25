@@ -20,8 +20,8 @@ pub(crate) struct Conversation {
     pub(crate) effort: Option<String>,
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
-    pub(crate) queued: Vec<String>,
-    pub(crate) steering: Vec<SteeredLine>,
+    /// What waits for the session to read it.
+    pub(crate) queue: Queue,
     pub(crate) expanded_reply: Option<usize>,
     pub(crate) expanded_group: Option<usize>,
     pub(crate) command: Option<usize>,
@@ -195,8 +195,7 @@ impl Conversation {
             effort: None,
             usage: None,
             status: Status::Idle,
-            queued: Vec::new(),
-            steering: Vec::new(),
+            queue: Queue::default(),
             expanded_reply: None,
             expanded_group: None,
             command: None,
@@ -365,10 +364,10 @@ impl Conversation {
         if person {
             self.person = None;
         }
-        self.status = match (person, self.queued.is_empty()) {
+        self.status = match (person, self.queue.owes()) {
             (false, _) => Status::Working,
-            (true, true) => Status::Idle,
-            (true, false) => Status::Thinking,
+            (true, false) => Status::Idle,
+            (true, true) => Status::Thinking,
         };
     }
 
@@ -833,7 +832,9 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
-            EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
+            EventPayload::UserMessage {
+                steered, queue_id, ..
+            } => self.user_message(change, steered, queue_id.is_some()),
             EventPayload::TurnStarted { turn_id } => {
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
@@ -993,8 +994,16 @@ impl Conversation {
                 reason,
                 stopped_by,
             } => self.turn_finished(turn_id, reason, stopped_by),
+            EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) => {
+                self.queue_changed(queue, unsent);
+                true
+            }
+            EventPayload::MessageWithdrawn { queue_id, why } => {
+                self.withdrawn(&queue_id, why);
+                true
+            }
             EventPayload::SteerRefused { turn_id } => {
-                self.refused_steer(&turn_id);
+                self.queue.refused(&turn_id);
                 true
             }
             // The session's own record of a failure that `model.error` already put on
@@ -1184,7 +1193,7 @@ impl Conversation {
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
-    fn user_message(&mut self, change: Change, steered: bool) -> bool {
+    fn user_message(&mut self, change: Change, steered: bool, listed: bool) -> bool {
         let content = match self.appended(change) {
             Some(Message::User { content, .. }) => content.clone(),
             _ => return false,
@@ -1202,8 +1211,9 @@ impl Conversation {
             Some((typed, files)) => (typed.into_owned(), files),
             None => (text.clone(), Vec::new()),
         };
-        if steered {
-            self.committed_steer(&typed);
+        // What was listed left the list as it was read.
+        if let Some(turn) = self.turn.as_ref().filter(|_| steered && !listed) {
+            self.queue.read(turn, &typed);
         }
         let skills = skill_turns(&text);
         if !skills.is_empty() {
@@ -1250,17 +1260,10 @@ impl Conversation {
     /// the oldest of those the session still has: what waits for the turn that runs, or
     /// for one to start.
     fn unloaded(&mut self, problem: String, hint: String) {
-        let line = match &self.turn {
-            Some(turn) => {
-                let mut steering = self.steering.iter();
-                steering
-                    .find(|line| &line.turn == turn)
-                    .map(|line| &line.text)
-            }
-            None => self.queued.first(),
-        };
-        let at = line.and_then(|line| {
-            let of_line = |block: &Block| matches!(block, Block::User { text, .. } if text == line);
+        let sent = self.queue.taken_off(self.turn.as_ref());
+        let at = sent.and_then(|sent| {
+            let of_line =
+                |block: &Block| matches!(block, Block::User { text, .. } if accepted(text, &sent));
             self.blocks.iter().rposition(of_line)
         });
         self.unmark(at);
@@ -1278,17 +1281,13 @@ impl Conversation {
         // person is sitting through.
         self.set_status(Status::Working);
         self.model_failure = None;
+        // The dock drops what the transcript now shows as a turn.
+        self.queue.begun(&turn_id);
         self.turn = Some(turn_id);
         self.turn_start = self.blocks.len();
         self.turn_since = Some(Instant::now());
         self.turn_ms = Some(0);
         self.thinking = None;
-        // The turn that just started is the oldest one waiting, and the
-        // dock above the field drops it rather than keeping a copy of
-        // what the transcript now shows as a turn.
-        if !self.queued.is_empty() {
-            self.queued.remove(0);
-        }
         true
     }
 
@@ -1644,12 +1643,7 @@ impl Conversation {
         // Only this turn's: a line the next turn has already taken is that
         // turn's to read, and this `turn.finished` may be still on its way
         // to a surface the session has moved past.
-        let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
-            .into_iter()
-            .partition(|line| line.turn == turn_id);
-        self.steering = others;
-        self.queued
-            .splice(0..0, unread.into_iter().map(|line| line.text));
+        self.queue.over(&turn_id);
         // Queued turns are counted by their own `TurnStarted`, so finishing
         // one must not decrement another turn's place in the queue. A turn
         // that started before this one finished is already streaming, and
@@ -1669,7 +1663,7 @@ impl Conversation {
             // A turn accepted behind this one is still owed, so the
             // surface stays busy until that one starts, and its own clock
             // starts with it.
-            self.set_status(if !self.queued.is_empty() {
+            self.set_status(if self.queue.owes() {
                 Status::Working
             } else {
                 Status::Idle
@@ -2185,39 +2179,6 @@ impl Conversation {
         })?;
         self.mark(at);
         Some(at)
-    }
-
-    /// Take the line a committed steered message answers out of the dock.
-    ///
-    /// The message belongs to the turn that is running, so only that turn's lines
-    /// are candidates: a line another turn took is not this message's to clear.
-    /// Among them the one with the same words goes first, and the oldest otherwise,
-    /// because the committed words have been through redaction and hooks and the
-    /// line in the dock is what was typed.
-    pub(crate) fn committed_steer(&mut self, text: &str) {
-        let Some(turn) = self.turn.clone() else {
-            return;
-        };
-        let mine = |line: &SteeredLine| line.turn == turn;
-        let at = self
-            .steering
-            .iter()
-            .position(|line| mine(line) && line.text == text)
-            .or_else(|| self.steering.iter().position(mine));
-        if let Some(at) = at {
-            self.steering.remove(at);
-        }
-    }
-
-    /// Take the line a `user_message` hook refused out of the dock.
-    ///
-    /// The turn consumed that line without committing it, so it is neither the
-    /// transcript's nor queued for a turn of its own. Only the oldest line that
-    /// turn took goes: the lines behind it were not judged yet and still are.
-    fn refused_steer(&mut self, turn: &TurnId) {
-        if let Some(at) = self.steering.iter().position(|line| &line.turn == turn) {
-            self.steering.remove(at);
-        }
     }
 
     /// The machine saying what it did to itself — a session started, a leftover
