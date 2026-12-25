@@ -71,6 +71,10 @@ components:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
     marker: "◆ in {colors.queued-orange}"
+  unsent-turn:
+    textColor: "{colors.prose}"
+    backgroundColor: "{colors.turn-band}"
+    marker: "◆ and Not sent · in {colors.warn-amber}"
   failed-turn:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
@@ -89,6 +93,7 @@ components:
   field:
     textColor: "{colors.prose}"
     borderColor: "{colors.dim}"
+    notes: "{colors.queued-orange} or {colors.warn-amber} while it holds a message that waits"
     height: "2 to 5 rows"
   send-control:
     textColor: "{colors.steer-blue}"
@@ -192,10 +197,10 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
-| `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
+| `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it, and the field's border while a queued message is open in it |
 | `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, a file `@path` on a completion row and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `▲` and `Error:` of a problem that stopped what was asked |
-| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past |
+| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
@@ -359,7 +364,7 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 ```
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
-dock               0+      steered and queued lines, while there are any
+dock               0+      unsent, steered, and queued lines, while there are any
 readout            1       sticky above the field: the activity spinner and Doing
                            word, modular prompt adornments above the field, and
                            background job indicator before the turn clock (blank
@@ -417,7 +422,7 @@ is a glyph.
 
 | Glyph | Meaning |
 |---|---|
-| `◆` | your turn — green sent, orange queued, red when it did not run |
+| `◆` | your turn: green sent, orange queued, amber never sent, red when it did not run |
 | `▲` | a warning or an error, on its first row: `Warning:` in `WARN` when the surface carried on past a problem, `Error:` in `ALERT` when what was asked did not run |
 | `✦` | in `DIM`: the hint under a warning or error, labelled `Hint:` in the same column as `▲`, or a feedback message, with no label |
 | `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
@@ -535,6 +540,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
   the turn commits it and is drawn in the transcript where the turn read it; a
   line its turn never read moves to the front of the queued dock when that turn ends.
+- **Not sent:** a message that still waited when the session was last closed docks
+  above both, as `◆ Not sent · the words` with the mark and the label in `WARN`, on
+  the same band: the two oldest, then `+ N more not sent`. It has no heading, because
+  a heading in this dock says what is read next and nothing reads these. The
+  label comes first so that a narrow row clips the words and not the label.
 - **Files the line named are a row each under the band**, `File · src/main.rs, 120
   lines`, in `DIM` and the body's column, the shape of a file the message
   carried (`Image · shot.png`): what the model was given, not the files. They
@@ -548,6 +558,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **Shape:** `╭───╮` / `│ text → │` / `╰───╯`, border in `DIM` (or `SHELL` orange
   while a typed `!` turns the field into a shell line), text in `PROSE`.
+- **A message that waits is edited in the field**, which then says so on its top edge:
+  `╭─ Editing queued message ──╮` with the border in `QUEUED`, or `Editing unsent
+  message` in `WARN`, the tone the message has in the dock. ` · 2 files` follows
+  when it carries some, because they are no part of the text and stay with it. The
+  message is not in the dock meanwhile. A typed `!` still turns the border `SHELL`.
 - **The border is dim on purpose** outside shell mode so the field recedes, while
   prompt text the surface handles in a special way takes a role of its own: a
   typed leading `/` command is `ACCENT` through its name, a typed mid-prompt `/`
@@ -566,7 +581,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   `Enter` steers, and letting go turns them back; the shell line has no word
   because it only runs between turns. A terminal that does not report it gets the
   arrow in `Enter`'s tone with no word: it could not follow the key, and a word is
-  a claim about one key of two.
+  a claim about one key of two. Over a message that waits both keys do the same, so
+  every terminal shows the word: `Queue` while a turn runs, and `Drop` in `WARN` once
+  the text is gone.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
 - **A paste too large to read in the field is one purple word.** It stands as
@@ -583,7 +600,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   where what runs must be what was read.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
   default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
-  `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Ctrl+C` stop.
+  `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Alt+Up` and
+  `Alt+Down` the first and the last message that waits · `Ctrl+X` drop them all ·
+  `Ctrl+C` stop.
   `Alt+Enter` is the alternate submit on a terminal that cannot
   send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
   With nothing running, every one of them starts a turn. The newline is the
@@ -1593,7 +1612,11 @@ at the size of the band, so the two read as one kind of object.
   (`Queue` or `Steer`) only while a turn runs,
   because that is the only time it changes anything. A line that starts with a typed `!`
   teaches `Enter Run` and `Shift+Enter Newline` instead while no turn runs, since
-  `Enter` then runs a command rather than sending a turn. Every cap is read from the
+  `Enter` then runs a command rather than sending a turn. While a message waits, the
+  key that opens it (`Alt+Down Edit`, or `Alt+Up Edit` when one was never sent) stands in
+  place of the newline, because nobody finds it otherwise. An open message teaches
+  `Shift+Enter Newline`, `Enter` with what it does (`Queue`, `Send`, `Run`, or `Drop`),
+  and `Esc Cancel`, or `Esc Keep` once the text is gone. Every cap is read from the
   keymap, not written here: those strings are exactly what the defaults draw, a key
   moved in `keybinds.json` is the one taught, and a hint whose action has no key is
   left out. `Ctrl+C Stop` is
