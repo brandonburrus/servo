@@ -394,7 +394,9 @@ async fn a_policy_of_one_attempt_never_retries() {
 
 #[tokio::test(start_paused = true)]
 async fn cancelling_while_waiting_returns_no_outcome() {
-    let trip = Trip::new(vec![status(503); 5]);
+    // The jitter can roll a wait shorter than the cancel below. The endpoint's hint
+    // is a floor under it, so the cancel always lands during the first wait.
+    let trip = Trip::new(vec![limited("slow down", 30_000); 5]);
     let cancel = CancellationToken::new();
     let token = cancel.clone();
     tokio::spawn(async move {
