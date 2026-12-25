@@ -6,7 +6,8 @@
 //! enumeration. The index shares the keychain's user scope rather than
 //! following `SERVO_HOME`: an index that moved with the home would hide
 //! entries that still authenticate providers in another home. It is mode 0600,
-//! atomically replaced, and every read-modify-write holds a cross-process lock.
+//! atomically replaced, so it can be read at any time, and every read-modify-write
+//! holds a cross-process lock.
 //! An entry deleted outside Servo stays in the index until a `get` confirms it
 //! is absent and prunes it, or `rm` removes it; `list` reports the index
 //! without contacting the keychain.
@@ -630,13 +631,11 @@ impl SecretStore for KeychainStore {
     }
 
     fn list(&self) -> Result<Vec<SecretEntry>> {
-        self.with_index_lock(|| {
-            let index = self.read_index()?;
-            Ok(index
-                .into_iter()
-                .map(|(name, updated_at)| SecretEntry::new(name).with_updated_at(updated_at))
-                .collect())
-        })
+        let index = self.read_index()?;
+        Ok(index
+            .into_iter()
+            .map(|(name, updated_at)| SecretEntry::new(name).with_updated_at(updated_at))
+            .collect())
     }
 
     /// Values this process has actually resolved, for exact-match redaction.

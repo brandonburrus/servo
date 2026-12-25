@@ -53,6 +53,8 @@
   led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
 - A session whose log cannot be written says [no more events](tech/protocols.md#session-connection), so a client takes the end of
   a turn from `state` alone then. It waited forever for a turn that a job had started.
+- Listing the [stored secrets](tech/surfaces.md) waits for nobody. The names are read from a file that is only ever
+  replaced as a whole, so no lock is needed to read it.
 
 ## 2026-12-24
 

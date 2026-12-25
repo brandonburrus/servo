@@ -726,6 +726,18 @@ fn reads_that_queue_in_one_process_are_all_given_up_on_together() {
     assert!(waited < patience * 4, "one after another: {waited:?}");
 }
 
+/// The index is replaced as a whole, so it can be read while somebody changes it.
+#[test]
+fn listing_waits_for_nobody() {
+    let (dir, store) = store();
+    store
+        .set("provider/openai", &SecretValue::new("sk-listed"))
+        .unwrap();
+    let _held = hold_the_lock(dir.path());
+    let listed = beside(&store, names).recv_timeout(Duration::from_secs(2));
+    assert_eq!(listed.expect("it waits"), ["provider/openai"]);
+}
+
 #[test]
 fn a_failed_or_panicking_backend_operation_clears_the_wait() {
     struct Failing;
@@ -1075,12 +1087,18 @@ fn an_unusable_index_location_is_reported_with_its_path() {
     let occupied = dir.path().join("occupied.json");
     fs::create_dir(&occupied).unwrap();
 
-    for (path, problem) in [
-        (file.join("secrets-index.json"), "could not be created"),
-        (occupied, "could not be read"),
-    ] {
-        let store = KeychainStore::new(Arc::new(MemoryBackend::new()), path.clone());
-        let error = store.list().unwrap_err().to_string();
+    let listed = |store: &KeychainStore| store.list().map(drop);
+    let read = |store: &KeychainStore| store.get("provider/openai").map(drop);
+    type Operation<'a> = &'a dyn Fn(&KeychainStore) -> Result<()>;
+    let nowhere = file.join("secrets-index.json");
+    let cases: [(&Path, Operation<'_>, &str); 3] = [
+        (&nowhere, &listed, "could not be read"),
+        (&nowhere, &read, "could not be created"),
+        (&occupied, &listed, "could not be read"),
+    ];
+    for (path, operation, problem) in cases {
+        let store = KeychainStore::new(Arc::new(MemoryBackend::new()), path.to_owned());
+        let error = operation(&store).unwrap_err().to_string();
         assert!(error.contains(problem), "{error}");
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
