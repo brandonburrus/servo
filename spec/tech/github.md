@@ -4,7 +4,7 @@ title: GitHub references
 description: "The planned github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it."
 tags: [spec, tech, plugins, security, github]
 status: draft
-generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
+generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 ---
 
 # GitHub references

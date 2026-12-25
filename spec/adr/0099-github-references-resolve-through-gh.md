@@ -4,7 +4,7 @@ title: "ADR-0099: A GitHub reference is resolved through gh by a plugin, and its
 description: A removable github plugin turns a typed #<number> into an issue or PR's title and bounded body at send, through the owner's gh login from a trusted project, and sends it as untrusted reference text.
 tags: [spec, adr, plugins, security, config]
 status: draft
-generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
+generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 ---
 
 # ADR-0099: A GitHub reference is resolved through gh by a plugin, and its text is data
