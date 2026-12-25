@@ -2868,23 +2868,25 @@ Options:
                         needs permission (default: permissions.mode, else all)
       --on-ask ACTION   When a command needs permission, which nobody can give
                         here: `refuse` it and go on (the default), or `fail` the
-                        run at the first one
+                        run at the first one. With --detach also `wait` for you;
+                        the default there is session.on_ask_detached
 
 The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
 on a model or tool failure, 2 on a usage or config problem, 3 when interrupted,
-4 when a budget limit stopped the turn, 5 when `--on-ask fail` did, and 6 when
+4 when a budget or time limit stopped it, 5 when `--on-ask fail` did, and 6 when
 the answer does not fit --output-schema.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\
 Usage: servo session <cmd>
 
-Work with stored sessions. Without a command, list them.
+Work with sessions, those that are running and those that are stored. Without a
+command, list them.
 
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)
-  resume [session]   Resume a session in the terminal, keeping its transcript
+  resume [session]   Open a session in the terminal, running or stored
   stop <id>...       End running sessions
   send <id> <message|->
                      Send a session a message, and go on without it
@@ -2914,14 +2916,15 @@ Options:
 pub(crate) const SESSION_RESUME_HELP: &str = "\
 Usage: servo session resume [options] [<session>]
 
-Resume a session in the terminal, keeping its transcript. `servo --resume` is the
-same operation.
+Open a session in the terminal: join it where it is while it runs, or go on from its
+transcript once it has ended. `servo --resume` is the same operation.
 
 Arguments:
   <session>    A session id, or enough of one to name it, as `servo session ls`
                prints it; or words from the title of a session in this repository,
-               its worktrees included. Without it, the latest session a person
-               started in this checkout, or in this directory outside git
+               its worktrees included. Without it, the session that is running
+               in this checkout, or in this directory outside git; it asks when
+               there are several. When none is, the latest a person started there
 
 Options:
   -m, --model <model>     Continue on this model instead of the stored one
@@ -3005,8 +3008,9 @@ Options:
 
 Exits as `servo run` would have: 0 when the last turn completed, 1 on a model or
 tool failure or when the session's process crashed, 3 when it was interrupted, 4
-when a budget limit stopped it, 5 when a command without permission did, and 6 when
-the answer does not fit its schema. Exits 2 when the session cannot be waited for.
+when a budget or time limit stopped it, 5 when a command without permission did, and
+6 when the answer does not fit its schema. Exits 2 when the session cannot be waited
+for.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\

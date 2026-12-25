@@ -119,7 +119,7 @@ pub(crate) fn fail(error: StoreError) -> Fail {
 pub(crate) fn hint(error: &StoreError) -> &'static str {
     match error {
         StoreError::SessionLocked { .. } => {
-            "wait for that process to finish, or resume another session"
+            "end it with servo session stop, or wait for that process to finish"
         }
         StoreError::NotFound(_) => "servo session ls shows what is stored",
         StoreError::InvalidId(_) => "session ids come from servo session ls",

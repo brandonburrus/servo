@@ -863,8 +863,7 @@ const SESSION: Node = Node::Object(&[
              lost: its window is closed, its connection drops, or it is killed. `detach` goes \
              on without a terminal. `finish_turn` lets the turn that is running end, refuses \
              whatever it asks you, then stops the jobs and agents and ends the session. `stop` \
-             ends it at once. The conversation is kept in every case. A session that runs in \
-             the terminal's own process always ends with it.",
+             ends it at once. The conversation is kept in every case.",
         ),
         Node::OneOf(&["detach", "finish_turn", "stop"]),
     ),
