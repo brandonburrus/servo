@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Subagents
 
-**Status**: Built. Still open under `F38`: sending an agent's permission question to the owner (`S516`) · **Owner**: @brandonburrus
+**Status**: Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
 
 A session can start other sessions to work for it. Each one, an **agent**, has its own
@@ -189,10 +189,10 @@ locked, and `agent send` says so.
   command, and one that is continued after a restart follows them as they are then. Neither a
   definition nor the config of the directory an agent works in, its own worktree included, can
   loosen them.
-- **It never prompts the owner.** It has no `ask-user`, a sandbox refusal is answered by
-  the headless policy, and a command that would ask for permission is refused. An agent that needs
-  an answer ends its turn with the question, and the parent replies with `agent send`. `S516` later
-  sends its permission questions to the owner's surface.
+- **It never prompts the owner by itself.** It has no `ask-user`, and a sandbox refusal is answered by
+  the headless policy. An agent that needs an answer ends its turn with the question, and the parent
+  replies with `agent send`. A command that needs permission is the exception: the question goes to the
+  [surface that has the top session open](permissions.md#questions-from-agents).
 
 ## Results
 
@@ -253,7 +253,7 @@ model needs the command because the sandbox hides session files from it.
   records it, so it also holds for agents that are continued after a restart.
 - **An agent that is waiting on its own agents holds no slot.** That is one inside `agent run`, or
   one whose turn has ended while its agents work. One waiting for the owner to answer a
-  [permission question](permissions.md#questions-from-agents) will hold none either, once `S516` sends them. It takes a slot
+  [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot
   back, ahead of the queue, before its next model request. Without this, eight agents each waiting
   on a child would block forever. An agent that polls with `agent list` in a loop is not waiting
   and keeps its slot, so `agent --help` says to end the turn or use `agent run`.
@@ -642,5 +642,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Permission questions from agents come with `S516`. Notifications come with `F154`, and `/cost` and
+Notifications come with `F154`, and `/cost` and
 `/diff` with `F125`.

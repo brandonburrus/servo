@@ -102,8 +102,9 @@ child has its own model profile and default reasoning effort, and does not
 inherit an explicit effort override from its parent.
 
 A child follows its parent's
-[permissions](/docs/use/sandbox-and-permissions/#what-agents-may-run) and cannot ask
-you anything. A command that would need your answer is refused.
+[permissions](/docs/use/sandbox-and-permissions/#what-agents-may-run) and has no
+prompt of its own. When an agent's command needs your answer, the question comes to the
+session you have open. For any other child, the command is refused.
 
 An [agent](/docs/use/agents/) is a child session that works beside its parent. The
 parent's turn goes on, and the agent's answer joins the next model request, or

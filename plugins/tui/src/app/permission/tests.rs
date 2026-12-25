@@ -1,8 +1,9 @@
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Capabilities, CommittedPayload, Denial,
-    Escalation, Event, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
-    PermissionId, PermissionItem, PermissionMode, PermissionPattern, PermissionReport,
-    PermissionVerdict, QuestionId, StreamItem, ToolCallDelta, TransientPayload, TurnId, TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, CallId, Capabilities, CommittedPayload,
+    Denial, Escalation, Event, PermissionAccess, PermissionAnswer, PermissionCause,
+    PermissionDecision, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
+    PermissionReport, PermissionVerdict, QuestionId, StreamItem, ToolCallDelta, TransientPayload,
+    TurnId, TurnReason,
 };
 
 use crate::app::permission::Stage;
@@ -46,6 +47,7 @@ fn shown(app: &mut App, width: u16, height: u16) -> String {
 
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     let mut settled = crate::view::Settled::default();
+    app.bring_agents_forward();
     terminal
         .draw(|frame| {
             settled = crate::view::draw(frame, &crate::view::View::from(&*app));
@@ -87,6 +89,7 @@ pub(crate) struct Asking {
     pub(crate) items: Vec<PermissionItem>,
     pub(crate) unreadable: Option<&'static str>,
     pub(crate) rerun: bool,
+    pub(crate) agent: Option<AskingAgent>,
 }
 
 impl Asking {
@@ -98,6 +101,17 @@ impl Asking {
             items,
             unreadable: None,
             rerun: false,
+            agent: None,
+        }
+    }
+
+    /// `line`, which agent `agent` asks about as `id`.
+    pub(crate) fn by_agent(id: &'static str, agent: &str, line: &str) -> Self {
+        Self {
+            id,
+            call_id: None,
+            agent: Some(AskingAgent::new(agent, "tidy the notes").in_dir("/work/notes")),
+            ..Self::about(line, vec![command(line, line, manual()).at(0, line.len())])
         }
     }
 
@@ -117,6 +131,7 @@ impl Asking {
             items: self.items,
             unreadable: self.unreadable.map(str::to_owned),
             rerun: self.rerun,
+            agent: self.agent,
         })
     }
 }
@@ -1575,4 +1590,139 @@ fn a_held_line_waits_while_a_question_is_up() {
         press(&mut app, KeyCode::Esc);
         assert!(app.release(true).is_some(), "{line}");
     }
+}
+
+fn ctrl(app: &mut App, letter: char) -> Action {
+    app.key(KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL))
+}
+
+fn on_screen(app: &App) -> Option<&str> {
+    app.permissions.front().map(|ask| ask.line.as_str())
+}
+
+/// What an agent asks waits for the person to finish what they are writing, and the
+/// status row says so meanwhile.
+#[test]
+fn an_agents_question_waits_until_the_prompt_field_is_empty() {
+    let mut app = app();
+    type_in(&mut app, "hi");
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    app.apply(Asking::by_agent("perm_2", "1", "make b").event());
+    app.apply(Asking::by_agent("perm_3", "2.1", "make c").event());
+
+    let screen = drawn(&mut app, 110, 24);
+    assert_eq!(on_screen(&app), None);
+    assert!(screen.contains("2 agents need permission"), "{screen}");
+    assert!(screen.contains("Ctrl+Y Answer"), "{screen}");
+    type_in(&mut app, "!");
+    assert_eq!(app.input.text(), "hi!", "typing goes on");
+
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    let screen = drawn(&mut app, 110, 24);
+    assert_eq!(on_screen(&app), Some("make a"));
+    assert!(screen.contains("1 of 3"), "{screen}");
+}
+
+/// The key takes them all up, over a line that stays as it was.
+#[test]
+fn the_key_opens_what_agents_ask_and_keeps_the_line() {
+    let mut app = app();
+    type_in(&mut app, "half a line");
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    app.apply(Asking::by_agent("perm_2", "2", "make b").event());
+
+    assert_eq!(ctrl(&mut app, 'y'), Action::None);
+    assert_eq!(on_screen(&app), Some("make a"));
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Action::None,
+        "it neither answers a box nobody saw nor sends the line"
+    );
+    for (id, line) in [("perm_1", "make a"), ("perm_2", "make b")] {
+        drawn(&mut app, 80, 24);
+        assert_eq!(on_screen(&app), Some(line));
+        settle(&mut app);
+        assert_eq!(choose(&mut app, 1), resolve(id, PermissionAnswer::Once));
+    }
+    app.apply(Asking::by_agent("perm_3", "1", "make c").event());
+    drawn(&mut app, 80, 24);
+    assert_eq!(on_screen(&app), None, "a later one waits again");
+    assert_eq!(app.input.text(), "half a line");
+}
+
+#[test]
+fn the_key_does_nothing_when_no_agent_asks() {
+    let mut app = app();
+    assert_eq!(ctrl(&mut app, 'y'), Action::None);
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    type_in(&mut app, "x");
+    drawn(&mut app, 80, 24);
+    assert_eq!(on_screen(&app), None, "the key was not for this one");
+}
+
+#[test]
+fn an_agents_question_stays_behind_everything_the_session_asks() {
+    let mut app = app();
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    app.apply(Asking::push().event());
+    drawn(&mut app, 80, 24);
+    assert_eq!(on_screen(&app), Some("git push origin main"));
+
+    settle(&mut app);
+    press(&mut app, KeyCode::Enter);
+    drawn(&mut app, 80, 24);
+    assert_eq!(on_screen(&app), Some("make a"));
+
+    let mut app = super::tests::app();
+    app.force_stop = true;
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    drawn(&mut app, 80, 24);
+    assert_eq!(on_screen(&app), None, "a pop-up is open");
+}
+
+/// An answer to another question can settle one that is held, and so can the agent
+/// going away.
+#[test]
+fn a_settled_question_is_taken_down_wherever_it_waits() {
+    let mut app = app();
+    type_in(&mut app, "x");
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    app.apply(event(CommittedPayload::PermissionResolved {
+        permission_id: "perm_1".into(),
+        answer: PermissionDecision::Deny,
+        by: ApprovalBy::Policy,
+        reason: Some("the agent stopped waiting".to_owned()),
+    }));
+    assert!(app.agent_asks.is_empty());
+    assert_eq!(app.agents_asking(), 0);
+    assert_eq!(
+        notes(&app),
+        ["Servo refused this for agent 1: make a (the agent stopped waiting)"]
+    );
+}
+
+/// `Ctrl+C` in the box is about the agent's command and not about the turn that runs
+/// behind it.
+#[test]
+fn interrupting_an_agents_question_refuses_it_and_leaves_the_turn() {
+    let mut app = app();
+    app.status = crate::app::Status::Working;
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    drawn(&mut app, 80, 24);
+    assert_eq!(
+        ctrl(&mut app, 'c'),
+        resolve("perm_1", PermissionAnswer::deny(None))
+    );
+    assert!(app.status.busy());
+}
+
+/// The turn that started the agent can end while the agent works on.
+#[test]
+fn an_agents_question_outlives_the_turn() {
+    let mut app = app();
+    app.apply(Asking::by_agent("perm_1", "1", "make a").event());
+    app.drop_call_permissions();
+    assert_eq!(app.agents_asking(), 1);
 }

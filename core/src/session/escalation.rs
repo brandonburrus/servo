@@ -11,7 +11,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
-use super::permission::{Asked, Settled, file_access};
+use super::permission::{Asked, Settled, Subject, file_access};
 use crate::permissions::{Examined, Refused, sort_refused};
 use crate::shell::{CallClock, Outcome, OutputTap, Shell, ShellCall, ShellError};
 
@@ -181,6 +181,7 @@ impl Session {
             })
         };
         loop {
+            let answers = self.permissions.follow_answers();
             let policy = self.permissions.policy();
             let files = file_access(&policy, &approved);
             let call = ShellCall {
@@ -213,6 +214,12 @@ impl Session {
                             ..Examined::clear()
                         },
                         rerun: true,
+                        around: around.clone(),
+                        subject: Subject::Refused {
+                            denials: outcome.denials.clone(),
+                            approved: approved.clone(),
+                        },
+                        answers,
                     },
                     watch.cancel,
                 )

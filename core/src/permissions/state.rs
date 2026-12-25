@@ -9,6 +9,7 @@ use servo_agent_sdk::{
     CommittedPayload, Event, EventPayload, FileRule, PathGlob, PermissionMode,
     PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, Result,
 };
+use tokio::sync::watch;
 
 use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
 use super::policy::{Allowed, Policy};
@@ -16,7 +17,7 @@ use super::read_only;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::events::Emitter;
 use crate::plugins::RedactionBoundary;
-use crate::session::{Identity, Refusal, checkout_of};
+use crate::session::{Desk, Identity, Refusal, checkout_of};
 
 /// What a log says the owner chose for the session it belongs to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,6 +104,8 @@ struct State {
     unrecorded: bool,
     answers: Vec<Allowed>,
     journal: Option<Journal>,
+    /// Where the owner answers what an agent asks.
+    desk: Option<Desk>,
     /// All of the above as one, rebuilt when any of it changes.
     policy: Arc<Policy>,
 }
@@ -120,6 +123,8 @@ pub struct Permissions {
     /// The checkout of the session the owner has open. An agent of it can work in
     /// another one, and its commands still reach this one.
     checkout: OnceLock<PathBuf>,
+    /// Told each time the owner allows something that outlasts one line.
+    allowed: watch::Sender<()>,
 }
 
 impl fmt::Debug for Permissions {
@@ -162,10 +167,12 @@ impl Permissions {
                 unrecorded: false,
                 answers: Vec::new(),
                 journal: None,
+                desk: None,
             }),
             ends_run: AtomicBool::new(false),
             unanswered: Mutex::new(None),
             checkout: OnceLock::new(),
+            allowed: watch::Sender::new(()),
         }
     }
 
@@ -228,6 +235,21 @@ impl Permissions {
             identity,
             redaction,
         });
+    }
+
+    /// Put the questions of the session's agents to its owner at `desk` from now on.
+    pub(crate) fn ask_at(&self, desk: Desk) {
+        self.state().desk = Some(desk);
+    }
+
+    /// Where the owner answers what an agent asks, when somebody is there to.
+    pub(crate) fn desk(&self) -> Option<Desk> {
+        self.state().desk.clone().filter(Desk::attended)
+    }
+
+    /// Hears of each thing the owner allows for longer than one line from now on.
+    pub(crate) fn follow_answers(&self) -> watch::Receiver<()> {
+        self.allowed.subscribe()
     }
 
     /// Take up what the session's log says the owner chose.
@@ -370,6 +392,9 @@ impl Permissions {
 
     /// Keep `patterns` for the rest of the session, and record them.
     pub(crate) fn remember(&self, patterns: &[PermissionPattern]) -> Result<()> {
+        if patterns.is_empty() {
+            return Ok(());
+        }
         let mut state = self.state();
         for pattern in patterns {
             let allowed = Allowed::read(pattern)?;
@@ -384,6 +409,8 @@ impl Permissions {
             })?;
         }
         state.rebuild();
+        drop(state);
+        self.allowed.send_replace(());
         Ok(())
     }
 
@@ -401,6 +428,8 @@ impl Permissions {
             });
         }
         state.rebuild();
+        drop(state);
+        self.allowed.send_replace(());
         Ok(())
     }
 

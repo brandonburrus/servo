@@ -1,0 +1,18 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: "boxed(&drawn(&mut app, 80, 24))"
+---
+╭─ Run this command? ──────────────────────────────────────────────────────────╮
+│ Agent:   2.1 tidy the notes                                                  │
+│ Command: make a                                                              │
+│ Folder:  /work/notes                                                         │
+│                                                                              │
+│ Asked by permission mode manual                                              │
+│                                                                              │
+│ › No                                                                         │
+│   Once                                                                       │
+│   This session                                                               │
+│   Always                                                                     │
+│                                                                              │
+│ Tab to give the model a reason.                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

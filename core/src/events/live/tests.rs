@@ -229,6 +229,7 @@ fn a_permission_question_waits_until_it_is_answered() {
                 items: Vec::new(),
                 unreadable: None,
                 rerun: false,
+                agent: None,
             },
         );
     }

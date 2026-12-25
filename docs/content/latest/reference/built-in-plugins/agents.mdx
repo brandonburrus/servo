@@ -242,8 +242,12 @@ of the session that started it, and so does every agent below it.
   agent that is continued after a restart.
 - Neither a definition nor the config of the directory an agent works in, its own
   worktree included, can loosen them.
-- Nobody can answer for an agent, so a command that would ask is refused and the
-  agent is told why.
+- A command that would ask is put to you in the
+  [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
+  agent's number and name. The agent waits, and gives up its place among the
+  `agents.max_running` that work at once until you answer.
+- Stopping an agent withdraws its question. Under `servo run` nobody can answer,
+  so the command is refused and the agent is told why.
 
 The `agent` command is checked like any other. In `manual`, `agent start`, `run`,
 and `send` need permission. `agent list`, `transcript`, `wake`, and `stop` touch

@@ -10,7 +10,7 @@ use crate::background::Passes as _;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::permissions::{Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
-use crate::session::{Gate, JobPasses};
+use crate::session::{Desk, Gate, JobPasses};
 
 /// Says it only touches the session when its first argument is `look`, and that
 /// `start -- <command>` starts one.
@@ -78,9 +78,14 @@ impl World {
         dispatcher.install_checkpoint(Checkpoint {
             gate: Gate {
                 permissions: Arc::clone(&permissions),
-                owner: Arc::clone(&owner),
-                emitter: emitter.clone(),
-                redaction: RedactionBoundary::default(),
+                desk: Desk {
+                    owner: Arc::clone(&owner),
+                    emitter: emitter.clone(),
+                    redaction: RedactionBoundary::default(),
+                    ids: Ids::new(),
+                },
+                agent: None,
+                seat: None,
                 hooks: crate::HookChain::new(
                     &[],
                     &BTreeMap::new(),
@@ -88,7 +93,6 @@ impl World {
                     home.path().to_path_buf(),
                     emitter,
                 ),
-                ids: Ids::new(),
                 read_only: false,
             },
             around: Surroundings {

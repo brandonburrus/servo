@@ -9,11 +9,12 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use servo_agent_sdk::{
-    ApprovalBy, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload, FileAccess,
-    FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess, PermissionAnswer,
-    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionVerdict,
+    ApprovalBy, AskingAgent, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload,
+    Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess,
+    PermissionAnswer, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionVerdict,
 };
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::Ids;
@@ -23,10 +24,11 @@ use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
 use crate::hooks::{HookChain, Verdict};
 use crate::permissions::{
-    Allowed, Examined, Permissions, Policy, Surroundings, examine, examine_command,
+    Allowed, Examined, Permissions, Policy, Surroundings, examine, examine_command, sort_refused,
 };
 use crate::plugins::RedactionBoundary;
 use crate::shell::CallClocks;
+use crate::tree::Seat;
 
 /// Says to a nested `servo run` that the session it was started from has
 /// permissions to hand on, so that one which cannot be reached is a refusal and
@@ -53,6 +55,65 @@ pub(crate) struct Asked<'a> {
     pub(crate) examined: Examined,
     /// The line already ran once, and allowing it runs it again.
     pub(crate) rerun: bool,
+    /// Where it runs.
+    pub(crate) around: Surroundings,
+    pub(crate) subject: Subject,
+    /// Followed since before it was examined, so an answer given in between is seen.
+    pub(crate) answers: watch::Receiver<()>,
+}
+
+/// What is looked at again while a question waits, when the owner allows something
+/// for longer than one line.
+pub(crate) enum Subject {
+    Line,
+    /// A Servo command as it was invoked.
+    Invoked(Vec<String>),
+    /// Files a sandbox kept a run from, and the ones it was already let past.
+    Refused {
+        denials: Vec<Denial>,
+        approved: Vec<FileRule>,
+    },
+}
+
+/// Where questions are put to an owner, and what they are recorded with.
+#[derive(Clone)]
+pub(crate) struct Desk {
+    pub(crate) owner: Arc<OwnerRequests>,
+    pub(crate) emitter: Emitter,
+    pub(crate) redaction: RedactionBoundary,
+    pub(crate) ids: Ids,
+}
+
+impl Desk {
+    /// Whether somebody is there to answer.
+    pub(crate) fn attended(&self) -> bool {
+        self.owner.report().asks
+    }
+
+    fn next_id(&self) -> PermissionId {
+        PermissionId::new(self.ids.next("perm"))
+    }
+
+    fn record(
+        &self,
+        permission_id: &PermissionId,
+        answer: &PermissionAnswer,
+        by: ApprovalBy,
+        reason: Option<&str>,
+    ) {
+        let answer = match answer {
+            PermissionAnswer::Once => PermissionDecision::Once,
+            PermissionAnswer::Session(_) => PermissionDecision::Session,
+            PermissionAnswer::Always(_) => PermissionDecision::Always,
+            _ => PermissionDecision::Deny,
+        };
+        self.emitter.commit(CommittedPayload::PermissionResolved {
+            permission_id: permission_id.clone(),
+            answer,
+            by,
+            reason: reason.map(|reason| self.redaction.redact_text(reason)),
+        });
+    }
 }
 
 /// What became of the question.
@@ -88,17 +149,28 @@ pub(crate) struct Refusal {
     pub(crate) by_owner: bool,
 }
 
+/// How a wait for the owner ended.
+enum Answered {
+    With(PermissionAnswer),
+    /// What they allowed elsewhere covers it.
+    Already,
+    /// Whoever asked went away.
+    Never,
+}
+
 /// Settles permission for one session's lines, wherever they come from: a
 /// `bash` call before it starts, a call stopped at a guarded file, or a Servo
 /// command a script reached.
 #[derive(Clone)]
 pub(crate) struct Gate {
     pub(crate) permissions: Arc<Permissions>,
-    pub(crate) owner: Arc<OwnerRequests>,
-    pub(crate) emitter: Emitter,
-    pub(crate) redaction: RedactionBoundary,
+    /// The session's own. An agent has nobody at it.
+    pub(crate) desk: Desk,
+    /// What the top session calls the agent this belongs to.
+    pub(crate) agent: Option<AskingAgent>,
+    /// The slot that agent works in.
+    pub(crate) seat: Option<Seat>,
     pub(crate) hooks: HookChain,
-    pub(crate) ids: Ids,
     /// Whether the session has no write access to its project.
     pub(crate) read_only: bool,
 }
@@ -158,7 +230,7 @@ impl Gate {
     }
 
     /// Ask whoever can answer, unless the rules already did.
-    pub(crate) async fn settle(&self, asked: Asked<'_>, cancel: &CancellationToken) -> Settled {
+    pub(crate) async fn settle(&self, mut asked: Asked<'_>, cancel: &CancellationToken) -> Settled {
         match asked.examined.verdict() {
             PermissionVerdict::Allow => {
                 return Settled::Runs(Permitted {
@@ -179,6 +251,7 @@ impl Gate {
                     );
                 return Settled::Refused(Refusal {
                     reason: self
+                        .desk
                         .redaction
                         .redact_text(&with_outcome(reason, asked.rerun)),
                     unanswered: false,
@@ -188,12 +261,24 @@ impl Gate {
             _ => {}
         }
 
-        let permission_id = PermissionId::new(self.ids.next("perm"));
-        let requested = self.requested(&permission_id, &asked);
+        let mut desk = self.desk.clone();
+        let mut permission_id = desk.next_id();
+        let mut requested = self.requested(&permission_id, &asked, None);
         let by_hook = self
             .ask_hooks(&permission_id, &asked, &requested, cancel)
             .await;
-        let asks = self.owner.report().asks;
+        // What no hook settles for an agent is for the owner of the session above it,
+        // and belongs in that session's log.
+        let mut for_agent = false;
+        if by_hook.is_none()
+            && self.agent.is_some()
+            && let Some(above) = self.permissions.desk()
+        {
+            for_agent = true;
+            permission_id = above.next_id();
+            requested = self.requested(&permission_id, &asked, Some(&above.redaction));
+            desk = above;
+        }
         let memorable = asked.examined.unreadable.is_none()
             && asked
                 .examined
@@ -202,8 +287,8 @@ impl Gate {
                 .all(|item| item.suggested.is_some());
         // Registered before the question is recorded: whoever reads the record
         // can answer it at once.
-        let waiting = (by_hook.is_none() && asks).then(|| {
-            self.owner.wait_for_permission(
+        let waiting = (by_hook.is_none() && desk.attended()).then(|| {
+            desk.owner.wait_for_permission(
                 permission_id.clone(),
                 memorable,
                 memorable
@@ -214,36 +299,55 @@ impl Gate {
                         .all(PermissionItem::can_be_always),
             )
         });
-        self.emitter.commit(requested);
+        desk.emitter.commit(requested);
 
-        let mut cancelled = false;
-        let (answer, by) = match (by_hook, waiting) {
-            (Some(answer), _) => (answer, ApprovalBy::Hook),
+        let (answered, by) = match (by_hook, waiting) {
+            (Some(answer), _) => (Answered::With(answer), ApprovalBy::Hook),
             // A question the log could not take is never shown, so waiting for its
             // answer would hold the turn for good.
-            (None, Some(waiting)) if self.emitter.failure().is_none() => {
-                let answer = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => {
-                        cancelled = true;
-                        None
-                    }
-                    answer = waiting => answer.ok(),
-                };
-                (
-                    answer.unwrap_or(PermissionAnswer::deny(None)),
-                    ApprovalBy::User,
-                )
+            (None, Some(waiting)) if desk.emitter.failure().is_none() => {
+                // Taken back before the agent next asks the model. A job asks while
+                // its agent goes on working.
+                if let Some(seat) = self.seat.as_ref().filter(|_| asked.call_id.is_some()) {
+                    seat.release();
+                }
+                let answered = self
+                    .wait(&desk, &permission_id, waiting, &mut asked, cancel)
+                    .await;
+                (answered, ApprovalBy::User)
             }
-            _ => (PermissionAnswer::deny(None), ApprovalBy::Policy),
+            _ => (
+                Answered::With(PermissionAnswer::deny(None)),
+                ApprovalBy::Policy,
+            ),
         };
-        self.owner.forget_permission(&permission_id);
-        self.record(&permission_id, &answer, by);
-        if cancelled {
-            return Settled::Cancelled;
-        }
+        desk.owner.forget_permission(&permission_id);
+        let answer = match answered {
+            Answered::With(answer) => {
+                let reason = match &answer {
+                    PermissionAnswer::Deny { reason, .. } => reason.as_deref(),
+                    _ => None,
+                };
+                desk.record(&permission_id, &answer, by, reason);
+                answer
+            }
+            Answered::Already => {
+                let answer = PermissionAnswer::Session(Vec::new());
+                desk.record(&permission_id, &answer, by, None);
+                answer
+            }
+            Answered::Never => {
+                let (by, reason) = if for_agent {
+                    (ApprovalBy::Policy, Some("the agent stopped waiting"))
+                } else {
+                    (ApprovalBy::User, None)
+                };
+                desk.record(&permission_id, &PermissionAnswer::deny(None), by, reason);
+                return Settled::Cancelled;
+            }
+        };
         // Nothing runs on an answer the log does not hold.
-        let kept = self.keep(&answer) && self.emitter.failure().is_none();
+        let kept = self.keep(&answer) && desk.emitter.failure().is_none();
         match answer {
             PermissionAnswer::Deny { reason, .. } => {
                 Settled::Refused(self.refused(&asked, by, reason.as_deref()))
@@ -257,59 +361,97 @@ impl Gate {
         }
     }
 
-    /// The question as the log holds it, with everything in it redacted.
-    fn requested(&self, permission_id: &PermissionId, asked: &Asked<'_>) -> CommittedPayload {
-        let line = self.redaction.redact_text(asked.line);
-        let items = asked
-            .examined
-            .items
-            .iter()
-            .cloned()
-            .map(|item| self.redacted_item(item, asked.line, &line))
-            .collect();
-        CommittedPayload::PermissionRequested {
-            permission_id: permission_id.clone(),
-            call_id: asked.call_id.cloned(),
-            line,
-            items,
-            unreadable: asked
-                .examined
-                .unreadable
-                .as_deref()
-                .map(|why| self.redaction.redact_text(why)),
-            rerun: asked.rerun,
+    /// Wait for the owner's answer, or for one they give to something else that
+    /// covers this too.
+    async fn wait(
+        &self,
+        desk: &Desk,
+        permission_id: &PermissionId,
+        mut waiting: oneshot::Receiver<PermissionAnswer>,
+        asked: &mut Asked<'_>,
+        cancel: &CancellationToken,
+    ) -> Answered {
+        let refused = || PermissionAnswer::deny(None);
+        loop {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Answered::Never,
+                answer = &mut waiting => {
+                    return Answered::With(answer.unwrap_or_else(|_| refused()));
+                }
+                Ok(()) = asked.answers.changed() => {}
+            }
+            if !self.now_allowed(asked, cancel).await {
+                continue;
+            }
+            desk.owner.forget_permission(permission_id);
+            // The owner may have answered this one while it was looked at again.
+            return waiting.try_recv().map_or(Answered::Already, Answered::With);
         }
     }
 
-    fn redacted_item(&self, mut item: PermissionItem, raw: &str, shown: &str) -> PermissionItem {
-        let scrub = |text: &mut String| *text = self.redaction.redact_text(text);
-        // A secret can span words, and each would then be shown as nothing special.
-        let joined = spelled(&item.words);
-        item.words.iter_mut().flatten().for_each(scrub);
-        if self.redaction.redact_text(&joined) != spelled(&item.words) {
-            item.words.iter_mut().skip(1).for_each(|word| *word = None);
+    /// Whether what the owner allowed since `asked` was examined settles it.
+    async fn now_allowed(&self, asked: &mut Asked<'_>, cancel: &CancellationToken) -> bool {
+        let around = asked.around.clone();
+        let examined = match &asked.subject {
+            Subject::Line => self.examine(asked.line, around, cancel).await,
+            Subject::Invoked(argv) => self.examine_command(argv, around, cancel).await,
+            Subject::Refused { denials, approved } => {
+                let policy = self.permissions.policy();
+                let files = file_access(&policy, approved);
+                let refused = sort_refused(denials, &policy, &around, &files);
+                return refused.asks.is_empty() && !refused.denied;
+            }
+        };
+        match examined {
+            Some(examined) if examined.verdict() == PermissionVerdict::Allow => {
+                asked.examined.hardened_git = examined.hardened_git;
+                true
+            }
+            _ => false,
         }
-        item.path.iter_mut().for_each(scrub);
-        // A glob with a part taken out would match nothing.
-        item.suggested = item
-            .suggested
-            .filter(|glob| self.redaction.redact_text(glob) == *glob);
-        if let PermissionCause::Entry { entry, .. } = &mut item.cause {
-            scrub(entry);
+    }
+
+    /// The question as the log holds it, with everything in it redacted. `above` is
+    /// what redacts the log of the session an agent's question goes to.
+    fn requested(
+        &self,
+        permission_id: &PermissionId,
+        asked: &Asked<'_>,
+        above: Option<&RedactionBoundary>,
+    ) -> CommittedPayload {
+        let mut line = asked.line.to_owned();
+        let mut items = asked.examined.items.clone();
+        let mut unreadable = asked.examined.unreadable.clone();
+        let mut agent = self
+            .agent
+            .clone()
+            .filter(|_| above.is_some())
+            .map(|agent| agent.in_dir(asked.around.dir.display().to_string()));
+        for redaction in std::iter::once(&self.desk.redaction).chain(above) {
+            let scrub = |text: &mut String| *text = redaction.redact_text(text);
+            let shown = redaction.redact_text(&line);
+            items = items
+                .into_iter()
+                .map(|item| redacted_item(redaction, item, &line, &shown))
+                .collect();
+            line = shown;
+            unreadable.iter_mut().for_each(scrub);
+            if let Some(agent) = &mut agent {
+                scrub(&mut agent.label);
+                agent.dir.iter_mut().for_each(scrub);
+            }
         }
-        // Redaction can move what follows it, so the position is found again in
-        // the line as it is shown, or dropped when it is not there.
-        let moved = item.start.zip(item.end).and_then(|(start, end)| {
-            let lead = self.redaction.redact_text(raw.get(..start)?);
-            let part = self.redaction.redact_text(raw.get(start..end)?);
-            shown
-                .strip_prefix(lead.as_str())?
-                .starts_with(part.as_str())
-                .then(|| (lead.len(), lead.len() + part.len()))
-        });
-        item.start = moved.map(|(start, _)| start);
-        item.end = moved.map(|(_, end)| end);
-        item
+        CommittedPayload::PermissionRequested {
+            permission_id: permission_id.clone(),
+            // The calls of an agent mean nothing in the log of the session above it.
+            call_id: asked.call_id.filter(|_| above.is_none()).cloned(),
+            line,
+            items,
+            unreadable,
+            rerun: asked.rerun,
+            agent,
+        }
     }
 
     /// What a `permission_request` handler says, when one says anything.
@@ -335,22 +477,6 @@ impl Gate {
             }
             _ => None,
         }
-    }
-
-    fn record(&self, permission_id: &PermissionId, answer: &PermissionAnswer, by: ApprovalBy) {
-        let (answer, reason) = match answer {
-            PermissionAnswer::Deny { reason, .. } => (PermissionDecision::Deny, reason.as_deref()),
-            PermissionAnswer::Once => (PermissionDecision::Once, None),
-            PermissionAnswer::Session(_) => (PermissionDecision::Session, None),
-            PermissionAnswer::Always(_) => (PermissionDecision::Always, None),
-            _ => (PermissionDecision::Deny, None),
-        };
-        self.emitter.commit(CommittedPayload::PermissionResolved {
-            permission_id: permission_id.clone(),
-            answer,
-            by,
-            reason: reason.map(|reason| self.redaction.redact_text(reason)),
-        });
     }
 
     /// Hold on to an answer that outlasts the line, and say whether that worked.
@@ -397,11 +523,50 @@ impl Gate {
             }
         };
         Refusal {
-            reason: self.redaction.redact_text(&with_outcome(said, asked.rerun)),
+            reason: self
+                .desk
+                .redaction
+                .redact_text(&with_outcome(said, asked.rerun)),
             unanswered: by == ApprovalBy::Policy,
             by_owner: by == ApprovalBy::User,
         }
     }
+}
+
+fn redacted_item(
+    redaction: &RedactionBoundary,
+    mut item: PermissionItem,
+    raw: &str,
+    shown: &str,
+) -> PermissionItem {
+    let scrub = |text: &mut String| *text = redaction.redact_text(text);
+    // A secret can span words, and each would then be shown as nothing special.
+    let joined = spelled(&item.words);
+    item.words.iter_mut().flatten().for_each(scrub);
+    if redaction.redact_text(&joined) != spelled(&item.words) {
+        item.words.iter_mut().skip(1).for_each(|word| *word = None);
+    }
+    item.path.iter_mut().for_each(scrub);
+    // A glob with a part taken out would match nothing.
+    item.suggested = item
+        .suggested
+        .filter(|glob| redaction.redact_text(glob) == *glob);
+    if let PermissionCause::Entry { entry, .. } = &mut item.cause {
+        scrub(entry);
+    }
+    // Redaction can move what follows it, so the position is found again in
+    // the line as it is shown, or dropped when it is not there.
+    let moved = item.start.zip(item.end).and_then(|(start, end)| {
+        let lead = redaction.redact_text(raw.get(..start)?);
+        let part = redaction.redact_text(raw.get(start..end)?);
+        shown
+            .strip_prefix(lead.as_str())?
+            .starts_with(part.as_str())
+            .then(|| (lead.len(), lead.len() + part.len()))
+    });
+    item.start = moved.map(|(start, _)| start);
+    item.end = moved.map(|(_, end)| end);
+    item
 }
 
 /// What a Servo command is held against when it is invoked, for a dispatcher
@@ -436,11 +601,16 @@ impl Checkpoint {
             checkout: checkout_of(dir, &self.around.checkout),
             ..self.around.clone()
         };
-        let Some(examined) = self.gate.examine_command(argv, around, cancel).await else {
+        let answers = self.gate.permissions.follow_answers();
+        let examined = self
+            .gate
+            .examine_command(argv, around.clone(), cancel)
+            .await;
+        let Some(examined) = examined else {
             return Ok(());
         };
         if examined.verdict() == PermissionVerdict::Ask && !live {
-            return Err(self.gate.redaction.redact_text(&format!(
+            return Err(self.gate.desk.redaction.redact_text(&format!(
                 "`{}` needs the owner's permission, and the command that started it is over",
                 argv.join(" ")
             )));
@@ -465,6 +635,9 @@ impl Checkpoint {
                     call_id: caller.call_id.as_ref(),
                     examined,
                     rerun: false,
+                    around,
+                    subject: Subject::Invoked(argv.to_vec()),
+                    answers,
                 },
                 cancel,
             )

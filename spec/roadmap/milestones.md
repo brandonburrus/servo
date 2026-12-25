@@ -63,13 +63,13 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Run a named agent from its definition file, in a session and headless. ([E2E](../../testing/e2e/tests/agents.rs), `a_definition_is_offered_by_name_and_an_unknown_one_is_refused` and `a_whole_run_follows_a_definition`)
   - [x] Continue an agent after Servo was killed. ([E2E](../../testing/e2e/tests/agents_recovery.rs), `each_agent_a_crash_left_goes_on_when_it_is_sent_a_message`)
   - [x] Demonstrate a side question answered without running a command. ([E2E](../../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
-- [ ] **M8 — Permissions.** Check commands and files before a command runs, by rule or by asking the owner. **Requires:** `F38`.
+- [x] **M8 — Permissions.** Check commands and files before a command runs, by rule or by asking the owner. **Requires:** `F38`.
   The design is [permissions](../tech/permissions.md). Its end-to-end tests are the acceptance test. The model-decided mode (`F124`) follows in `M11`.
   **Exit gate:**
   - [x] Refuse and ask about commands nested in a longer shell line. ([E2E](../../testing/e2e/tests/permissions.rs), `an_entry_holds_for_a_command_wherever_the_line_puts_it`, and [on screen](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
   - [x] Stop a script from changing a guarded file. ([E2E](../../testing/e2e/tests/permissions.rs), `a_sandboxed_command_cannot_touch_a_guarded_file_from_a_script`)
   - [x] Approve commands in `manual`, and find a session's answers in force after a resume. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `an_answer_for_the_session_outlives_the_process_until_it_is_forgotten`)
-  - [ ] Answer a child's question at the parent's surface.
+  - [x] Answer a child's question at the parent's surface. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both` and `an_agent_that_is_stopped_takes_its_question_with_it`)
   - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
   The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`), which are built, and notifications (`F154`) come first, because a detached run takes those flags and tells the owner through those notifications ([agent visibility](../tech/visibility.md)). It comes before the screens for visibility and providers, so they are built once, over the session connection.

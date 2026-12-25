@@ -3582,6 +3582,7 @@ impl App {
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
+            KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
             KeyAction::Cancel if self.background_jobs > 0 => {

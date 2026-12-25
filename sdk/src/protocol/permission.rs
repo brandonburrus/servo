@@ -320,6 +320,39 @@ impl PermissionItem {
     }
 }
 
+/// The agent a permission question comes from.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AskingAgent {
+    /// Its number as the session that records the question calls it, such as `2`, or
+    /// `2.1` for an agent of that one.
+    pub id: String,
+    /// What it is called.
+    pub label: String,
+    /// The folder the line runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+impl AskingAgent {
+    #[must_use]
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            dir: None,
+        }
+    }
+
+    /// The same agent, asking about a line that runs in `dir`.
+    #[must_use]
+    pub fn in_dir(mut self, dir: impl Into<String>) -> Self {
+        self.dir = Some(dir.into());
+        self
+    }
+}
+
 /// How a permission question was answered.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -485,6 +485,7 @@ impl Shared {
             .unwrap_or_else(|poison| poison.into_inner());
         terminal
             .draw(|frame| {
+                app.bring_agents_forward();
                 let mut view = View::from(&*app);
                 view.adornments = &adornments;
                 settled = view::draw(frame, &view);

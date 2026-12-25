@@ -48,6 +48,9 @@ can be turned off with `tui.disabled`.
   with control characters spelled out and marks the part that raised it. While it
   is up, the activity line says `Waiting for permission...`. Questions wait in
   order, oldest first, and one can come from a background job while no turn runs.
+- The permission questions of [agents](/reference/built-in-plugins/agents/#permission),
+  in the same box with an `Agent:` row. The status row counts the agents that wait.
+  The box opens when the prompt is empty and nothing else is open, or on `Ctrl+Y`.
 - The session's permission mode in the status row, unless it is `all`. `Ctrl+P`
   moves to the next mode. Pressed while Servo opens another session, it sets that
   session's mode too. When a project asks for another mode than the one you

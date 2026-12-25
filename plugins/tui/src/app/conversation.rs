@@ -33,6 +33,11 @@ pub(crate) struct Conversation {
     /// The permission questions waiting for an answer, oldest first. The first is
     /// the one on screen.
     pub(crate) permissions: VecDeque<permission::Ask>,
+    /// What agents ask, oldest first, until the person has time for it.
+    pub(crate) agent_asks: VecDeque<permission::Ask>,
+    /// The person took up what agents ask, so each comes forward as the one before it
+    /// is answered, whatever is in the prompt field.
+    pub(crate) taking_agents: bool,
     /// What each question not settled yet was about, for the line its answer leaves.
     /// The box is gone before the session says what the answer was.
     pub(crate) asked: HashMap<PermissionId, permission::Asked>,
@@ -204,6 +209,8 @@ impl Conversation {
             unseen: 0,
             approval: None,
             permissions: VecDeque::new(),
+            agent_asks: VecDeque::new(),
+            taking_agents: false,
             asked: HashMap::new(),
             mode: PermissionMode::default(),
             project_mode: None,
@@ -713,8 +720,16 @@ impl Conversation {
                 line,
                 items,
                 unreadable,
+                agent,
                 ..
-            } => permission::spell::spell_question(line, items, unreadable),
+            } => {
+                permission::spell::spell_question(line, items, unreadable);
+                if let Some(agent) = agent {
+                    permission::spell::spell(&mut agent.id);
+                    permission::spell::spell(&mut agent.label);
+                    agent.dir.iter_mut().for_each(permission::spell::spell);
+                }
+            }
             EventPayload::PermissionResolved { reason, .. } => Self::safe_option(reason),
             EventPayload::PermissionRemembered { pattern, .. } => permission::spell::spell(pattern),
             EventPayload::PermissionForgotten { pattern, .. } => {
@@ -1059,14 +1074,11 @@ impl Conversation {
                 items,
                 unreadable,
                 rerun,
-            } => self.permission_requested(permission::Ask::new(
-                permission_id,
-                call_id,
-                line,
-                items,
-                unreadable,
-                rerun,
-            )),
+                agent,
+            } => self.permission_requested(
+                permission::Ask::new(permission_id, call_id, line, items, unreadable, rerun)
+                    .asked_by(agent),
+            ),
             EventPayload::PermissionResolved {
                 permission_id,
                 answer,

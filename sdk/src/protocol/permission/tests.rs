@@ -33,6 +33,7 @@ fn a_question_records_the_line_and_what_raised_it() {
             items: vec![push, file],
             unreadable: None,
             rerun: false,
+            agent: None,
         },
         serde_json::json!({
             "type": "permission.requested",
@@ -75,6 +76,7 @@ fn an_unreadable_line_and_a_second_run_say_so() {
             items: Vec::new(),
             unreadable: Some("the command's name is not known".to_owned()),
             rerun: true,
+            agent: None,
         },
         serde_json::json!({
             "type": "permission.requested",
