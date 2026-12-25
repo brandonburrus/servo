@@ -40,6 +40,9 @@ impl Hosts {
             return None;
         }
         command.env("FIXTURE_HOSTS", "1");
+        let path = command.get_env("PATH").unwrap_or_default().to_owned();
+        let entries = std::iter::once(harness::notifiers()).chain(std::env::split_paths(&path));
+        command.env("PATH", std::env::join_paths(entries).expect("a path"));
         let home = match command.get_env("SERVO_HOME") {
             Some(home) => PathBuf::from(home),
             None => Path::new(command.get_env("HOME").expect("a home")).join(".servo"),

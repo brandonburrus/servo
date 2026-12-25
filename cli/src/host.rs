@@ -7,6 +7,8 @@
 mod hosted;
 mod keep;
 mod moving;
+mod news;
+mod notify;
 mod open;
 mod start;
 
@@ -19,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
+use servo_agent_core::NotifyDetached;
 use servo_agent_core::connection::{Listener, Server, socket_path};
 use servo_agent_core::host::{HostFile, HostFiles, HostRecord, HostState, ProgramCopies};
 use servo_agent_sdk::protocol::connection::PROTOCOL;
@@ -35,6 +38,7 @@ use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 use keep::Kept;
 use moving::{Mover, Next};
+use notify::{Notify, Program};
 pub(crate) use open::CHECK_IT;
 use open::Hosts;
 use start::{Answer, Asked, Ready, Start};
@@ -156,6 +160,8 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         // The clients are told of the end before the session is done with it.
         let ended = host.manager.close(serving.session, EndReason::Completed);
         let _ = ended.await;
+        // For longer than a notification takes, and not for good if the session never ends.
+        let _ = tokio::time::timeout(notify::PATIENCE * 2, serving.kept).await;
         let next = serving
             .next
             .lock()
@@ -228,6 +234,8 @@ struct Serving {
     session: Arc<dyn SessionHandle>,
     /// Over once the session has ended and its clients are told.
     served: JoinHandle<()>,
+    /// Over once the owner is told what the session ended with.
+    kept: JoinHandle<()>,
     next: Next,
 }
 
@@ -332,13 +340,28 @@ impl Host {
         }
         self.manager.log_panics(session.id());
         let server = listener.server();
-        tokio::spawn(keep::keep(file, record, Arc::clone(&session), move || {
-            server.surfaces()
-        }));
+        let kept = keep::keep(
+            file,
+            record,
+            Arc::clone(&session),
+            move || server.surfaces(),
+            self.notifies(&session),
+        );
         Serving {
             session,
             served: tokio::spawn(listener.serve()),
+            kept: tokio::spawn(kept),
             next,
+        }
+    }
+
+    /// What shows the owner a notification about `session` while nobody shows it, unless they
+    /// turned that off.
+    fn notifies(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn Notify>> {
+        let tui = self.manager.style(session).map(|(_, tui)| tui);
+        match tui.unwrap_or_default().notify_detached {
+            NotifyDetached::System => Some(Arc::new(Program::HERE)),
+            NotifyDetached::Off => None,
         }
     }
 }

@@ -56,6 +56,12 @@ each surface does is in `spec/tech/surfaces.md`.
 - **Where the first message goes is asked over the connection** (`Hosted::before_first_send`),
   also by a terminal whose session went away without a word. `Hosted::close` leaves a session
   that was moved, and never stops it: its host goes on.
+- **No test may show a real notification.** A host whose session nobody shows runs
+  `osascript` or `notify-send` (`src/host/notify.rs`), so whatever starts one in a test puts
+  stand-ins first on its `PATH`: `host::tests::scripted` here, and `harness::command_for` in
+  `testing/e2e`.
+- **A host ends after its owner is told** (`Serving::kept`). What the session ended with can
+  come after the last look at it, and a program that is still starting ends with the host.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
   It says where trust files were and is good for that one start, so nothing may keep it:
   a later open or reload in a host walks the project itself.

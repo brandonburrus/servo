@@ -14,6 +14,7 @@ use servo_agent_sdk::{
     SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, Warning,
 };
 
+use super::news::Told;
 use super::open::{Hosts, Reached};
 use super::start::{Asked, Start};
 use crate::args::Resume;
@@ -31,6 +32,8 @@ pub(crate) struct Hosted {
     open: Mutex<Vec<Weak<RemoteSession>>>,
     /// Whether this terminal has opened the session that its command line asked for.
     has_opened: AtomicBool,
+    /// What it has told of the sessions of other hosts.
+    told: Mutex<Told>,
 }
 
 impl Hosted {
@@ -48,6 +51,7 @@ impl Hosted {
             own: own.filter(|command| command.is_for_surface()).collect(),
             open: Mutex::default(),
             has_opened: AtomicBool::new(false),
+            told: Mutex::default(),
         }
     }
 
@@ -65,7 +69,7 @@ impl Hosted {
         let first = !self.has_opened.load(Ordering::Relaxed);
         let others = async {
             match first {
-                true => self.hosts.all().await,
+                true => self.hosts.all().await.unwrap_or_default(),
                 false => Vec::new(),
             }
         };
@@ -237,6 +241,14 @@ impl SessionControl for Hosted {
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         self.manager.holder(id).await
+    }
+
+    async fn news(&self) -> Vec<String> {
+        let Some(hosts) = self.hosts.all().await else {
+            return Vec::new();
+        };
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.look(hosts)
     }
 }
 

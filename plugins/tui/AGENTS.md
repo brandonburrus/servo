@@ -180,6 +180,8 @@ one:
   opens by name.
 - Composer: `input.rs`, `menu.rs` (completion), `files.rs` (the files the session
   offers), `mention.rs` (where a line names something), `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- `elsewhere.rs`: what sessions that no terminal shows have to tell, asked of the host
+  every five seconds.
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - `queue.rs`: what waits in the session, as the dock shows it. `queue/taken.rs`: the lines
   that it took and no turn has read yet. `queue/fake.rs`: the queue of a fake session.
