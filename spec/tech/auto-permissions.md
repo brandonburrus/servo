@@ -276,7 +276,7 @@ Find a safer way to do what was asked. Do not try to get around the review. If t
 command is needed, run it again and the owner will be asked.
 ```
 
-A decision model gives no reason, so the text names the harm or the `flag` entry.
+A decision model gives no reason, so the text names the harm or the `flag` entry that it is surest of.
 
 **The owner is asked**, counting from the owner's last message, when:
 
