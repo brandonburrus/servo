@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
+  path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
+  uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
 - A model switch that leaves earlier thinking out commits one `session.warning` with code
   `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
   of it or there is none; a resume on another model says the same (`S554`).
