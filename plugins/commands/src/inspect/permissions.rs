@@ -161,7 +161,7 @@ fn answered(parts: &mut Vec<PagePart>, answers: &[ReviewAnswer]) {
 }
 
 /// What the question `id` asks, in a few words. An id names it: `harm.rewrites_history`.
-pub(super) fn asks(id: &str) -> String {
+pub(crate) fn asks(id: &str) -> String {
     if id == ASKED_FOR {
         return "You asked for exactly this".to_owned();
     }

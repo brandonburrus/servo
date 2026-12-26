@@ -328,6 +328,7 @@ struct Said {
     pick: Option<usize>,
     said: Mutex<Vec<String>>,
     warned: Mutex<Vec<String>>,
+    pages: Mutex<Vec<servo_agent_sdk::Page>>,
     asked: Mutex<Vec<Vec<PickItem>>>,
     switched: Mutex<Vec<String>>,
     quit: Mutex<bool>,
@@ -345,6 +346,7 @@ impl Said {
             pick: None,
             said: Mutex::new(Vec::new()),
             warned: Mutex::new(Vec::new()),
+            pages: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
             quit: Mutex::new(false),
@@ -410,6 +412,11 @@ impl FrontendServices for Said {
 
     async fn ask(&self, _question: &str) -> Result<String> {
         Ok(String::new())
+    }
+
+    async fn page(&self, page: servo_agent_sdk::Page) -> Result<()> {
+        self.pages.lock().expect("not poisoned").push(page);
+        Ok(())
     }
 
     async fn pick(&self, _title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
@@ -753,14 +760,15 @@ fn commands_are_ranked_in_the_order_a_session_uses_them() {
     );
 }
 
-/// The embedded notes are what a reader gets, under the version line the
-/// host reported, so a binary can say what changed without network access.
+/// The page opens on the release the host's version line names.
 #[tokio::test]
-async fn changelog_prints_the_embedded_notes_for_the_running_version() {
+async fn changelog_opens_the_embedded_notes_on_the_running_version() {
     let surface = Said::new();
     let info = BuildInfo::new()
         .with_version_line("0.9.0 (aarch64-apple-darwin)")
-        .with_changelog("## [0.9.0] - 2026-12-20\n\n### Added\n\n- Something new\n");
+        .with_changelog(
+            "## [0.10.0] - 2026-12-21\n\n- Newer\n\n## [0.9.0] - 2026-12-20\n\n- New\n",
+        );
     let commands = builtins_with(Some(info));
     let changelog = named(&commands, "changelog").expect("`/changelog` is a command");
 
@@ -770,21 +778,22 @@ async fn changelog_prints_the_embedded_notes_for_the_running_version() {
         .expect("the embedded changelog is shown");
 
     assert_eq!(surface.warned(), Vec::<String>::new());
-    let said = surface.said();
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(
-        said[0].starts_with("# Changelog for Servo 0.9.0 (aarch64-apple-darwin)"),
-        "{}",
-        said[0]
-    );
-    assert!(said[0].contains("## [0.9.0] - 2026-12-20"), "{}", said[0]);
-    assert!(said[0].contains("- Something new"), "{}", said[0]);
+    assert_eq!(surface.said(), Vec::<String>::new());
+    let pages = surface.pages.lock().expect("not poisoned");
+    let [page] = &pages[..] else {
+        panic!("{pages:?}");
+    };
+    let servo_agent_sdk::PageContent::Browser { browser, .. } = &page.content else {
+        panic!("{page:?}");
+    };
+    assert_eq!(page.title, "Changelog");
+    assert_eq!(browser.rows[browser.start].text, "0.9.0");
 }
 
-/// A build with no snapshot says it has none instead of printing an empty
+/// A build with no changelog says it has none instead of printing an empty
 /// view, and names the running version so the gap is actionable.
 #[tokio::test]
-async fn changelog_without_an_embedded_snapshot_warns_explicitly() {
+async fn changelog_without_embedded_notes_warns_explicitly() {
     let surface = Said::new();
     let info = BuildInfo::new().with_version_line("0.9.0 (aarch64-apple-darwin)");
     let commands = builtins_with(Some(info));
@@ -793,7 +802,7 @@ async fn changelog_without_an_embedded_snapshot_warns_explicitly() {
     changelog
         .run("", &surface, Fake::ready())
         .await
-        .expect("a missing snapshot is reported, not an error");
+        .expect("missing notes are reported, not an error");
 
     assert!(surface.said().is_empty(), "{:?}", surface.said());
     let warned = surface.warned();

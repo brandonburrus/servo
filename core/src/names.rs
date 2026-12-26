@@ -10,6 +10,9 @@
 //! text that was pasted, name nothing whatever they hold, and nothing a model writes is
 //! read.
 //!
+//! After an `@` a name can also be one that a plugin [reads](servo_agent_sdk::ReferenceSource),
+//! such as a resource of an MCP server. It goes where a file's text does.
+//!
 //! A file that cannot be read does not stop the message. It is sent as the words it was,
 //! and the reason is told beside it. A skill that cannot be loaded does stop it: the
 //! message asks for what the skill says, and would ask for something else without it.
@@ -19,15 +22,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    Completions, Error, Result, SessionId, SlashCommandEntry, Warning, mention_block,
+    Completions, Error, Reference, Result, SessionId, SlashCommandEntry, Warning, mention_block,
+    reference_block,
 };
 
 mod files;
 pub(crate) mod index;
+mod references;
 mod skills;
 
 use files::Refused;
 use index::Workspace;
+use references::{References, Referred};
 use skills::Skills;
 
 /// The most all the files of one message may be, in bytes, so that one naming many
@@ -91,6 +97,8 @@ pub(crate) struct Lookup {
     first: Arc<Mutex<Option<(SessionId, Elsewhere)>>>,
     /// What is in `folder`, once somebody asks.
     files: Workspace,
+    /// What a name can be besides a file. They are the same wherever it was typed.
+    pub(crate) references: References,
 }
 
 impl Lookup {
@@ -115,10 +123,11 @@ impl Lookup {
         }
     }
 
-    /// The files that finish `typed`.
-    pub(crate) fn complete(&self, typed: &str) -> Completions {
+    /// The files, and what plugins have besides files, that finish `typed`.
+    pub(crate) async fn complete(&self, typed: &str) -> Completions {
         let folder = self.folder().clone();
-        self.files.complete(&folder, typed)
+        let files = self.files.complete(&folder, typed);
+        self.references.complete(typed, files).await
     }
 
     pub(crate) fn set_first(&self, first: FirstNames) {
@@ -311,11 +320,13 @@ pub(crate) fn moved(text: &str, changed: &str, expand: &[Range<usize>]) -> Vec<R
 }
 
 /// `text` with what `skills` have for the model before it, the files `expand` names after
-/// it, and what to say about the ones that cannot be read. This waits for the disk.
+/// it, and what to say about the ones that cannot be read. Those in `referred` were read
+/// already, each in its place in `expand`. This waits for the disk.
 pub(crate) fn read(
     text: String,
     skills: &[String],
     expand: &[Range<usize>],
+    mut referred: Vec<Option<Referred>>,
     folder: &Folder,
 ) -> Read {
     let root = folder.root.canonicalize().ok();
@@ -328,7 +339,35 @@ pub(crate) fn read(
     let mut read: Vec<PathBuf> = Vec::new();
     let mut unread = Unread::default();
     let mut total = 0;
-    for name in expand.iter().filter_map(|range| Name::at(&text, range)) {
+    let mut named: Vec<Reference> = Vec::new();
+    referred.resize_with(expand.len(), || None);
+    for (range, referred) in expand.iter().zip(referred) {
+        let Some(name) = Name::at(&text, range) else {
+            continue;
+        };
+        match referred {
+            None => {}
+            Some(Ok(reference)) => {
+                let bytes = reference.body.as_ref().map_or(0, String::len);
+                if named.contains(&reference) {
+                } else if total + bytes > MESSAGE_LIMIT {
+                    unread.push(&name, &Refused::Over);
+                } else {
+                    total += bytes;
+                    blocks.push_str(&reference_block(&reference));
+                    named.push(reference);
+                }
+                continue;
+            }
+            Some(Err(why)) => {
+                unread.say(
+                    &name,
+                    &why,
+                    "put it right, or take the name out, and send it again",
+                );
+                continue;
+            }
+        }
         match file(&name, root.as_deref(), &protected) {
             Ok((canonical, _, _)) if read.contains(&canonical) => {}
             Ok((_, _, body)) if total + body.len() > MESSAGE_LIMIT => {
@@ -386,12 +425,12 @@ struct Unread {
 
 impl Unread {
     fn push(&mut self, name: &Name<'_>, why: &Refused) {
-        self.said.push(format!(
-            "{} was sent as typed: {}",
-            name.written,
-            why.said()
-        ));
-        let hint = why.hint();
+        self.say(name, &why.said(), why.hint());
+    }
+
+    fn say(&mut self, name: &Name<'_>, why: &str, hint: &'static str) {
+        self.said
+            .push(format!("{} was sent as typed: {why}", name.written));
         if !self.hints.contains(&hint) {
             self.hints.push(hint);
         }

@@ -1066,10 +1066,10 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
                 right: vec![Item::Hints],
                 ..Filled::default()
             };
-        }
-        if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
-            line.left
-                .push(Item::Said(vec![Word::new(told, Role::Prose)]));
+            if let Some(editing) = view.facts.vim {
+                line.left
+                    .push(Item::Said(vec![Word::new(editing, Role::Dim)]));
+            }
         }
         boxed = view.boxed();
         let taught = Which::BOTH
@@ -1102,7 +1102,20 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
             })
             .collect()
     };
-    let (left, center, right) = (pieces(line.left), pieces(line.center), pieces(line.right));
+    let (mut left, mut center, right) =
+        (pieces(line.left), pieces(line.center), pieces(line.right));
+    let told = view.page.and_then(Pager::browser).and_then(Browser::told);
+    if let Some(told) = told.filter(|_| which == Which::Status) {
+        let told = Span::styled(told.to_owned(), palette.style(Role::Prose));
+        let around = right_pieces_width(&left, GAP) + right_pieces_width(&center, GAP) + 2 * GAP;
+        // It is gone with the next key, so what always stands here makes way for it.
+        if around + told.width() > usize::from(area.width) {
+            left.clear();
+            center.clear();
+        }
+        left.push(RightPiece::durable(vec![told]));
+        boxed = false;
+    }
     draw_groups(frame, area, left, center, right, boxed);
 }
 
@@ -1217,7 +1230,10 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
         piece.push(Span::styled(key.clone(), palette.style(Role::Prose)));
     }
     piece.push(Span::raw(" "));
-    piece.push(Span::styled(hint.verb.clone(), palette.style(Role::Dim)));
+    piece.push(Span::styled(
+        hint.verb.to_string(),
+        palette.style(Role::Dim),
+    ));
     piece
 }
 
@@ -1558,6 +1574,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         use crate::sessions::Mode;
         return match screen.mode() {
             Mode::List { any } => vec![
+                hint(KeyAction::SessionsNew, "New"),
                 hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
@@ -1577,6 +1594,21 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Save"),
                 hint(KeyAction::SessionsClose, "Back"),
             ],
+            Mode::Task => vec![
+                hint(KeyAction::Submit, "Start"),
+                keys.teachable(KeyAction::SubmitAlternate, view.enhanced_keys)
+                    .map(|key| Hint {
+                        keys: key.caps(),
+                        verb: "Start and open".into(),
+                    }),
+                hint(KeyAction::SessionsScope, "Folder"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Folder => vec![
+                hint(KeyAction::SessionsOpen, "Choose"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Starting => vec![hint(KeyAction::SessionsClose, "Back")],
             Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
         }
         .into_iter()
@@ -1591,6 +1623,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    if let Some(hints) = view.page.and_then(Pager::hints) {
+        return hints
+            .into_iter()
+            .map(|(key, verb)| Hint {
+                keys: key.split('+').map(str::to_owned).collect(),
+                verb: verb.into(),
+            })
+            .collect();
     }
     if let Some(page) = view.page {
         let esc = Hint {
@@ -1613,16 +1654,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 },
                 esc,
             ],
-            Mode::Browse => page
-                .browser()
-                .map(Browser::hints)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(key, verb)| Hint {
-                    keys: vec![key.to_owned()],
-                    verb: verb.into(),
-                })
-                .collect(),
+            Mode::Browse => Vec::new(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
@@ -1755,11 +1787,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.push(Hint {
             keys: key.caps(),
             verb: match view.submit_while_running.inverse() {
-                SubmitWhileRunning::Steer => "Steer",
-                SubmitWhileRunning::Queue => "Queue",
-                _ => "Submit",
-            }
-            .into(),
+                SubmitWhileRunning::Steer => "Steer".into(),
+                SubmitWhileRunning::Queue => "Queue".into(),
+                _ => "Submit".into(),
+            },
         });
     }
     hints.extend(opens);
@@ -1794,7 +1825,7 @@ fn preview_hints(
         Foot::Files | Foot::Question => {
             let own = screen.preview().map(View::from);
             let own = own.iter().flat_map(control_hints);
-            own.filter(|hint| !["No", "Deny", "Decline"].contains(&&*hint.verb))
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb.as_ref()))
                 .map(Some)
                 .chain([back])
                 .collect()
@@ -5368,25 +5399,34 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 }
 
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
-/// lines`.
+/// lines`. A resource says what it is called too, and that it was only named when it holds
+/// no text: `Resource · docs:guide://money, Money and rounding, 9 lines`.
 ///
 /// It is the row a file the message carried is, in the body's column and dim, so a
 /// line that carries both reads as one list. The path is what the row is for, so it
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
 fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
+    let resource = file.path.contains("://") || file.title.is_some();
     let size = match file.lines {
+        0 if resource => "not read".to_owned(),
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
     };
+    let what = if resource { "Resource" } else { "File" };
     let room = width.saturating_sub(MARK);
+    // A long title gives way before the size does, and the address before the title.
+    let title = file.title.as_deref().map_or_else(String::new, |title| {
+        format!(", {}", crate::list::fit(title, room / 3))
+    });
+    let size = format!("{title}, {size}");
     let path = crate::list::mid(
         &file.path,
-        room.saturating_sub("File · , ".chars().count() + size.len()),
+        room.saturating_sub(what.len() + " · ".chars().count() + crate::list::cells(&size)),
     );
     Line::from(vec![
         Span::raw(" ".repeat(MARK)),
-        Span::styled(clip(&format!("File · {path}, {size}"), room), ink.dim),
+        Span::styled(clip(&format!("{what} · {path}{size}"), room), ink.dim),
     ])
 }
 
@@ -6040,7 +6080,7 @@ fn runs(cells: &[(char, Style)]) -> Vec<Span<'static>> {
 }
 
 /// Which row and column the cursor is drawn at, in screen cells.
-fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
+pub(crate) fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
     let at = cursor.min(prompt.len());
     let mut row = 0usize;
     let mut line_at = 0usize;

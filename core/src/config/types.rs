@@ -241,7 +241,7 @@ impl Cutoff {
 
     /// The estimate Servo ships for a model that the config sets none for.
     #[must_use]
-    pub(crate) fn estimate(model: &str) -> Self {
+    pub fn estimate(model: &str) -> Self {
         let name = model.rsplit('/').next().unwrap_or(model);
         if name.starts_with("jev") {
             Self::JEV
@@ -575,6 +575,7 @@ impl ProviderConfig {
             return api;
         }
         match self.preset {
+            Some(preset) if !self.api_stated && preset.decides(model) => SYSTEMONE_API,
             Some(preset) if !self.api_stated => self
                 .cataloged_apis
                 .get(model)
@@ -831,6 +832,8 @@ pub struct TuiConfig {
     /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
     /// reads.
     pub diff_tint: bool,
+    /// What plain `servo` opens. User-only: a repository has no say in where a person starts.
+    pub start: TuiStart,
     /// `line` or `block`: how much of a thought shows while the model has it.
     pub thinking_verbosity: ThinkingVerbosity,
     /// The most columns the conversation takes, or `None` for the whole terminal.
@@ -862,6 +865,7 @@ impl Default for TuiConfig {
             submit_while_running: SubmitWhileRunning::default(),
             editing_mode: EditingMode::default(),
             diff_tint: true,
+            start: TuiStart::default(),
             thinking_verbosity: ThinkingVerbosity::default(),
             max_width: Some(DEFAULT_MAX_WIDTH),
             tips: true,
@@ -872,6 +876,16 @@ impl Default for TuiConfig {
             theme: Theme::default(),
         }
     }
+}
+
+/// `tui.start`: what `servo` with nothing after it opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TuiStart {
+    /// A new session.
+    #[default]
+    New,
+    /// The list of sessions.
+    Sessions,
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal

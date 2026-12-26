@@ -1616,6 +1616,8 @@ pub(crate) struct App {
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
+    /// Whether what is typed has no list to choose from.
+    pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1787,6 +1789,7 @@ impl App {
             comments: crate::diff::Comments::default(),
             diff_tint: true,
             sessions: None,
+            unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             ticks: 0,
@@ -2270,7 +2273,7 @@ impl App {
             ..
         } = &mut self.conversation;
         let startup = self.startup.is_some().then_some(&mut self.startup_standing);
-        let modal = self.modal.as_mut().map(|up| &mut up.standing);
+        let modal = self.modal.as_mut().map(Modal::standing_mut);
         let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
         [
             (Front::Startup, startup),
@@ -3133,6 +3136,16 @@ impl App {
         self.input.start_over();
     }
 
+    /// Begin a line with `text` for the person to go on with, unless they began one.
+    pub(crate) fn fill(&mut self, text: &str) {
+        self.beneath_modal(|app| {
+            if app.input.is_empty() {
+                app.input.replace(text);
+                app.input.start_over();
+            }
+        });
+    }
+
     /// Put commands that will not be run in the input history, and say so.
     fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
         if commands.is_empty() {
@@ -3875,7 +3888,7 @@ impl App {
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
         // Nothing is typed in NORMAL, whose keys the list would compete with.
-        if self.input.normal() == Some(true) {
+        if self.unlisted || self.input.normal() == Some(true) {
             return None;
         }
         let most = match self.screen_height {
@@ -4256,6 +4269,7 @@ impl App {
             | KeyAction::SessionsOpen
             | KeyAction::SessionsSearch
             | KeyAction::SessionsPreview
+            | KeyAction::SessionsNew
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
             | KeyAction::SessionsMore

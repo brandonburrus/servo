@@ -25,6 +25,38 @@
 - `/btw` answers in a [sidebar](DESIGN.md#aside-sidebar) (`F181`): `Esc` closes it without stopping the question,
   `/btw` with nothing after it opens the last one again, and an answer can be copied or put in the prompt
   ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The owner approved it as a mock.
+- `/mcp` opens a page of servers, what each offers, and what each needs, and adds one in steps. Prompts are slash commands and
+  resources go in a message with `@` ([MCP](tech/mcp.md#prompts-and-resources), `S831` to `S834`). The owner approved the
+  mock, the SDK shapes, and three choices: a change made on the page keeps a project trusted, what servers offer is kept
+  between sessions without its contents, and a resource is sent as a `<resource>` block. `ReferenceSource` is built in a
+  general shape, for `#` references later ([plugin system](tech/plugin-system.md#other-contribution-traits)).
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
+- The owner chooses the permission reviewer with `r` on Auto in `/permissions`, or with `servo provider add --reviewer`, and
+  is told who receives the commands first (`F179`, [auto permissions](tech/auto-permissions.md#choosing-the-reviewer)). They approved
+  the mock with Jev 1.16 as the one offered, and the SDK's `ProviderAdmin::reviewers`.
+- A held-back command [names what the reviewer is surest of](tech/auto-permissions.md#when-a-command-is-flagged), not the first
+  kind of harm in the list: a forced push read as losing work at 49% while rewriting history stood at 97%.
+- The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
+  `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
+  `jev-1.13`.
+- `/permissions` is a page where the owner changes the mode and their rules and checks a command, and `/sandbox` opens
+  its last part (`S837`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
+  [wire](tech/protocols.md), and reviews and reruns say when they were.
+- A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
+  under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
+  [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
+  [editing from /inspect](tech/inspect-editing.md) had planned.
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
+- A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
+  points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
+  has too, which the checkout may delete.
+- `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
+  `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
@@ -52,6 +84,9 @@
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
   [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
   prompt of its turn again: the start of the turn used to clear it.
+- `/changelog` is a page of every release with a search through all of them (`S823`, [surfaces](tech/surfaces.md)).
+  The owner approved a bold headline at the start of each new changelog entry, and `PagePart::Markdown` for the pages
+  of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
   The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
@@ -88,10 +123,6 @@
 - [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
   that the session needs them, failed, or is done, with its own notification or the bell. The
   [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
-- A model switch that leaves earlier thinking out commits one `session.warning` with code
-  `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
-  of it or there is none; a resume on another model says the same (`S554`).
-  [Provider APIs](tech/provider-apis.md) owns the rule.
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.

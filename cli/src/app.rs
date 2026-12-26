@@ -253,10 +253,9 @@ fn account_home() -> Option<PathBuf> {
 /// would read the wrong user's, so here an unset `HOME` is no home. Trust is read
 /// from the store, and anything that stops it being read is not trust.
 pub(crate) fn host_context(sources: &Sources) -> HostContext {
-    let mut build = BuildInfo::new().with_version_line(crate::version::line());
-    if let Some(changelog) = crate::changelog::installed() {
-        build = build.with_changelog(changelog);
-    }
+    let build = BuildInfo::new()
+        .with_version_line(crate::version::line())
+        .with_changelog(crate::changelog::installed());
     let mut host = HostContext::new()
         .with_cwd(&sources.cwd)
         .with_build_info(build);

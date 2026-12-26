@@ -84,6 +84,27 @@ impl Surfaces {
         }
     }
 
+    /// Take it up again if the session's commands are others by now. A session can load its
+    /// plugins again by itself, when a turn ends, and they are new objects each time.
+    pub(super) fn catch_up(&self, host: &FrontendHost, session: &Arc<dyn SessionHandle>) {
+        let now = host
+            .surfaces()
+            .and_then(|surfaces| surfaces.slash_commands(session));
+        let Some(now) = now else { return };
+        let same = {
+            let live = self.live();
+            live.commands.len() == now.len()
+                && live
+                    .commands
+                    .iter()
+                    .zip(&now)
+                    .all(|(up, now)| Arc::ptr_eq(up, now))
+        };
+        if !same {
+            self.refresh(host, session);
+        }
+    }
+
     pub(super) fn list_agents(&self, agents: Vec<AgentInfo>) {
         self.live().agents = Some(agents);
     }
