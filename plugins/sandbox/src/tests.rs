@@ -1432,6 +1432,17 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     assert!(at(&opened) > at(&format!("(deny file-write* (subpath {closed})")));
     let pinned = quote(store.to_str().expect("UTF-8"));
     assert!(at(&format!("(deny file-write* (literal {pinned})")) > at(&opened));
+
+    // The folder of all sessions can be looked up, and still not listed.
+    let sessions = quote(root.join("home/.servo/sessions").to_str().expect("UTF-8"));
+    let found = format!("(allow file-read-metadata (literal {sessions}))");
+    assert!(at(&found) > at(&format!("(deny file-read* (subpath {sessions})")));
+    assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
+    assert!(
+        !profile
+            .render(None, "t", None, None)
+            .contains("file-read-metadata")
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -1440,14 +1451,14 @@ async fn a_process_of_a_plugin_writes_only_the_state_it_was_given() {
     use tokio::io::AsyncReadExt as _;
     let scratch = home_scratch("own-state");
     let root = std::fs::canonicalize(scratch.path()).expect("canonical");
-    let workspace = root.join("workspace");
-    std::fs::create_dir(&workspace).expect("dir");
+    let workspace = repository(&root, &[]);
     let (session, store) = plugin_state(&root);
     let context = context_in(&root, &workspace).with_session_dir(Some(session.clone()));
     let executor = MacosExecutorFactory.create(&context).expect("executor");
     let writes = async |line: String, own: Option<&PathBuf>| {
         let spec = SpawnSpec::new("/bin/sh", &workspace)
             .with_args(vec!["-c".to_owned(), line])
+            .with_env(git_env())
             .with_own_state(own.cloned());
         let mut child = executor.spawn(spec).expect("spawn");
         let mut output = String::new();
@@ -1461,6 +1472,16 @@ async fn a_process_of_a_plugin_writes_only_the_state_it_was_given() {
     let into = |dir: &Path| format!("mkdir -p '{0}/a' && echo x > '{0}/a/b'", dir.display());
     assert!(!writes(into(&store), None).await);
     assert!(writes(into(&store), Some(&store)).await);
+    // Git looks up every folder above the objects it is given.
+    let kept = format!(
+        "echo kept | GIT_OBJECT_DIRECTORY='{}/a' GIT_ALTERNATE_OBJECT_DIRECTORIES='{}' \
+         git hash-object -w --stdin",
+        store.display(),
+        workspace.join(".git/objects").display()
+    );
+    assert!(writes(kept, Some(&store)).await);
+    let sessions = session.parent().expect("sessions").display();
+    assert!(!writes(format!("ls '{sessions}'"), Some(&store)).await);
     let other = session.join("plugins/other/store");
     assert!(!writes(into(&other), Some(&store)).await);
     let moved = format!(
