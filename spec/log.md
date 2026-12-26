@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Alternate providers (`F9`) are delivered. One session goes through all five APIs in a test, and every request comes out of
+  its log again byte for byte ([provider APIs](tech/provider-apis.md#testing), `S25`).
 - `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
   `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under

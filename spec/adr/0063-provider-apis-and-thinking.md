@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0063: Four more provider APIs, with thinking sent back only while it is valid"
 description: "Adds messages, responses, interactions, and generate_content encoders, chooses the API by model on gateways, leaves out thinking that a switch or a context edit made invalid, and switches to backup models for outages."
 tags: [spec, adr, providers]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0063: Four more provider APIs, with thinking sent back only while it is valid
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0004](0004-chat-completions-only-core.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0048](0048-canonical-content-blocks-and-protocol-v3.md)
