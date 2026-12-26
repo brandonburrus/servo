@@ -1589,7 +1589,7 @@
       "description": "The ways to finish what a person types, best first.",
       "properties": {
         "reading": {
-          "description": "Whether the files are still being read, so that asking again can find more.",
+          "description": "Whether the files or a server are still being read, so that asking again can find more.",
           "type": "boolean"
         },
         "rows": {
@@ -4490,6 +4490,18 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "FillPrompt": {
+      "description": "Put `text` in the field the person types in, as if they had typed it, unless something is\nin it. It comes once the command has succeeded.",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
       "type": "object"
     },
     "FindInPage": {
@@ -9697,6 +9709,11 @@
       },
       "reply": {
         "$ref": "#/$defs/AskResult"
+      }
+    },
+    "ui.fill": {
+      "params": {
+        "$ref": "#/$defs/FillPrompt"
       }
     },
     "ui.page": {
