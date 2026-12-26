@@ -590,6 +590,10 @@
       ],
       "type": "object"
     },
+    "Apply": {
+      "description": "Have a config that was just changed apply, when the work that is running ends at the\nlatest.",
+      "type": "object"
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "enum": [
@@ -1869,7 +1873,7 @@
       "description": "The ways to finish what a person types, best first.",
       "properties": {
         "reading": {
-          "description": "Whether the files are still being read, so that asking again can find more.",
+          "description": "Whether the files or a server are still being read, so that asking again can find more.",
           "type": "boolean"
         },
         "rows": {
@@ -1880,6 +1884,38 @@
         }
       },
       "type": "object"
+    },
+    "ConfigApplied": {
+      "description": "When a changed config applies, for [`SessionDriver::apply_config`].",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ReloadReport",
+          "description": "It applies already.",
+          "properties": {
+            "when": {
+              "const": "now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "when"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It applies when the work that is running ends.",
+          "properties": {
+            "when": {
+              "const": "after_turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "when"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ContentPart": {
       "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
@@ -4824,6 +4860,18 @@
           "type": "object"
         }
       ]
+    },
+    "FillPrompt": {
+      "description": "Put `text` in the field the person types in, as if they had typed it, unless something is\nin it. It comes once the command has succeeded.",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
     },
     "FindInPage": {
       "description": "Look for text in everything behind the rows of a browser.",
@@ -10069,6 +10117,14 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "apply": {
+      "params": {
+        "$ref": "#/$defs/Apply"
+      },
+      "reply": {
+        "$ref": "#/$defs/ConfigApplied"
+      }
+    },
     "aside.close": {
       "params": {
         "$ref": "#/$defs/CloseAside"
@@ -10380,6 +10436,11 @@
       },
       "reply": {
         "$ref": "#/$defs/AskResult"
+      }
+    },
+    "ui.fill": {
+      "params": {
+        "$ref": "#/$defs/FillPrompt"
       }
     },
     "ui.page": {

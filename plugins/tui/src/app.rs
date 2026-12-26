@@ -2897,6 +2897,16 @@ impl App {
         self.input.start_over();
     }
 
+    /// Begin a line with `text` for the person to go on with, unless they began one.
+    pub(crate) fn fill(&mut self, text: &str) {
+        self.beneath_modal(|app| {
+            if app.input.is_empty() {
+                app.input.replace(text);
+                app.input.start_over();
+            }
+        });
+    }
+
     /// Put commands that will not be run in the input history, and say so.
     fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
         if commands.is_empty() {

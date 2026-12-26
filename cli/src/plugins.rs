@@ -20,9 +20,9 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     Dictation, Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
-    PromptAdornment, PromptAdornmentSlot, RegisteredDictation, RegisteredPromptAdornment,
-    RegisteredSlashCommand, RegisteredStatus, Registry, Result, SlashCommandEntry,
-    StatusContribution,
+    PromptAdornment, PromptAdornmentSlot, ReferenceSource, Registered, RegisteredDictation,
+    RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,
+    SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -248,6 +248,18 @@ pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<SlashCommandEntry>> {
         .cloned()
         .map(RegisteredSlashCommand::into_item)
         .collect()
+}
+
+/// Every source of slash commands the loaded plugins registered, in load order.
+pub(crate) fn command_sources(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommandSource>> {
+    let sources = plugins.contributions().slash_command_sources();
+    sources.iter().map(Registered::item_arc).collect()
+}
+
+/// Every source of names after an `@` the loaded plugins registered, in load order.
+pub(crate) fn reference_sources(plugins: &PluginSet) -> Vec<Arc<dyn ReferenceSource>> {
+    let sources = plugins.contributions().reference_sources();
+    sources.iter().map(Registered::item_arc).collect()
 }
 
 /// Every prompt adornment the loaded plugins registered, in load order.

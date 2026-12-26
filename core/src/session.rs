@@ -21,9 +21,9 @@ use servo_agent_sdk::{
     CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
     ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
     PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind, StoppedBy,
-    ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
-    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    ReasoningInfo, ReferenceSource, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord,
+    StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -376,6 +376,8 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<SlashCommandEntry>>,
+    /// What a message can name after an `@` besides files.
+    pub reference_sources: Vec<Arc<dyn ReferenceSource>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -476,10 +478,27 @@ fn policy_line(network: &NetworkPolicy) -> String {
     text
 }
 
+/// What config says about permissions, read again by itself.
+#[derive(Debug)]
+pub struct RefreshedPermissions {
+    pub rules: crate::config::PermissionsConfig,
+    /// Where the reviewer of the permission mode `auto` comes from.
+    pub review: crate::review::ReviewSource,
+}
+
 /// Rebuilds the host-owned parts of a session for an explicit reload.
 pub trait SessionRefresher: Send + Sync {
     /// Re-read config and environment and build everything `settings` still names.
     fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
+
+    /// Re-read only what config says about permissions, for a session that asks `model`
+    /// and cannot take the rest before its turn ends. `None` when it follows its parent's.
+    ///
+    /// It fails where a refresh would, for a config that does not load.
+    fn permissions(&self, model: &str) -> Result<Option<RefreshedPermissions>> {
+        let _ = model;
+        Ok(None)
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -2484,6 +2503,11 @@ impl Session {
         self.names.skills.replace(commands);
     }
 
+    /// Install what a message can name after an `@` besides files.
+    pub fn set_reference_sources(&mut self, sources: Vec<Arc<dyn ReferenceSource>>) {
+        self.names.references.replace(sources);
+    }
+
     /// Read the names in the first message this session is sent as `first` says, for a
     /// session that takes the place of the one the message was typed in. Every later
     /// message is read where this session works, and so is one that comes after a command
@@ -2556,6 +2580,11 @@ impl Session {
     pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.context_policy = policy;
         self.publish_aside();
+    }
+
+    /// The host's explicit reload entry point, when one was installed.
+    pub(crate) fn refresher(&self) -> Option<Arc<dyn SessionRefresher>> {
+        self.refresher.clone()
     }
 
     /// Install the host's explicit reload entry point.
@@ -2692,6 +2721,7 @@ impl Session {
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
+        self.names.references.replace(refresh.reference_sources);
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
@@ -3271,12 +3301,14 @@ impl Session {
             Ok(loaded) => loaded,
             Err(unsent) => return Some(Err(unsent)),
         };
+        let read = async {
+            let referred = self.names.references.read(&text, &expand).await;
+            blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder))).await
+        };
         tokio::select! {
             biased;
             () = cancel.cancelled() => None,
-            read = blocking(move || Ok(names::read(text, &loaded, &expand, &folder))) => {
-                read.ok().map(Ok)
-            }
+            read = read => read.ok().map(Ok),
         }
     }
 
@@ -3285,6 +3317,20 @@ impl Session {
         if let Some(unread) = unread {
             self.warn_of_names("mention_unread", unread);
         }
+    }
+
+    /// Say that a changed config was left alone, once nobody waits for the answer.
+    pub(crate) fn config_not_applied(&self, error: &Error) {
+        self.warn_of_names(
+            "config_not_applied",
+            Warning::new(
+                format!(
+                    "the changed config was not applied: {}",
+                    crate::permissions::plain_error(error)
+                ),
+                "the session keeps its settings; fix the config, then run /reload",
+            ),
+        );
     }
 
     fn warn_of_names(&self, code: &str, mut warning: Warning) {

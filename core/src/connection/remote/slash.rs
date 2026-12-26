@@ -82,7 +82,11 @@ impl Slash {
             made.commands = commands
                 .unwrap_or_default()
                 .iter()
-                .filter(|slash| CommandSpec::is_valid_spelling(&slash.doc.name))
+                .filter(|slash| {
+                    let name = &slash.doc.name;
+                    CommandSpec::is_valid_spelling(name)
+                        || CommandSpec::is_valid_sourced_spelling(name)
+                })
                 .map(|slash| stand_in(session, slash.clone()))
                 .collect();
         }
@@ -107,6 +111,7 @@ impl Slash {
             | HostSaid::Progress(_)
             | HostSaid::Warn(_)
             | HostSaid::Submit(_)
+            | HostSaid::Fill(_)
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
             | HostSaid::Page(..)
@@ -484,6 +489,15 @@ fn serve<'a>(
         // The host has said that it takes turns, so there is nobody to tell that this
         // surface does not.
         HostSaid::Submit(turn) => return drop(services.submit(turn.text)),
+        HostSaid::Fill(fill) => {
+            if let Err(error) = services.fill_prompt(&fill.text) {
+                services.warn(&Warning::new(
+                    crate::permissions::plain_error(&error),
+                    format!("type {} yourself", fill.text.trim_end()),
+                ));
+            }
+            return;
+        }
         HostSaid::Ask(ask, answering) => async move {
             match services.ask(&ask.question).await {
                 Ok(answer) => answering.answer(&AskResult::new(answer)),

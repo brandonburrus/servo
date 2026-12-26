@@ -4946,25 +4946,34 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 }
 
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
-/// lines`.
+/// lines`. A resource says what it is called too, and that it was only named when it holds
+/// no text: `Resource · docs:guide://money, Money and rounding, 9 lines`.
 ///
 /// It is the row a file the message carried is, in the body's column and dim, so a
 /// line that carries both reads as one list. The path is what the row is for, so it
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
 fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
+    let resource = file.path.contains("://") || file.title.is_some();
     let size = match file.lines {
+        0 if resource => "not read".to_owned(),
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
     };
+    let what = if resource { "Resource" } else { "File" };
     let room = width.saturating_sub(MARK);
+    // A long title gives way before the size does, and the address before the title.
+    let title = file.title.as_deref().map_or_else(String::new, |title| {
+        format!(", {}", crate::list::fit(title, room / 3))
+    });
+    let size = format!("{title}, {size}");
     let path = crate::list::mid(
         &file.path,
-        room.saturating_sub("File · , ".chars().count() + size.len()),
+        room.saturating_sub(what.len() + " · ".chars().count() + crate::list::cells(&size)),
     );
     Line::from(vec![
         Span::raw(" ".repeat(MARK)),
-        Span::styled(clip(&format!("File · {path}, {size}"), room), ink.dim),
+        Span::styled(clip(&format!("{what} · {path}{size}"), room), ink.dim),
     ])
 }
 

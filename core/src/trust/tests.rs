@@ -2574,3 +2574,23 @@ fn a_run_trusts_a_worktree_of_the_project_while_its_trust_files_are_the_same() {
         Standing::Untrusted(_)
     ));
 }
+
+#[test]
+fn a_change_is_the_only_one_when_every_other_file_is_as_it_was() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = std::fs::canonicalize(dir.path()).expect("the root");
+    std::fs::create_dir(root.join(".git")).expect("a repository");
+    let (file, skill) = (root.join(".servo.json"), root.join("SKILL.md"));
+    std::fs::write(&file, "one").expect("written");
+    let content = || ProjectContent::resolve(&root).expect("the project");
+    let before = content();
+    std::fs::write(&file, "two").expect("written");
+    let after = content();
+    assert!(before.changed_only(&after, &file, Some("one"), "two"));
+    assert!(!before.changed_only(&after, &file, Some("other"), "two"));
+    assert!(!before.changed_only(&after, &file, Some("one"), "three"));
+    assert!(!before.changed_only(&after, &file, None, "two"));
+    std::fs::write(&skill, "new").expect("written");
+    assert!(!before.changed_only(&content(), &file, Some("one"), "two"));
+    assert!(after.changed_only(&content(), &skill, None, "new"));
+}

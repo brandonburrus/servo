@@ -102,6 +102,8 @@ mod providers;
 #[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
+mod reference;
+#[cfg(feature = "plugin")]
 pub mod resume;
 #[cfg(feature = "plugin")]
 mod review;
@@ -207,7 +209,7 @@ pub use frontend::{
     FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession, Page,
     PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -242,7 +244,7 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
-pub use mention::{MentionedFile, mention_block, split_mentions};
+pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
 #[cfg(feature = "plugin")]
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
@@ -277,9 +279,9 @@ pub use plugin::{
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
     RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt,
-    RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReviewer,
-    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry,
-    SettingsLayer,
+    RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReferenceSource,
+    RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
+    RegisteredSlashCommandSource, RegisteredStatus, RegisteredUndoCheck, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
@@ -299,6 +301,8 @@ pub use providers::{
     ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
     ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
 };
+#[cfg(feature = "plugin")]
+pub use reference::{Reference, ReferenceSource};
 #[cfg(feature = "plugin")]
 pub use review::{
     Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
@@ -323,11 +327,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, Delivery, EventStream, HistoryPage,
-    InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize,
-    ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom,
-    Watched,
+    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
+    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
+    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
+    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
+    WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

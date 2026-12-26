@@ -19,9 +19,9 @@ use servo_agent_core::{
     ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
     Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
-    recorded_read_only, turn_left_open,
+    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
+    StoredLog, TuiConfig, recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -29,8 +29,8 @@ use servo_agent_sdk::{
     ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Provider, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
-    StatusContribution,
+    CommandSpec, Plugin, PromptAdornment, Provider, Reaped, ReferenceSource,
+    Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::agent::{RunAs, RunSandbox, read_only_note};
@@ -43,6 +43,7 @@ use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
+use crate::verbs::Load;
 use crate::waits::Waits;
 use held::{RunApproval, Said};
 
@@ -785,7 +786,11 @@ pub(crate) struct Installed {
     pub(crate) hint: hint::Context,
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
-    pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
+    /// What a reload registers again.
+    linked: Vec<Arc<dyn Plugin>>,
+    slash_commands: Vec<Arc<SlashCommandEntry>>,
+    slash_sources: Vec<Arc<dyn SlashCommandSource>>,
+    pub(crate) reference_sources: Vec<Arc<dyn ReferenceSource>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
@@ -798,11 +803,28 @@ impl Installed {
             hint: prepared.hint_context(),
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
+            linked: prepared.plugins.linked().to_vec(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            slash_sources: crate::plugins::command_sources(&prepared.plugins),
+            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
         }
+    }
+
+    /// The slash commands the session has now: those its plugins registered, then those
+    /// that come and go.
+    pub(crate) fn slash_commands(&self) -> Vec<Arc<SlashCommandEntry>> {
+        let mut commands = self.slash_commands.clone();
+        let mut named = BTreeSet::new();
+        for source in &self.slash_sources {
+            commands.extend(source.commands().into_iter().filter(|command| {
+                CommandSpec::is_valid_sourced_spelling(command.name())
+                    && named.insert(command.name().to_owned())
+            }));
+        }
+        commands
     }
 
     /// The terminal settings the session was built with.
@@ -1306,6 +1328,46 @@ pub(crate) struct CliRefresher {
 }
 
 impl CliRefresher {
+    /// Read config again for a session that asks `model`, and load the plugins it names.
+    fn prepare(&self, model: &str) -> PluginResult<app::Prepared> {
+        app::prepare_with_policy(
+            Some(model),
+            None,
+            Some(Path::new(&self.workspace)),
+            self.policy,
+            &self.overrides,
+        )
+        .map_err(|fail| Error::Other(fail.message()))
+    }
+
+    /// [`prepare`](Self::prepare) with the plugins the session has, registered again. What
+    /// they hold for the session, such as running servers, is theirs to carry over.
+    fn prepare_again(&self, model: &str) -> PluginResult<app::Prepared> {
+        let linked = self
+            .installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .linked
+            .clone();
+        let prepare = || {
+            let workspace = Some(Path::new(&self.workspace));
+            let loaded = app::read_at(workspace, self.policy, &self.overrides)?;
+            let config = loaded
+                .config(Some((model, "--model")))
+                .map_err(app::fail_from)?;
+            let plugins = crate::plugins::register_from(
+                &linked,
+                &config.plugins,
+                &config.price_table(),
+                loaded.sources(),
+                Load::Full,
+            )
+            .map_err(app::fail_plugin)?;
+            app::prepare_from(&loaded, &self.overrides, Some(model), None, Some(plugins))
+        };
+        prepare().map_err(|fail: Fail| Error::Other(fail.message()))
+    }
+
     /// Every limit on the session once its own configured one is `cap`.
     fn limits(&self, cap: SpendCap) -> Vec<SpendLimit> {
         let own = self.hosting.id();
@@ -1329,16 +1391,20 @@ pub(crate) fn effective_approval(
 }
 
 impl SessionRefresher for CliRefresher {
+    fn permissions(&self, model: &str) -> PluginResult<Option<RefreshedPermissions>> {
+        if !self.permissions.own {
+            return Ok(None);
+        }
+        let prepared = self.prepare(model)?;
+        let cap = prepared.plugins.spend_cap().unwrap_or_default();
+        Ok(Some(RefreshedPermissions {
+            review: prepared.review_source(&self.limits(cap)),
+            rules: prepared.config.permissions,
+        }))
+    }
+
     fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
-        let spec = format!("{}/{}", settings.provider, settings.model);
-        let prepared = app::prepare_with_policy(
-            Some(&spec),
-            None,
-            Some(Path::new(&self.workspace)),
-            self.policy,
-            &self.overrides,
-        )
-        .map_err(|fail| Error::Other(fail.message()))?;
+        let prepared = self.prepare_again(&format!("{}/{}", settings.provider, settings.model))?;
         if self.enforced {
             still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
         }
@@ -1429,6 +1495,7 @@ impl SessionRefresher for CliRefresher {
             commands: wired.commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
             approval: Some(wired.approval),
             permissions: self
                 .permissions

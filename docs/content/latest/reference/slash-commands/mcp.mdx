@@ -1,6 +1,6 @@
 ---
 title: /mcp
-description: "List, add, remove, or log in and out of MCP servers from the terminal surface."
+description: "Open the page of MCP servers, or list, add, remove, and log in to them with a typed command."
 order: 30
 ---
 
@@ -20,11 +20,56 @@ use `servo mcp` there.
 /mcp logout <name>
 ```
 
-`list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`. A
+Without an argument, `/mcp` opens a page where you can do all of this and approve
+a project's server. `list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`. A
 form that takes no argument, such as `ls`, refuses one rather than ignoring it,
 so `/mcp ls --json` is an error.
 
-## `/mcp` and `/mcp ls`
+## `/mcp`
+
+Opens a page with your servers in three groups: those that need you, those that
+are ready, and those that are off. Opening it starts every approved server that is on.
+
+- The side of the page shows what a server runs or where it is, where it is
+  defined, and why it did not start.
+- `Enter` does what a server needs most, such as approving it or logging in. On
+  one that is ready, it opens the server's tools, prompts, and resources.
+- `/` searches every server and everything they offer.
+- `Ctrl+K` lists all actions for the chosen row: approve, log in or out, try
+  again, restart, turn on or off, and remove.
+- `a` adds a server.
+
+For a plain header, and for a variable whose name looks like a secret's, the page
+says `written in the file` instead of the value. Other values are shown.
+
+### Add a server from the page
+
+Servo asks one thing at a time: a program, an address, or the JSON from the
+server's documentation, then its name and which projects can use it. If a program
+needs a key, give the variable's name and then the key. The key goes into your
+secret store as `mcp-<name>`, and the config refers to it by that name.
+
+Servo then starts the server and says whether it works.
+
+### Approve a project's server
+
+A server in a project's `.servo.json` stands under those that need you until you
+approve it. The page shows exactly what it runs before you decide. The approval
+holds for that definition, as with
+[`servo mcp approve`](/reference/commands/mcp/).
+
+A change you make on the page to a project's server also keeps the project
+trusted, if it was trusted just before. A server you add to a project there
+counts as approved. Any other edit to `.servo.json` needs
+[`servo trust grant`](/reference/commands/trust/) again.
+
+### Use a prompt or a resource
+
+`Enter` on a prompt puts `/<server>:<prompt>` in the field where you type, and
+`Enter` on a resource puts `@<server>:<address>` there, for you to go on with.
+See [prompts and resources](/reference/built-in-plugins/mcp/#prompts-and-resources).
+
+## `/mcp ls`
 
 Prints a table of the servers the session registered with, one row per
 definition:
@@ -32,10 +77,10 @@ definition:
 <TuiMock
   cwd="~/projects/todo-api"
   branch="main"
-  label="A completed /mcp command listing two servers"
-  caption="The /mcp command echoes the line it ran and prints a server table without starting a model turn."
+  label="A completed /mcp ls command listing two servers"
+  caption="The /mcp ls command echoes the line it ran and prints a server table without starting a model turn."
 >
-  <TuiTurn>/mcp</TuiTurn>
+  <TuiTurn>/mcp ls</TuiTurn>
   <TuiOutput>
 
     | Name | Type | Scope | Status | Tools | Source |
@@ -54,8 +99,8 @@ starts any that have not started, so a server that will not start is reported
 where it is listed. Each server gets ten seconds to answer. With nothing
 configured it says so and shows how to add a server.
 
-The table shows the definitions the session loaded. A server added or removed
-since then appears after `/reload`.
+The table shows the definitions the session uses. An edit you made to a config
+file by hand appears after `/reload`.
 
 ## `/mcp tools <name>`
 
@@ -102,21 +147,20 @@ No flag takes a secret value. `--env-secret`, `--header-secret`, and
 A write needs the project to be trusted when the scope is `project`. In an
 untrusted project it is refused with a hint to run
 [`servo trust grant`](/reference/commands/trust/), and nothing is written. On
-success the command says which file changed and that the change applies after
-`/reload`:
+success the command says which file changed and when the session uses the change:
 
 ```text
-Added MCP server linear to /Users/you/.servo/config.json; it applies after /reload
-Removed MCP server linear from /Users/you/.servo/config.json; it stops after /reload
+Added MCP server linear to /Users/you/.servo/config.json
+
+The model can use it from the next message
 ```
 
-A removal that leaves no file defining the name also deletes the server's stored
-login and adds `Deleted its stored login`.
+There is no need for `/reload`, and your other servers go on running. While a turn
+runs, the change waits for its end, and the message says `once this turn ends`. The same name
+cannot be changed again until then.
 
-`/mcp` decides each change from the definitions the session registered with,
-which only a reload refreshes. A name that `/mcp add` or `/mcp rm` has changed
-in this session therefore cannot be changed again until `/reload`, and a second
-attempt is refused with that hint.
+A removal that leaves no file defining the name also deletes the server's stored
+login, and the message says so.
 
 ## `/mcp login <name>`
 
@@ -138,9 +182,8 @@ still list the access it gave Servo, which only its own settings can revoke.
 
 A failure is reported as one message with its hint in parentheses, and the hint
 names the `/mcp` form of the fix where the command line would name a `servo mcp`
-one. An unapproved project server is the exception: `/mcp` lists it as
-`needs approval`, and `tools` or `login` on it names the terminal-only
-`servo mcp approve <name>` command, because there is no `/mcp approve`. `/mcp`
+one. `tools` or `login` on a project's server that is not approved says to open
+`/mcp`, where you can review it. There is no `/mcp approve`. `/mcp`
 is a slash command a person types, not a command the model runs, so the
 `SERVO_BASH` refusals of `servo mcp add`, `rm`, `login`, `logout`, and `approve`
 do not apply to it. There is no `/mcp add-json`; use `servo mcp add-json`.

@@ -1,4 +1,5 @@
-//! The files an `@` on the line can name, as the session offers them.
+//! The files, and the resources of servers, that an `@` on the line can name, as the
+//! session offers them.
 //!
 //! The loop asks while the person types and waits for no answer. A session in this
 //! process has one at once, and the list is drawn with it. Any other says it later, and
@@ -46,11 +47,12 @@ impl Files {
             _ => Known::Read,
         };
         let rows = offered.rows.into_iter().map(|row| Candidate {
-            kind: match row.value.ends_with('/') {
+            kind: match goes_on(&row.value) {
                 true => Kind::Dir,
                 false => Kind::File,
             },
             name: row.value,
+            summary: row.detail,
             ..Candidate::default()
         });
         let offered = Self {
@@ -73,10 +75,20 @@ impl Files {
         let query = typed.to_ascii_lowercase();
         let rows = self.rows.iter().filter(|row| {
             let whole = row.kind == Kind::Dir && row.name == typed;
-            !whole && row.name.to_ascii_lowercase().contains(&query)
+            let said = [&row.name, &row.summary];
+            !whole
+                && said
+                    .iter()
+                    .any(|said| said.to_ascii_lowercase().contains(&query))
         });
         rows.cloned().collect()
     }
+}
+
+/// Whether more is typed after `name`: what a folder holds, or the rest of an address
+/// that a server has many of.
+fn goes_on(name: &str) -> bool {
+    name.ends_with(['/', ':', '='])
 }
 
 /// The question that is out: one at a time, however fast the person types.

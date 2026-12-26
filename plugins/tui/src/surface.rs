@@ -278,6 +278,8 @@ pub(crate) struct Shared {
     dictations: Mutex<Vec<Arc<dyn Dictation>>>,
     /// Set by a command that asked for a recording, until it has returned.
     dictate: AtomicBool,
+    /// What a command has for the prompt, held until it has returned.
+    fill: Mutex<Option<String>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -329,6 +331,7 @@ impl Shared {
             statuses: Mutex::new(Vec::new()),
             dictations: Mutex::new(Vec::new()),
             dictate: AtomicBool::new(false),
+            fill: Mutex::default(),
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
@@ -542,6 +545,14 @@ impl Shared {
     /// Whether the command that has returned asked for a recording.
     pub(crate) fn take_dictate(&self) -> bool {
         self.dictate.swap(false, Ordering::AcqRel)
+    }
+
+    /// What the command that has returned had for the prompt.
+    pub(crate) fn take_fill(&self) -> Option<String> {
+        self.fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
     }
 
     /// The first status a plugin reports, as a single clean line.
@@ -1303,6 +1314,20 @@ impl FrontendServices for Shared {
     fn submit(&self, text: String) -> Result<()> {
         seen::done();
         self.submitted.push(text);
+        Ok(())
+    }
+
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        if !self.app().beneath_modal(|app| app.input.is_empty()) {
+            return Err(Error::Invalid(
+                "something is in the prompt already".to_owned(),
+            ));
+        }
+        seen::done();
+        *self
+            .fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(text.to_owned());
         Ok(())
     }
 

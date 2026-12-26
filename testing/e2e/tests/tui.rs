@@ -26,6 +26,8 @@ mod attachments;
 mod auto;
 #[path = "tui/diff.rs"]
 mod diff;
+#[path = "tui/mcp.rs"]
+mod mcp;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[path = "tui/providers.rs"]

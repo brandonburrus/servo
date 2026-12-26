@@ -18,7 +18,7 @@ use servo_agent_sdk::ConfigScope;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::client::{self, Client, ElicitationBridge, StartError};
+use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource};
 use crate::connection::{StartContext, StartFailure, Starter, resolve};
 use crate::error::McpError;
@@ -68,12 +68,21 @@ pub(crate) struct Fake {
     grown: Arc<AtomicBool>,
     stall: Arc<AtomicBool>,
     tags: server::Tags,
+    offers: bool,
 }
 
 impl Fake {
     /// Every start serves.
     pub(crate) fn serving() -> Self {
         Self::default()
+    }
+
+    /// Every start serves, with prompts and resources too.
+    pub(crate) fn offering() -> Self {
+        Self {
+            offers: true,
+            ..Self::default()
+        }
     }
 
     /// The starts do `steps` in order, then serve.
@@ -155,7 +164,7 @@ impl Fake {
     pub(crate) async fn serve(
         &self,
         name: &str,
-        stale: Arc<AtomicBool>,
+        stale: Arc<Stale>,
         elicitation: Arc<ElicitationBridge>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);
@@ -171,7 +180,8 @@ impl Fake {
             }),
         )
         .stalling(Arc::clone(&self.stall))
-        .tagging(Arc::clone(&self.tags));
+        .tagging(Arc::clone(&self.tags))
+        .offering(self.offers);
         let open = Arc::clone(&self.open);
         open.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
@@ -299,6 +309,7 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
         project_root: None,
         lock_dir: None,
         pid_dir: None,
+        cache_dir: None,
     }
 }
 

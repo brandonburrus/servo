@@ -37,8 +37,8 @@ use crate::protocol::{
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
-    ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
-    TurnOutcome,
+    ApprovalReport, ConfigApplied, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport,
+    StreamItem, TurnOutcome,
 };
 use crate::warning::Warning;
 
@@ -156,6 +156,7 @@ methods! {
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
+        Apply => "apply" -> ConfigApplied,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -185,6 +186,7 @@ methods! {
         Progress => "ui.progress",
         WarnParams => "ui.warn",
         SubmitParams => "ui.submit",
+        FillPrompt => "ui.fill",
         Aside => "ui.aside",
         ChangePage => "ui.page.show",
         SayOnPage => "ui.page.say",
@@ -861,6 +863,13 @@ pub enum Set {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Reload {}
+
+/// Have a config that was just changed apply, when the work that is running ends at the
+/// latest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Apply {}
 
 /// Answer the one request it names. A request that is not pending is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1662,6 +1671,22 @@ impl Progress {
             notice,
             text: text.into(),
         }
+    }
+}
+
+/// Put `text` in the field the person types in, as if they had typed it, unless something is
+/// in it. It comes once the command has succeeded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FillPrompt {
+    pub text: String,
+}
+
+impl FillPrompt {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
     }
 }
 

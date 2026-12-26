@@ -10243,6 +10243,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
+        reference_sources: Vec::new(),
         approval: None,
         permissions: None,
         review: None,
