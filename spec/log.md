@@ -41,6 +41,8 @@
   The list has the keyboard when it opens, and `/` begins a search.
 - `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
   answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
+- CI builds its tests without debug info, and runs `macOS` in two parts under the same required name, because the job had
+  reached its cap of ten minutes ([CI job durations](tech/quality.md)).
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
