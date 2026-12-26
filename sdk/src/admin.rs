@@ -461,6 +461,12 @@ pub struct SettingEdit {
     /// session's configuration reads. `None` writes the project root's `.servo.json`.
     /// Always `None` for [`ConfigScope::User`].
     pub file: Option<PathBuf>,
+    /// For [`ConfigScope::Project`], whether the project stays trusted with this change in
+    /// it. Set it only for a change that the person made and was shown: they trusted the
+    /// files as they were, and Servo asks about every other change to them. The change is
+    /// refused when the project is not trusted as it is, and trust is renewed for no more
+    /// than this change.
+    pub keep_trust: bool,
 }
 
 impl SettingEdit {
@@ -478,10 +484,14 @@ impl SettingEdit {
             change,
             scope,
             file: None,
+            keep_trust: false,
         }
     }
 
-    with_fields!(with_file => file: Option<PathBuf>);
+    with_fields!(
+        with_file => file: Option<PathBuf>,
+        with_keep_trust => keep_trust: bool,
+    );
 }
 
 /// What an edit did.

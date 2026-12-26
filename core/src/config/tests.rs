@@ -6381,6 +6381,75 @@ fn read_json(path: &Path) -> Value {
         .expect("the file is JSON")
 }
 
+fn is_trusted(sources: &Sources) -> bool {
+    let content = ProjectContent::resolve(&sources.cwd).expect("the project");
+    let store = TrustStore::for_env(&sources.env).expect("the store");
+    store.status(&content).expect("its trust")
+}
+
+#[test]
+fn a_change_the_person_made_can_keep_the_project_trusted() {
+    for existing in [None, Some(r#"{ "hello": { "servers": {} } }"#)] {
+        let files: Vec<_> = existing
+            .map(|text| ("repo/.servo.json", text))
+            .into_iter()
+            .collect();
+        let dir = trusted_project(&files);
+        let sources = project_sources(&dir);
+        let set = |name: &str| {
+            let value = set_to(json!({ "url": "https://a.test" }));
+            setting_edit(ConfigScope::Project, &["servers", name], value, None)
+        };
+        edit_plugin_setting(&sources, &set("one").with_keep_trust(true)).expect("written");
+        assert!(is_trusted(&sources));
+        let gone = setting_edit(
+            ConfigScope::Project,
+            &["servers", "one"],
+            SettingChange::Remove,
+            None,
+        );
+        edit_plugin_setting(&sources, &gone.with_keep_trust(true)).expect("removed");
+        assert!(is_trusted(&sources));
+        edit_plugin_setting(&sources, &set("two")).expect("written");
+        assert!(!is_trusted(&sources), "it was not asked to keep it");
+    }
+}
+
+#[test]
+fn trust_is_not_renewed_for_what_the_person_did_not_change() {
+    let dir = trusted_project(&[("repo/.servo.json", "{}")]);
+    let sources = project_sources(&dir);
+    let file = dir.path().join("repo/.servo.json");
+    fs::write(&file, r#"{ "hello": { "other": 1 } }"#).expect("somebody writes");
+    let value = set_to(json!({ "url": "https://a.test" }));
+    let edit = setting_edit(ConfigScope::Project, &["servers", "one"], value, None);
+    edit_plugin_setting(&sources, &edit.with_keep_trust(true)).expect_err("it changed");
+    assert_eq!(read_json(&file), json!({ "hello": { "other": 1 } }));
+    assert!(!is_trusted(&sources));
+}
+
+#[test]
+fn an_entry_is_approved_only_in_a_trusted_project() {
+    let dir = trusted_project(&[("repo/.servo.json", "{}")]);
+    let sources = project_sources(&dir);
+    let digest = servo_agent_sdk::Sha256Hex::new("a".repeat(64));
+    assert!(approve_plugin_entry(&sources, "hello", "one", &digest).expect("approved"));
+    let content = ProjectContent::resolve(&sources.cwd).expect("the project");
+    let store = TrustStore::for_env(&sources.env).expect("the store");
+    let approvals = store.approvals(&content).expect("the approvals");
+    assert_eq!(approvals[0].entry(), "one");
+    assert_eq!(approvals[0].definition_sha256(), &digest);
+
+    fs::write(dir.path().join("repo/.servo.json"), "{ }").expect("somebody writes");
+    let refused = approve_plugin_entry(&sources, "hello", "two", &digest);
+    assert!(
+        refused
+            .expect_err("it changed")
+            .to_string()
+            .contains("not trusted")
+    );
+}
+
 #[test]
 fn a_user_edit_sets_a_nested_value_in_the_user_file() {
     let dir = tree(&[("home/config.json", user_config_with_model())]);
