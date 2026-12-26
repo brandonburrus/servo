@@ -56,6 +56,18 @@ fn run_add(args: ProviderAddArgs, verb: &Verb, overrides: &[ConfigOverride]) -> 
     provider.api = args.api;
     provider.model = args.model;
     provider.default = args.default;
+    provider.reviewer = args.reviewer;
+    if provider.reviewer && provider.model.is_none() {
+        // Where every model is one for this, the newest is meant.
+        let only = provider.preset.filter(|preset| preset.only_decides());
+        let newest = only.and_then(Preset::newest_jev).ok_or_else(|| {
+            Fail::new(
+                "--reviewer needs the model that reviews commands",
+                "name it with --model",
+            )
+        })?;
+        provider.model = Some(newest.to_owned());
+    }
     let (_, plugins) = app::load(verb, &sources)?;
     providers::refuse(&sources, &plugins, &provider)?;
     let mut key = None;
@@ -127,6 +139,27 @@ fn found_key(
     }
 }
 
+/// Who is sent the commands that `model` reviews.
+fn sent_to(provider: &NewProvider, model: &str) -> String {
+    let (own, decides) = (
+        provider.base_url.as_deref(),
+        providers::decides(provider, model),
+    );
+    match providers::reviewers::receives_at(provider.preset, own, model, decides).as_slice() {
+        [] => "They stay on this computer\n".to_owned(),
+        [first, then @ ..] => {
+            let then = match then {
+                [] => String::new(),
+                then => format!(", which passes them on to {}", then.join(" and ")),
+            };
+            format!(
+                "Each command it reviews goes to {first}{then}, with what you typed, facts \
+                 about the project, and the earlier commands. Known secrets are removed\n"
+            )
+        }
+    }
+}
+
 fn said_of_add(adding: &Adding, added: &Added, check: Option<&ProviderCheck>) -> String {
     let provider = &adding.provider;
     let name = &provider.name;
@@ -168,7 +201,22 @@ fn said_of_add(adding: &Adding, added: &Added, check: Option<&ProviderCheck>) ->
         text.push_str("Neither the address nor the key was checked\n");
     }
     let named = provider.model.as_deref();
+    let decides = |model| providers::decides(provider, model);
     text.push_str(&match named {
+        Some(model) if provider.reviewer => {
+            let mut said = format!("{name}/{model} reviews your commands in auto mode\n");
+            said.push_str(&sent_to(provider, model));
+            if provider.default {
+                said.push_str(&format!("New sessions start on {name}/{model}\n"));
+            }
+            said
+        }
+        Some(model) if decides(model) => {
+            format!("Have it review commands by setting model.permissions to {name}/{model}\n")
+        }
+        None if decides("") => {
+            format!("Have it review commands by setting model.permissions to {name}/<model>\n")
+        }
         Some(model) if provider.default => format!("New sessions start on {name}/{model}\n"),
         Some(model) => format!("Use it with servo --model {name}/{model}\n"),
         None => format!("Use it with servo --model {name}/<model>\n"),

@@ -1222,7 +1222,7 @@ impl FrontendServices for Shared {
                 // The provider is written down by now, so a session that cannot take it yet
                 // is not a setup that failed.
                 match session.reload().await {
-                    Ok(_) => offers = session.models(false).await?,
+                    Ok(_) => offers = models::like(&offers, session.models(false).await?),
                     Err(error) => {
                         let name = on.as_deref().unwrap_or_default();
                         self.warn(&Warning::new(

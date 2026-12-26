@@ -45,6 +45,7 @@ request.
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | `AI_GATEWAY_API_KEY` |
 | `opencode` | By model | `https://opencode.ai/inference/` with `openai/v1`, `anthropic/v1`, or `google/v1beta` | `OPENCODE_API_KEY` |
 | `opencode-go` | By model | The same under `https://opencode.ai/inference/go/` | `OPENCODE_API_KEY` |
+| `typesafe` | `systemone` | `https://api.typesafe.ai/v1` | `TYPESAFE_API_KEY` |
 
 `zai` and `zai-coding` are two choices, "Z.ai" and "Z.ai Coding Plan", because the keys do not
 work on each other's URL. `opencode` and `opencode-go`, "OpenCode" and "OpenCode Go", are two as well: the first is
@@ -187,13 +188,14 @@ default model counts as set up only when its provider is.
 
 ```
 servo provider add <preset|url> [--name NAME] [--api API] [--model ID] [--default]
-                   [--key-env VAR | --key-stdin] [--no-check]
+                   [--reviewer] [--key-env VAR | --key-stdin] [--no-check]
 servo provider ls | show <name> | rm <name> | test <name> [--probe]
 ```
 
 - `add` asks nothing. What is missing is an error that names the flag. A name that is already
   configured, and an API that no enabled plugin implements, are refused: only the guided setup offers
   another name.
+- `add --reviewer` also names the model as [the permission reviewer](auto-permissions.md#choosing-the-reviewer).
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
 - `test` asks the endpoint for its models, saves the list, and shows what is known of each

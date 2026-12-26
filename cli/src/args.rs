@@ -611,6 +611,8 @@ pub(crate) struct ProviderAddArgs {
     pub model: Option<String>,
     /// Whether new sessions start on `model`.
     pub default: bool,
+    /// Whether `model` reviews commands.
+    pub reviewer: bool,
     pub key: ProviderKey,
     pub no_check: bool,
 }
@@ -1596,12 +1598,17 @@ pub(crate) fn provider_add(line: &mut Line<'_>) -> Result<Command, Fail> {
     let example = "such as servo provider add anthropic; see servo provider add --help";
     let mut provider = None;
     let (mut name, mut api, mut model, mut key_env) = (None, None, None, None);
-    let (mut default, mut key_stdin, mut no_check) = (false, false, false);
+    let (mut default, mut reviewer) = (false, false);
+    let (mut key_stdin, mut no_check) = (false, false);
     while let Some(arg) = line.parser.next()? {
         let (held, flag) = match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
             Long("default") => {
                 default = true;
+                continue;
+            }
+            Long("reviewer") => {
+                reviewer = true;
                 continue;
             }
             Long("key-stdin") => {
@@ -1657,6 +1664,7 @@ pub(crate) fn provider_add(line: &mut Line<'_>) -> Result<Command, Fail> {
         api,
         model,
         default,
+        reviewer,
         key,
         no_check,
     })))
@@ -4278,7 +4286,8 @@ Add a provider to your config. A preset brings the API, the address, and the var
 its key is usually in:
 
   anthropic, openai, google, xai, deepseek, mistral, moonshot, zai, zai-coding,
-  minimax, groq, cerebras, openrouter, vercel, opencode
+  minimax, groq, cerebras, openrouter, vercel, opencode, opencode-go
+  typesafe, whose models only review commands
   ollama, lmstudio, and llamacpp for a server on this machine, which needs no key
 
 For any other provider give its URL, with --name and --api.
@@ -4290,9 +4299,11 @@ ever asked on the terminal, except for the key with --key-stdin.
 Options:
   --name <name>      What to call it (default: the preset's name)
   --api <api>        The API it speaks: chat_completions, messages, responses,
-                     generate_content, or interactions
+                     generate_content, interactions, or systemone
   -m, --model <id>   A model of it to set up
   --default          Start new sessions on that model
+  --reviewer         Have that model review commands in the permission mode auto.
+                     With typesafe it is the newest Jev unless --model names another
   --key-env <var>    Read the key from this environment variable
   --key-stdin        Read the key from stdin and keep it in the keychain
   --no-check         Add it without asking it anything

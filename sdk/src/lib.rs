@@ -297,7 +297,8 @@ pub use provider::{
 #[cfg(feature = "plugin")]
 pub use providers::{
     ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
-    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, ReviewerChoice,
+    ReviewerChoices, SetupKey,
 };
 #[cfg(feature = "plugin")]
 pub use review::{

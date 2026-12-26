@@ -12,7 +12,7 @@ use crate::{
     BrowserRowKind, BrowserSource, BrowserView, Completion, PagePart, PageRow, PermissionCause,
     PermissionCheckPart, PermissionEntry, PermissionModeSource, ProjectMode, Role, StoredSession,
 };
-use crate::{PageAction, PageChoice, PageField, PageKey, PagePreview};
+use crate::{ModelPick, PageAction, PageChoice, PageField, PageKey, PagePreview};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -529,6 +529,33 @@ fn slash_commands_and_what_they_show_have_their_shapes() {
             "items": [{"label": "one", "detail": null, "trailing": null}],
         }),
     );
+    let offers = ModelOffers::new("a/b", Vec::new()).with_role(Some("Reviewer".to_owned()));
+    called(
+        &PickModel::new(offers),
+        "ui.model",
+        json!({"offers": {
+            "current": "a/b", "conversation_tokens": 0, "providers": [], "role": "Reviewer",
+        }}),
+    );
+    for (pick, says) in [
+        (None, json!({})),
+        (
+            Some(ModelPick::new("a/c")),
+            json!({"pick": {"model": "a/c"}}),
+        ),
+        (
+            Some(
+                ModelPick::new("a/c")
+                    .with_effort(Some("low".to_owned()))
+                    .with_save_default(true),
+            ),
+            json!({"pick": {"model": "a/c", "effort": "low", "save_default": true}}),
+        ),
+    ] {
+        let picked = ModelPicked::new(pick);
+        assert_eq!(serde_json::to_value(&picked).unwrap(), says);
+        assert_eq!(serde_json::from_value::<ModelPicked>(says).unwrap(), picked);
+    }
 }
 
 #[test]

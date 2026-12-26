@@ -11,8 +11,8 @@ use std::time::Duration;
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, ForAgent,
-    Hello, INVALID_PARAMS, INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, RunSlash,
-    SayOnPage, ShowPage, State, Stop, Tell, UNKNOWN_METHOD, Welcome,
+    Hello, INVALID_PARAMS, INVALID_REQUEST, Interrupt, PROTOCOL, PickModel, Print, Progress,
+    RunSlash, SayOnPage, ShowPage, State, Stop, Tell, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
@@ -157,6 +157,7 @@ pub enum HostSaid {
     Aside(Aside),
     Ask(AskParams, Answering<AskParams>),
     Pick(PickParams, Answering<PickParams>),
+    PickModel(PickModel, Answering<PickModel>),
     Page(ShowPage, Answering<ShowPage>),
     /// What is asked, shown, or said on a page that is [open](ShowPage::open).
     AskOnPage(AskOnPage, Answering<AskOnPage>),
@@ -551,6 +552,7 @@ impl Reading {
         let said = match method {
             AskParams::METHOD => self.asking(id, params, HostSaid::Ask),
             PickParams::METHOD => self.asking(id, params, HostSaid::Pick),
+            PickModel::METHOD => self.asking(id, params, HostSaid::PickModel),
             ShowPage::METHOD => self.asking(id, params, HostSaid::Page),
             AskOnPage::METHOD => self.asking(id, params, HostSaid::AskOnPage),
             // By what was read before this, not by what the surface has taken: the answer to

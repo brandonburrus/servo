@@ -46,9 +46,32 @@ the list alone, and `Enter` opens the details first.
 |---|---|
 | `Enter` | Use the selected mode, change the selected rule, or make a rule from the selected review. |
 | `Ctrl+S` | On a mode, use it and make it your default for new sessions. |
+| `r` | On `Auto`, [change the reviewer](#change-the-reviewer). |
 | `a` | Add a rule. |
 | `c` | Check a command. |
 | `/` | Search all four parts. |
+
+### Change the reviewer
+
+`r` on `Auto` lists the models that could review commands in `auto` mode. A dot marks
+the one that does now.
+
+| Part | Lists |
+|---|---|
+| Made for decisions | TypeSafe's Jev, at each provider you can ask it through. It answers yes or no with a probability, and writes no reasons. |
+| Your models | The models your config names, then the one that reviews when you choose none. |
+| All models | Opens the list that [`/model`](/reference/slash-commands/model/) shows, to choose any other model or add a provider. |
+
+The details of each say what it costs, whether its key is set up, and which companies
+receive your commands when it reviews. For a decision model they also say from which
+probability a command is held back.
+
+`Enter` uses the selected model. If a company would receive your commands for the first
+time, Servo says what it gets and asks before it changes anything. A model that needs a
+key asks for it next, and the key goes to the keychain.
+
+The choice is saved as `model.permissions` in `~/.servo/config.json`, and reviews the next
+command.
 
 ### Change a rule
 

@@ -4,10 +4,10 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalPolicy, ApprovalRecord, ApprovalReport, Browser,
     BrowserRow, Capabilities, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Escalation,
-    HostPort, NetworkGrant, NetworkMode, NetworkPolicy, Page, PageAct, PageAnswer, PageContent,
-    PageKey, PagePart, PageQuestion, PermissionCause, PermissionCheck, PermissionCheckPart,
-    PolicyEntry, ReviewAnswer, ReviewContext, ReviewResult, ReviewedLine, ReviewerReport,
-    SandboxPosture, Sheet, Theme, ThemeAdmin, ThemeList,
+    HostPort, ModelPick, NetworkGrant, NetworkMode, NetworkPolicy, Page, PageAct, PageAnswer,
+    PageContent, PageKey, PagePart, PageQuestion, PermissionCause, PermissionCheck,
+    PermissionCheckPart, PolicyEntry, ProviderAdmin, ReviewAnswer, ReviewContext, ReviewResult,
+    ReviewedLine, ReviewerReport, SandboxPosture, Sheet, Theme, ThemeAdmin, ThemeList,
 };
 
 use super::*;
@@ -15,7 +15,7 @@ use crate::testing::{Does, Seen};
 
 /// The owner's config file, which keeps what was written to it.
 #[derive(Debug, Default)]
-struct Config {
+pub(super) struct Config {
     commands: Value,
     files: Value,
     wrote: std::sync::Mutex<Vec<(String, Option<String>)>>,
@@ -101,7 +101,7 @@ fn entry(glob: &str, verdict: PermissionVerdict, source: &str) -> PermissionEntr
 }
 
 /// What decides the commands of the session most of these look at.
-fn report() -> PermissionReport {
+pub(super) fn report() -> PermissionReport {
     let mut report = PermissionReport::default();
     report.mode = PermissionMode::Auto;
     report.mode_source = PermissionModeSource::Config(OWN.to_owned());
@@ -147,14 +147,14 @@ fn report() -> PermissionReport {
     report
 }
 
-fn session(report: PermissionReport) -> Fake {
+pub(super) fn session(report: PermissionReport) -> Fake {
     Fake {
         deciding: Some(FakeSession::new(fold).with_permissions(report)),
         ..Fake::default()
     }
 }
 
-fn config() -> Config {
+pub(super) fn config() -> Config {
     Config {
         commands: json!({"cargo test": "allow", "git  push": "ask"}),
         files: json!({"**/.env": {"read": "deny", "write": "ask"}}),
@@ -162,16 +162,16 @@ fn config() -> Config {
     }
 }
 
-struct Ran {
-    seen: Vec<Seen>,
+pub(super) struct Ran {
+    pub(super) seen: Vec<Seen>,
     config: Arc<Config>,
-    session: Arc<Fake>,
+    pub(super) session: Arc<Fake>,
     done: bool,
 }
 
 impl Ran {
     /// The page as it was last shown.
-    fn page(&self) -> &Page {
+    pub(super) fn page(&self) -> &Page {
         let pages = self.seen.iter().rev().find_map(|seen| match seen {
             Seen::Page(page) => Some(page),
             _ => None,
@@ -179,23 +179,23 @@ impl Ran {
         pages.expect("a page")
     }
 
-    fn browser(&self) -> &Browser {
+    pub(super) fn browser(&self) -> &Browser {
         browser(self.page())
     }
 
-    fn row(&self, id: &str) -> &BrowserRow {
+    pub(super) fn row(&self, id: &str) -> &BrowserRow {
         let rows = &self.browser().rows;
         let row = rows.iter().find(|row| row.id == id);
         row.unwrap_or_else(|| panic!("{id}: {:?}", self.ids()))
     }
 
-    fn ids(&self) -> Vec<&str> {
+    pub(super) fn ids(&self) -> Vec<&str> {
         let rows = &self.browser().rows;
         rows.iter().map(|row| row.id.as_str()).collect()
     }
 
     /// What there is to read of the row called `id`.
-    fn sheet(&self, id: &str) -> String {
+    pub(super) fn sheet(&self, id: &str) -> String {
         let row = self.browser().rows.iter().position(|row| row.id == id);
         let PageContent::Browser { sheets, .. } = &self.page().content else {
             panic!("a list");
@@ -204,7 +204,7 @@ impl Ran {
         text(&sheets.read(row, Sheet::Details))
     }
 
-    fn asked(&self) -> Vec<&PageQuestion> {
+    pub(super) fn asked(&self) -> Vec<&PageQuestion> {
         let asked = self.seen.iter().filter_map(|seen| match seen {
             Seen::Asked(question) => Some(question),
             _ => None,
@@ -212,7 +212,7 @@ impl Ran {
         asked.collect()
     }
 
-    fn said(&self) -> Vec<&str> {
+    pub(super) fn said(&self) -> Vec<&str> {
         let said = self.seen.iter().filter_map(|seen| match seen {
             Seen::Said(text) => Some(text.as_str()),
             _ => None,
@@ -220,7 +220,7 @@ impl Ran {
         said.collect()
     }
 
-    fn wrote(&self) -> Vec<(String, Option<String>)> {
+    pub(super) fn wrote(&self) -> Vec<(String, Option<String>)> {
         self.config.wrote()
     }
 }
@@ -232,7 +232,7 @@ fn browser(page: &Page) -> &Browser {
     }
 }
 
-fn text(parts: &[PagePart]) -> String {
+pub(super) fn text(parts: &[PagePart]) -> String {
     let lines = parts.iter().map(|part| match part {
         PagePart::Text { text, .. }
         | PagePart::Note { text }
@@ -246,9 +246,33 @@ fn text(parts: &[PagePart]) -> String {
 
 /// `/<command>` where the person does `does` and then closes the page.
 async fn at(command: &str, session: Fake, config: Config, does: Vec<Does>) -> Ran {
+    run(command, Said::new(), session, config, does).await
+}
+
+/// `/permissions` on a surface that sets providers up with `admin`, where the person
+/// chooses `picks` from a list of models.
+pub(super) async fn on(
+    admin: Arc<dyn ProviderAdmin>,
+    picks: Option<Option<ModelPick>>,
+    session: Fake,
+    config: Config,
+    does: Vec<Does>,
+) -> Ran {
+    let mut surface = Said::new();
+    surface.providers = Some(admin);
+    surface.picks = picks;
+    run("permissions", surface, session, config, does).await
+}
+
+async fn run(
+    command: &str,
+    mut surface: Said,
+    session: Fake,
+    config: Config,
+    does: Vec<Does>,
+) -> Ran {
     let config = Arc::new(config);
     let session = Arc::new(session);
-    let mut surface = Said::new();
     surface.config = Some(config.clone());
     surface.does = Arc::new(std::sync::Mutex::new(does.into()));
     let done = does_its_work(command, "", &surface, session.clone()).await;
@@ -270,34 +294,34 @@ async fn at(command: &str, session: Fake, config: Config, does: Vec<Does>) -> Ra
     }
 }
 
-async fn after(does: Vec<Does>) -> Ran {
+pub(super) async fn after(does: Vec<Does>) -> Ran {
     at("permissions", session(report()), config(), does).await
 }
 
-fn act(action: &str, row: &str) -> Does {
+pub(super) fn act(action: &str, row: &str) -> Does {
     Does::Act(PageAct::new(action, vec![row.to_owned()]))
 }
 
-fn chose(choice: usize) -> Does {
+pub(super) fn chose(choice: usize) -> Does {
     Does::Answer(Some(PageAnswer::Chosen(choice)))
 }
 
-fn typed(text: &str) -> Does {
+pub(super) fn typed(text: &str) -> Does {
     Does::Answer(Some(PageAnswer::Typed(text.to_owned())))
 }
 
-fn back() -> Does {
+pub(super) fn back() -> Does {
     Does::Answer(None)
 }
 
-fn labels(row: &BrowserRow) -> Vec<(&str, Option<PageKey>)> {
+pub(super) fn labels(row: &BrowserRow) -> Vec<(&str, Option<PageKey>)> {
     let actions = row.actions.iter();
     actions
         .map(|action| (action.label.as_str(), action.key))
         .collect()
 }
 
-fn set(key: &str, value: &str) -> (String, Option<String>) {
+pub(super) fn set(key: &str, value: &str) -> (String, Option<String>) {
     (key.to_owned(), Some(value.to_owned()))
 }
 

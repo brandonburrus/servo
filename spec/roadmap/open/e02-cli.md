@@ -13,9 +13,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
-- [ ] **F179 — Setting up a permission reviewer** (M11) (P2) (after `F103`, `F124`) ([spec](../../tech/auto-permissions.md#systemone))
-  - [ ] **S819** — Ship a `typesafe` preset with Jev's price, offered only when a reviewer is being chosen, and say who receives the commands before it is.
-  - [ ] **S820** — Ask Jev over `systemone` behind the OpenRouter and OpenCode presets without naming it in `api_by_model`.
 - [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
   - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
   - [ ] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.

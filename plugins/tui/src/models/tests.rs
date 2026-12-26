@@ -446,3 +446,33 @@ fn numbers_read_as_a_person_says_them() {
     }
     assert_eq!(cost_of_reading(OfferedPrice::default()), ", free");
 }
+
+/// A reviewer is no model for the conversation, so nothing here says what it would mean
+/// for one.
+#[test]
+fn a_model_for_a_role_is_only_chosen() {
+    let offered = offers().with_role(Some("Reviewer".to_owned()));
+    let mut screen = Models::open(Arc::new(Keymap::default()), offered, 40);
+    let page = page(&screen);
+    assert!(page.contains("╭ Reviewer ─"), "{page}");
+    for absent in [
+        "Effort",
+        "Your default",
+        "Window too small",
+        "Use as default",
+    ] {
+        assert!(!page.contains(absent), "`{absent}` is in:\n{page}");
+    }
+    assert_eq!(screen.key(&ctrl('s')), Outcome::Stay, "it sets no default");
+    screen.key(&press(KeyCode::Right));
+    down(&mut screen, 1);
+    let Outcome::Picked(pick) = screen.key(&press(KeyCode::Enter)) else {
+        panic!("it is chosen");
+    };
+    assert_eq!(pick.model, "anthropic/sonnet-5-6");
+
+    // What the providers say when they are asked again is for the same role.
+    let kept = like(&screen.offers, offers());
+    screen.offered(Ok(kept));
+    shows(&screen, &["╭ Reviewer ─", "In use: anthropic/opus-5-6"]);
+}

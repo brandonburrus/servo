@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ConfigAdmin, ConfigChange, Error, FrontendServices, NoticeKind, OpenPage, PageAct, PageAnswer,
-    PageChoice, PageField, PagePart, PagePreview, PageQuestion, PermissionAccess, PermissionMode,
-    PermissionPattern, PermissionVerdict, Result, SessionHandle,
+    ConfigAdmin, Error, FrontendServices, NoticeKind, OpenPage, PageAct, PageAnswer, PageChoice,
+    PageField, PagePart, PagePreview, PageQuestion, PermissionAccess, PermissionMode,
+    PermissionPattern, PermissionVerdict, ProviderAdmin, Result, SessionHandle,
 };
 
 use super::page::{Facts, Item, Part, Shown, TITLE, action};
+use super::reviewer::Choosing;
 use super::rule::{Owned, typed};
 use super::words::{VERDICTS, choice, mode};
 use super::{check, choose, forget, words};
@@ -47,7 +48,9 @@ pub(crate) async fn open(
     session: Arc<dyn SessionHandle>,
 ) -> Result<()> {
     let config = services.config();
-    let facts = read(&*session, config.as_deref()).await;
+    let admin = services.providers();
+    let mut facts = read(&*session, config.as_deref()).await;
+    facts.reviewers = admin.is_some();
     if facts.report.is_none() && facts.posture.is_none() {
         services.done();
         let said = "This session has no permissions to report.";
@@ -60,11 +63,16 @@ pub(crate) async fn open(
         page,
         session,
         config,
+        admin,
         facts,
         shown,
     };
     while let Some(act) = screen.page.next().await {
-        screen.act(&act).await;
+        if act.action == action::REVIEWER {
+            screen.reviewer(services).await;
+        } else {
+            screen.act(&act).await;
+        }
     }
     // It was looked at, and what was changed there was said there.
     services.done();
@@ -83,6 +91,7 @@ async fn read(session: &dyn SessionHandle, config: Option<&dyn ConfigAdmin>) -> 
             Some(config) => Owned::read(config).await.ok(),
             None => None,
         },
+        reviewers: false,
     }
 }
 
@@ -90,6 +99,7 @@ struct Screen {
     page: Box<dyn OpenPage>,
     session: Arc<dyn SessionHandle>,
     config: Option<Arc<dyn ConfigAdmin>>,
+    admin: Option<Arc<dyn ProviderAdmin>>,
     facts: Facts,
     shown: Shown,
 }
@@ -118,9 +128,33 @@ impl Screen {
     /// Show the page as things are now, on the owner's rule for `pattern` if there is one.
     async fn refresh(&mut self, pattern: Option<&PermissionPattern>) {
         self.facts = read(&*self.session, self.config.as_deref()).await;
+        self.facts.reviewers = self.admin.is_some();
         self.shown = Shown::of(&self.facts);
         let start = pattern.and_then(|pattern| self.shown.rule(pattern));
         self.page.show(self.shown.page(start.unwrap_or_default()));
+    }
+
+    /// Choose the model that reviews, on a page of its own.
+    async fn reviewer(&mut self, services: &dyn FrontendServices) {
+        let (Some(admin), Some(config), Some(report)) =
+            (&self.admin, &self.config, &self.facts.report)
+        else {
+            return;
+        };
+        let choosing = Choosing {
+            admin: Arc::clone(admin),
+            config: Arc::clone(config),
+            session: Arc::clone(&self.session),
+            report: report.clone(),
+        };
+        match choosing.run(services).await {
+            Ok(Some(said)) => {
+                self.refresh(None).await;
+                self.page.say(&said);
+            }
+            Ok(None) => {}
+            Err(error) => self.page.say(&told(&error)),
+        }
     }
 
     async fn set_mode(&mut self, to: PermissionMode, default: bool) {
@@ -349,7 +383,7 @@ impl Screen {
         };
         let applied = self.session.apply_config().await;
         self.refresh(verdict.map(|_| pattern)).await;
-        let place = place(&change);
+        let place = place(change.config_path.as_deref());
         let said = match (applied, verdict) {
             (Err(error), _) => format!(
                 "Saved in {place}, but this session goes on without it: {}",
@@ -365,13 +399,12 @@ impl Screen {
     }
 }
 
-fn place(change: &ConfigChange) -> String {
-    let path = change.config_path.as_deref();
+pub(super) fn place(path: Option<&str>) -> String {
     path.map_or_else(|| "your config".to_owned(), words::file)
 }
 
 /// An error without the prefix its kind prints, as the start of a sentence.
-fn told(error: &Error) -> String {
+pub(super) fn told(error: &Error) -> String {
     match error {
         Error::Invalid(problem) => capital(&plain(problem)),
         other => capital(&plain(&other.to_string())),

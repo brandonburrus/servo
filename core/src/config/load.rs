@@ -200,11 +200,22 @@ pub(super) fn price_table(
     providers: &BTreeMap<String, ProviderConfig>,
     catalog: PriceCatalog,
 ) -> PriceTable {
-    let mut table = PriceTable::new().with_catalog(catalog);
+    let mut table = PriceTable::new().with_catalog(catalog.clone());
     for (name, provider) in providers {
         table = table.with_catalog_name(name, provider.catalog_name(name));
         if let Some(pricing) = &provider.pricing {
             table = table.with_provider(name, pricing.clone());
+        } else {
+            // By its address, because the price is of whoever is there.
+            let jev = provider.url_for(SYSTEMONE_API).and_then(Preset::at);
+            for id in jev.map_or(&[][..], |preset| preset.jev) {
+                let (input, output) = super::presets::JEV_PRICE;
+                if catalog.get(provider.catalog_name(name), id).is_none()
+                    && let Ok(pricing) = Pricing::per_mtok(input, output)
+                {
+                    table = table.with_model(name, *id, pricing);
+                }
+            }
         }
         if !provider.cache_rates.is_empty() {
             table = table.with_provider_cache(name, provider.cache_rates);

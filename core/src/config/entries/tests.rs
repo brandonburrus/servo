@@ -62,6 +62,30 @@ fn a_model_that_is_not_the_default_is_named_in_the_entry() {
 }
 
 #[test]
+fn a_reviewer_is_written_in_place_of_the_one_before() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sources = sources(
+        &dir,
+        r#"{"model": {"default": "a/m", "permissions": "a/n"}}"#,
+    );
+    let provider = NewProvider {
+        model: Some("jev-1.16.0".to_owned()),
+        reviewer: true,
+        api_key_env: Some("K".to_owned()),
+        ..NewProvider::of(Preset::named("typesafe").expect("a preset"))
+    };
+    add_provider(&sources, &provider, accept).expect("adds");
+    let user = read_user_config(&sources).expect("reads");
+    assert_eq!(
+        user.settings,
+        json!({
+            "model": {"default": "a/m", "permissions": "typesafe/jev-1.16.0"},
+            "providers": {"typesafe": {"preset": "typesafe", "api_key_env": "K"}},
+        })
+    );
+}
+
+#[test]
 fn a_taken_name_a_bad_name_and_a_refused_file_write_nothing() {
     let dir = tempfile::tempdir().expect("temp dir");
     let before = r#"{"providers": {"anthropic": {}}}"#;
@@ -104,6 +128,7 @@ fn a_new_provider_is_asked_where_its_preset_or_its_url_says() {
         model: None,
         default: false,
         effort: None,
+        reviewer: false,
     };
     let endpoint = own.endpoint().expect("whole");
     assert_eq!(endpoint.base_url, "https://llm.test/v1");
