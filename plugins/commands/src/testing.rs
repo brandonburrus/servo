@@ -348,11 +348,10 @@ impl SessionDriver for Fake {
             return Err(Error::Invalid("model.default is not set".into()));
         }
         self.applied.fetch_add(1, Ordering::SeqCst);
-        let hash = "a".repeat(64);
-        Ok(ConfigApplied::Now(ReloadReport::new(
-            servo_agent_sdk::Sha256Hex::new(hash.clone()),
-            servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
-        )))
+        if self.busy {
+            return Ok(ConfigApplied::AfterTurn);
+        }
+        self.reload().await.map(ConfigApplied::Now)
     }
 
     /// Three events at most, so that every test reads more than one page.
@@ -641,6 +640,8 @@ pub(crate) enum Seen {
 /// A page on which the person does what the test says and then closes it.
 struct Opened {
     does: Arc<Mutex<VecDeque<Does>>>,
+    acts: Arc<Mutex<VecDeque<Option<PageAct>>>>,
+    answers: Arc<Mutex<VecDeque<Option<PageAnswer>>>>,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
@@ -659,17 +660,19 @@ impl Opened {
 #[async_trait]
 impl OpenPage for Opened {
     async fn next(&self) -> Option<PageAct> {
-        match self.does()? {
-            Does::Act(act) => Some(act),
-            Does::Answer(answer) => panic!("nothing was asked for {answer:?}"),
+        match self.does() {
+            Some(Does::Act(act)) => Some(act),
+            Some(Does::Answer(answer)) => panic!("nothing was asked for {answer:?}"),
+            None => self.acts.lock().unwrap().pop_front().flatten(),
         }
     }
 
     async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
         self.saw(Seen::Asked(question.clone()));
-        match self.does()? {
-            Does::Answer(answer) => answer,
-            Does::Act(act) => panic!("{question:?} was still asked at {act:?}"),
+        match self.does() {
+            Some(Does::Answer(answer)) => answer,
+            Some(Does::Act(act)) => panic!("{question:?} was still asked at {act:?}"),
+            None => self.answers.lock().unwrap().pop_front().flatten(),
         }
     }
 
@@ -712,6 +715,9 @@ pub(crate) struct Said {
     pub(crate) offered: Mutex<Vec<String>>,
     /// What the person does on a page that is kept open, in order.
     pub(crate) does: Arc<Mutex<VecDeque<Does>>>,
+    /// What they do after that, a `None` closing the page, and what they answer meanwhile.
+    acts: Arc<Mutex<VecDeque<Option<PageAct>>>>,
+    answers: Arc<Mutex<VecDeque<Option<PageAnswer>>>>,
     /// What such a page showed, asked, and said.
     pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
     /// How often a command said that it did its work.
@@ -744,9 +750,58 @@ impl Said {
             takes: None,
             offered: Mutex::new(Vec::new()),
             does: Arc::default(),
+            acts: Arc::default(),
+            answers: Arc::default(),
             seen: Arc::default(),
             done: AtomicUsize::new(0),
         }
+    }
+
+    /// The same surface, where the person does each action on the row it names, and
+    /// closes the page where there is a `None`.
+    pub(crate) fn acting(self, acts: &[Option<(&str, &str)>]) -> Self {
+        let acts = acts
+            .iter()
+            .map(|act| act.map(|(action, row)| PageAct::new(action, vec![row.to_owned()])));
+        self.acts.lock().unwrap().extend(acts);
+        self
+    }
+
+    /// The same surface, where what is asked on a page is answered with these in turn, and
+    /// the person goes back from anything after them.
+    pub(crate) fn answering(self, answers: Vec<PageAnswer>) -> Self {
+        let answers = answers.into_iter().map(Some);
+        self.answers.lock().unwrap().extend(answers);
+        self
+    }
+
+    pub(crate) fn asked(&self) -> Vec<PageQuestion> {
+        let seen = self.seen.lock().expect("the record is not poisoned");
+        let picked = seen.iter().filter_map(|seen| match seen {
+            Seen::Asked(it) => Some(it.clone()),
+            _ => None,
+        });
+        picked.collect()
+    }
+
+    /// Every page that was opened or shown in place of one, in order.
+    pub(crate) fn shown(&self) -> Vec<Page> {
+        let seen = self.seen.lock().expect("the record is not poisoned");
+        let picked = seen.iter().filter_map(|seen| match seen {
+            Seen::Page(it) => Some(it.clone()),
+            _ => None,
+        });
+        picked.collect()
+    }
+
+    /// What was said on the pages.
+    pub(crate) fn told(&self) -> Vec<String> {
+        let seen = self.seen.lock().expect("the record is not poisoned");
+        let picked = seen.iter().filter_map(|seen| match seen {
+            Seen::Said(it) => Some(it.clone()),
+            _ => None,
+        });
+        picked.collect()
     }
 
     pub(crate) fn config<M: Sessions + ConfigAdmin + 'static>(manager: Arc<M>) -> Self {
@@ -912,6 +967,8 @@ impl FrontendServices for Said {
         self.page(page.clone()).await?;
         let up = Opened {
             does: Arc::clone(&self.does),
+            acts: Arc::clone(&self.acts),
+            answers: Arc::clone(&self.answers),
             seen: Arc::clone(&self.seen),
         };
         up.saw(Seen::Page(page));

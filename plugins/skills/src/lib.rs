@@ -70,7 +70,7 @@ impl Plugin for Skills {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Agent skills: loads instructions from skill directories on demand",
+            "Loads your skills and suggests them.",
         )
     }
 
