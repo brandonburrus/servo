@@ -792,6 +792,19 @@ fn other_records_are_told_in_words() {
             false,
         ),
         (
+            json!({"type": "model.changed", "provider": "spare", "model": "small", "api": "x",
+                "reason": "backup", "from": {"provider": "acme", "model": "big"},
+                "error_kind": "overloaded"}),
+            "Model changed to spare/small: acme is overloaded",
+            true,
+        ),
+        (
+            json!({"type": "model.backup_skipped", "provider": "spare", "model": "small",
+                "reason": "no key"}),
+            "Skipped spare/small: no key",
+            true,
+        ),
+        (
             json!({"type": "reasoning.changed", "reasoning_effort": "high"}),
             "Reasoning effort set to high",
             false,

@@ -427,6 +427,42 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                 )),
             }
         }
+
+        // The default's provider can be one that only the environment defines.
+        let mut defined = providers.clone();
+        let _ = extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut defined,
+            &sources.env,
+            true,
+            &overridden,
+        );
+        match super::Backups::read(&merged, &defined, &origins) {
+            Ok(backups) => {
+                for backup in backups.of(&model.provider, &model.id) {
+                    let key = if backup.provider == model.provider {
+                        default_key.clone()
+                    } else {
+                        endpoint_key(
+                            &backup.provider,
+                            &providers,
+                            &sources.env,
+                            false,
+                            &overridden,
+                            &origins,
+                            &mut diagnosis.errors,
+                        )
+                    };
+                    diagnosis.roles.push(RoleDiagnosis {
+                        role: "backup".to_owned(),
+                        provider: backup.provider.clone(),
+                        model: backup.id.clone(),
+                        key,
+                    });
+                }
+            }
+            Err(error) => diagnosis.errors.push(error),
+        }
     }
 
     let owners = loaded::owners(&layer_sources);

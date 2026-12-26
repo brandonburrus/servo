@@ -3111,6 +3111,9 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
                 api: "chat_completions".to_owned(),
                 provider: "other".to_owned(),
                 model: "other/model".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         ))
         .expect("write");
@@ -3120,6 +3123,26 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
         "the list shows the model the session is on, not the one it started on"
     );
     assert_eq!(open.meta().provider, "other");
+
+    events
+        .write(Event::committed(
+            11,
+            "2026-12-09T10:00:04.000Z",
+            CommittedPayload::ModelChanged {
+                api: "messages".to_owned(),
+                provider: "backup".to_owned(),
+                model: "backup/model".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Backup,
+                from: Some(servo_agent_sdk::ModelRef::new("other", "other/model")),
+                error_kind: Some(servo_agent_sdk::ErrorKind::new("overloaded")),
+            },
+        ))
+        .expect("write");
+    assert_eq!(
+        open.meta().model,
+        "other/model",
+        "a resume starts on the model the owner chose, not on the backup it ended on"
+    );
 }
 
 #[test]
@@ -3560,6 +3583,9 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
             api: "api3".to_owned(),
             provider: "p3".to_owned(),
             model: "m3".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     ))
     .expect("write");

@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [Backup models](tech/provider-setup.md#backup-models) are delivered (`F127`): a turn goes on with another model when a
+  provider is down, for agents, summaries, and the reviewer of [auto mode](tech/auto-permissions.md) too. Settled while
+  building: the main model is tried first when the backup fails, and `model.changed` has no reason `resume`.
 - `/btw` answers in a [sidebar](DESIGN.md#aside-sidebar) (`F181`): `Esc` closes it without stopping the question,
   `/btw` with nothing after it opens the last one again, and an answer can be copied or put in the prompt
   ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The owner approved it as a mock.

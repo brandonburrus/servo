@@ -124,6 +124,11 @@ Model roles are `<provider>/<model-id>` or a bare `<model-id>`.
 | `summarizer` | No | Summarization calls, including the title of a new session; falls back to the resolved default. |
 | `decision` | No | Lightweight decision calls; falls back to the resolved default. It can be a [decision model](#the-systemone-api). |
 | `permissions` | No, user-only | The model that reviews commands in the [`auto` permission mode](#the-reviewer). It can be a decision model too. |
+| `backup` | No, user-only | A list of models to go on with, in order, when a provider is down. See [backup models](#backup-models). |
+
+| Field | Default | Purpose |
+|---|---|---|
+| `backup_switch` | `"auto"` | User-only. `"auto"` goes on with a backup by itself. `"ask"` asks you first, and does not switch when nobody can answer. |
 
 With a provider prefix, the name before the first `/` must be a defined
 provider; everything after it is sent on the wire unchanged, so
@@ -160,6 +165,68 @@ it sets for the other roles, or as `extra_body` for the reviewer's provider, is 
 out of reviews. If only a project file names a model, `auto` is a configuration error
 that asks you to set `model.permissions`. Changing the session's model with `/model`
 does not change the reviewer.
+
+### Backup models
+
+```jsonc
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "backup": ["openai/gpt-6.2-sol"],
+    "backup_switch": "auto"
+  },
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-5-mini": { "backup": ["google/gemini-flash-latest"] }
+      }
+    }
+  }
+}
+```
+
+When a model cannot be reached, Servo uses the model's own `backup` list if it has one, and
+`model.backup` otherwise. An empty list on a model means that it has no backup. Only your
+own config can set these keys.
+
+| Failure, after the retries | Servo switches |
+|---|---|
+| Rate limit, overloaded provider, server error | Yes |
+| No connection, or no reply in time | Yes |
+| Rejected key, spent credit or quota | No |
+| Invalid request, conversation too long, refusal | No |
+| A reply that broke off after it had started | No |
+
+Each backup gets two attempts. Servo skips one, and records why, when:
+
+- its key is missing, or the keychain is locked
+- a `pre_model_switch` hook refuses it
+- it does not read a kind of file the conversation holds
+- its context window is too small for the conversation
+- a cost limit is set and its price is not known
+
+If every backup fails, the session returns to the model it was on. The turn ends with that
+model's first error, which names each backup and what was wrong with it.
+
+A switch keeps the reasoning effort when the backup has that level, and uses the backup's
+default otherwise. Resuming or forking the session starts on the main model, which is the
+last one you chose. If the backup fails too, the main model is tried first.
+
+These also use the list:
+
+- **Agents.** Each session decides for itself. An agent that takes its parent's model
+  starts on the one its parent is using.
+- **The summarizer.** Its errors name the backups it tried. Session titles do not use
+  backups.
+- **The reviewer of the `auto` mode.** Its backup can be an ordinary model or a
+  [decision model](#the-systemone-api). With a backup, each reviewer gets two attempts, or
+  one when it does not answer in time, because a command is waiting. The backup that
+  answered is asked first until the reviewer is started again.
+
+With `backup_switch` set to `"ask"`, Servo asks before it leaves a model: switch, keep
+trying, or stop. An agent's question appears in the session that started it. The summarizer
+and the reviewer switch without asking. While no terminal is attached, the question waits
+as `session.on_ask_detached` says.
 
 ## `providers`
 
