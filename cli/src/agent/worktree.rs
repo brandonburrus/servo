@@ -13,6 +13,7 @@ use servo_agent_core::{
     AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
     ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
+use servo_agent_plugin_worktree::git::take::{Changes, Since};
 use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
@@ -476,6 +477,54 @@ impl Ground {
         };
         then.changed(cwd, scratch, &|line| confined.run(line))
             .map_err(refused)
+    }
+
+    /// What is new in the worktree of a fork at `fork`, for the checkout at `source`.
+    pub(crate) fn new_in_fork(
+        &self,
+        fork: &Path,
+        source: &Path,
+        since: Since<'_>,
+    ) -> Result<Changes, Fail> {
+        let objects: Vec<PathBuf> = Checkout::detect(source)
+            .iter()
+            .map(|checkout| checkout.common_dir.join("objects"))
+            .collect();
+        let files = self.permissions.agent_file_rules(fork).map_err(unguarded)?;
+        let confined = self.confined(Some(fork), &objects, files, &objects)?;
+        let unread = self.unread(fork)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &unread,
+        };
+        Changes::in_fork(fork, source, since, scratch, &|line| confined.run(line)).map_err(refused)
+    }
+
+    /// Write `changes` to the files they are for, or with `only_ask` nothing, and give those
+    /// they do not fit. Nothing is written when there are any.
+    pub(crate) fn apply(&self, changes: &Changes, only_ask: bool) -> Result<Vec<String>, Fail> {
+        let to = changes.to();
+        let files = self.permissions.agent_file_rules(to).map_err(unguarded)?;
+        let confined = self.confined(Some(to), &[], files, &[])?;
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &|_| false,
+        };
+        let run = |line: &str| confined.run(line);
+        match only_ask {
+            true => changes.misfits(scratch, &run),
+            false => changes.apply(scratch, &run),
+        }
+        .map_err(refused)
+    }
+
+    /// Keep what `changes` took for as long as the fork `session` is stored, or let it go
+    /// when they are those of a take that is reversed.
+    pub(crate) fn note(&self, changes: &Changes, session: &SessionId) -> Result<(), Fail> {
+        let refs = self.refs(changes.to())?;
+        let kept = changes.note(session.as_str(), &|line| refs.run(line));
+        kept.map_err(refused)
     }
 
     /// Make the worktree of the fork `session` again at `place`, from its branch, or from

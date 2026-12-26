@@ -112,6 +112,7 @@ The default view maps each event to at most one message:
 | `model.changed` | No message. It records a model switch. |
 | `session.read_only` | No message. It records that no command of the session may write to its project. The prompt says so. |
 | `session.renamed` | No message. It records a session name: one a person gave, or with `generated: true` one the summarizer wrote. The title is the latest name a person gave, else the latest generated one. |
+| `fork.taken`, `fork.untaken` | No message. They record that a fork's changes were brought into its source's checkout, and that this was reversed. |
 | `session.moved` | A developer message ahead of the next message, saying which folder the session left and which it is in now, and for a fork with its own worktree, what its files started as. |
 
 Question records are kept apart from approvals: a question is information, never

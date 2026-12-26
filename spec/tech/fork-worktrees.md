@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22. Built except `take` (`S564`), which is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built except `/fork take` (`S564`), which is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, and a copy that edited the same files would get in the way of its
@@ -145,18 +145,24 @@ forks.
   list that was shown.
 - **It only adds what is new.** A second `take` brings what changed since the first.
 - **`--undo` reverses the last take**, all or none, and the changes can be taken again.
-- **The two sessions are held still.** A session holds a second lock while it runs a turn. `take`
+- **The two sessions are held still.** A session holds a second lock, `turn.lock`, while it runs a turn. `take`
   holds both, so it is refused while either is running one, in any process, and a turn started
-  meanwhile waits. A running job or agent in either is named in the question, since it may be
+  meanwhile waits. Nothing is held while the question is open, so what is new is compared again after a yes. A running job or agent in either is named in the question, since it may be
   writing files.
 - **The source's model is told** which files came from the fork, with the owner's next message. The
   note is kept in the source session's protected folder, because the source is usually closed.
+
+**The files are written in the sandbox of a session in the source's checkout**, with the owner's file
+permissions, because git runs the repository's filters. A changed submodule, `.servo.json`, and a path that
+looks like a repository of its own (`*.git`) stay in the fork and are named: no command may write those files.
 
 **It is refused**, naming `git merge` where that works, when:
 
 - the fork's branch now contains source commits it did not start with, after a merge or rebase. The
   comparison would include them.
 - the fork was made with `--here`, or the source's folder is gone.
+- the fork is open, for `servo session take`: like a rename from outside, only the process that has a session
+  open writes its log. `/fork take` is for that (planned).
 
 For a fork of a fork, the source is the first fork.
 
@@ -172,7 +178,7 @@ first, and `take` says so when it names the branch.
   owner put there, and no other stored session works in it or was forked from it. A file git was told to
   pass over (`--assume-unchanged`, `--skip-worktree`) counts as a change, because git does not look at it. A folder that is ignored as a whole, such
   as `target/`, is build output and does not count, as with [agents](subagents.md).
-- **What it started from is kept** under `refs/servo/forks/<session>/`, with what was last taken (planned), until
+- **What it started from is kept** under `refs/servo/forks/<session>/`, with what was taken (`taken/<commit>`), until
   the session is deleted. Git would otherwise clean them up, and the start can be the only copy of
   the owner's uncommitted work from that moment.
 - **Resuming the fork makes its worktree again** at the same path, from its branch, or from its start
@@ -185,8 +191,9 @@ first, and `take` says so when it names the branch.
 worked in; `worktree`, the root of the fork's own; `branch`; `start`, the commit the fork started at;
 and `files`, which is `turn`, `now`, or `here`. A fork put in a worktree also logs
 `session.moved` with that record as `fork`, so its model is told in the same words after every resume, and
-a fork of it is told where that one works. Planned with `take`: `fork.taken`, in the fork's log,
-holds the snapshot that was taken, the target, and the files, and `fork.untaken` reverses it.
+a fork of it is told where that one works. `fork.taken`, in the fork's log, holds the `snapshot` that was
+taken, the checkout it went `to`, and the `files`, and `fork.untaken` reverses the last one that stands. A fork
+of a fork counts only those after its own `session.moved`.
 
 ## Failure modes
 

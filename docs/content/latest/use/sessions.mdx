@@ -250,8 +250,22 @@ that came after.
 Files that git ignores are not copied. If the project keeps its dependencies in such a
 folder, for example `node_modules`, install them again in the fork.
 
-To keep what the fork did, commit it there and merge its branch, as with any other
-branch. `servo worktree rm` removes a worktree you are done with. A worktree that nothing
+### Bring a fork's work back
+
+When the fork turned out well, close it and take its changes:
+
+```sh
+servo session take <id>          # the id of the fork
+servo session take <id> --undo   # put them back
+```
+
+Servo lists the files, asks, and copies the changes into the original's checkout. It takes
+what the fork committed and what it did not, and leaves all of it uncommitted, so you can
+review it like your own edits. If a file does not fit because you changed the same lines,
+nothing is copied. Taking again later brings only what is new since the last time.
+
+You can also commit in the fork and merge its branch, as with any other branch.
+`servo worktree rm` removes a worktree you are done with. A worktree that nothing
 was done in goes by itself when the fork closes, and comes back if you resume the fork.
 
 Add `--here` to work in the original's folder instead. Servo also does that when it
@@ -339,7 +353,7 @@ and output field.
 - `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn, in a
-  worktree of its own.
+  worktree of its own. `servo session take <id>` brings its changes back.
 - `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
   are in. The session you leave goes on running.
 - `/model` and `/effort` change the model for the conversation that follows.

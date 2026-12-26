@@ -402,6 +402,11 @@ pub(crate) enum SessionArgs {
     Wait(WaitArgs),
     /// Copy a session up to a finished turn into a new one.
     Fork(ForkOpts),
+    /// Bring what is new in a fork into the files of the session it was forked from.
+    Take {
+        id: String,
+        how: TakeHow,
+    },
     /// Give a stored session a name.
     Rename {
         id: String,
@@ -412,6 +417,17 @@ pub(crate) enum SessionArgs {
         name: String,
     },
     Inspect(InspectArgs),
+}
+
+/// What `servo session take` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TakeHow {
+    /// Show the files and ask.
+    Ask,
+    /// Take them without asking.
+    Yes,
+    /// Reverse the last take.
+    Undo,
 }
 
 /// `servo session send`: one message for one session.
@@ -771,6 +787,7 @@ pub(crate) enum HelpTopic {
     SessionSend,
     SessionWait,
     SessionFork,
+    SessionTake,
     SessionRename,
     SessionMove,
     SessionKeep,
@@ -2573,6 +2590,47 @@ pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
 ///
 /// The words after the id are the name, joined by one space, so a name does not
 /// have to be quoted. A name that starts with a dash follows `--`.
+/// `servo session take <id> [--yes | --undo]`.
+pub(crate) fn session_take(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut id = None;
+    let mut how = TakeHow::Ask;
+    while let Some(arg) = parser.next()? {
+        let asked = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionTake)),
+            Long("yes") => TakeHow::Yes,
+            Long("undo") => TakeHow::Undo,
+            Value(value) if id.is_none() => {
+                id = Some(value.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see servo session ls")
+                })?);
+                continue;
+            }
+            Value(_) => {
+                return Err(Fail::new(
+                    "session take takes one session id",
+                    "the id is the one of the fork, as servo session ls prints it",
+                ));
+            }
+            other => return Err(other.unexpected().into()),
+        };
+        if how != TakeHow::Ask && how != asked {
+            return Err(Fail::new(
+                "--yes and --undo cannot be combined",
+                "--undo does not ask, so leave out --yes",
+            ));
+        }
+        how = asked;
+    }
+    let id = id.ok_or_else(|| {
+        Fail::new(
+            "session take needs the fork to take from",
+            "the id is what servo session ls prints",
+        )
+    })?;
+    Ok(Command::Session(SessionArgs::Take { id, how }))
+}
+
 pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
@@ -3810,6 +3868,8 @@ Sub-commands:
   wait <id>          Wait until a session is finished, and print its last answer
   fork <id> [--at <turn>] [--here] [--files turn|now]
                      Copy a session up to a finished turn into a new one
+  take <id> [--yes | --undo]
+                     Bring the changes of a fork back to where it was forked from
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
@@ -3964,6 +4024,25 @@ Options:
                Start with the files as the turn left them, or as they are now
 
 Prints the new session's id, its worktree and branch, and how to resume it.
+";
+
+pub(crate) const SESSION_TAKE_HELP: &str = "\
+Usage: servo session take <id> [--yes | --undo]
+
+Bring what is new in a fork into the checkout it was forked from, committed or not. It
+shows the files and asks, and then writes all of them, or none if one does not fit. They
+are left uncommitted there. Taking again brings what is new since.
+
+Arguments:
+  <id>     The fork's session id, or enough of one to name it, as `servo session ls`
+           prints it
+
+Options:
+  --yes    Do not ask
+  --undo   Reverse the last take. Its changes can be taken again
+
+A fork that is open has to be closed first, and the session it was forked from cannot be
+running a turn. Submodules and `.servo.json` files are not taken.
 ";
 
 pub(crate) const SESSION_RENAME_HELP: &str = "\

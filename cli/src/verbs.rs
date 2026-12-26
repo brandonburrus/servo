@@ -46,6 +46,7 @@ pub(crate) enum Denial {
     PermissionsCheck,
     Provider,
     SessionFork,
+    SessionTake,
     SessionMove,
     SessionKeep,
     StorageTrim,
@@ -115,6 +116,10 @@ impl Denial {
             Self::SessionFork => Fail::new(
                 "servo session fork is not available from a bash tool call",
                 "ask a person to fork the session, which makes a git worktree for it",
+            ),
+            Self::SessionTake => Fail::new(
+                "servo session take is not available from a bash tool call",
+                "ask a person to bring the changes of a fork back",
             ),
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
@@ -964,6 +969,21 @@ pub(crate) const VERBS: &[Verb] = &[
                 switch(&["--here"]),
                 always(&["--files"], Value::OneOf(&["turn", "now"])),
             ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "take",
+        aliases: &[],
+        topic: HelpTopic::SessionTake,
+        access: denied(Denial::SessionTake),
+        parse: args::session_take,
+        help: args::SESSION_TAKE_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[Value::Session],
+            &[switch(&["--yes"]), switch(&["--undo"])],
         ),
     },
     Verb {
