@@ -375,12 +375,17 @@ impl Shared {
         self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
-        forget_drawn(
-            &mut self
+        // Both buffers are emptied by swapping twice: `Terminal::clear` asks the
+        // terminal where its cursor is first, which a terminal that does not answer
+        // makes wait out a timeout and then give up before it has reset anything.
+        {
+            let mut terminal = self
                 .terminal
                 .lock()
-                .unwrap_or_else(|poison| poison.into_inner()),
-        );
+                .unwrap_or_else(|poison| poison.into_inner());
+            terminal.swap_buffers();
+            terminal.swap_buffers();
+        }
         resumed.map_err(|error| {
             (
                 format!("the terminal could not be taken back: {error}"),
@@ -577,7 +582,10 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if screen.reclaim() {
-            forget_drawn(&mut terminal);
+            // Not `clear`, which asks the terminal where the cursor is: the keyboard's
+            // reader can take the answer, and two seconds without one end the surface.
+            let size = terminal.size().map_err(terminal_error)?;
+            terminal.resize(size.into()).map_err(terminal_error)?;
         }
         let mut settled = view::Settled::default();
         // A frame in an untraced run is not timed at all: two clock reads and a
@@ -1643,16 +1651,6 @@ async fn survived(reply: BoxFuture<'static, Result<String>>) -> Result<String> {
 
 /// The rows a terminal is assumed to have when it will not say.
 const DEFAULT_ROWS: u16 = 24;
-
-/// Have the next frame drawn in full, on a screen that has come back blank.
-///
-/// Both buffers are emptied by swapping twice. `Terminal::clear` first asks the terminal
-/// where its cursor is, and the thread that reads the keys can take that answer, or the
-/// terminal can give none. It then waits two seconds and fails.
-fn forget_drawn<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) {
-    terminal.swap_buffers();
-    terminal.swap_buffers();
-}
 
 /// A terminal that cannot be driven is a surface that cannot run.
 pub(crate) fn terminal_error(error: io::Error) -> Error {
