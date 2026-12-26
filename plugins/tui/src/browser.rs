@@ -942,6 +942,12 @@ impl Browser {
         self.reveal(row);
     }
 
+    /// Whether a row too narrow for every key still has this one: a person who does not know
+    /// it cannot get further, or back.
+    pub(crate) fn keeps(key: &str) -> bool {
+        matches!(key, "Enter" | "Tab" | "/" | "Esc")
+    }
+
     /// The keys worth teaching now, the most useful first, with what each does.
     pub(crate) fn hints(&self) -> Vec<(&'static str, &'static str)> {
         if self.typing {

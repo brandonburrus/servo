@@ -21,6 +21,9 @@ const KEYS: usize = 22;
 /// What is before a line that belongs to the one over it.
 const BLOCK: &str = "│ ";
 
+/// The tone of a heading. No text, field, or link that stands under one has it.
+pub(super) const HEADED: Role = Role::Steer;
+
 /// How a stretch of a line is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Ink {
@@ -32,8 +35,18 @@ const fn ink(role: Role) -> Ink {
     Ink { role, bold: false }
 }
 
-const fn bold(role: Role) -> Ink {
+pub(super) const fn bold(role: Role) -> Ink {
     Ink { role, bold: true }
+}
+
+/// The rule that takes a heading of `said` cells to the edge.
+pub(super) fn rule(said: usize, width: usize) -> (String, Ink) {
+    let room = width.saturating_sub(said + 1);
+    let line = match room {
+        0 => String::new(),
+        room => format!(" {}", "─".repeat(room)),
+    };
+    (line, ink(Role::Faint))
 }
 
 /// The stretches of one line.
@@ -241,21 +254,33 @@ impl Layout {
     }
 
     fn heading(&mut self, text: &str, note: Option<&str>, tone: Role, width: usize) {
+        // A heading that says nothing by its tone still never has the ink of what it heads.
+        let tone = match tone {
+            Role::Prose => HEADED,
+            tone => tone,
+        };
         let mut lines = wrap(text, width);
         let last = lines.pop().unwrap_or_default();
         for line in lines {
             self.push(vec![(line, bold(tone))]);
         }
         let Some(note) = note.filter(|note| !note.is_empty()) else {
-            return self.push(vec![(last, bold(tone))]);
+            return self.headed(vec![(last, bold(tone))], width);
         };
         if cells(&last) + 2 + cells(note) <= width {
             let note = (format!("  {note}"), ink(Role::Dim));
-            self.push(vec![(last, bold(tone)), note]);
+            self.headed(vec![(last, bold(tone)), note], width);
         } else {
-            self.push(vec![(last, bold(tone))]);
+            self.headed(vec![(last, bold(tone))], width);
             self.prose(note, width, ink(Role::Dim));
         }
+    }
+
+    /// The last line of a heading, with a rule from its end to the edge, so that it stays a
+    /// heading where there is no colour.
+    fn headed(&mut self, mut line: Strip, width: usize) {
+        line.push(rule(line.iter().map(|(text, _)| cells(text)).sum(), width));
+        self.push(line);
     }
 
     /// `name` in its column, and `value` beside it.
@@ -297,16 +322,13 @@ impl Layout {
         let width = way.width.max(1);
         self.blank();
         let after = match clock.is_empty() {
-            true => format!("record {seq}"),
-            false => format!("{clock}  record {seq}"),
+            true => format!(" record {seq}"),
+            false => format!(" {clock}  record {seq}"),
         };
-        let kind = fit(&one_line(kind), width.saturating_sub(cells(&after) + 2));
-        let gap = width.saturating_sub(cells(&kind) + cells(&after));
-        self.push(vec![
-            (kind, bold(Role::Prose)),
-            (" ".repeat(gap), ink(Role::Faint)),
-            (after, ink(Role::Faint)),
-        ]);
+        let room = width.saturating_sub(cells(&after));
+        let kind = fit(&one_line(kind), room.saturating_sub(1));
+        let line = rule(cells(&kind), room);
+        self.push(vec![(kind, bold(HEADED)), line, (after, ink(Role::Faint))]);
         let Some(json) = json else {
             return self.prose("It is not in the log on disk", width, ink(Role::Dim));
         };

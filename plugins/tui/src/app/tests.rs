@@ -9830,6 +9830,13 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
     let pager = crate::pager::Pager::new(page, 24);
     app.show_modal(Shown::Page { pager, heard });
     app.modal.as_mut().expect("it is up").standing.stand();
+    // The keys that lead further and back outlast the others on a narrow terminal.
+    let narrow = drawn(&mut app, 50, 24);
+    let keys = narrow.trim_end().lines().last().expect("the status row");
+    for kept in ["Enter Open", "Tab View", "/ Find", "Esc Close"] {
+        assert!(keys.contains(kept), "{kept} in {keys}");
+    }
+    assert!(!keys.contains("Records"), "{keys}");
     let screen = drawn(&mut app, 120, 24);
     let (y, line) = screen
         .lines()

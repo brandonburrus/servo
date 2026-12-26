@@ -1318,10 +1318,15 @@ its rules hold here, with these of its own:
   puts what is behind the row in its place, as it does on a wide page.
 - **A message is bold with a blank row before it**, and its steps are two cells in. An
   agent's name is in the paste tone, which no other words on the page have.
-- **The status row has the keys**, since the top edge has the totals.
-- **Details read from the top down:** a bold heading, fields with their names in one `FAINT`
+- **The status row has the keys**, since the top edge has the totals. When they do not all
+  fit, `Enter`, `Tab`, `/` and `Esc` stay the longest.
+- **A heading in the details is never in the ink of what it heads.** It is bold in the steer
+  tone, and a `FAINT` `─` rule goes from its end to the edge, so it stays a heading without
+  colour. What a row is called and the type of a record have the same form, with their time
+  after the rule. A heading that tells how something came out keeps the tone of that.
+- **Details read from the top down:** headings, fields with their names in one `FAINT`
   column, a bar for a share of time, and a link in the accent.
-- **A record is laid out by field:** its type in bold, its time and `seq` at the right, names
+- **A record is laid out by field:** its type as a heading, its time and `seq` at the right, names
   in `FAINT`, numbers in the accent, hashes in `FAINT`, and text of several lines behind a
   `│`.
 - **What is behind a row is asked for, not waited for.** It is empty until it is there, and

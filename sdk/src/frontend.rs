@@ -890,7 +890,8 @@ impl PagePart {
         Self::Note { text: text.into() }
     }
 
-    /// A heading in the tone of the text under it.
+    /// A heading that says nothing by its tone. A surface draws it apart from the text under
+    /// it.
     #[must_use]
     pub fn heading(text: impl Into<String>) -> Self {
         Self::Heading {

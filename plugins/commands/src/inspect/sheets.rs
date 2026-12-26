@@ -4,7 +4,8 @@ use serde_json::Value;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, AssistantBlock, ContentPart, EventPayload, InspectedStep,
     Message, PagePart, PermissionDecision, QuestionOutcome, Role, SentRequest, Sheet, StepKind,
-    ToolDefinition, TurnReason, protocol::ExecOutcome,
+    ToolDefinition, TurnReason,
+    protocol::{ExecOutcome, PermissionAccess, PermissionCause, PermissionItem, PermissionVerdict},
 };
 
 use super::book::{AGENT, Book, Log, leads};
@@ -380,6 +381,8 @@ impl Book {
         }
         let mut from = None;
         let mut judged = false;
+        // Why Servo asked, until the answer that it stands under is known.
+        let mut why = None;
         for (event, record) in step.events.iter().zip(&step.records) {
             let mut answered = |parts: &mut Vec<PagePart>| {
                 if let Some((asked, clock)) = from.take() {
@@ -398,8 +401,17 @@ impl Book {
                 }
             };
             match &event.payload {
-                EventPayload::PermissionRequested { .. }
-                | EventPayload::ApprovalRequested { .. } => {
+                EventPayload::PermissionRequested {
+                    items,
+                    unreadable,
+                    rerun,
+                    ..
+                } => {
+                    why = asked_because(items, unreadable.as_deref(), *rerun);
+                    from = Some((record.at_ms, record.clock.clone()));
+                    judged = true;
+                }
+                EventPayload::ApprovalRequested { .. } => {
                     from = Some((record.at_ms, record.clock.clone()));
                     judged = true;
                 }
@@ -407,6 +419,7 @@ impl Book {
                     answer, by, reason, ..
                 } => {
                     parts.push(decided(*answer, *by));
+                    parts.extend(why.take().map(PagePart::text));
                     parts.extend(reason.clone().map(PagePart::text));
                     answered(&mut parts);
                 }
@@ -448,6 +461,7 @@ impl Book {
                 _ => {}
             }
         }
+        parts.extend(why.map(PagePart::text));
         self.repeats(&mut parts, row, judged || outcome.is_problem());
         parts
     }
@@ -1006,6 +1020,72 @@ fn decided(answer: PermissionDecision, by: ApprovalBy) -> PagePart {
         }
         _ => toned(format!("{who} allowed it"), Role::User),
     }
+}
+
+/// Why Servo asked about a line, as a sentence.
+fn asked_because(
+    items: &[PermissionItem],
+    unreadable: Option<&str>,
+    rerun: bool,
+) -> Option<String> {
+    if rerun {
+        return Some(
+            "Servo asked because the command had already run once, and was stopped at a guarded \
+             file."
+                .to_owned(),
+        );
+    }
+    if let Some(why) = unreadable {
+        return Some(format!(
+            "Servo asked because it could not read the command: {why}."
+        ));
+    }
+    // What one cause asked about is said together.
+    let mut asked: Vec<(&PermissionCause, Vec<String>)> = Vec::new();
+    for item in items {
+        if item.verdict != PermissionVerdict::Ask {
+            continue;
+        }
+        let name = item_name(item);
+        match asked.iter_mut().find(|(cause, _)| *cause == &item.cause) {
+            Some((_, names)) if names.contains(&name) => {}
+            Some((_, names)) => names.push(name),
+            None => asked.push((&item.cause, vec![name])),
+        }
+    }
+    let reasons: Vec<String> = asked
+        .into_iter()
+        .map(|(cause, names)| {
+            let names = names.join(", ");
+            match cause {
+                PermissionCause::Entry { entry, source, .. } => {
+                    let place = source
+                        .as_ref()
+                        .map_or_else(String::new, |source| format!(" in {source}"));
+                    format!("the entry \"{entry}\"{place} asks about {names}")
+                }
+                PermissionCause::Mode { mode, .. } => {
+                    let mode = mode.as_str();
+                    format!("the permission mode is {mode}, and no entry covers {names}")
+                }
+                PermissionCause::Guard { reason, .. } => format!("of {reason}"),
+                _ => format!("a permission rule asks about {names}"),
+            }
+        })
+        .collect();
+    (!reasons.is_empty()).then(|| format!("Servo asked because {}.", reasons.join("; and ")))
+}
+
+/// What a question was about: a command by its first words, or a file by its use.
+fn item_name(item: &PermissionItem) -> String {
+    if let Some(path) = &item.path {
+        return match item.access {
+            Some(PermissionAccess::Read) => format!("reading {path}"),
+            _ => format!("writing {path}"),
+        };
+    }
+    let words = item.words.iter().map(|word| word.as_deref().unwrap_or("…"));
+    first(&words.collect::<Vec<_>>().join(" "))
 }
 
 fn cut_off(step: &InspectedStep) -> bool {

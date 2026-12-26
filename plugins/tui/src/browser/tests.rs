@@ -756,7 +756,7 @@ fn each_part_has_its_shape() {
             "  test",
             "red \\u{1b}[2J",
             "",
-            "Time  4.0s",
+            "Time  4.0s ───────────────────",
             "Model        █████        2.0s",
             "Commands          █       10ms",
             "Folder       /work",
@@ -764,6 +764,54 @@ fn each_part_has_its_shape() {
             "──────────────────────────────",
         ]
     );
+}
+
+/// A heading is never in the ink of the text under it, and its rule sets it apart where
+/// there is no colour. One that tells how something came out keeps its tone.
+#[test]
+fn a_heading_stands_apart_from_what_it_heads() {
+    let turned = HashSet::new();
+    let way = lay::Way {
+        width: 20,
+        all: false,
+        turned: &turned,
+        lines: false,
+    };
+    let parts = [
+        PagePart::heading("Cost"),
+        PagePart::text("Cost"),
+        PagePart::heading_with("Failed", "", Role::Alert),
+        PagePart::heading("A heading of two whole lines"),
+    ];
+    let lines = Layout::of(&parts, &way).lines;
+    let heads = |text: &str| {
+        let line = lines
+            .iter()
+            .find(|line| {
+                line.first()
+                    .is_some_and(|(said, _)| said.trim_end() == text)
+            })
+            .expect("it");
+        let said: String = line[1..].iter().map(|(text, _)| text.as_str()).collect();
+        (line[0].1.role, line[0].1.bold, said)
+    };
+    assert_eq!(
+        heads("Cost"),
+        (lay::HEADED, true, " ───────────────".to_owned())
+    );
+    assert_eq!(
+        heads("Failed"),
+        (Role::Alert, true, " ─────────────".to_owned())
+    );
+    assert_eq!(
+        heads("A heading of two"),
+        (lay::HEADED, true, String::new())
+    );
+    assert_eq!(
+        heads("whole lines"),
+        (lay::HEADED, true, " ────────".to_owned())
+    );
+    assert_ne!(lay::HEADED, Role::Prose);
 }
 
 /// A record that is no JSON, or that is not on disk, is said as it is.
@@ -778,10 +826,10 @@ fn a_record_that_cannot_be_laid_out_is_as_it_is() {
     assert_eq!(
         laid(&[record(Some("not json")), record(None)], 40),
         [
-            "x                               record 3",
+            "x ───────────────────────────── record 3",
             "not json",
             "",
-            "x                               record 3",
+            "x ───────────────────────────── record 3",
             "It is not in the log on disk",
         ]
     );

@@ -97,7 +97,14 @@ fn finished(call: &str, exit: i32, ms: u64, output: &str) -> Value {
 
 fn asking(call: &str, line: &str) -> Value {
     json!({"type": "permission.requested", "permission_id": "p", "call_id": call, "line": line,
-        "items": []})
+    "items": [
+        {"kind": "command", "words": ["./reset", null], "verdict": "ask",
+            "cause": {"type": "mode", "mode": "manual"}},
+        {"kind": "command", "words": ["ls"], "verdict": "allow",
+            "cause": {"type": "entry", "entry": "ls"}},
+        {"kind": "file", "path": "/etc/hosts", "access": "write", "verdict": "ask",
+            "cause": {"type": "entry", "entry": "/etc/**", "source": "/work/servo.toml"}},
+    ]})
 }
 
 fn answering(answer: &str) -> Value {
@@ -479,6 +486,8 @@ fn a_commands_details_say_what_became_of_it() {
         &[
             "./reset staging",
             "# You were asked, and said no",
+            "Servo asked because the permission mode is manual, and no entry covers ./reset …; \
+             and the entry \"/etc/**\" in /work/servo.toml asks about writing /etc/hosts.",
             "Answered = 10:00:16, after 3.0s",
             "# What the agent was told",
             "It is too risky",

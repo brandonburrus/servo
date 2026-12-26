@@ -9,7 +9,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
-use super::lay::{Act, Ink, Layout, Strip, Way};
+use super::lay::{self, Act, Ink, Layout, Strip, Way};
 use super::{BESIDE, Browser, Raw, Shape, Spot, Zone};
 use crate::list::{GAP, cells, fit, seam};
 use crate::palette_style::PaletteStyle;
@@ -609,27 +609,18 @@ impl Pen<'_> {
         let Some(row) = browser.row(browser.at) else {
             return layout;
         };
-        let bold = |text: String| {
-            (
-                text,
-                Ink {
-                    role: Role::Prose,
-                    bold: true,
-                },
-            )
-        };
         let faint = Ink {
             role: Role::Faint,
             bold: false,
         };
         let title = row.title.as_ref().unwrap_or(&row.text);
         let title = fit(title, width.saturating_sub(cells(&row.at) + GAP));
-        let gap = width.saturating_sub(cells(&title) + cells(&row.at));
-        layout.push(vec![
-            bold(title),
-            (" ".repeat(gap), faint),
-            (row.at.clone(), faint),
-        ]);
+        let clock = match row.at.as_str() {
+            "" => String::new(),
+            at => format!(" {at}"),
+        };
+        let line = lay::rule(cells(&title), width.saturating_sub(cells(&clock)));
+        layout.push(vec![(title, lay::bold(lay::HEADED)), line, (clock, faint)]);
         if row.within != browser.within
             && let Some(level) = row.within
         {

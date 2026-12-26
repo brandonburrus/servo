@@ -915,9 +915,17 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     }
     let keys = control_hints(view)
         .iter()
-        .map(|hint| hint_piece(palette, hint))
+        .map(|hint| {
+            let piece = hint_piece(palette, hint);
+            let sheds = view.page.and_then(Pager::browser).is_some()
+                && !hint.keys.iter().any(|key| Browser::keeps(key));
+            match sheds {
+                true => RightPiece::sheds_first(piece),
+                false => RightPiece::durable(piece),
+            }
+        })
         .collect();
-    draw_row(frame, area, GAP, left, keys);
+    draw_row_inner(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
