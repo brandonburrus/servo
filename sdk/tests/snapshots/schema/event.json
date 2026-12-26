@@ -3956,6 +3956,35 @@
       "description": "Names one queued message, so it can be taken back.",
       "type": "string"
     },
+    "QueuedFile": {
+      "description": "A file attached to a message that waits, told without its bytes.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "How large it is. 0 when the session no longer has it.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "kind": {
+          "description": "Its media type, such as `image/png`.",
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The hash of its bytes in lower-case hex, by which a surface knows a file it sent.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "QueuedInput": {
       "description": "One message that waits for the session to read it.",
       "type": "object",
@@ -3972,6 +4001,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
           }
         },
         "id": {
@@ -4452,6 +4488,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
           }
         },
         "id": {
