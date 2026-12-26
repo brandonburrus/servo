@@ -49,6 +49,7 @@ use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
+use crate::pictures;
 use crate::queue::{End, Labelled};
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
@@ -159,6 +160,8 @@ pub(crate) struct View<'a> {
     /// (`Option+Enter` on a Mac), which every terminal sends as its own key, and the
     /// send control draws no word, because it could not follow the key.
     pub(crate) enhanced_keys: bool,
+    /// The size of a cell, in a terminal that shows pictures.
+    pub(crate) pictures: Option<pictures::Cell>,
     /// Whether Ctrl or Alt is held, which makes `Enter` the alternate submit.
     pub(crate) alternate_held: bool,
     /// The keys the status row and a picker's edge teach.
@@ -380,6 +383,7 @@ impl<'a> From<&'a App> for View<'a> {
             opens: app.queue.opens(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
+            pictures: pictures::cell(),
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
             keybinds: match up {
@@ -1847,7 +1851,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     };
     let mut rendered = cache.borrow_mut();
-    let ink = Ink::new(view.palette);
+    let mut ink = Ink::new(view.palette);
+    ink.pictures = view
+        .pictures
+        .and_then(|cell| pictures::Room::new(cell, frame.area().height));
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
     let layout = units(view.blocks, view.transcript);
     let busy = view.status.busy();
@@ -2341,6 +2348,8 @@ struct Ink {
     /// The page painted under the frame, which a command's own colours also
     /// answer to.
     page: Option<Rgb>,
+    /// What the pictures of a message may take, in a terminal that shows them.
+    pictures: Option<pictures::Room>,
 }
 
 impl Ink {
@@ -2361,6 +2370,7 @@ impl Ink {
                 Paint::Background(Tone::Rgb(r, g, b)) => Some((r, g, b)),
                 _ => None,
             },
+            pictures: None,
         }
     }
 }
@@ -4610,6 +4620,11 @@ fn user_lines(
     // the line carried rather than something its author wrote.
     for attachment in attachments {
         out.push(attached(attachment, width, ink));
+        if let (Some(path), Some(room)) = (&attachment.kept, ink.pictures) {
+            for row in pictures::rows(path, width.saturating_sub(MARK), room) {
+                out.push(Line::from(vec![Span::raw(" ".repeat(MARK)), row]));
+            }
+        }
     }
     // The files the line named with `@` went to the model beside it as text,
     // and the reader gets a row each rather than their text, in the same

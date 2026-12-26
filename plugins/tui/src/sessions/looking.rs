@@ -192,7 +192,7 @@ async fn read(library: &dyn SessionLibrary, id: &SessionId) -> Result<Seen> {
             let (app, events) = crate::joining::join(&*session, None, &[]).await?;
             Seen::Runs(Box::new(app), session, events)
         }
-        servo_agent_sdk::Preview::Stored(page) => Seen::Stored(Box::new(stored(page))),
+        servo_agent_sdk::Preview::Stored(page) => Seen::Stored(Box::new(stored(id, page))),
         _ => {
             return Err(servo_agent_sdk::Error::Invalid(
                 "this surface does not know how to show the session".to_owned(),
@@ -202,8 +202,9 @@ async fn read(library: &dyn SessionLibrary, id: &SessionId) -> Result<Seen> {
 }
 
 /// A session that nothing runs, from the last of what it has said.
-fn stored(page: HistoryPage) -> App {
+fn stored(id: &SessionId, page: HistoryPage) -> App {
     let mut app = App::new(String::new(), History::at(None));
+    app.folder = crate::pictures::folder(None, id);
     // Nobody can be asked for what comes before.
     let page = HistoryPage::new(page.events, false);
     app.joins(Moment::new(page, 0), Vec::new(), &[]);

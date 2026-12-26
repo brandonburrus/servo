@@ -50,8 +50,8 @@ fn the_image_takes_the_place_that_was_held_for_it_while_typing_goes_on() {
     assert_eq!(app.input.text(), "look at [Reading the clipboard] ");
     types(&mut app, "now");
     assert_eq!(clipboard(&mut app), [], "one is being read");
-    app.read_came(reads[0], Read::Files(vec![png("Pasted image 1.png")]));
-    assert_eq!(app.input.text(), "look at [Image: Pasted image 1.png] now");
+    app.read_came(reads[0], Read::Files(vec![png("pasted-1.png")]));
+    assert_eq!(app.input.text(), "look at [Image: pasted-1.png] now");
     assert_eq!(app.input.cursor(), app.input.text().len());
     assert_eq!(app.input.draft().words(), "look at now");
 }
