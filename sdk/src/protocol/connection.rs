@@ -27,9 +27,9 @@ use crate::frontend::{
     SwitchTo, Switched,
 };
 use crate::manager::Presentation;
-use crate::offers::ModelOffers;
+use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
-use crate::permissions::{PermissionAnswer, PermissionReport};
+use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
     PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
@@ -157,6 +157,7 @@ methods! {
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
         Apply => "apply" -> ConfigApplied,
+        CheckPermissions => "permissions.check" -> PermissionCheck,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -175,6 +176,7 @@ methods! {
         Stop => "stop" -> EmptyResult,
         AskParams => "ui.ask" -> AskResult,
         PickParams => "ui.pick" -> PickResult,
+        PickModel => "ui.model" -> ModelPicked,
         ShowPage => "ui.page" -> EmptyResult,
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
@@ -870,6 +872,21 @@ pub struct Reload {}
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Apply {}
+
+/// Ask what would happen to a line if the model ran it now. Nothing of it is run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckPermissions {
+    pub line: String,
+}
+
+impl CheckPermissions {
+    #[must_use]
+    pub fn new(line: impl Into<String>) -> Self {
+        Self { line: line.into() }
+    }
+}
 
 /// Answer the one request it names. A request that is not pending is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1722,6 +1739,37 @@ impl Aside {
         with_text => text: Option<String>,
         with_error => error: Option<String>,
     );
+}
+
+/// Show the models a slash command offers, and answer with the one the person chose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PickModel {
+    pub offers: ModelOffers,
+}
+
+impl PickModel {
+    #[must_use]
+    pub const fn new(offers: ModelOffers) -> Self {
+        Self { offers }
+    }
+}
+
+/// The model the person chose, or none when they backed out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ModelPicked {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<ModelPick>,
+}
+
+impl ModelPicked {
+    #[must_use]
+    pub const fn new(pick: Option<ModelPick>) -> Self {
+        Self { pick }
+    }
 }
 
 /// Show a page, and answer once the person has closed it.

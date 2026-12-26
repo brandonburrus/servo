@@ -9,10 +9,23 @@
   general shape, for `#` references later ([plugin system](tech/plugin-system.md#other-contribution-traits)).
 - Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
   [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
+- The owner chooses the permission reviewer with `r` on Auto in `/permissions`, or with `servo provider add --reviewer`, and
+  is told who receives the commands first (`F179`, [auto permissions](tech/auto-permissions.md#choosing-the-reviewer)). They approved
+  the mock with Jev 1.16 as the one offered, and the SDK's `ProviderAdmin::reviewers`.
+- A held-back command [names what the reviewer is surest of](tech/auto-permissions.md#when-a-command-is-flagged), not the first
+  kind of harm in the list: a forced push read as losing work at 49% while rewriting history stood at 97%.
+- The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
+  `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
+  `jev-1.13`.
+- `/permissions` is a page where the owner changes the mode and their rules and checks a command, and `/sandbox` opens
+  its last part (`S837`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
+  [wire](tech/protocols.md), and reviews and reruns say when they were.
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
   [editing from /inspect](tech/inspect-editing.md) had planned.
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.

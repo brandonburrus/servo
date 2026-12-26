@@ -270,8 +270,8 @@ pub use paths::{
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
-    ProjectMode, ReviewedLine, ReviewerReport,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -299,7 +299,8 @@ pub use provider::{
 #[cfg(feature = "plugin")]
 pub use providers::{
     ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
-    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, ReviewerChoice,
+    ReviewerChoices, SetupKey,
 };
 #[cfg(feature = "plugin")]
 pub use reference::{Reference, ReferenceSource};

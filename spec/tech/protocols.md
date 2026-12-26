@@ -319,6 +319,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `set` | `{"model": …}`, `{"effort": …}` (null clears it), `{"name": …}`, or `{"mode": …}` (a [permission mode](permissions.md#modes)) | `{}` |
 | `reload` | none | the `ReloadReport` |
 | `apply` | none | `when`: `now` with the `ReloadReport`, or `after_turn`. What a change to config needs to [apply at once](plugin-system.md#session-api) |
+| `permissions.check` | `line` | `verdict`, `reviewed?`, `unreadable?`, `parts?` [`{text, access?, verdict, cause?}`]. What would become of the line, [without running it](permissions.md#checking-a-command) |
 | `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
 | `answer` | `permission_id`, and `answer`: `"once"`, `{"session": [glob]}`, `{"always": [glob]}`, or `{"deny": {"reason"?}}`. A glob is `kind` (`command`\|`file`), `pattern`, and for a file its `access` | `{}`. The first answer counts: see "Permission answers" below |
 | `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended, and `done?` when it said with `FrontendServices::done` that it did its work. One at a time for each client |
@@ -343,6 +344,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol). A `ui.warn` right before the `state` that says `ended` is what was wrong with how the session ended |
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
 | `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
+| `ui.model` | asked | `offers`, as `session.models` answers them, with `role` when the model is not for the conversation. Answered with `pick?` {`model`, `effort?`, `save_default?`}, and with nothing when the person backed out |
 | `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. With `open` the command goes on while the page is up, and takes `page.act`. Answered when it is closed |
 | `ui.page.show` | told | `page_id`, `title`, `content`: another page in place of one that is `open`. Without `content` the command is done with the page, and it closes |
 | `ui.page.say` | told | `page_id`, `text`: a line on a page that is `open` |
