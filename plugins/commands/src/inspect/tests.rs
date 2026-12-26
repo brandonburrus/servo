@@ -837,11 +837,6 @@ fn other_records_are_told_in_words() {
             false,
         ),
         (
-            json!({"type": "context.edit", "op": "drop", "msg_ids": ["m"]}),
-            "Left 1 message out of what the model is sent",
-            false,
-        ),
-        (
             json!({"type": "message.queued", "queue_id": "q", "text": "later"}),
             "Message that waits: later",
             false,
@@ -1348,4 +1343,449 @@ fn a_command_that_ran_says_what_let_it() {
         .iter()
         .filter(|part| matches!(part, PagePart::Heading { text, .. } if text == "Permission"));
     assert_eq!(headings.count(), 0, "the review says it");
+}
+
+/// The first row after the ones every session has.
+const OWN: usize = 3;
+
+/// A session of `steps`, the first of which is at [`OWN`].
+fn having(steps: Vec<InspectedStep>) -> Book {
+    let mut all = vec![created(), prompt(), tools()];
+    all.extend(steps);
+    let mut inspection = inspection();
+    inspection.steps = all;
+    Book::new(inspection, &prices(), None)
+}
+
+fn sent_as(typed: &str, content: Value) -> InspectedStep {
+    let said = json!({"type": "user.message", "msg_id": "m", "typed": typed, "content": content});
+    let whole = content.as_array().and_then(|parts| parts.last());
+    let whole = whole.and_then(|part| part["text"].as_str()).expect("text");
+    step(StepKind::Message, whole, vec![(2, said)])
+}
+
+/// A message shows what the person typed, and what Servo sent with it below that.
+#[test]
+fn a_message_shows_what_servo_added_apart() {
+    let file = "<file path=\"a.py\">\none\ntwo\n</file>";
+    let skill = "<skill name=\"notes\">\nWrite notes.\n</skill>";
+    let undone = "[checkpoints: the person ran /undo, and so on]";
+    let cases = [
+        (
+            "/notes 0.14 now",
+            format!("{skill}\n\nARGUMENTS: 0.14 now"),
+            "+ skill",
+            "Skill = notes, ~3 tokens\nWrite notes.\n",
+        ),
+        (
+            "/notes",
+            skill.to_owned(),
+            "+ skill",
+            "Skill = notes, ~3 tokens\nWrite notes.\n",
+        ),
+        (
+            "read @a.py",
+            format!("read @a.py\n\n{file}\n\n{file}\n\n{undone}"),
+            "+ 2 files, note",
+            "File = a.py, 2 lines, ~1 tokens\none\ntwo\nNote = from /undo\n[checkpoints:",
+        ),
+        (
+            "hello",
+            "hello\n\nIt is noon.".to_owned(),
+            "+ text",
+            "Text = ~2 tokens\nIt is noon.\n",
+        ),
+        // A hook put its own words in place of the person's.
+        ("hello", "goodbye".to_owned(), "+ text", "goodbye"),
+    ];
+    for (typed, whole, plus, says_added) in cases {
+        let image = json!({"type": "image", "media_type": "image/png", "blob": "sha256:aa",
+            "name": "shot.png"});
+        let book = having(vec![sent_as(
+            typed,
+            json!([image, {"type": "text", "text": whole}]),
+        )]);
+        let row = &book.browser().rows[OWN];
+        assert_eq!(row.text, typed);
+        assert_eq!(row.cells[0].text, plus, "{typed}");
+        let read = book.read(OWN, Sheet::Details);
+        let begins = format!("{typed}\n[shot.png]\n# Added by Servo: ");
+        assert!(words(&read).starts_with(&begins), "{}", words(&read));
+        says(&read, &[says_added]);
+        assert_eq!(book.find("shot"), [OWN]);
+    }
+}
+
+fn ending(at: u64, reason: &str, by: Value) -> (u64, Value) {
+    let mut event = json!({"type": "turn.finished", "turn_id": "t", "reason": reason});
+    if !by.is_null() {
+        event["stopped_by"] = by;
+    }
+    (at, event)
+}
+
+fn interrupted(mut finished: Value) -> Value {
+    finished["interrupted"] = json!(true);
+    finished["exit_code"] = Value::Null;
+    finished
+}
+
+/// A turn that ended early says who or what ended it, what was cut off, and how to go on.
+#[test]
+fn a_turn_that_ended_early_says_why() {
+    let limit = json!({"plugin": "budgeting", "reason": "budget reached: 2 of 2 requests",
+        "kind": "limit", "hint": "raise the limit"});
+    let hook = json!({"plugin": "command#1", "reason": "enough"});
+    let plugin = json!({"plugin": "acme", "reason": "enough"});
+    let cases: [(&str, Value, &str, &str); 5] = [
+        (
+            "interrupted",
+            Value::Null,
+            "You stopped it here",
+            "You interrupted it after 8.0s.\n# What was cut off\n■ Build it\n",
+        ),
+        (
+            "stopped",
+            limit,
+            "A limit stopped it here",
+            "Budget reached: 2 of 2 requests\n# How to go on\nRaise the limit\n\
+             # What stopped it\nPlugin = budgeting\n",
+        ),
+        (
+            "stopped",
+            hook,
+            "A hook stopped it here",
+            "Hook = command#1",
+        ),
+        ("stopped", plugin, "Plugin acme stopped it here", "Enough"),
+        (
+            "error",
+            Value::Null,
+            "An error ended it here",
+            "does not say",
+        ),
+    ];
+    for (reason, by, said, details) in cases {
+        let ran = interrupted(finished("c", 0, 4_000, ""));
+        let book = having(vec![
+            message("Go", 2, 10),
+            under(
+                command(
+                    3,
+                    "Build it",
+                    "make",
+                    vec![(5, started("c", "make")), (6, ran)],
+                ),
+                OWN,
+            ),
+            under(step(StepKind::End, "", vec![ending(10, reason, by)]), OWN),
+        ]);
+        let browser = book.browser();
+        assert_eq!(texts(&browser, "Problems"), ["Build it", said]);
+        let facts = &browser.rows[0].facts;
+        assert_eq!(facts.last().expect("a fact").text, "1 ended early");
+        says(&book.read(OWN + 2, Sheet::Details), &[details]);
+        says(
+            &book.read(OWN, Sheet::Details),
+            &["# Ended early\n", &format!(" {said}\n")],
+        );
+    }
+}
+
+/// The end of a turn that was only written down when the session was opened again is not
+/// something the person did, and neither is that of an agent's.
+#[test]
+fn a_turn_that_the_person_did_not_stop_does_not_say_they_did() {
+    let end = || {
+        step(
+            StepKind::End,
+            "",
+            vec![ending(10, "interrupted", Value::Null)],
+        )
+    };
+    let resumed = |at: u64| {
+        let event = json!({"type": "session.resumed", "recovered_events": 9,
+            "dropped_bytes": 0, "servo_version": "1.2.3", "system_prompt_sha256": "aa",
+            "system_prompt_blob": "sha256:aa"});
+        step(StepKind::Event, "", vec![(at, event)])
+    };
+    let said = |after| {
+        let steps = vec![message("Go", 2, 10), under(end(), OWN), resumed(after)];
+        having(steps).browser().rows[OWN + 1].text.clone()
+    };
+    assert_eq!(said(10), "Servo was closed here");
+    assert_eq!(said(60), "You stopped it here");
+    let mut inspection = agents();
+    inspection.agents[0].steps.push(end());
+    let book = Book::new(inspection, &prices(), None);
+    row_of(&book.browser(), "It was stopped here");
+}
+
+/// A request that failed for good says what the provider said, and each try.
+#[test]
+fn a_turn_that_a_request_failed_for_lists_the_tries() {
+    let warned = || {
+        json!({"type": "session.warning", "code": "turn.failed", "message": "the turn broke",
+            "hint": "try later"})
+    };
+    let retry = json!({"type": "model.retry", "req_id": "r", "attempt": 1,
+        "error_kind": "overloaded", "status": 529, "retry_in_ms": 1_500});
+    let error = json!({"type": "model.error", "req_id": "r", "error_kind": "overloaded",
+        "status": 529, "message": "the provider is busy"});
+    let end = step(
+        StepKind::End,
+        "",
+        vec![
+            (3, retry),
+            (5, error),
+            ending(6, "error", Value::Null),
+            (7, warned()),
+        ],
+    );
+    let book = having(vec![message("Go", 2, 6), under(end, OWN)]);
+    assert_eq!(
+        book.browser().rows[OWN + 1].text,
+        "A failed request ended it here"
+    );
+    says(
+        &book.read(OWN + 1, Sheet::Details),
+        &[
+            "The provider is busy\n# How to go on\nTry later\n# Tries\n",
+            "Try 1 = overloaded (529), tried again after 1.5s\n",
+            "Try 2 = overloaded (529), and gave up\n",
+        ],
+    );
+    let other = step(
+        StepKind::End,
+        "",
+        vec![ending(6, "error", Value::Null), (7, warned())],
+    );
+    let book = having(vec![message("Go", 2, 6), under(other, OWN)]);
+    says(
+        &book.read(OWN + 1, Sheet::Details),
+        &["The turn broke\n# How to go on\nTry later\n"],
+    );
+}
+
+fn hooked(point: &str, name: &str, outcome: &str, reason: Option<&str>) -> Value {
+    let mut event = json!({"type": "hook.completed", "event": point, "handler": name,
+        "outcome": outcome, "duration_ms": 12});
+    if let Some(reason) = reason {
+        event["reason"] = json!(reason);
+    }
+    event
+}
+
+/// A command that a hook refused says so, apart from one that a plugin blocked, and each hook
+/// that ran is on the command.
+#[test]
+fn a_command_says_what_the_hooks_did() {
+    let vetoed = json!({"type": "tool.vetoed", "call_id": "c", "plugin": "command#0",
+        "reason": "it is generated"});
+    let refused = command(
+        3,
+        "Write it",
+        "sed",
+        vec![
+            (
+                5,
+                hooked(
+                    "tool_before",
+                    "command#0",
+                    "denied",
+                    Some("it is generated"),
+                ),
+            ),
+            (6, vetoed),
+        ],
+    );
+    let ran = command(
+        7,
+        "Read it",
+        "cat a",
+        vec![
+            (9, hooked("tool_before", "command#0", "continued", None)),
+            (10, started("c", "cat a")),
+            (
+                11,
+                hooked("tool_after", "http#1", "error", Some("no answer")),
+            ),
+            (12, finished("c", 0, 5, "a")),
+        ],
+    );
+    let book = having(vec![
+        message("Go", 2, 12),
+        under(refused, OWN),
+        under(ran, OWN),
+    ]);
+    let browser = book.browser();
+    let rows = listed(&browser, "Everything");
+    assert_eq!(rows[OWN + 1].1, ["Hook said no"]);
+    assert!(
+        browser.rows[0]
+            .facts
+            .iter()
+            .any(|fact| fact.text == "1 refused")
+    );
+    let read = book.read(OWN + 1, Sheet::Details);
+    says(
+        &read,
+        &[
+            "# A hook said no\nHook = command#0, before the command, 12ms\n\
+           # What the agent was told\nit is generated\n",
+        ],
+    );
+    assert!(!words(&read).contains("# Hooks"));
+    says(
+        &book.read(OWN + 2, Sheet::Details),
+        &["# Hooks: 2 ran\nBefore = command#0, 12ms\nAfter = http#1, 12ms, error: no answer\n"],
+    );
+}
+
+/// A host that the sandbox blocked is on the command that asked for it, once for each host,
+/// and a problem even when the command went on.
+#[test]
+fn a_command_says_which_hosts_were_blocked() {
+    let denied = |host: &str| {
+        json!({"type": "plugin.event", "plugin": "sandbox", "kind": "network.denied",
+            "data": {"command_id": "c", "host": host, "port": 443,
+                "reason": "not on allowlist"}})
+    };
+    let fetch = command(
+        3,
+        "Fetch it",
+        "curl a.test || true",
+        vec![
+            (5, started("c", "curl a.test || true")),
+            (6, denied("a.test")),
+            (7, denied("a.test")),
+            (8, denied("b.test")),
+            (9, finished("c", 0, 5, "")),
+        ],
+    );
+    let book = having(vec![message("Go", 2, 12), under(fetch, OWN)]);
+    let bad = listed(&book.browser(), "Problems");
+    assert_eq!(bad[0].1, ["2 hosts blocked", "5ms", "✓"]);
+    says(
+        &book.read(OWN + 1, Sheet::Details),
+        &["# Blocked by the sandbox\nHost = a.test, port 443\n\
+           Why = It is not on the allowlist\nHost = b.test, port 443\n\
+           Why = It is not on the allowlist\nTo let commands reach a host,"],
+    );
+}
+
+/// A script lists the Servo commands it called and how each ended. A command that is one
+/// itself does not list itself.
+#[test]
+fn a_script_says_what_it_called() {
+    let called = |id: &str, words: &[&str]| {
+        json!({"type": "command.invoked", "call_id": "c", "invocation_id": id,
+            "name": words[0], "argv": words[1..]})
+    };
+    let ended = |id: &str, code: i32| {
+        json!({"type": "command.finished", "invocation_id": id, "exit_code": code,
+            "duration_ms": 40})
+    };
+    let line = "linear get A; linear get B\nagent start \"look around\"";
+    let script = command(
+        3,
+        "Ask around",
+        line,
+        vec![
+            (5, started("c", line)),
+            (6, called("i1", &["linear", "get", "A"])),
+            (7, ended("i1", 0)),
+            (8, called("i2", &["linear", "get", "B"])),
+            (9, ended("i2", 1)),
+            (10, called("i3", &["agent", "start", "look around"])),
+            (11, finished("c", 0, 5, "")),
+        ],
+    );
+    let alone = command(
+        12,
+        "Ask once",
+        "linear get A",
+        vec![
+            (14, started("c", "linear get A")),
+            (15, called("i4", &["linear", "get", "A"])),
+            (16, ended("i4", 0)),
+            (17, finished("c", 0, 5, "")),
+        ],
+    );
+    let book = having(vec![
+        message("Go", 2, 20),
+        under(script, OWN),
+        under(alone, OWN),
+    ]);
+    let rows = listed(&book.browser(), "Everything");
+    assert_eq!(rows[OWN + 1].1, ["3 calls", "5ms", "✓"]);
+    assert_eq!(rows[OWN + 2].1, ["5ms", "✓"]);
+    says(
+        &book.read(OWN + 1, Sheet::Details),
+        &[
+            "# What it called: 3 Servo commands, 1 failed\n✓ linear get A  40ms\n\
+           ✗ linear get B  exit 1, 40ms\n· agent start 'look around'  no result\n",
+        ],
+    );
+    assert!(!words(&book.read(OWN + 2, Sheet::Details)).contains("called"));
+}
+
+/// Messages that were dropped, and thinking that the provider refused, are said in one step
+/// that leads to what is not sent any more, and back.
+#[test]
+fn what_was_dropped_says_so() {
+    let asked = json!({"type": "command.invoked", "call_id": "c", "invocation_id": "i",
+        "name": "context", "argv": ["drop", "m"]});
+    let edit = json!({"type": "context.edit", "op": "drop", "msg_ids": ["m"]});
+    let retry = json!({"type": "model.retry", "req_id": "r", "attempt": 1,
+        "error_kind": "http_status", "status": 400, "retry_in_ms": 0, "message": "bad signature"});
+    let refused = json!({"type": "thinking.dropped", "req_id": "r", "through": "m"});
+    let mut thought = step(StepKind::Thinking, "Hm", vec![]);
+    let mut ran = command(
+        3,
+        "Look",
+        "ls",
+        vec![(5, started("c", "ls")), (6, finished("c", 0, 5, ""))],
+    );
+    thought.replaced_by = Some(OWN + 5);
+    ran.replaced_by = Some(OWN + 4);
+    let drop = command(
+        7,
+        "Drop it",
+        "context drop m",
+        vec![
+            (9, started("c", "context drop m")),
+            (10, asked),
+            (12, finished("c", 0, 5, "")),
+        ],
+    );
+    let mut dropped = step(StepKind::Event, "", vec![(11, edit)]);
+    dropped.replaced_bytes = 400;
+    let refusal = step(StepKind::Event, "", vec![(13, retry), (14, refused)]);
+    let mut steps = vec![message("Go", 2, 20)];
+    steps.extend([thought, ran, drop, dropped, refusal].map(|step| under(step, OWN)));
+    let book = having(steps);
+    let browser = book.browser();
+    let rows = listed(&browser, "Everything");
+    assert_eq!(rows[OWN + 4].0, "Dropped 1 step");
+    assert_eq!(rows[OWN + 4].1, ["~100 fewer tokens"]);
+    assert_eq!(rows[OWN + 5].0, "Thinking before this is no longer sent");
+    assert_eq!(rows[OWN + 5].1, ["1 step"]);
+    assert_eq!(texts(&browser, "Problems"), Vec::<String>::new());
+    says(
+        &book.read(OWN + 4, Sheet::Details),
+        &["still here\n$ Look\n# Asked for by\n$ Drop it\n"],
+    );
+    says(
+        &book.read(OWN + 5, Sheet::Details),
+        &["still here\n◌ Hm\n# What the provider said\nError = http status (400)\nbad signature"],
+    );
+    says(
+        &book.read(OWN + 2, Sheet::Details),
+        &["No longer sent to the model.\nIt was dropped at 10:00:11 ›\nls"],
+    );
+    says(
+        &book.read(OWN + 1, Sheet::Details),
+        &["The provider refused it at 10:00:13 ›\nHm"],
+    );
 }

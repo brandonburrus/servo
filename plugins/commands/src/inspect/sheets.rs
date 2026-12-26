@@ -4,12 +4,14 @@ use serde_json::Value;
 use servo_agent_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
     Message, PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role,
-    SentRequest, Sheet, StepKind, ToolDefinition, TurnReason, protocol::ExecOutcome,
+    SentRequest, Sheet, StepKind, ToolDefinition, protocol::ExecOutcome,
 };
 
+use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
 use super::book::{AGENT, Book, Log, leads};
-use super::compaction;
+use super::compaction::{self, Unsent};
 use super::figures::{Figures, Span, Spent, covered, many, money, share, time, tokens};
+use super::message;
 use super::permissions::{asked_because, decided, ran_because, reviewed, who};
 use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
 use crate::system_prompt::pieces;
@@ -52,10 +54,20 @@ impl Book {
                 if cut_off(step) {
                     parts.push(PagePart::note("It was interrupted here"));
                 }
+                parts.extend(hooks(step));
+                self.costs(&mut parts, row, log, step);
+                parts
+            }
+            StepKind::End => {
+                let mut parts = self.ending_details(row, log, step);
+                parts.extend(hooks(step));
                 self.costs(&mut parts, row, log, step);
                 parts
             }
             _ => {
+                if let Some(unsent) = Unsent::of(step) {
+                    return self.unsent_details(row, log, step, &unsent);
+                }
                 let mut parts = vec![PagePart::text(told(step).text)];
                 let reviews = step.events.iter();
                 parts.extend(reviews.flat_map(|event| reviewed(&event.payload, true)));
@@ -250,7 +262,11 @@ impl Book {
                 |agent| format!("Agent {}", self.logs[agent + 1].label),
             ),
             StepKind::Message => said(step, false, |id| self.called(log, id)).text,
-            StepKind::Event => told(step).text,
+            StepKind::End => self.ending(row).0,
+            StepKind::Event => match Unsent::of(step) {
+                Some(unsent) => self.unsent(row, &unsent),
+                None => told(step).text,
+            },
             StepKind::Compaction => self.compacted(row, step),
             _ => first(&step.text),
         }
@@ -271,7 +287,8 @@ impl Book {
     }
 
     fn message_details(&self, row: usize, log: &Log, step: &InspectedStep) -> Vec<PagePart> {
-        let mut parts = vec![PagePart::text(step.text.clone())];
+        let mut parts =
+            message::details(step).unwrap_or_else(|| vec![PagePart::text(step.text.clone())]);
         for event in &step.events {
             match &event.payload {
                 EventPayload::UserMessage { steered: true, .. }
@@ -285,22 +302,11 @@ impl Book {
                         }
                     }
                 }
-                EventPayload::TurnFinished {
-                    reason, stopped_by, ..
-                } if *reason != TurnReason::Completed => {
-                    let (what, tone) = match reason {
-                        TurnReason::Interrupted => ("The turn was interrupted", Role::Warn),
-                        TurnReason::Error => ("The turn ended with an error", Role::Alert),
-                        _ => ("The turn was stopped", Role::Warn),
-                    };
-                    parts.push(toned(what, tone));
-                    if let Some(by) = stopped_by {
-                        parts.push(PagePart::text(by.reason.clone()));
-                    }
-                }
                 _ => {}
             }
         }
+        parts.extend(self.ended_early(row));
+        parts.extend(hooks(step));
         let rows = self.turn(row);
         let sum = self.sum(&rows);
         let took = self.took(row);
@@ -404,11 +410,13 @@ impl Book {
             Outcome::Interrupted(ran) => {
                 result(&mut parts, "Interrupted".to_owned(), ran, Role::Warn);
             }
-            Outcome::Blocked | Outcome::Held | Outcome::Refused => {}
+            Outcome::Blocked | Outcome::Hooked | Outcome::Held | Outcome::Refused => {}
             Outcome::Waiting => parts.push(toned("It waits for your answer", Role::Warn)),
             Outcome::Open => parts.push(toned("It has no result yet", Role::Dim)),
             Outcome::NotRun => parts.push(toned("It was not run", Role::Dim)),
         }
+        parts.extend(blocked_details(step));
+        parts.extend(called_details(&calls(step, self.lines[row].as_deref())));
         let mut from = None;
         let mut judged = false;
         // Why Servo asked, until the answer that it stands under is known.
@@ -495,6 +503,15 @@ impl Book {
                 EventPayload::ToolStarted { allowed: by, .. } => allowed = Some(by.as_ref()),
                 EventPayload::ToolVetoed { plugin, reason, .. } => {
                     judged = true;
+                    if matches!(outcome, Outcome::Hooked)
+                        && let Some((hook, took, _)) = refused_by(step)
+                    {
+                        parts.push(toned("A hook said no", Role::Alert));
+                        parts.push(PagePart::field(
+                            "Hook",
+                            format!("{hook}, before the command, {}", time(took)),
+                        ));
+                    }
                     if matches!(outcome, Outcome::Blocked) {
                         parts.push(toned("Blocked, not run", Role::Warn));
                         parts.push(PagePart::field(
@@ -519,6 +536,7 @@ impl Book {
                 None => PagePart::note("The log does not say why it ran without a question"),
             });
         }
+        parts.extend(hooks(step));
         self.repeats(&mut parts, row, judged || outcome.is_problem());
         parts
     }
@@ -989,7 +1007,7 @@ pub(super) fn fold(
 }
 
 /// What a message says, with the name of each file where it stands.
-fn contents(parts: &mut Vec<PagePart>, content: &[ContentPart]) {
+pub(super) fn contents(parts: &mut Vec<PagePart>, content: &[ContentPart]) {
     for part in content {
         parts.push(match part {
             ContentPart::Text { text } => PagePart::text(text.clone()),
@@ -1116,7 +1134,7 @@ fn ran(lines: &mut Vec<PagePart>, step: &InspectedStep, ran: &ExecOutcome) {
     }
 }
 
-fn cut_off(step: &InspectedStep) -> bool {
+pub(super) fn cut_off(step: &InspectedStep) -> bool {
     step.events.iter().any(|event| {
         matches!(
             event.payload,

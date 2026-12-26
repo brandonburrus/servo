@@ -1320,7 +1320,11 @@ its rules hold here, with these of its own:
   agent's name is in the paste tone, which no other words on the page have.
 - **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
   it, so that the steps one summary replaced read as one stretch. Its mark and how it came
-  out keep their tone. A compaction is `▰` in the steer tone, and `▲` when it failed.
+  out keep their tone. A compaction or a drop is `▰` in the steer tone,
+  refused thinking is `▰` in the `WARN` tone, and a compaction that failed is `▲`.
+- **A turn that ended early says so at its end,** in a row of its own: `■` for one that was
+  stopped and `✗` for one that failed. What Servo added to a message is `FAINT` at the end of
+  its row (`+ skill`), and never in the words of the person.
 - **The status row has the keys**, since the top edge has the totals. When they do not all
   fit, `Enter`, `Tab`, `/` and `Esc` stay the longest.
 - **A heading in the details is never in the ink of what it heads.** It is bold in the steer

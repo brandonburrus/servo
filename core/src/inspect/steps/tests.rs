@@ -505,3 +505,138 @@ async fn a_step_says_which_summary_took_its_place() {
         "four".len() + "first summary".len()
     );
 }
+
+fn hook(point: &str, name: &str) -> Value {
+    json!({"type": "hook.completed", "event": point, "handler": name, "outcome": "continued",
+        "duration_ms": 1})
+}
+
+fn over(reason: &str) -> Value {
+    json!({"type": "turn.finished", "turn_id": "t1", "reason": reason})
+}
+
+fn begun() -> Value {
+    json!({"type": "turn.started", "turn_id": "t1"})
+}
+
+/// A hook and a blocked host are on the command they are about, whatever ran beside it, and
+/// a hook that nothing was heard of after is on the last step.
+#[tokio::test]
+async fn a_hook_is_on_the_step_it_was_about() {
+    let denied = |call: &str| {
+        json!({"type": "plugin.event", "plugin": "sandbox", "kind": "network.denied",
+            "data": {"command_id": call, "host": "a.test", "port": 443, "reason": "no"}})
+    };
+    let events = log(vec![
+        created("s"),
+        hook("user_message", "command#0"),
+        said("m1", "go"),
+        begun(),
+        hook("turn_start", "command#1"),
+        request("r1", 1),
+        response(
+            "r1",
+            "m2",
+            json!([call("c1", "ls", "First"), call("c2", "pwd", "Second")]),
+        ),
+        hook("tool_before", "command#2"),
+        started("c1"),
+        hook("tool_before", "command#2"),
+        started("c2"),
+        denied("c1"),
+        denied("nobody"),
+        hook("tool_after", "command#3"),
+        finished("c1"),
+        finished("c2"),
+        hook("tool_before", "command#2"),
+        over("completed"),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let bodies: Vec<_> = told(&steps).into_iter().skip(3).collect();
+    assert_eq!(
+        bodies,
+        [
+            (StepKind::Message, "go", vec![2, 3, 4, 5, 18]),
+            (StepKind::Command, "First", vec![6, 7, 8, 9, 12, 14, 15]),
+            (StepKind::Command, "Second", vec![6, 7, 10, 11, 13, 16, 17]),
+        ]
+    );
+}
+
+/// A turn that did not come to its own end has a step that says so, under the message that
+/// opened it. One that a request failed for has the tries at it.
+#[tokio::test]
+async fn a_turn_that_ended_early_has_a_step_for_it() {
+    let retry = json!({"type": "model.retry", "req_id": "r2", "attempt": 1,
+        "error_kind": "overloaded", "retry_in_ms": 10});
+    let error = json!({"type": "model.error", "req_id": "r3", "error_kind": "overloaded",
+        "message": "busy"});
+    let events = log(vec![
+        created("s"),
+        said("m1", "one"),
+        begun(),
+        over("interrupted"),
+        said("m2", "two"),
+        begun(),
+        request("r2", 1),
+        retry,
+        request("r3", 2),
+        error,
+        over("error"),
+        json!({"type": "session.warning", "code": "turn.failed", "message": "busy"}),
+        said("m3", "three"),
+        begun(),
+        over("completed"),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let bodies: Vec<_> = told(&steps).into_iter().skip(3).collect();
+    assert_eq!(
+        bodies,
+        [
+            (StepKind::Message, "one", vec![2, 3, 4]),
+            (StepKind::End, "", vec![4]),
+            (StepKind::Message, "two", vec![5, 6, 11]),
+            (StepKind::End, "", vec![7, 8, 9, 10, 11, 12]),
+            (StepKind::Message, "three", vec![13, 14, 15]),
+        ]
+    );
+    let ends = of(&steps, StepKind::End);
+    assert_eq!((ends[0].under, ends[1].under), (Some(3), Some(5)));
+    assert_eq!(ends[1].request, Some(9));
+}
+
+/// A message that was dropped and a thought that the provider refused say from which step on
+/// they are not sent. The try that was refused is part of that step.
+#[tokio::test]
+async fn a_step_says_what_took_it_out_without_a_summary() {
+    let thought = |text: &str| json!({"type": "reasoning", "text": text});
+    let reply = |text: &str| json!({"type": "text", "text": text});
+    let events = log(vec![
+        created("s"),
+        said("m1", "one!"),
+        response("r1", "m2", json!([thought("hm"), reply("yes")])),
+        edit("drop", &["m1"], None),
+        json!({"type": "model.retry", "req_id": "r2", "attempt": 1,
+            "error_kind": "http_status", "status": 400, "retry_in_ms": 0}),
+        json!({"type": "thinking.dropped", "req_id": "r2", "through": "m2"}),
+        response("r3", "m3", json!([thought("so"), reply("done")])),
+        edit("summarize", &["m1", "m2"], Some("s")),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let at = |seq: u64| {
+        let has = |step: &InspectedStep| step.records.iter().any(|record| record.seq == seq);
+        steps.iter().position(has).expect("a step")
+    };
+    let by = |text: &str| {
+        let step = steps.iter().find(|step| step.text == text);
+        step.expect("a step").replaced_by
+    };
+    let (dropped, refused, summed) = (at(4), at(5), at(8));
+    assert_eq!(at(6), refused);
+    assert_eq!(by("one!"), Some(dropped));
+    assert_eq!(steps[dropped].replaced_bytes, "one!".len());
+    assert_eq!(steps[dropped].replaced_by, None);
+    assert_eq!(by("yes"), Some(summed));
+    assert_eq!(by("so"), None);
+    assert_eq!(by("hm"), Some(refused));
+}

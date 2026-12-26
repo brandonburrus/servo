@@ -271,7 +271,7 @@ pub use protocol::*;
 #[cfg(feature = "plugin")]
 pub use provider::{
     EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
-    redacted_url,
+    redacted_url, secret_header_values,
 };
 #[cfg(feature = "plugin")]
 pub use providers::{

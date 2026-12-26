@@ -943,9 +943,13 @@ An `Inspection` also has the session as steps:
 - `steps` is everything the session did, in order, as `InspectedStep` values. Each has a
   `StepKind`, its `text`, the message it is `under`, and the `events` and `records` it was
   made from. Every record of the log is on at least one step.
-- A step of kind `Compaction` is one compaction with everything it logged. `replaced_by`
-  of another step is the place of the compaction whose summary the model gets instead of
-  it, and `replaced_bytes` of a compaction is how much it took out.
+- A step of kind `Compaction` is one compaction with everything it logged. One of kind
+  `End` is the end of a turn that did not complete, with the tries at the request when
+  a failed one ended it.
+- `replaced_by` is set on a step the model is no longer sent. It is the place of the
+  compaction whose summary the model gets instead, or of the step that dropped it or
+  found that the provider refuses it. `replaced_bytes` of a compaction or a drop is how
+  much it took out.
 - `agents` is the agents the session started, and the ones those started, as
   `InspectedAgent` values. Each has its `label`, how it ended in `state`, and its own
   `steps`. A step that started an agent has its place in `agent`.
