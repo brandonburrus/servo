@@ -62,6 +62,18 @@ impl Origin {
     }
 }
 
+/// What a model switch does to the thinking that went back before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Switch {
+    /// No earlier thinking went back, so there is nothing to tell.
+    None,
+    /// Some thinking that went back to the old model does not go to the new one.
+    LeavesOut,
+    /// The preview keeps all of it; the first request to the new model checks
+    /// again, after hooks and redaction, by the blocks of each reply.
+    Pending(BTreeSet<Sha256Hex>),
+}
+
 /// The replies whose thinking can go back, by where each came from.
 ///
 /// It is a function of the log: replaying the events that led to a request gives
@@ -135,42 +147,116 @@ impl ThinkingMemory {
         request.replay_thinking.clear();
         match thinking_rule(to.api) {
             None => Ok(None),
-            Some(ThinkingRule::Conversation) => self.mark_by_digest(request, to).map(Some),
+            Some(ThinkingRule::Conversation) => {
+                let (marked, digest) = self.marked_by_digest(request, to)?;
+                request.replay_thinking = marked;
+                Ok(Some(digest))
+            }
             Some(ThinkingRule::Model | ThinkingRule::Provider) => {
-                self.mark_by_producer(request, to)?;
+                request.replay_thinking = self.marked_by_producer(request, to)?;
                 Ok(None)
             }
         }
     }
 
+    /// The blocks hash of each assistant message with thinking that `to` is
+    /// sent, without changing `request`.
+    ///
+    /// A model switch compares this for the model it left and the one it
+    /// switched to, so the notice names only thinking that the switch stopped
+    /// sending. An API with no rule of its own answers through Chat
+    /// Completions' declared echo, which is the only other way an encoder sends
+    /// earlier thinking back. The hash leaves a hook free to move a message
+    /// without looking like a thought it left out.
+    pub(crate) fn sent_thinking(
+        &self,
+        request: &ModelRequest,
+        to: &Recipient<'_>,
+    ) -> serde_json::Result<BTreeSet<Sha256Hex>> {
+        let marked = match thinking_rule(to.api) {
+            Some(ThinkingRule::Conversation) => self.marked_by_digest(request, to)?.0,
+            Some(ThinkingRule::Model | ThinkingRule::Provider) => {
+                self.marked_by_producer(request, to)?
+            }
+            None if to.api == crate::config::DEFAULT_API => chat_completions_thinking(request),
+            None => return Ok(BTreeSet::new()),
+        };
+        let mut sent = BTreeSet::new();
+        for index in marked {
+            let message = &request.messages[index];
+            if carries_thinking(message) {
+                sent.insert(hash_of(message.blocks())?);
+            }
+        }
+        Ok(sent)
+    }
+
+    /// What switching from `old_request` to `old_to` to `new_request` and
+    /// `new_to` does to the thinking that was going back.
+    ///
+    /// `new_request` is built before hooks and redaction, so when it keeps
+    /// everything the switch stopped nothing, the caller checks the first
+    /// request to the new model again: a hook or redaction can still leave some
+    /// out.
+    pub(crate) fn switch(
+        &self,
+        old_request: &ModelRequest,
+        old_to: &Recipient<'_>,
+        new_request: &ModelRequest,
+        new_to: &Recipient<'_>,
+    ) -> serde_json::Result<Switch> {
+        let old = self.sent_thinking(old_request, old_to)?;
+        if old.is_empty() {
+            return Ok(Switch::None);
+        }
+        let new = self.sent_thinking(new_request, new_to)?;
+        if old.iter().any(|blocks| !new.contains(blocks)) {
+            Ok(Switch::LeavesOut)
+        } else {
+            Ok(Switch::Pending(old))
+        }
+    }
+
+    /// Whether every reply in `sent` still sends its thinking to `to`.
+    pub(crate) fn keeps(
+        &self,
+        request: &ModelRequest,
+        to: &Recipient<'_>,
+        sent: &BTreeSet<Sha256Hex>,
+    ) -> serde_json::Result<bool> {
+        let now = self.sent_thinking(request, to)?;
+        Ok(sent.iter().all(|index| now.contains(index)))
+    }
+
     /// Whether a block's own data arrived is left to the encoder, because only it
     /// knows which blocks of its API carry any.
-    fn mark_by_producer(
+    fn marked_by_producer(
         &self,
-        request: &mut ModelRequest,
+        request: &ModelRequest,
         to: &Recipient<'_>,
-    ) -> serde_json::Result<()> {
+    ) -> serde_json::Result<BTreeSet<usize>> {
         let Some(replies) = Origin::of(to.api, to.provider, to.model, None)
             .and_then(|origin| self.replies.get(&origin))
         else {
-            return Ok(());
+            return Ok(BTreeSet::new());
         };
+        let mut marked = BTreeSet::new();
         for (index, message) in request.messages.iter().enumerate() {
             let blocks = message.blocks();
             if blocks.iter().any(|block| block.opaque().is_some())
                 && replies.contains(&hash_of(blocks)?)
             {
-                request.replay_thinking.insert(index);
+                marked.insert(index);
             }
         }
-        Ok(())
+        Ok(marked)
     }
 
-    fn mark_by_digest(
+    fn marked_by_digest(
         &self,
-        request: &mut ModelRequest,
+        request: &ModelRequest,
         to: &Recipient<'_>,
-    ) -> serde_json::Result<Sha256Hex> {
+    ) -> serde_json::Result<(BTreeSet<usize>, Sha256Hex)> {
         let mut digest = Sha256::new();
         digest.update(serde_json::to_vec(&(
             to.api,
@@ -200,8 +286,68 @@ impl ThinkingMemory {
                 marked.insert(index);
             }
         }
-        request.replay_thinking = marked;
-        Ok(hex(&digest.finalize()))
+        Ok((marked, hex(&digest.finalize())))
+    }
+}
+
+/// Whether `message` has a thought block or structured reasoning, whatever its
+/// provider data.
+fn carries_thinking(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::Assistant {
+            blocks,
+            reasoning_details,
+            ..
+        } if reasoning_details.is_some()
+            || blocks
+                .iter()
+                .any(|block| matches!(block, AssistantBlock::Reasoning(_)))
+    )
+}
+
+/// Which messages Chat Completions sends reasoning for under its dialect.
+fn chat_completions_thinking(request: &ModelRequest) -> BTreeSet<usize> {
+    let echo = request.dialect.reasoning_echo;
+    request
+        .messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| sends_chat_reasoning(message, echo).then_some(index))
+        .collect()
+}
+
+/// The encoder's own rule for what Chat Completions echoes back.
+fn sends_chat_reasoning(message: &Message, echo: servo_agent_sdk::ReasoningEcho) -> bool {
+    use servo_agent_sdk::ReasoningEcho;
+    let Message::Assistant {
+        blocks,
+        reasoning_details,
+        reasoning_field,
+        ..
+    } = message
+    else {
+        return false;
+    };
+    // A reply that recorded an empty thought still echoes it as one.
+    let reasoning = message.reasoning().or_else(|| {
+        blocks
+            .iter()
+            .any(|block| {
+                matches!(
+                    block,
+                    AssistantBlock::Reasoning(servo_agent_sdk::ReasoningBlock { opaque: None, .. })
+                )
+            })
+            .then(String::new)
+    });
+    match echo {
+        ReasoningEcho::ReasoningContent | ReasoningEcho::Reasoning => reasoning.is_some(),
+        ReasoningEcho::ReasoningDetails => reasoning_details.is_some(),
+        ReasoningEcho::None => false,
+        // Nothing names a shape, so only what arrived as `reasoning_content`
+        // goes back.
+        _ => reasoning.is_some() && reasoning_field.is_none(),
     }
 }
 

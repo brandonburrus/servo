@@ -159,15 +159,18 @@ Set `"api": "responses"` on the provider to use it, as
 [Set Up a Model Provider](/docs/setup-provider/#use-openais-responses-api) shows.
 
 The thinking comes back encrypted, so only the model that wrote it can read it. When you
-switch models, Servo leaves the earlier model's thinking out until you switch back. Servo
-sends the whole conversation each time and asks OpenAI not to store it.
+switch models, Servo leaves the earlier model's thinking out until you switch back, and says so
+once per switch. Servo sends the whole conversation each time and asks OpenAI not to store it.
 
 ## Use Gemini with its own API
 
 Google's API carries Gemini's thinking from one step to the next and caches your
 conversation. Set `"api": "interactions"` on the provider to use it, as
 [Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
-Compacting or editing the conversation keeps the thinking that is still in it.
+Compacting or editing the conversation keeps the thinking that is still in it. On
+Interactions a thought goes back to any model on the same provider entry; on Generate Content
+it goes back only to the model that wrote it. A switch that leaves earlier thinking out says so
+once.
 
 For a gateway that serves Gemini through Google's Generate Content API, set
 `"api": "generate_content"` instead.
@@ -188,6 +191,9 @@ appear as warnings and are recorded in the session.
 - A change in the endpoint's reported `system_fingerprint` raises `prompt_cache`
   when prompt caching is enabled, once per new fingerprint in a session. A
   model switch or a reload starts the comparison over.
+- A model switch that leaves earlier thinking out raises `thinking_omitted`
+  once per switch, naming the model you switched to. The thinking stays in the
+  log and is sent again if you switch back.
 
 The [warning codes](/reference/servo-events/) explain each warning.
 

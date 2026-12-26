@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- A model switch that leaves earlier thinking out commits one `session.warning` with code
+  `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
+  of it or there is none; a resume on another model says the same (`S554`).
+  [Provider APIs](tech/provider-apis.md) owns the rule.
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
   agent only when it starts with that mention and names no other agent, and the main session handles the rest.
   Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
