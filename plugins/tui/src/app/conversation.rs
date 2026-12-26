@@ -16,6 +16,8 @@ use servo_agent_sdk::{ReasoningBlock, TextBlock};
 /// and adds input and viewport state.
 pub(crate) struct Conversation {
     pub(crate) canonical: Transcript,
+    /// The folder the session is kept in, which has the images that were sent.
+    pub(crate) folder: Option<PathBuf>,
     pub(crate) blocks: Blocks,
     pub(crate) model: String,
     /// The model the owner chose, when the log says.
@@ -183,6 +185,7 @@ impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
             canonical: Transcript::default(),
+            folder: None,
             blocks: Blocks::default(),
             model,
             main_model: None,
@@ -1290,7 +1293,7 @@ impl Conversation {
             _ => None,
         });
         let words = words.collect::<Vec<_>>().join("\n");
-        let files = content.iter().filter_map(Attachment::of);
+        let files = content.iter().filter_map(|part| Attachment::of(part, None));
         let files: Vec<String> = files
             .map(|file| file.name.unwrap_or_else(|| "a file".to_owned()))
             .collect();
@@ -1333,7 +1336,11 @@ impl Conversation {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        let attachments: Vec<Attachment> = content.iter().filter_map(Attachment::of).collect();
+        let folder = self.folder.as_deref();
+        let attachments: Vec<Attachment> = content
+            .iter()
+            .filter_map(|part| Attachment::of(part, folder))
+            .collect();
         let (typed, files) = match split_mentions(&text) {
             Some((typed, files)) => (typed.into_owned(), files),
             None => (text.clone(), Vec::new()),

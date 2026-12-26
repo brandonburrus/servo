@@ -191,6 +191,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         opens: None,
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
+        pictures: None,
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
@@ -2210,7 +2211,40 @@ fn file(kind: AttachmentKind, name: Option<&str>) -> Attachment {
     Attachment {
         kind,
         name: name.map(str::to_owned),
+        kept: None,
     }
+}
+
+/// An image is drawn under its name in a terminal that shows them, and in any other the
+/// message is as it was.
+#[test]
+fn an_image_is_drawn_under_its_name_where_the_terminal_shows_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("shot.png");
+    image::RgbImage::new(200, 40).save(&path).expect("an image");
+    let mut shot = file(AttachmentKind::Image, Some("shot.png"));
+    shot.kept = Some(path);
+    let blocks = [carrying("look", vec![shot]), turn("and now?")];
+    let mut view = view(&blocks, &Status::Idle);
+    let without = drawn(&view, 24);
+    assert!(!without.contains('\u{10eeee}'), "{without}");
+
+    view.pictures = Some(crate::pictures::Cell {
+        width: 10,
+        height: 20,
+    });
+    let with = drawn(&view, 24);
+    let pictured: Vec<usize> = (0..)
+        .zip(with.lines())
+        .filter(|(_, line)| line.contains('\u{10eeee}'))
+        .map(|(at, _)| at)
+        .collect();
+    let named = with
+        .lines()
+        .position(|line| line.contains("Image \u{b7} shot.png"));
+    let named = named.expect("its name");
+    assert_eq!(pictured, [named + 1, named + 2], "{with}");
+    assert!(with.contains("and now?"));
 }
 
 /// The rows a block draws at `width`, with the padding that fills them dropped.
