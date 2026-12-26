@@ -4034,8 +4034,12 @@ fn changelog_has_every_release_and_finds_a_change_in_any() {
 
     surface.type_at("/changelog\r");
     surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
-    surface.wait_for("0.2.0");
     surface.wait_for("Esc Close");
+    // The oldest release is there too, however many no longer fit on the screen.
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("Changelog › 0.1.0");
+    surface.type_at("\u{1b}[H");
+    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
     surface.type_at("\r");
     surface.wait_for("Added");
     surface.wait_for("Esc Back");
