@@ -1213,6 +1213,18 @@
       ],
       "type": "object"
     },
+    "CheckPermissions": {
+      "description": "Ask what would happen to a line if the model ran it now. Nothing of it is run.",
+      "properties": {
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
     "ChildKind": {
       "description": "How a child session came to exist.",
       "oneOf": [
@@ -6327,6 +6339,75 @@
         }
       ]
     },
+    "PermissionCheck": {
+      "description": "What a session would make of a line, which it is told without running it.",
+      "properties": {
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/PermissionCheckPart"
+          },
+          "type": "array"
+        },
+        "reviewed": {
+          "description": "The mode is `auto`, and the reviewer would decide.",
+          "type": "boolean"
+        },
+        "unreadable": {
+          "description": "Why the line cannot be read, when it would be asked about for that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict",
+          "description": "The strictest of its parts."
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "PermissionCheckPart": {
+      "description": "One command of a line, or one file it names.",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How a file is used. Absent for a command."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What decided it. An entry with no source is something the owner allowed for the\nsession. Absent for a command that runs because it only reads, or only touches\nthe session."
+        },
+        "text": {
+          "description": "The command's words, with `...` for one known only when it runs. For a file, its\nabsolute path.",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "text",
+        "verdict"
+      ],
+      "type": "object"
+    },
     "PermissionDecision": {
       "description": "How a permission question was answered.",
       "oneOf": [
@@ -7623,6 +7704,15 @@
           },
           "type": "array"
         },
+        "at_unix_ms": {
+          "description": "When it was made, in milliseconds since 1970. Absent when that is not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "line": {
           "type": "string"
         },
@@ -7635,6 +7725,13 @@
         },
         "result": {
           "$ref": "#/$defs/ReviewResult"
+        },
+        "suggested": {
+          "description": "The glob an entry for its command would have. Absent for a line of several\ncommands, and for one that no glob names.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -9554,6 +9651,14 @@
       },
       "reply": {
         "$ref": "#/$defs/DetailText"
+      }
+    },
+    "permissions.check": {
+      "params": {
+        "$ref": "#/$defs/CheckPermissions"
+      },
+      "reply": {
+        "$ref": "#/$defs/PermissionCheck"
       }
     },
     "piece": {
