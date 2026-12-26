@@ -208,7 +208,7 @@ before the first message follow `session.created` as `model.changed` and
 `reasoning.changed` pairs that end on the model in use.
 
 A resume records `reasoning.changed` when the resolved model changes the
-effective override or does not declare the stored one. Replaying the log
+effective override or does not support the stored one. Replaying the log
 reconstructs each provider and model's remembered level.
 
 ## Verifiable records
@@ -308,7 +308,7 @@ When the run's `--effort` or `--thinking` flag sets a supported level that
 differs from the stored override, or from the level remembered for the model in
 use, `session.resumed` carries that override.
 
-A stored override the resolved model does not declare is cleared with a
+A stored override the resolved model does not support is cleared with a
 following `reasoning.changed` that has no `reasoning_effort` field, and a model
 change with `-m` records the target model's remembered level with
 `reasoning.changed` when it differs from the stored override. A `/reload` whose

@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+- Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model
+  list, and names who says each fact (`F126`, [ADR-0053](adr/0053-discover-models-and-capabilities.md),
+  now accepted). `servo provider test <name> [--probe]` is the first `servo provider` command
+  ([provider setup](tech/provider-setup.md#from-a-script)); setup and the model picker stay in `F103`.
 - Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
   ([storage](tech/storage.md#order-of-work), `F135`). The daily pass, the settings, `servo storage`, `/storage`,
   `servo session keep`, and `/sessions keep` are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the

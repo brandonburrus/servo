@@ -483,7 +483,7 @@ mod catalog_refusals {
                 error.hint()
             );
             assert!(
-                error.hint().contains("overrides the catalog"),
+                error.hint().contains("overrides the models.dev catalog"),
                 "{}",
                 error.hint()
             );
@@ -922,6 +922,141 @@ mod resolution {
     }
 }
 
+/// The catalog's levels and input kinds fill what the config leaves undeclared
+/// (ADR-0053), and every refusal names who listed them.
+mod levels_and_kinds_from_the_catalog {
+    use super::*;
+
+    fn cataloged(provider: Value, model: Value, facts: &Value) -> Config {
+        let mut config = loaded(provider, model);
+        config.catalog = ModelCatalog::from_catalog(&catalog_of(facts), 1).unwrap();
+        config
+    }
+
+    fn level(name: &str) -> ReasoningEffort {
+        ReasoningEffort::parse(name).expect("a level")
+    }
+
+    fn listing() -> Value {
+        json!({"reasoning_options": [
+            {"type": "toggle"},
+            {"type": "effort", "values": ["low", null, "high", "low", "very high"]}
+        ]})
+    }
+
+    #[test]
+    fn undeclared_levels_come_from_the_catalog_and_a_refusal_names_it() {
+        let resolved = profile(&cataloged(json!({}), json!({}), &listing()));
+
+        assert_eq!(resolved.supported, [level("low"), level("high")]);
+        assert_eq!(resolved.efforts_source, Some(FactSource::Catalog));
+        assert!(resolved.supports(&level("high")));
+        assert!(!resolved.supports(&level("max")));
+        let said = resolved.refusal("openai", "gpt-5", &level("max"));
+        assert!(said.contains("supported: low, high"), "{said}");
+        assert!(said.contains("models.dev catalog"), "{said}");
+        assert!(said.contains("capabilities.reasoning.efforts"), "{said}");
+    }
+
+    #[test]
+    fn a_declaration_wins_and_an_empty_one_turns_effort_off() {
+        for declared in [json!([]), json!(["max"])] {
+            let resolved = profile(&cataloged(
+                json!({}),
+                json!({"capabilities": {"reasoning": {"efforts": declared}}}),
+                &listing(),
+            ));
+            assert_eq!(resolved.efforts_source, Some(FactSource::Declared));
+            assert!(!resolved.supports(&level("low")));
+        }
+    }
+
+    #[test]
+    fn a_model_with_only_a_switch_or_a_budget_has_no_levels() {
+        let resolved = profile(&cataloged(
+            json!({}),
+            json!({}),
+            &json!({"reasoning_options": [{"type": "toggle"}, {"type": "budget_tokens"}]}),
+        ));
+
+        assert!(!resolved.supports(&level("low")));
+        let said = resolved.refusal("openai", "gpt-5", &level("low"));
+        assert!(
+            said.contains("no reasoning levels according to the models.dev catalog"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn no_list_an_empty_one_or_a_control_this_build_does_not_know_sends_any_level() {
+        for facts in [
+            json!({}),
+            json!({"reasoning_options": []}),
+            json!({"reasoning_options": [{"type": "dial"}]}),
+            json!({"reasoning_options": [{"type": "effort", "values": [null]}]}),
+            json!({"reasoning_options": "low"}),
+        ] {
+            let resolved = profile(&cataloged(json!({}), json!({}), &facts));
+            assert!(!resolved.knows_efforts(), "{facts}");
+            assert!(resolved.supports(&level("whatever")), "{facts}");
+        }
+    }
+
+    #[test]
+    fn a_configured_default_the_catalog_rules_out_is_refused_once_the_model_is_known() {
+        let with_default = |default: &str| {
+            profile(&cataloged(
+                json!({}),
+                json!({"default_reasoning_effort": default}),
+                &listing(),
+            ))
+            .check_default("openai", "gpt-5")
+        };
+        assert_eq!(with_default("high"), Ok(()));
+        let (problem, hint) = with_default("max").expect_err("not a listed level");
+        assert!(problem.contains("default_reasoning_effort"), "{problem}");
+        assert!(problem.contains("models.dev catalog"), "{problem}");
+        assert!(
+            hint.contains("providers.openai.models.gpt-5.default_reasoning_effort"),
+            "{hint}"
+        );
+    }
+
+    #[test]
+    fn images_and_pdfs_are_ruled_out_only_by_a_listing_without_them() {
+        let text_only = json!({"modalities": {"input": ["text"]}});
+        let resolved = profile(&cataloged(json!({}), json!({}), &text_only));
+        for refused in [Part::Image, Part::Pdf, Part::Audio] {
+            assert!(!resolved.accepts(refused), "{refused:?}");
+        }
+        assert!(resolved.accepts(Part::Text));
+        let said = resolved.part_refusal("openai", "gpt-5", Part::Image);
+        assert!(said.contains("without image input"), "{said}");
+        assert!(said.contains("naming image sends it"), "{said}");
+
+        let every = json!({"modalities": {"input": ["text", "image", "pdf", "audio"]}});
+        let resolved = profile(&cataloged(json!({}), json!({}), &every));
+        assert_eq!(resolved.parts, None);
+        assert!(resolved.refused_parts.is_empty());
+    }
+
+    #[test]
+    fn an_endpoint_with_no_provider_block_takes_the_catalogs_levels() {
+        let mut config = loaded(json!({}), json!({}));
+        config.catalog = ModelCatalog::from_catalog(
+            &json!({"envonly": {"models": {"gpt-5": listing()}}}).to_string(),
+            1,
+        )
+        .unwrap();
+        let resolved = config.reasoning_profile(&ResolvedModel {
+            provider: "envonly".to_owned(),
+            id: "gpt-5".to_owned(),
+        });
+        assert_eq!(resolved.supported, [level("low"), level("high")]);
+        assert_eq!(resolved.efforts_source, Some(FactSource::Catalog));
+    }
+}
+
 /// The catalog's audio input fact decides an undeclared `parts` (ADR-0041): a
 /// listing without audio refuses a recording, a listing with it or without a
 /// word on it sends as before, and a declaration always wins.
@@ -929,11 +1064,11 @@ mod audio_from_the_catalog {
     use super::*;
 
     fn without_audio() -> String {
-        catalog_of(&json!({"modalities": {"input": ["text", "image"]}}))
+        catalog_of(&json!({"modalities": {"input": ["text", "image", "pdf"]}}))
     }
 
     fn with_audio() -> String {
-        catalog_of(&json!({"modalities": {"input": ["text", "audio"]}}))
+        catalog_of(&json!({"modalities": {"input": ["text", "image", "pdf", "audio"]}}))
     }
 
     fn cataloged(provider: Value, model: Value, catalog: &str) -> Config {
@@ -1072,7 +1207,7 @@ mod audio_from_the_catalog {
 /// parts, at either level, and every configured knob a fact could refuse.
 #[test]
 fn capabilities_are_stated_only_when_the_catalog_has_nothing_left_to_supply() {
-    let echo_and_parts = json!({"reasoning": {"echo": "none"}, "parts": ["text"]});
+    let echo_and_parts = json!({"reasoning": {"echo": "none", "efforts": []}, "parts": ["text"]});
     let stated = |provider: Value, model: Value| {
         let config = config_of(provider, model).expect("loads");
         config.configured_capabilities(&config.model)
@@ -1088,8 +1223,15 @@ fn capabilities_are_stated_only_when_the_catalog_has_nothing_left_to_supply() {
     ));
     assert!(stated(
         json!({"capabilities": {"parts": ["text"]}}),
-        json!({"capabilities": {"reasoning": {"echo": "none"}}})
+        json!({"capabilities": {"reasoning": {"echo": "none", "efforts": ["low"]}}})
     ));
+    assert!(
+        !stated(
+            json!({"capabilities": {"reasoning": {"echo": "none"}, "parts": ["text"]}}),
+            json!({})
+        ),
+        "the catalog lists levels"
+    );
     assert!(!stated(json!({}), json!({})));
     assert!(!stated(
         json!({"capabilities": {"parts": ["text"]}}),
@@ -1112,7 +1254,7 @@ fn capabilities_are_stated_only_when_the_catalog_has_nothing_left_to_supply() {
     ));
     assert!(stated(
         json!({"capabilities": {
-            "reasoning": {"echo": "none"}, "parts": ["text"],
+            "reasoning": {"echo": "none", "efforts": []}, "parts": ["text"],
             "request_params": ["response_format"]
         }}),
         json!({"request": {"response_format": "text"}})
