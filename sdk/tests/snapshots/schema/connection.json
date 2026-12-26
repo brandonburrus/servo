@@ -590,6 +590,10 @@
       ],
       "type": "object"
     },
+    "Apply": {
+      "description": "Have a config that was just changed apply, when the work that is running ends at the\nlatest.",
+      "type": "object"
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "enum": [
@@ -1471,6 +1475,18 @@
       ],
       "type": "object"
     },
+    "CheckPermissions": {
+      "description": "Ask what would happen to a line if the model ran it now. Nothing of it is run.",
+      "properties": {
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
     "ChildKind": {
       "description": "How a child session came to exist.",
       "oneOf": [
@@ -1869,7 +1885,7 @@
       "description": "The ways to finish what a person types, best first.",
       "properties": {
         "reading": {
-          "description": "Whether the files are still being read, so that asking again can find more.",
+          "description": "Whether the files or a server are still being read, so that asking again can find more.",
           "type": "boolean"
         },
         "rows": {
@@ -1880,6 +1896,38 @@
         }
       },
       "type": "object"
+    },
+    "ConfigApplied": {
+      "description": "When a changed config applies, for [`SessionDriver::apply_config`].",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ReloadReport",
+          "description": "It applies already.",
+          "properties": {
+            "when": {
+              "const": "now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "when"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It applies when the work that is running ends.",
+          "properties": {
+            "when": {
+              "const": "after_turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "when"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ContentPart": {
       "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
@@ -2895,7 +2943,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list."
+              "description": "What differs between the messages sent and the ones the log gives, as\n`{\"changes\":[{\"at\":N,\"removed\":N,\"messages\":[...]}]}`. Each change\nputs its messages where the log's view has `removed` messages from\nindex `at` on.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit. Absent means the transcript and `context_policy` fully determine\nthe message list. Older logs cite the JSON array of every message\nsent instead."
             },
             "model": {
               "type": "string"
@@ -4825,6 +4873,18 @@
         }
       ]
     },
+    "FillPrompt": {
+      "description": "Put `text` in the field the person types in, as if they had typed it, unless something is\nin it. It comes once the command has succeeded.",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "FindInPage": {
       "description": "Look for text in everything behind the rows of a browser.",
       "properties": {
@@ -5613,6 +5673,13 @@
             "$ref": "#/$defs/ProviderOffers"
           },
           "type": "array"
+        },
+        "role": {
+          "description": "What the model is chosen for, such as `Reviewer`, when it is not to hold the\nconversation. It is then only chosen: no effort, and no default to save.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5620,6 +5687,46 @@
         "conversation_tokens",
         "providers"
       ],
+      "type": "object"
+    },
+    "ModelPick": {
+      "description": "The model a person chose.",
+      "properties": {
+        "effort": {
+          "description": "The effort level, or `None` for the model's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "save_default": {
+          "description": "Whether new sessions start on it too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "ModelPicked": {
+      "description": "The model the person chose, or none when they backed out.",
+      "properties": {
+        "pick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "type": "object"
     },
     "ModelRole": {
@@ -6918,6 +7025,75 @@
         }
       ]
     },
+    "PermissionCheck": {
+      "description": "What a session would make of a line, which it is told without running it.",
+      "properties": {
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/PermissionCheckPart"
+          },
+          "type": "array"
+        },
+        "reviewed": {
+          "description": "The mode is `auto`, and the reviewer would decide.",
+          "type": "boolean"
+        },
+        "unreadable": {
+          "description": "Why the line cannot be read, when it would be asked about for that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict",
+          "description": "The strictest of its parts."
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "PermissionCheckPart": {
+      "description": "One command of a line, or one file it names.",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How a file is used. Absent for a command."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What decided it. An entry with no source is something the owner allowed for the\nsession. Absent for a command that runs because it only reads, or only touches\nthe session."
+        },
+        "text": {
+          "description": "The command's words, with `...` for one known only when it runs. For a file, its\nabsolute path.",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "text",
+        "verdict"
+      ],
+      "type": "object"
+    },
     "PermissionDecision": {
       "description": "How a permission question was answered.",
       "oneOf": [
@@ -7243,6 +7419,18 @@
       },
       "required": [
         "label"
+      ],
+      "type": "object"
+    },
+    "PickModel": {
+      "description": "Show the models a slash command offers, and answer with the one the person chose.",
+      "properties": {
+        "offers": {
+          "$ref": "#/$defs/ModelOffers"
+        }
+      },
+      "required": [
+        "offers"
       ],
       "type": "object"
     },
@@ -8296,6 +8484,15 @@
           },
           "type": "array"
         },
+        "at_unix_ms": {
+          "description": "When it was made, in milliseconds since 1970. Absent when that is not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "line": {
           "type": "string"
         },
@@ -8308,6 +8505,13 @@
         },
         "result": {
           "$ref": "#/$defs/ReviewResult"
+        },
+        "suggested": {
+          "description": "The glob an entry for its command would have. Absent for a line of several\ncommands, and for one that no glob names.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -10139,6 +10343,14 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "apply": {
+      "params": {
+        "$ref": "#/$defs/Apply"
+      },
+      "reply": {
+        "$ref": "#/$defs/ConfigApplied"
+      }
+    },
     "aside.close": {
       "params": {
         "$ref": "#/$defs/CloseAside"
@@ -10309,6 +10521,14 @@
         "$ref": "#/$defs/DetailText"
       }
     },
+    "permissions.check": {
+      "params": {
+        "$ref": "#/$defs/CheckPermissions"
+      },
+      "reply": {
+        "$ref": "#/$defs/PermissionCheck"
+      }
+    },
     "piece": {
       "params": {
         "$ref": "#/$defs/Piece"
@@ -10450,6 +10670,19 @@
       },
       "reply": {
         "$ref": "#/$defs/AskResult"
+      }
+    },
+    "ui.fill": {
+      "params": {
+        "$ref": "#/$defs/FillPrompt"
+      }
+    },
+    "ui.model": {
+      "params": {
+        "$ref": "#/$defs/PickModel"
+      },
+      "reply": {
+        "$ref": "#/$defs/ModelPicked"
       }
     },
     "ui.page": {

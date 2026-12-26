@@ -25,6 +25,11 @@ const RECORDER: &str = "#!/bin/sh\n\
     printf '%s' \"$said\" > \"$RECORD/$$\"\n\
     [ \"${0##*/}\" != ff ]\n";
 
+/// Ends a shell whose functions call each other more than 32 deep. A function
+/// that is made here can call itself, and would do so for good. `FUNCNEST` says
+/// the same, but the `bash` of macOS is older than it.
+const NESTING_ENDS: &str = "set -T; trap '((${#FUNCNAME[@]} > 32)) && { wait; exit; }' DEBUG";
+
 struct Bench {
     folder: tempfile::TempDir,
 }
@@ -59,7 +64,7 @@ fn ran(line: &str) -> Vec<Vec<String>> {
     }
     let mut child = Command::new("/bin/bash")
         .arg("-c")
-        .arg(format!("{line}\nwait"))
+        .arg(format!("{NESTING_ENDS}\n{line}\nwait"))
         .current_dir(&folder)
         .env_clear()
         .env("PATH", bench().folder.path().join("bin"))
@@ -368,6 +373,13 @@ proptest! {
     fn everything_bash_runs_of_a_line_was_found_in_it(line in list()) {
         hold(&line);
     }
+}
+
+#[test]
+fn a_function_that_calls_itself_ends_and_is_read_like_any_other() {
+    hold(
+        "fn() { aa x1 $(\\aa esac\n) || fn() { 'f'f x '*' </dev/null\n}; fn\n} >out; ff\nfn & bb %",
+    );
 }
 
 proptest! {

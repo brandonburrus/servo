@@ -37,6 +37,11 @@ pub(crate) enum Told {
         /// What it ended as, which is something else when it ended first.
         stopped: Result<AgentState>,
     },
+    Started {
+        name: String,
+        /// What the command that started it said.
+        started: Result<String>,
+    },
 }
 
 /// Something the loop waited for on the screen's behalf.
@@ -45,6 +50,8 @@ pub(crate) enum News {
     Read(Result<Log>),
     /// An event of the open agent's session, or `None` when it closed.
     Arrived(Option<StreamItem>),
+    /// The log of an agent that has ended, for what it said last.
+    Answered(String, Result<Vec<Event>>),
     Told(Told),
 }
 
@@ -65,6 +72,7 @@ pub(crate) struct Watch {
     id: Option<String>,
     reading: Option<BoxFuture<'static, Result<Log>>>,
     stream: Option<EventStream>,
+    answering: Option<BoxFuture<'static, (String, Result<Vec<Event>>)>>,
     asked: FuturesUnordered<BoxFuture<'static, Told>>,
 }
 
@@ -77,6 +85,7 @@ impl Watch {
         let Some(screen) = &app.agents else {
             self.listing = None;
             self.listed = false;
+            self.answering = None;
             self.leave();
             return;
         };
@@ -89,6 +98,18 @@ impl Watch {
             self.listing = Some(Box::pin(async move {
                 tokio::time::sleep(wait).await;
                 session.agents().await
+            }));
+        }
+        if self.answering.is_none()
+            && let Some(id) = screen.unanswered()
+        {
+            let (session, id) = (Arc::clone(session), id.to_owned());
+            self.answering = Some(Box::pin(async move {
+                let events = match handle(&session, &id).await {
+                    Ok(agent) => agent.events().await,
+                    Err(error) => Err(error),
+                };
+                (id, events)
             }));
         }
         let Some((id, seen, behind)) = screen.wanted() else {
@@ -129,7 +150,18 @@ impl Watch {
                 };
                 Told::Stopped { id, stopped }
             }),
+            // It takes the command, which the surface has: see `starts`.
+            Ask::Start { .. } => return,
         });
+    }
+
+    /// Wait for a command that starts one of the agents called `name`.
+    pub(crate) fn starts(&mut self, name: String, started: BoxFuture<'static, Result<String>>) {
+        let told = async move {
+            let started = started.await;
+            Told::Started { name, started }
+        };
+        self.asked.push(Box::pin(told));
     }
 
     /// The next thing to happen, which with nothing waited for is never.
@@ -146,6 +178,7 @@ impl Watch {
                     None => std::future::pending().await,
                 }
             } => News::Arrived(item),
+            (id, events) = due(&mut self.answering) => News::Answered(id, events),
             Some(told) = self.asked.next() => News::Told(told),
         }
     }
@@ -171,6 +204,10 @@ impl Watch {
                     id,
                     stopped: Err(error),
                 } => (format!("agent {id} could not be stopped"), error),
+                Told::Started {
+                    name,
+                    started: Err(error),
+                } => (format!("the {name} was not started"), error),
                 _ => return false,
             };
             let hint = crate::error_hint::hint(&error, "open /agents to see how it stands");
@@ -190,7 +227,15 @@ impl Watch {
                 }
                 return screen.arrived(item);
             }
-            News::Told(told) => screen.told(told),
+            News::Answered(id, events) => return screen.heard_answer(id, events),
+            News::Told(told) => {
+                // An agent that was started is not on the list yet.
+                if matches!(told, Told::Started { .. }) {
+                    self.listing = None;
+                    self.listed = false;
+                }
+                screen.told(told);
+            }
         }
         true
     }

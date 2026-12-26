@@ -932,6 +932,23 @@ pub trait PluginAdmin: Send + Sync + 'static {
     ) -> Result<PluginToggle>;
     /// Change one plugin's settings in the user's config, or in the trusted project's.
     async fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
+    /// Let the project use one entry of a plugin's settings, such as an MCP server, for as
+    /// long as its definition is the one with this digest.
+    ///
+    /// Only a person approves one, after seeing what it is. Refused for a project that is
+    /// not trusted as it is, for a command that the model ran, and by default, for a
+    /// manager that keeps no approvals.
+    async fn approve_entry(
+        &self,
+        plugin: &str,
+        name: &str,
+        definition: &crate::Sha256Hex,
+    ) -> Result<()> {
+        let _ = (plugin, name, definition);
+        Err(crate::Error::Invalid(
+            "this manager keeps no approvals".to_owned(),
+        ))
+    }
 }
 
 #[async_trait]

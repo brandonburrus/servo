@@ -433,16 +433,19 @@ the session then goes on or ends as
 
 ## Agents
 
-The list that `/agents` opens has its own keys. With nothing to type into, a
-plain letter can be a key there.
+The list that `/agents` opens has its own keys. A plain letter can be a key there,
+except while you type a search or a task.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between agents, wrapping at the ends. |
-| `Enter` | Open the agent's conversation. |
-| `x` | Stop the agent and everything it started. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it working. |
-| `Esc` / `Ctrl+C` | Close the list. |
-| [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a page, or a page, or to either end. |
+| `Enter` | Open the agent's conversation, or start an agent from the definition you are on. Below 110 columns, the first press opens the details. |
+| `x` | Stop the agent and everything it started. Servo asks first, and the question starts on keeping it running. |
+| `/` | Search the agents, their tasks, and the definitions. |
+| `Left` / `Right` | With the details open, go to the agent before or after. |
+| `Esc` | Go back from the details or a search, or close the list. |
+| `Ctrl+C` | Close the list. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll what stands beside the list, or move the selection when nothing does. |
 
 In a conversation, the [prompt](#prompt) and transcript keys work on that agent:
 `Enter` sends it your message, `Ctrl+O` expands, and the scrolling keys scroll.
@@ -477,7 +480,8 @@ plain letter can be a key there, as in the list of agents.
 | `Enter` | Go to the session. |
 | `Right` | [Preview](/reference/slash-commands/sessions/#preview-a-session) the session. In a search, this works at the end of the text. |
 | `/` | Search by title and folder. |
-| `Tab` | List the saved sessions of every project, or only of this one. |
+| `Ctrl+N` | [Start a session](/reference/slash-commands/sessions/#start-a-session). |
+| `Tab` | List the saved sessions of every project, or only of this one. For a new session, choose its folder. |
 | `Ctrl+X` | Stop the session. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it running. |
 | `Ctrl+K` | List the other things you can do with the session, in a [picker](#picker). |
 | `Esc` / `Ctrl+C` | Close the list. |
@@ -487,7 +491,8 @@ In a search, a plain character is text, and the other keys work as in the list. 
 selected session, and `Esc` or `Ctrl+C` ends the search.
 
 The new name you give a session is edited like the [prompt](#prompt). `Enter` saves it, and `Esc`
-keeps the old one.
+keeps the old one. The task of a new session is edited like the prompt too: `Enter` starts the
+session, and `Ctrl+Enter` or `Alt+Enter` also goes to it.
 
 ## Customize keybinds
 
@@ -811,9 +816,9 @@ The list `/agents` opens. A conversation opened from it uses the `prompt` and
 |---|---|---|---|
 | `previous` | `up`, `k` | | Move to the agent above. |
 | `next` | `down`, `j` | | Move to the agent below. |
-| `open` | `enter` | Fixed | Open the agent, or confirm stopping it. |
+| `open` | `enter` | Fixed | Open the agent, start one, or answer the question. |
 | `stop` | `x` | | Ask whether to stop the agent. |
-| `close` | `esc`, `ctrl+c` | Fixed | Close the list, or keep the agent working. |
+| `close` | `esc`, `ctrl+c` | Fixed | Close the list or the question. |
 
 #### `diff`
 

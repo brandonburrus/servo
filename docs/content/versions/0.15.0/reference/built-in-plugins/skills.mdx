@@ -1,0 +1,196 @@
+---
+title: Skills
+description: "The skills plugin: finds skills in your directories and the project's, lists them in the prompt, and adds the skill command and a slash command per skill."
+order: 20
+---
+
+`skills` finds agent skills on disk and gives the model a way to load them. A
+skill is a directory holding a `SKILL.md` that tells the model how to do one
+kind of task. Servo follows the
+[Agent Skills specification](https://agentskills.io/specification), so a skill
+written for another agent loads here as it is.
+
+## Contributions
+
+- The `skill` command, which the model runs through `bash`: `skill <name>`
+  prints a skill. It is installed only when at least one skill is open to the
+  model, so a session with none spends nothing on it.
+- A prompt block, `skills.index`, that follows the command index and lists each
+  skill as one `- name: description` line. The skill's instructions are not in
+  the prompt; the model loads them when a task matches.
+- One slash command per skill, `/<name>`. See
+  [Run a skill yourself](#run-a-skill-yourself).
+
+[`servo skill`](/reference/commands/skill/) lists skills and loads one from the
+command line.
+
+## What a skill is
+
+A skill is a directory, one level below a searched directory, with a `SKILL.md`
+that opens with YAML frontmatter:
+
+```markdown
+---
+name: review
+description: Review a diff for bugs and missing tests. Use when asked to review changes.
+---
+
+# Review
+
+Read the diff, then ...
+```
+
+| Field | Rule |
+|---|---|
+| `name` | Required. 1 to 64 characters of lowercase letters, digits, and hyphens, with no leading, trailing, or doubled hyphen, equal to the directory's name. |
+| `description` | Required. 1 to 1024 characters. Say what the skill does and when to use it: this line is all the model sees until it loads the skill. |
+| `argument-hint` | Optional. What to type after the name, such as `[issue-number]`. `/help` shows it after `/<name>`, cut to 30 characters; `/help <name>` shows it in full. It is read as text however it is written, and kept to 80 characters. |
+| `disable-model-invocation` | Optional, `true` or `false`, default `false`. When `true`, only you can run the skill. See [Who can invoke a skill](#who-can-invoke-a-skill). |
+| `user-invocable` | Optional, `true` or `false`, default `true`. When `false`, the skill has no slash command and only the model loads it. |
+| `compatibility` | Optional. Text of 1 to 500 characters. Servo checks it and otherwise ignores it. |
+| `metadata` | Optional. A mapping of names to text, numbers, or true or false values. A list, or a nested list or mapping, breaks the rule. Servo never reads it. |
+
+Other fields, such as `license` and `allowed-tools`, are allowed and ignored. A
+value for either true or false field that is neither is not read as the default:
+the skill is skipped and the field is named, so a typo cannot leave a skill open
+to the model it was meant to be kept from. The file may be at most 1 MiB.
+
+A skill that breaks a rule is skipped, not loaded with a warning:
+`servo skill ls` says which rule. A plain `description` that contains a colon
+followed by a space is read as text rather than refused.
+
+## Where skills are found
+
+Directories are searched in this order, and the first skill with a name keeps
+it:
+
+1. The project's directories, when the project is trusted.
+2. Your own directories.
+
+By default each list holds a `skills` directory under `.servo`, `.agents`,
+`.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`, in
+that order. Your own are under your home directory, except Servo's, which is
+under `SERVO_HOME` (`~/.servo` by default). The project's are under the project
+root, the nearest directory holding `.git`.
+
+The same directory reached twice, through a symlink or two listed paths, is one
+skill. A different directory with a name already taken is shadowed: it is not
+loaded and `servo skill ls` names it. A skill whose `SKILL.md` links to a file
+outside its own directory is skipped.
+
+Project skills are repository text the model is told to follow, so they load
+only for a trusted project. For an untrusted one the session starts with a
+warning that names the count and `servo trust grant`, and the files are never
+opened. See [Configuration and trust](/docs/customize/configuration-and-trust/)
+.
+
+## `skill <name>`
+
+`skill <name>` prints the skill's instructions, then where it lives:
+
+```text
+<the first 200 lines of SKILL.md, after the frontmatter>
+[truncated: 200 of 412 lines shown; the full file is /path/to/skill/SKILL.md]
+
+Full skill path: /path/to/skill
+
+Other skill files:
+- ./references/guide.md
+- ./scripts/run.py
+```
+
+The truncation line appears only when the body is longer than 200 lines. The
+file list covers everything under the skill's directory except `SKILL.md`, in
+sorted order, skipping hidden entries, `node_modules`, and linked directories;
+it stops at 100 files and says how many more there are. Read those files only
+when the instructions call for them.
+
+The file is read each time, so an edit shows on the next load. Which skills
+exist is decided when the session starts: add, rename, or remove one and run
+`/reload`.
+
+## Run a skill yourself
+
+Type `/<name>` in the terminal interface. Servo sends what `skill <name>` prints
+as your next turn, inside a `<skill name="<name>">` tag, followed by
+`ARGUMENTS: <args>` when you typed anything after the name. The model gets the
+whole skill; the transcript shows your line and one dim row,
+`Loaded 1 skill: <name>`, and not the skill's text. The same row stands in for a
+`skill <name>` the model runs itself:
+
+<Prompt>
+  /review the changes on this branch
+</Prompt>
+
+The skill appears in `/help`, in the last table of the listing under
+**Skills**, and in the list that opens as you type `/`, where `[Skill]` comes
+before its description. Each description is cut to fit one line. Its
+`argument-hint` follows the name when it has one, and a skill with none shows
+nothing there.
+
+`/help <name>` explains the skill on its own: its scope, path, full argument
+hint, who may invoke it, and its reference files. Reference files are the other
+files in the skill directory, relative to it, with hidden entries and
+`node_modules` skipped.
+
+If another command already has the name, such as a skill called `help`, the
+other command wins, a warning at startup says so, and the model can still load
+the skill.
+
+A skill whose name starts with a digit, or is over 32 characters, cannot be
+typed as a slash command; the model can still load it.
+
+## Who can invoke a skill
+
+By default both you and the model can. Two fields narrow that:
+
+| Frontmatter | The model | You |
+|---|---|---|
+| neither field | Sees it in the prompt and loads it | Types `/<name>` |
+| `disable-model-invocation: true` | Is not told it exists and is refused if it asks | Types `/<name>` |
+| `user-invocable: false` | Sees it in the prompt and loads it | Has no slash command |
+
+Use `disable-model-invocation` for a skill with side effects you want to decide
+on, such as a deploy: the model never offers it, and you run it with `/deploy`.
+Use `user-invocable: false` for background knowledge the model should reach for
+on its own and you would never type.
+
+A held-back skill is not in the prompt, and `skill <name>` refuses it with a
+pointer to the slash command. That is guidance and not a lock: the model can
+still read the file with a command like `cat`, the way it can read anything its
+commands reach.
+
+[`servo skill`](/reference/commands/skill/) lists every skill and who may invoke
+it, and loads any of them. A skill with both fields set cannot be run by anyone
+except through `servo skill load`, and the model runs `servo skill ls` or
+`servo skill load <name>` through `bash` for anything else it needs.
+
+## Configuration
+
+The `skills` block takes two optional lists. A list you set replaces its
+default, and `[]` turns that scope off. An unknown key or a bad entry stops the
+session from starting and names it.
+
+| Key | Type | Notes |
+|---|---|---|
+| `global_dirs` | array of strings | Absolute paths, or paths starting with `~/`. A `~/` entry is skipped with a warning when there is no `HOME`. |
+| `project_dirs` | array of strings | Paths relative to the project root. Absolute paths and `..` are refused. |
+
+```jsonc
+{
+  "skills": {
+    "global_dirs": ["~/.servo/skills", "~/work/shared-skills"],
+    "project_dirs": [".agents/skills"]
+  }
+}
+```
+
+Turn the plugin off with `"skills": { "disabled": true }`. As a plugin block, it
+is read from a project's `.servo.json` only when the project is trusted.
+
+## Related
+
+- [Skills concept](/docs/customize/skills/)
+- [`servo skill`](/reference/commands/skill/)
+- [Slash commands](/reference/slash-commands/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)

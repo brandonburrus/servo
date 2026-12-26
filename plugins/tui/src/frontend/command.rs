@@ -176,8 +176,9 @@ impl Attended<'_> {
         // The agents of a session are its own, with or without the plugin that starts
         // them, so the screen that shows them does not wait on its command.
         if name == commands::AGENTS && args.is_empty() {
+            let starts = crate::agents::start::offered(&self.shared);
             let mut app = self.shared.app();
-            app.agents = Some(crate::agents::Screen::new(&app));
+            app.agents = Some(crate::agents::Screen::new(&app, starts));
             app.ended(Work::Command, Ending::Done);
             return;
         }
@@ -464,6 +465,7 @@ impl Attended<'_> {
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
                     self.shared.take_dictate();
+                    self.shared.take_fill();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -481,6 +483,9 @@ impl Attended<'_> {
         self.refresh_after_command();
         if self.shared.take_dictate() {
             self.dictate(false);
+        }
+        if let Some(text) = self.shared.take_fill() {
+            self.shared.app().fill(&text);
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.

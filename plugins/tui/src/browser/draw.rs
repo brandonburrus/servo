@@ -10,7 +10,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
 use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way};
-use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
+use super::{Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::changed::draw::{Window, drawn_lines};
 use crate::list::{GAP, cells, fit, seam};
 use crate::palette_style::PaletteStyle;
@@ -31,7 +31,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let width = area.width as usize;
     let height = area.height as usize;
     let inner = width.saturating_sub(4);
-    let narrow = width < BESIDE;
+    let narrow = browser.at_width(area.width);
     let mut spots = Vec::new();
     let left = area.x + 2;
 
@@ -232,7 +232,7 @@ impl Pen<'_> {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
         if let Some(row) = row {
-            path.push((row.text.clone(), Some(browser.at), SHORT));
+            path.push((row.text.trim_start().to_owned(), Some(browser.at), SHORT));
         }
         if let Some(sent) = browser.sent {
             let whom = match sent {
@@ -517,7 +517,7 @@ impl Pen<'_> {
         ];
         // Whose it is, for one that belongs to a level further in.
         if row.within != browser.within
-            && (head || browser.sort.is_some() || row.under.is_none())
+            && (head || browser.sort.is_some() || browser.head(row).is_none())
             && let Some(level) = row.within
         {
             let whose = &browser.page.rows[level];

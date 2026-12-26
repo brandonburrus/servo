@@ -10,9 +10,10 @@ use crate::protocol::{
 use crate::{
     AgentInfo, AgentLoad, AgentSent, AgentState, BrowserCell, BrowserColumn, BrowserRow,
     BrowserRowKind, BrowserSource, BrowserView, ChangeStatus, Completion, LineCounts, PagePart,
-    PageRow, PermissionEntry, PermissionModeSource, ProjectMode, Role, StoredSession,
+    PageRow, PermissionCause, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    ProjectMode, Role, StoredSession,
 };
-use crate::{PageAction, PageChoice, PageField, PageKey, PagePreview};
+use crate::{ModelPick, PageAction, PageChoice, PageField, PageKey, PagePreview};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -381,6 +382,53 @@ fn a_state_says_what_decides_the_commands() {
 }
 
 #[test]
+fn a_line_is_checked_part_by_part() {
+    called(
+        &CheckPermissions {
+            line: "ls && git push".to_owned(),
+        },
+        "permissions.check",
+        json!({"line": "ls && git push"}),
+    );
+    shaped(
+        &PermissionCheck::new(PermissionVerdict::Allow, Vec::new()),
+        json!({"verdict": "allow"}),
+    );
+    let push = PermissionCause::entry("git push", Some("-c".to_owned()));
+    let parts = vec![
+        PermissionCheckPart::new("ls", None, PermissionVerdict::Allow, None),
+        PermissionCheckPart::new("git push", None, PermissionVerdict::Ask, Some(push)),
+        PermissionCheckPart::new(
+            "a.txt",
+            Some(PermissionAccess::Write),
+            PermissionVerdict::Ask,
+            Some(PermissionCause::mode(PermissionMode::Auto, None)),
+        ),
+    ];
+    shaped(
+        &PermissionCheck::new(PermissionVerdict::Ask, parts)
+            .with_reviewed(true)
+            .with_unreadable(Some("$x".to_owned())),
+        json!({
+            "verdict": "ask",
+            "reviewed": true,
+            "unreadable": "$x",
+            "parts": [
+                {"text": "ls", "verdict": "allow"},
+                {
+                    "text": "git push", "verdict": "ask",
+                    "cause": {"type": "entry", "entry": "git push", "source": "-c"},
+                },
+                {
+                    "text": "a.txt", "access": "write", "verdict": "ask",
+                    "cause": {"type": "mode", "mode": "auto"},
+                },
+            ],
+        }),
+    );
+}
+
+#[test]
 fn an_answer_names_the_request_it_is_for() {
     called(
         &Answer::Approval {
@@ -482,6 +530,33 @@ fn slash_commands_and_what_they_show_have_their_shapes() {
             "items": [{"label": "one", "detail": null, "trailing": null}],
         }),
     );
+    let offers = ModelOffers::new("a/b", Vec::new()).with_role(Some("Reviewer".to_owned()));
+    called(
+        &PickModel::new(offers),
+        "ui.model",
+        json!({"offers": {
+            "current": "a/b", "conversation_tokens": 0, "providers": [], "role": "Reviewer",
+        }}),
+    );
+    for (pick, says) in [
+        (None, json!({})),
+        (
+            Some(ModelPick::new("a/c")),
+            json!({"pick": {"model": "a/c"}}),
+        ),
+        (
+            Some(
+                ModelPick::new("a/c")
+                    .with_effort(Some("low".to_owned()))
+                    .with_save_default(true),
+            ),
+            json!({"pick": {"model": "a/c", "effort": "low", "save_default": true}}),
+        ),
+    ] {
+        let picked = ModelPicked::new(pick);
+        assert_eq!(serde_json::to_value(&picked).unwrap(), says);
+        assert_eq!(serde_json::from_value::<ModelPicked>(says).unwrap(), picked);
+    }
 }
 
 #[test]
