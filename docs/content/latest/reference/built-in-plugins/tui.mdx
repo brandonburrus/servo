@@ -283,6 +283,7 @@ validation rules.
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
 | `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
+| `start` | `"new"` | What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the [list of sessions](/reference/slash-commands/sessions/). With an option such as `-m` or `-p`, Servo still starts a session. User-only. |
 | `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
 | `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
 | `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |

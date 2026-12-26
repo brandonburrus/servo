@@ -36,7 +36,7 @@ use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
 use crate::keymap::Keymap;
-use crate::sessions::{Ask, Screen as List, Watch, why};
+use crate::sessions::{Ask, Chosen, Screen as List, Watch, why};
 use crate::setup::Purpose;
 use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
@@ -349,13 +349,15 @@ impl Choosing<'_> {
                     }
                 }
                 news = self.watch.next() => {
-                    let mut app = self.shared.app();
-                    let (changed, _) = self.watch.heard(
-                        app.sessions.as_mut(),
+                    let heard = self.watch.heard(
+                        self.shared.app().sessions.as_mut(),
                         &self.shared.drafts(),
                         news,
                     );
-                    dirty = changed;
+                    dirty = heard.changed;
+                    if let Some(chosen) = heard.open {
+                        self.opens(chosen);
+                    }
                 }
                 // A message to a session that has to be started asks about its project.
                 () = self.shared.frame_asked() => dirty = true,
@@ -382,11 +384,7 @@ impl Choosing<'_> {
                 let Ask::Open(chosen) = ask else {
                     return self.watch.ask(ask, self.shared);
                 };
-                let start = self.start.clone();
-                let start = start.with_resume(Some(ResumeTarget::Id(chosen.id.to_string())));
-                let project = chosen.dir.map_or(Project::Settled, Project::At);
-                let warnings = self.warnings.clone();
-                self.work = Some(Work::begin(self.caps.clone(), start, project, warnings));
+                self.opens(chosen);
             }
             Input::Paste(text) => self.shared.app().paste(&text),
             Input::Mouse(mouse) => {
@@ -394,6 +392,14 @@ impl Choosing<'_> {
             }
             _ => {}
         }
+    }
+
+    fn opens(&mut self, chosen: Chosen) {
+        let start = self.start.clone();
+        let start = start.with_resume(Some(ResumeTarget::Id(chosen.id.to_string())));
+        let project = chosen.dir.map_or(Project::Settled, Project::At);
+        let warnings = self.warnings.clone();
+        self.work = Some(Work::begin(self.caps.clone(), start, project, warnings));
     }
 
     /// Go back to the list, and say why.

@@ -19,9 +19,25 @@ pub(crate) struct Run {
     pub(crate) run_as: Option<ChildSpec>,
     /// `--no-stream`.
     pub(crate) no_stream: bool,
+    /// Whether a screen started it, which what it says while it starts would be drawn over.
+    /// Only for whoever starts the host.
+    #[serde(skip)]
+    pub(crate) from_screen: bool,
 }
 
 impl Run {
+    /// The run that a person starts beside what is on their screen.
+    pub(super) fn aside(task: &str) -> Self {
+        Self {
+            task: task.to_owned(),
+            attach: Vec::new(),
+            terms: RunTerms::default(),
+            run_as: None,
+            no_stream: false,
+            from_screen: true,
+        }
+    }
+
     /// What the session is asked for, besides `open`.
     pub(super) fn options(&self, open: OpenOptions) -> Result<OpenOptions, Fail> {
         let mut open = open

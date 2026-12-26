@@ -946,6 +946,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             screen.folder(),
             palette.style(Role::Dim),
         )]);
+        if let Some(editing) = view.editing {
+            left.push(vec![Span::styled(editing, palette.style(Role::Dim))]);
+        }
         let hints = control_hints(view);
         let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
         return draw_row(frame, area, GAP, left, keys);
@@ -1312,6 +1315,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         use crate::sessions::Mode;
         return match screen.mode() {
             Mode::List { any } => vec![
+                hint(KeyAction::SessionsNew, "New"),
                 hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
@@ -1331,6 +1335,21 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Save"),
                 hint(KeyAction::SessionsClose, "Back"),
             ],
+            Mode::Task => vec![
+                hint(KeyAction::Submit, "Start"),
+                keys.teachable(KeyAction::SubmitAlternate, view.enhanced_keys)
+                    .map(|key| Hint {
+                        keys: key.caps(),
+                        verb: "Start and open",
+                    }),
+                hint(KeyAction::SessionsScope, "Folder"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Folder => vec![
+                hint(KeyAction::SessionsOpen, "Choose"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Starting => vec![hint(KeyAction::SessionsClose, "Back")],
             Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
         }
         .into_iter()
@@ -5609,7 +5628,7 @@ fn runs(cells: &[(char, Style)]) -> Vec<Span<'static>> {
 }
 
 /// Which row and column the cursor is drawn at, in screen cells.
-fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
+pub(crate) fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
     let at = cursor.min(prompt.len());
     let mut row = 0usize;
     let mut line_at = 0usize;

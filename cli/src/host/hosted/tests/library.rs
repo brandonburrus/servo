@@ -144,3 +144,35 @@ fn a_message_starts_a_session_that_does_not_run() {
         },
     );
 }
+
+/// It has the config and the trust of its own folder, and nobody is there for it.
+#[test]
+fn a_task_starts_a_session_in_a_folder_with_nobody_there() {
+    at_home(
+        "host::hosted::tests::library::a_task_starts_a_session_in_a_folder_with_nobody_there",
+        |root| async move {
+            let folder = root.join("elsewhere");
+            std::fs::create_dir_all(&folder).expect("a folder");
+            let sessions = hosted(&root);
+            let id = sessions
+                .start(&folder, "write it")
+                .await
+                .expect("it begins");
+            let store = SessionStore::new(root.join("home/.servo"));
+            assert_eq!(
+                store.cwd_of(&id),
+                Some(folder.canonicalize().expect("a path"))
+            );
+            let Preview::Running(session) = sessions.preview(&id).await.expect("it answers") else {
+                panic!("it runs");
+            };
+            assert_eq!(session.activity().surfaces, Some(0));
+            drop(session);
+            sessions.stop(&id).await.expect("it ends");
+
+            let nowhere = root.join("nowhere");
+            let refused = sessions.start(&nowhere, "write it").await;
+            refused.expect_err("there is no such folder");
+        },
+    );
+}

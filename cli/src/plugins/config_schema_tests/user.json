@@ -85,6 +85,7 @@
     },
     "editing_mode": "vim",
     "diff_tint": false,
+    "start": "sessions",
     "disabled": false,
     "hook_timeout_s": 5
   },
