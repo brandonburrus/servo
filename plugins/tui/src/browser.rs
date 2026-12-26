@@ -558,9 +558,25 @@ impl Browser {
         self.held().map(|held| held.parts.as_slice())
     }
 
+    /// Have `width` columns, which decides what `Enter` does and is taught to do. Says
+    /// whether the rows have all of them.
+    pub(crate) fn at_width(&self, width: u16) -> bool {
+        let narrow = usize::from(width) < BESIDE;
+        self.shape.set(Shape {
+            narrow,
+            ..self.shape.get()
+        });
+        narrow
+    }
+
+    /// The row the person is on.
+    pub(crate) fn on(&self) -> Option<&BrowserRow> {
+        self.row(self.at).filter(|_| !self.stops().is_empty())
+    }
+
     /// What can be done now, those of the row first.
     pub(crate) fn actions(&self) -> Vec<&PageAction> {
-        let row = self.row(self.at).filter(|_| !self.stops().is_empty());
+        let row = self.on();
         let mut actions: Vec<&PageAction> = row.iter().flat_map(|row| &row.actions).collect();
         for action in &self.page.actions {
             let taken = |other: &&PageAction| action.key.is_some() && other.key == action.key;

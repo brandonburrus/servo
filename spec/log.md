@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/agents` and `/jobs` are pages to look through (`S858`, `S838`, [subagents](tech/subagents.md#the-owners-side),
+  [plugin system](tech/plugin-system.md)). The owner approved the mock: agents are only in `/agents`, one at work has a
+  purple diamond, definitions can be started from the list, and stopping asks with keeping it first.
 - `/mcp` opens a page of servers, what each offers, and what each needs, and adds one in steps. Prompts are slash commands and
   resources go in a message with `@` ([MCP](tech/mcp.md#prompts-and-resources), `S831` to `S834`). The owner approved the
   mock, the SDK shapes, and three choices: a change made on the page keeps a project trusted, what servers offer is kept

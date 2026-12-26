@@ -10,7 +10,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, PagePart, Sheet};
 
 use super::lay::{self, Act, Ink, Layout, Strip, Way};
-use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
+use super::{Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::list::{GAP, cells, fit, seam};
 use crate::palette_style::PaletteStyle;
 
@@ -30,7 +30,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let width = area.width as usize;
     let height = area.height as usize;
     let inner = width.saturating_sub(4);
-    let narrow = width < BESIDE;
+    let narrow = browser.at_width(area.width);
     let mut spots = Vec::new();
     let left = area.x + 2;
 
@@ -231,7 +231,7 @@ impl Pen<'_> {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
         if let Some(row) = row {
-            path.push((row.text.clone(), Some(browser.at), SHORT));
+            path.push((row.text.trim_start().to_owned(), Some(browser.at), SHORT));
         }
         if let Some(sent) = browser.sent {
             let whom = match sent {
