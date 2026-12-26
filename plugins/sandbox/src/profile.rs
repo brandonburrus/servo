@@ -36,8 +36,11 @@ pub(crate) fn quote(value: &str) -> String {
 
 /// Every folder above `paths`, once each, since each rule adds to what a spawn
 /// costs. The root is left out: it can be neither moved nor cloned.
-fn folders_above<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> BTreeSet<&'a Path> {
+fn folders_above<'a, P: AsRef<Path> + ?Sized + 'a>(
+    paths: impl Iterator<Item = &'a P>,
+) -> BTreeSet<&'a Path> {
     paths
+        .map(AsRef::as_ref)
         .flat_map(|path| path.ancestors().skip(1))
         .filter(|folder| folder.parent().is_some())
         .collect()
@@ -113,6 +116,19 @@ impl Profile {
             && let Some(text) = path.to_str()
         {
             out.push_str(&format!("(allow file-read* (subpath {}))\n", quote(text)));
+        }
+        // Git and `mkdir -p` look up each folder above the one they are given, and stop at one
+        // they may not. That such a folder is there says nothing of what it holds.
+        for folder in folders_above(own_state.into_iter()) {
+            let hidden = |path: &PathBuf| folder.starts_with(path);
+            if self.layout.protected.iter().any(hidden)
+                && let Some(text) = folder.to_str()
+            {
+                out.push_str(&format!(
+                    "(allow file-read-metadata (literal {}))\n",
+                    quote(text)
+                ));
+            }
         }
         for path in &self.layout.write_denied {
             if let Some(text) = path.to_str() {
