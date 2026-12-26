@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0090](0090-a-hook-may-answer-without-reading-its-input.md)
+**Amended by**: [ADR-0090](0090-a-hook-may-answer-without-reading-its-input.md) · [ADR-0102](0102-hooks-that-steer-the-model.md)
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0038](0038-publish-the-jobs-plugin.md)
 
 ## Context

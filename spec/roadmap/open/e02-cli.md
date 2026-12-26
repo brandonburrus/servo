@@ -28,7 +28,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/sessions keep`.
   - [x] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
   - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
-- [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [spec](../../tech/automations.md))
+- [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../../adr/0104-an-automation-can-use-auto.md), [spec](../../tech/automations.md))
   - [ ] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
   - [ ] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.
   - [ ] **S732** — Start a run for each new item that a check finds: a script, GitHub, a branch, files, or a session that ends.
@@ -37,6 +37,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
   - [ ] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
   - [ ] **S779** — Run an automation's check once with `servo automation test`, showing what it finds, starting nothing, and marking nothing as seen.
+  - [ ] **S848** — Let a plugin ask its host for sessions (`RunHost`), send a message with its own `RunTerms`, and run a check script in a sandbox that reads only what it is given (`ReadScope`). Python and Node are tried in a prototype first. The other slices build on this one.
+  - [ ] **S849** — Send a check that fails on a run's own commit back to the session that made it, with two more tries for each branch, and then tell the owner.
+  - [ ] **S850** — Let an automation use the permission mode `auto` when its file says so, and give the reviewer only what the owner said for that run, with the fact that something from outside started it.
 - [ ] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))
   - [ ] **S717** — Serve a whole app over standard input and output with `servo rpc`: find, watch, open, and end sessions, ask about trust first, and pass each session's own messages on.
   - [ ] **S718** — Make the conversation in the session's host, as blocks that every surface draws, and use them in the terminal.

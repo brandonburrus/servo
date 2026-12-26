@@ -53,8 +53,8 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   necessarily planned for the next milestone.
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
-  `S345` (folded into `S331`); `F63`, `F96`, `F99`, `S174`,
-  `S315` to `S317`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
+  `S345` (folded into `S331`); `F63`, `F96`, `F98`, `F99`, `S174`,
+  `S315` to `S317`, `S321`, `S322`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
   `F54` and `S464`); `F69` (folded into `F66`); and `F30`, `F70`, `S83`, `S190`, `S191`, and `S249` to `S251` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
@@ -96,7 +96,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
 | M18 | Linux app | open | `F160`, `F167` |
-| M19 | Plugin RPC and clients | open | `F53`, `F73`, `F80`, `F82`, `F83`, `F85` |
+| M19 | Plugin packages and editors | open | `F73`, `F80`, `F184`, `F183` |
 | M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
@@ -112,7 +112,6 @@ Every open feature, by priority, with deferred ones last:
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
 | [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `F87`, `F92` |
-| [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M11 |  |
 | [F127](roadmap/open/e01-core.md) | Backup model | P2 | M11 | `F103` |
 | [F179](roadmap/open/e02-cli.md) | Setting up a permission reviewer | P2 | M11 | `F103`, `F124` |
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
@@ -148,12 +147,10 @@ Every open feature, by priority, with deferred ones last:
 | [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
 | [F167](roadmap/open/e07-desktop.md) | Browser canvas on Linux | P3 | M18 | `F160`, `F164` |
-| [F53](roadmap/open/e05-plugins.md) | External subprocess host | P3 | M19 | `F37`, `F81` |
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
-| [F82](roadmap/open/e11-sdk.md) | Python SDK | P3 | M19 | `F81`, `F53`, `F80` |
-| [F83](roadmap/open/e11-sdk.md) | TypeScript SDK | P3 | M19 | `F82` |
-| [F85](roadmap/open/e05-plugins.md) | External plugin session operations | P3 | M19 | `F53` |
+| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
+| [F184](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58`, `F95` |
@@ -169,7 +166,11 @@ Every open feature, by priority, with deferred ones last:
 | [F130](roadmap/open/e01-core.md) | Bedrock and Vertex sign-in | P5 | M21 | `F9` |
 | [F138](roadmap/open/e01-core.md) | Cloud sessions (proposed) | P5 | M21 | `F137` |
 | [F161](roadmap/open/e07-desktop.md) | Windows app | P5 | M21 | `F160`, `F41` |
+| [F53](roadmap/open/e05-plugins.md) | External subprocess host (deferred) |  |  | `F37`, `F81` |
 | [F57](roadmap/open/e05-plugins.md) | Language-server integration (deferred) |  |  |  |
+| [F82](roadmap/open/e11-sdk.md) | Python SDK (deferred) |  |  | `F81`, `F53`, `F80` |
+| [F83](roadmap/open/e11-sdk.md) | TypeScript SDK (deferred) |  |  | `F82` |
+| [F85](roadmap/open/e05-plugins.md) | External plugin session operations (deferred) |  |  | `F53` |
 | [F116](roadmap/open/e03-tui.md) | Plan mode (deferred) |  |  |  |
 | [F134](roadmap/open/e04-execution.md) | Interactive programs (deferred) |  |  |  |
 | [F156](roadmap/open/e10-release.md) | GitHub Action |  |  | `F75`, `F91` |
@@ -184,7 +185,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [18](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [7](roadmap/open/e03-tui.md) | [21](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
@@ -216,6 +217,9 @@ decision before it becomes a feature.
   (`S307`) is the exception because the server requires it.
 - **Interactive programs.** Typing into a running program (`F134`) is parked. Named shells
   (`F34`) keep only a folder and exported variables.
+- **Plugins as separate programs.** The [external plugin protocol](tech/protocols.md#external-plugin-protocol) (`F53`, `F85`) and its
+  Python and TypeScript SDKs (`F82`, `F83`) are parked until there is a use that packages (`F183`) and MCP servers do not
+  cover. A slash command alone is not one.
 - **Language servers.** Diagnostics and definition lookup (`F57`) are parked.
 - **Project instruction bootstrap (`/init`).** Dropped. Good public skills already cover
   that kind of workflow.

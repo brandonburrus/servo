@@ -2,6 +2,26 @@
 
 ## 2026-12-26
 
+- Reviewed [automations](tech/automations.md) (`F100`) against what has shipped since. The owner approved that one can use the permission mode
+  `auto` when its file says so ([ADR-0104](adr/0104-an-automation-can-use-auto.md)), and that a fix which fails its checks goes back to its session
+  for two more tries. A run that waits no longer hides the owner's own work, dispatch asks the summarizer, and the spec says where each part lives.
+- The owner approved the [names in the SDK](tech/automations.md#names-in-the-sdk) that automations need: `RunHost`, `ReadScope`, and `RunTerms` with a
+  message. In an automation's file, `on_ask` replaces `when_asked` and `wait_for`, as `servo run --on-ask` and `session.on_ask_detached` name it.
+- Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
+  [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
+  instead. `M19` is now packages and editors.
+- Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
+  owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
+  each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
+- Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F184`), which such packages expect. The owner approved
+  the contract: `context` for the model to read, a `pre_turn_end` event that can keep a turn going, and `tool_input` at `tool_after`.
+- The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
+  record, and one [`NameSource`](tech/plugin-system.md#other-contribution-traits) for `@agent` and `#123`, which replaces the planned
+  `ReferenceSource` of `F95`. A mock of the prompt field is still to be reviewed.
+- Designed [trust that covers whole skills](adr/0105-trust-covers-whole-skills.md) (`F177`), approved by the owner: every file of a skill in a
+  `skills` folder, and not only three named folders of it.
+- Dropped the local model provider plugin (`F98`). [Presets](tech/provider-setup.md#local) for Ollama, LM Studio, and
+  llama.cpp cover it, over the APIs that core already speaks.
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.

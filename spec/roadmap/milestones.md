@@ -87,7 +87,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] See what the last turn changed, comment on it, and send the comments.
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.
 - [ ] **M11 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`, `F179`.
-  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), [auto permissions](../tech/auto-permissions.md), and [session preferences](../tech/session-preferences.md). Their end-to-end tests are the acceptance test. The provider APIs (`F9`) come first, then discovery (`F126`), then provider management (`F103`), so that every preset works and setup can list models on the day it ships. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
+  The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), [auto permissions](../tech/auto-permissions.md), and [session preferences](../tech/session-preferences.md). Their end-to-end tests are the acceptance test. The provider APIs (`F9`) come first, then discovery (`F126`), then provider management (`F103`), so that every preset works and setup can list models on the day it ships. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. Expanded Chat Completions field coverage (`F112`) has shipped and does not gate the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
   **Exit gate:**
   - [ ] Run a session through each of the five APIs, with per-session preferences.
   - [ ] Edit the context and switch APIs in a session that holds thinking, with no request rejected.
@@ -150,13 +150,11 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Update it to the next version while a session works.
   - [ ] Show that a page that tries to send something away cannot, in the Linux app.
   - [ ] Have the model open its dev server in the app's browser.
-- [ ] **M19 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
+- [ ] **M19 — Plugin packages and editors.** Install plugins made for other agents, and run inside an editor. **Requires:** `F51`, `F73`, `F80`, `F184`, `F183`.
   Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
-  - [ ] Load a minimal Rust external plugin with prompt, hook, slash-command, and session operations.
-  - [ ] Publish the Python SDK under the version-compatibility policy.
-  - [ ] Publish the TypeScript SDK under the version-compatibility policy.
+  - [ ] Install one package in the Agent Plugins format and one in Claude Code's, and use a skill, an MCP server, and a hook of each.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
   Auto-merge and web search each need a design before they are built.

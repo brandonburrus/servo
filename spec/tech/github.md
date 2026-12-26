@@ -46,8 +46,8 @@ executor and the [command permissions](permissions.md) as any command is.
 ## The plugin
 
 The plugin id is `github` (crate `servo-agent-plugin-github`), enabled unless
-`github.disabled: true`. It contributes a [reference source](plugin-system.md#other-contribution-traits)
-for the composer and the `github.references` prompt block, and nothing else: no command, no
+`github.disabled: true`. It contributes a [name source](plugin-system.md#other-contribution-traits)
+for `#` and the `github.references` prompt block, and nothing else: no command, no
 hook, no slash command, no CLI verb.
 
 **With `github.disabled: true`, or in a build that does not link the crate**, `#123` is
@@ -127,7 +127,7 @@ has no leading zero and is not `0` (`#0`, `#0123` name nothing), and when it fit
 ### Completion list
 
 A typed `#` that begins a word and is followed by nothing or by ASCII digits asks the
-session for rows, which asks its reference sources; `# `, `#include`, and `#123abc` ask for nothing. When a source
+session for rows, which asks its name sources; `# `, `#include`, and `#123abc` ask for nothing. When a source
 is active for the session the one completion list opens, headed `Issues and PRs`
 ([surfaces](surfaces.md#frontends)). As with `@`, the token under the cursor decides, so a
 reference in the middle of a line or a second one opens the list for its own word.
@@ -238,9 +238,10 @@ project, or change the instructions.
 
 ## What the SDK needs
 
-- **`ReferenceSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
+- **`NameSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
   plugin's answer to the composer's `#` list and to a message that names a reference. The
   session holds the sources and a reload replaces them, so no frontend installs any.
+  [Agent mentions](agent-mentions.md) (`F178`) use the same one for `@`.
 - **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
   no active source takes it and leaves it as typed.
 - **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),

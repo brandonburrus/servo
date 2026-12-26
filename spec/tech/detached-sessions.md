@@ -353,12 +353,12 @@ It is never evidence that the owner asked for something:
 | `/copy` | Copies replies only |
 | Forks, `/aside`, resuming, and exports of the log | It stays what it is |
 | An agent | Takes none: a message to one is refused with `from` |
-| `auto` permissions | *Later*: the reviewer reads `user.message`, which this never is |
+| `auto` permissions | The reviewer reads `user.message`, which this never is. *Later* (`F100`): it is told that such text started the turn, [and not what it says](auto-permissions.md#what-the-reviewer-sees) |
 
 Its text and its name are redacted, and cleaned for display, as other text is.
 
-[Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes limits and whether to wait or refuse, which hold for the
-turns that message starts.
+[Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes [terms](automations.md#names-in-the-sdk), such as limits and what a
+question does, which hold for the turns that message starts.
 
 ## The connection
 
@@ -378,7 +378,7 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F100`): `limits` for an [automation](automations.md#where-a-run-goes) |
+| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F100`): `terms` in `send`, for an [automation](automations.md#names-in-the-sdk) |
 | Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
