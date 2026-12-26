@@ -1831,3 +1831,30 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
     }
     assert_eq!(wrong, Vec::<String>::new());
 }
+
+/// The fold reads payloads, and only the event a rerun was asked for in says when.
+#[test]
+fn a_snapshot_says_when_a_rerun_was_asked_for() {
+    let asked = |seq: u64, id: &str| {
+        Event::committed(
+            seq,
+            "2026-12-09T10:00:00.250Z",
+            CommittedPayload::ApprovalRequested {
+                approval_id: servo_agent_sdk::ApprovalId::new(id),
+                call_id: servo_agent_sdk::CallId::new("call_1"),
+                detail: servo_agent_sdk::Escalation::new(None, Vec::new(), None),
+            },
+        )
+    };
+    let fanout = Fanout::new(recorder(), recorder(), 8, vec![asked(1, "apr_1")]);
+    fanout.write(asked(2, "apr_2")).expect("write");
+    let snapshot = fanout.snapshot();
+    let at = crate::clock::millis_of("2026-12-09T10:00:00.250Z");
+    assert!(at.is_some());
+    let when: Vec<_> = snapshot
+        .approvals
+        .iter()
+        .map(|one| one.at_unix_ms)
+        .collect();
+    assert_eq!(when, [at, at]);
+}

@@ -304,7 +304,11 @@ fn the_report_has_the_problem_and_the_latest_reviews() {
     for at in 0..25 {
         emitter.commit(CommittedPayload::PermissionReviewed {
             call_id: None,
-            line: format!("make {at}"),
+            // The last one is two commands, which no single glob names.
+            line: match at {
+                24 => "make 24 && ship it".to_owned(),
+                _ => format!("make {at}"),
+            },
             context: ReviewContext::Commands,
             answers: Vec::new(),
             flag_above: None,
@@ -325,6 +329,10 @@ fn the_report_has_the_problem_and_the_latest_reviews() {
     assert_eq!(reviewer.reviews.len(), 20);
     assert_eq!(reviewer.reviews[0].line, "make 5");
     assert_eq!(reviewer.reviews[0].reason.as_deref(), Some("no answer"));
+    assert!(reviewer.reviews[0].at_unix_ms.is_some());
+    let suggested = |at: usize| reviewer.reviews[at].suggested.as_deref();
+    assert_eq!(suggested(0), Some("make"));
+    assert_eq!(suggested(19), None);
 }
 
 #[test]

@@ -11,8 +11,8 @@ mod path_glob;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
-    PermissionAccess, PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer,
-    ReviewContext, ReviewResult,
+    PermissionAccess, PermissionCause, PermissionMode, PermissionPattern, PermissionVerdict,
+    ReviewAnswer, ReviewContext, ReviewResult,
 };
 
 pub use command_glob::CommandGlob;
@@ -256,6 +256,13 @@ pub struct ReviewedLine {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<ReviewAnswer>,
+    /// When it was made, in milliseconds since 1970. Absent when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_unix_ms: Option<u64>,
+    /// The glob an entry for its command would have. Absent for a line of several
+    /// commands, and for one that no glob names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<String>,
 }
 
 /// The probabilities in it are never NaN.
@@ -274,6 +281,83 @@ impl ReviewedLine {
             result,
             reason,
             answers,
+            at_unix_ms: None,
+            suggested: None,
+        }
+    }
+
+    with_fields!(
+        with_at_unix_ms => at_unix_ms: Option<u64>,
+        with_suggested => suggested: Option<String>,
+    );
+}
+
+/// What a session would make of a line, which it is told without running it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PermissionCheck {
+    /// The strictest of its parts.
+    pub verdict: PermissionVerdict,
+    /// The mode is `auto`, and the reviewer would decide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviewed: bool,
+    /// Why the line cannot be read, when it would be asked about for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PermissionCheckPart>,
+}
+
+impl PermissionCheck {
+    #[must_use]
+    pub fn new(verdict: PermissionVerdict, parts: Vec<PermissionCheckPart>) -> Self {
+        Self {
+            verdict,
+            reviewed: false,
+            unreadable: None,
+            parts,
+        }
+    }
+
+    with_fields!(
+        with_reviewed => reviewed: bool,
+        with_unreadable => unreadable: Option<String>,
+    );
+}
+
+/// One command of a line, or one file it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PermissionCheckPart {
+    /// The command's words, with `...` for one known only when it runs. For a file, its
+    /// absolute path.
+    pub text: String,
+    /// How a file is used. Absent for a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<PermissionAccess>,
+    pub verdict: PermissionVerdict,
+    /// What decided it. An entry with no source is something the owner allowed for the
+    /// session. Absent for a command that runs because it only reads, or only touches
+    /// the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<PermissionCause>,
+}
+
+impl PermissionCheckPart {
+    #[must_use]
+    pub fn new(
+        text: impl Into<String>,
+        access: Option<PermissionAccess>,
+        verdict: PermissionVerdict,
+        cause: Option<PermissionCause>,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            access,
+            verdict,
+            cause,
         }
     }
 }

@@ -476,10 +476,27 @@ fn policy_line(network: &NetworkPolicy) -> String {
     text
 }
 
+/// What config says about permissions, read again by itself.
+#[derive(Debug)]
+pub struct RefreshedPermissions {
+    pub rules: crate::config::PermissionsConfig,
+    /// Where the reviewer of the permission mode `auto` comes from.
+    pub review: crate::review::ReviewSource,
+}
+
 /// Rebuilds the host-owned parts of a session for an explicit reload.
 pub trait SessionRefresher: Send + Sync {
     /// Re-read config and environment and build everything `settings` still names.
     fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
+
+    /// Re-read only what config says about permissions, for a session that asks `model`
+    /// and cannot take the rest before its turn ends. `None` when it follows its parent's.
+    ///
+    /// It fails where a refresh would, for a config that does not load.
+    fn permissions(&self, model: &str) -> Result<Option<RefreshedPermissions>> {
+        let _ = model;
+        Ok(None)
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -1949,6 +1966,15 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+        self.publish_surroundings();
+    }
+
+    /// Publish where a line of the session runs. Called when the cell is shared and
+    /// whenever what decides about a line is put in place anew.
+    fn publish_surroundings(&self) {
+        if let Some(shared) = &self.context_share {
+            shared.set_surroundings(self.surroundings(None, None));
+        }
     }
 
     /// Hand the session the sources that its handle asks what changed in the files.
@@ -2342,6 +2368,7 @@ impl Session {
     /// Hold what a script invokes, and what a job is given, to the same
     /// permissions as a line. Again on a reload, because all of it can change.
     fn install_checkpoint(&self) {
+        self.publish_surroundings();
         let Some(dispatcher) = &self.settings.dispatcher else {
             return;
         };
@@ -2556,6 +2583,11 @@ impl Session {
     pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.context_policy = policy;
         self.publish_aside();
+    }
+
+    /// The host's explicit reload entry point, when one was installed.
+    pub(crate) fn refresher(&self) -> Option<Arc<dyn SessionRefresher>> {
+        self.refresher.clone()
     }
 
     /// Install the host's explicit reload entry point.
@@ -3285,6 +3317,20 @@ impl Session {
         if let Some(unread) = unread {
             self.warn_of_names("mention_unread", unread);
         }
+    }
+
+    /// Say that a changed config was left alone, once nobody waits for the answer.
+    pub(crate) fn config_not_applied(&self, error: &Error) {
+        self.warn_of_names(
+            "config_not_applied",
+            Warning::new(
+                format!(
+                    "the changed config was not applied: {}",
+                    crate::permissions::plain_error(error)
+                ),
+                "the session keeps its settings; fix the config, then run /reload",
+            ),
+        );
     }
 
     fn warn_of_names(&self, code: &str, mut warning: Warning) {

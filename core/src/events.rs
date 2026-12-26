@@ -1028,7 +1028,23 @@ impl Fanout {
     #[must_use]
     pub fn snapshot(&self) -> SessionSnapshot {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        record.transcript.snapshot()
+        let mut snapshot = record.transcript.snapshot();
+        if snapshot.approvals.is_empty() {
+            return snapshot;
+        }
+        // The transcript is folded from payloads, and only the events say when.
+        for recorded in &record.committed {
+            let EventPayload::ApprovalRequested { approval_id, .. } = &recorded.event.payload
+            else {
+                continue;
+            };
+            let mut approvals = snapshot.approvals.iter_mut();
+            if let Some(approval) = approvals.find(|one| one.approval_id == *approval_id) {
+                let stamp = recorded.event.stamp.as_ref();
+                approval.at_unix_ms = stamp.and_then(|at| crate::clock::millis_of(&at.ts));
+            }
+        }
+        snapshot
     }
 
     /// What the session is doing now, in a few words, from the last thing it

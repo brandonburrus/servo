@@ -2,10 +2,15 @@
 
 ## 2026-12-26
 
+- `/permissions` is a page where the owner changes the mode and their rules and checks a command, and `/sandbox` opens
+  its last part (`S837`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
+  [wire](tech/protocols.md), and reviews and reruns say when they were.
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
   [editing from /inspect](tech/inspect-editing.md) had planned.
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted

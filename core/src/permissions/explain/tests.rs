@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
-use servo_agent_sdk::{CommandGlob, FileRule, PathGlob};
+use servo_agent_sdk::{CommandGlob, FileRule, PathGlob, PermissionPattern};
 
 use super::*;
 use crate::config::{CommandRule, GuardedFile};
+use crate::permissions::Permissions;
 
 fn entry(glob: &str, verdict: PermissionVerdict) -> CommandRule {
     CommandRule {
@@ -167,4 +168,67 @@ async fn a_line_that_cannot_be_read_is_said_where_it_would_be_asked_about() {
     )
     .await;
     assert_eq!(found.unreadable, None);
+}
+
+fn surroundings() -> Surroundings {
+    Surroundings {
+        dir: PathBuf::from("/work/app"),
+        checkout: PathBuf::from("/work/app"),
+        workspace: PathBuf::from("/work/app"),
+        owners: None,
+        home: Some(PathBuf::from("/home/me")),
+        writable: Vec::new(),
+        path: Some("/usr/bin:/bin".into()),
+        confined: false,
+        hosted: Arc::default(),
+        shell: None,
+    }
+}
+
+/// What the owner allowed for the session decides as an entry does, and has no file.
+#[tokio::test]
+async fn a_session_is_asked_with_what_was_allowed_in_it() {
+    let permissions = Permissions::new(&config(
+        PermissionMode::Manual,
+        vec![entry("git push", PermissionVerdict::Deny)],
+    ));
+    permissions
+        .remember(&[PermissionPattern::command("npm ci")])
+        .expect("it is remembered");
+    let check = async |line| check_permissions(line, permissions.policy(), surroundings()).await;
+
+    let line = check("npm ci && make && git push").await;
+    assert_eq!(line.verdict, PermissionVerdict::Deny);
+    let parts: Vec<_> = line
+        .parts
+        .iter()
+        .map(|part| (part.text.as_str(), part.verdict, part.cause.clone()))
+        .collect();
+    let source = Some("config.json".to_owned());
+    assert_eq!(
+        parts,
+        [
+            (
+                "npm ci",
+                PermissionVerdict::Allow,
+                Some(PermissionCause::entry("npm ci", None))
+            ),
+            (
+                "make",
+                PermissionVerdict::Ask,
+                Some(PermissionCause::mode(PermissionMode::Manual, None))
+            ),
+            (
+                "git push",
+                PermissionVerdict::Deny,
+                Some(PermissionCause::entry("git push", source))
+            ),
+        ]
+    );
+    assert!(!line.reviewed);
+    assert_eq!(line.unreadable, None);
+
+    let hidden = check("$tool now").await;
+    assert_eq!(hidden.verdict, PermissionVerdict::Ask);
+    assert!(hidden.unreadable.is_some());
 }

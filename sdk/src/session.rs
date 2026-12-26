@@ -33,7 +33,7 @@ use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionPattern, PermissionReport, Result};
+use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -628,6 +628,13 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot report its permissions".to_owned(),
         ))
     }
+    /// Say what would happen to `line` if the model ran it now, with the mode the session
+    /// is in and what the owner allowed for it. Nothing of it is run.
+    async fn check_permissions(&self, _line: &str) -> Result<PermissionCheck> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot check a command".to_owned(),
+        ))
+    }
     /// Choose the permission mode for this session and the sessions it started,
     /// from their next command. The choice is recorded, so a resume keeps it.
     async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
@@ -782,6 +789,19 @@ pub trait SessionDriver: SessionOps {
     /// Refused while a turn is running. On success the session commits
     /// `session.reloaded`; on failure its previous state is untouched.
     async fn reload(&self) -> Result<ReloadReport> {
+        Err(crate::Error::Other(
+            "this session cannot be reloaded from this handle".to_owned(),
+        ))
+    }
+    /// Have a config that was just changed apply, without waiting for a turn that runs.
+    ///
+    /// An idle session [`reload`](Self::reload)s before this returns. A busy one reloads
+    /// when its work ends, before the next message is read, and once however often it was
+    /// asked meanwhile. What it says about permissions applies to the next command
+    /// either way. A config that does not load is refused at once where that shows, and
+    /// one that fails later leaves the session as it was, with a `config_not_applied`
+    /// warning in its log.
+    async fn apply_config(&self) -> Result<ConfigApplied> {
         Err(crate::Error::Other(
             "this session cannot be reloaded from this handle".to_owned(),
         ))
@@ -1154,6 +1174,18 @@ impl ReloadReport {
         self.attention = attention;
         self
     }
+}
+
+/// When a changed config applies, for [`SessionDriver::apply_config`].
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "when", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConfigApplied {
+    /// It applies already.
+    Now(ReloadReport),
+    /// It applies when the work that is running ends.
+    AfterTurn,
 }
 
 /// One item from a [`SessionHandle`]'s event stream.

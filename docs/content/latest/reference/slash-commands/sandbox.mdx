@@ -1,23 +1,20 @@
 ---
 title: /sandbox
-description: "Show what confines this session's commands, including network policy and protected paths."
+description: "Look through what this session's commands can change, read, and reach once they run."
 order: 41
 ---
 
-`/sandbox` prints what confines the current session's commands: the executor,
-whether commands are sandboxed, the network policy and effective allowlist, the
-writable and protected paths, the egress broker when one is running, and whether
-hosted plugin commands run outside containment.
+`/sandbox` opens the [`/permissions`](/reference/slash-commands/permissions/) page
+on its Sandbox part, which says what limits a command once it runs: the folders
+it can change, what it cannot read, and the addresses it can reach.
 
-It is read-only, takes no arguments, and does not interrupt a running turn. It
-reports the posture of the session's own executor, so it matches what commands
-in that session actually run under. If the session was opened without a sandbox
-posture, it says so instead of inventing a table.
+It takes no arguments and does not interrupt a running turn. It describes the
+sandbox of this session, so it matches what its commands run under. In a session
+without a sandbox it says that there are no limits.
 
-Once a refused command has been allowed to run again, the table also says how
-many times. To see what each of those runs could reach, and which commands and files
-need your permission, use
-[`/permissions`](/reference/slash-commands/permissions/).
+[The Sandbox part](/reference/slash-commands/permissions/#sandbox) lists each row.
+To change the limits, edit [`sandbox`](/reference/configuration/config-json/#sandbox)
+in your config.
 
 For a check that does not need an open session, use
 [`servo sandbox status`](/reference/commands/sandbox/). That command resolves

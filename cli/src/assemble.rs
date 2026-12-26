@@ -19,9 +19,9 @@ use servo_agent_core::{
     ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
     Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
-    recorded_read_only, turn_left_open,
+    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
+    StoredLog, TuiConfig, recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -1306,6 +1306,18 @@ pub(crate) struct CliRefresher {
 }
 
 impl CliRefresher {
+    /// Read config again for a session that asks `model`, and load the plugins it names.
+    fn prepare(&self, model: &str) -> PluginResult<app::Prepared> {
+        app::prepare_with_policy(
+            Some(model),
+            None,
+            Some(Path::new(&self.workspace)),
+            self.policy,
+            &self.overrides,
+        )
+        .map_err(|fail| Error::Other(fail.message()))
+    }
+
     /// Every limit on the session once its own configured one is `cap`.
     fn limits(&self, cap: SpendCap) -> Vec<SpendLimit> {
         let own = self.hosting.id();
@@ -1329,16 +1341,20 @@ pub(crate) fn effective_approval(
 }
 
 impl SessionRefresher for CliRefresher {
+    fn permissions(&self, model: &str) -> PluginResult<Option<RefreshedPermissions>> {
+        if !self.permissions.own {
+            return Ok(None);
+        }
+        let prepared = self.prepare(model)?;
+        let cap = prepared.plugins.spend_cap().unwrap_or_default();
+        Ok(Some(RefreshedPermissions {
+            review: prepared.review_source(&self.limits(cap)),
+            rules: prepared.config.permissions,
+        }))
+    }
+
     fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
-        let spec = format!("{}/{}", settings.provider, settings.model);
-        let prepared = app::prepare_with_policy(
-            Some(&spec),
-            None,
-            Some(Path::new(&self.workspace)),
-            self.policy,
-            &self.overrides,
-        )
-        .map_err(|fail| Error::Other(fail.message()))?;
+        let prepared = self.prepare(&format!("{}/{}", settings.provider, settings.model))?;
         if self.enforced {
             still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
         }
