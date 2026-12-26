@@ -151,8 +151,11 @@ fn a_shell_that_was_changed_has_no_plain_edits() {
     replies.extend([to("do it", says("did it")), to("go", says("done"))]);
     let world = furnished(World::scripted(replies, [])).sandboxed();
     world.goes();
-    assert_eq!(world.reviewed(), lines);
-    let shown = &world.reviews()[1].shown;
+    // The first one is reviewed too where Git was slow to say that it can be undone.
+    let reviews = world.reviews();
+    let after = usize::from(world.reviewed()[0] == "touch first");
+    assert_eq!(world.reviewed()[after..], lines);
+    let shown = &reviews[after + 1].shown;
     let fact = "Earlier commands in the same shell changed ANY.";
     assert!(shown.contains(fact), "{shown}");
 }

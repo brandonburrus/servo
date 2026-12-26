@@ -771,7 +771,7 @@ pub(crate) enum TurnOrigin {
         /// Where it came from, when these are not the owner's words.
         from: Option<String>,
         /// What they typed, when the message holds more than that.
-        typed: Option<String>,
+        typed: Option<Box<str>>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -2702,7 +2702,7 @@ impl Session {
             queue_id: message.queue_id,
             refused,
             from: message.input.from,
-            typed: message.input.typed,
+            typed: message.input.typed.map(Into::into),
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -3924,7 +3924,7 @@ impl Session {
                 let text = self.record_user_message(
                     text,
                     attachments,
-                    typed.or_else(|| Some(input.to_owned())),
+                    Some(typed.map_or_else(|| input.to_owned(), Into::into)),
                     false,
                     sent,
                     queue_id,

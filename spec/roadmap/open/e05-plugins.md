@@ -56,6 +56,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing, through `gh`, sending one that cannot be reached as typed with a warning.
   - [ ] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
   - [ ] **S813** — Complete a typed `#<number>` from the repository's issues and PRs, open before closed, through `gh` cached in memory, without holding up the field, and put the kind and whether it is closed on each row.
+- [ ] **F178 — Agent mentions** (M12) (P3) (after `F54`, `S229`) ([spec](../../tech/agent-mentions.md))
+  - [ ] **S815** — Send a line that starts with an `@agent` mention, and names no other agent, straight to that agent, starting one when none is running, and tell the main session.
+  - [ ] **S816** — Send any other line that mentions agents to the main session, with a note that names each one and what is running.
+  - [ ] **S817** — Offer agents beside files in the list `@` opens, and show in the field where the line will go before it is sent, after the owner has reviewed a mock.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
