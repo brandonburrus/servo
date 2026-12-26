@@ -153,7 +153,9 @@ with the files it had then.
 A session keeps the records of its latest 100 turns. Set `worktree.snapshots` in your user
 config to keep another number, or to `0` for none. Servo also
 [removes them with other old files](/reference/commands/storage/) of sessions you have not
-used for a while. These records are not what [`/undo`](/reference/slash-commands/undo/)
+used for a while. In an open session, the oldest go when it reaches
+[`session.storage.session_limit`](/reference/configuration/config-json/#session), and a turn
+that there is no room for is not recorded. These records are not what [`/undo`](/reference/slash-commands/undo/)
 goes back to.
 
 ## Trust

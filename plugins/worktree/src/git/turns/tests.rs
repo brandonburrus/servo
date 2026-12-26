@@ -30,6 +30,14 @@ fn sandboxed(line: &str) -> Result<String, String> {
     }
 }
 
+fn session(room: &dyn Fn() -> StorageRoom) -> Session<'_> {
+    Session {
+        sandbox: &sandboxed,
+        confined: true,
+        room,
+    }
+}
+
 impl World {
     fn new() -> Self {
         let temp = tempfile::tempdir().expect("temp");
@@ -55,7 +63,23 @@ impl World {
     }
 
     fn ends_keeping(&self, turn: &str, most: usize) {
-        record(&self.dir, &self.repo, turn, most, true, &sandboxed).expect("recorded");
+        record(
+            &self.dir,
+            &self.repo,
+            turn,
+            most,
+            session(&|| StorageRoom::Free),
+        )
+        .expect("recorded");
+    }
+
+    /// End `turn` where the host gives `answers` when it is asked for room, and then that
+    /// there is some.
+    fn ends_with(&self, turn: &str, answers: &[StorageRoom]) {
+        let left = std::cell::RefCell::new(answers.iter().cloned());
+        let room = || left.borrow_mut().next().unwrap_or(StorageRoom::Free);
+        record(&self.dir, &self.repo, turn, 100, session(&room)).expect("recorded");
+        assert_eq!(left.borrow().len(), 0, "all were asked for");
     }
 
     fn find(&self, turn: &str) -> Result<Snapshot, String> {
@@ -281,7 +305,14 @@ fn another_repository_starts_over() {
     let found = find(&world.dir, &other, "turn_1", &|_| false).expect("git answers");
     assert!(found.expect_err("elsewhere").starts_with(elsewhere));
 
-    record(&world.dir, &other, "turn_2", 100, true, &sandboxed).expect("recorded");
+    record(
+        &world.dir,
+        &other,
+        "turn_2",
+        100,
+        session(&|| StorageRoom::Free),
+    )
+    .expect("recorded");
     let found = |turn: &str| find(&world.dir, &other, turn, &|_| false).expect("git answers");
     assert_eq!(found("turn_1").expect_err("elsewhere"), elsewhere);
     assert!(found("turn_2").is_ok());
@@ -334,4 +365,53 @@ fn a_fork_is_given_the_turns_it_keeps() {
     // The next turn clears what only the third had.
     world.ends("turn_4");
     assert_eq!(world.changed("turn_1"), ["new"]);
+}
+
+/// Over the limit of the session the oldest turns go, and only as many as it takes.
+#[test]
+fn the_oldest_turns_make_room() {
+    let world = World::new();
+    for turn in 1..=8 {
+        world.write("new", &format!("{turn}\n"));
+        world.ends(&format!("turn_{turn}"));
+    }
+    world.write("new", "9\n");
+    world.ends_with("turn_9", &[StorageRoom::Trim(1)]);
+    for turn in 1..=2 {
+        assert_eq!(
+            world.find(&format!("turn_{turn}")).expect_err("gone"),
+            REMOVED
+        );
+    }
+    for turn in 3..=9 {
+        let start = world.fork(&format!("turn_{turn}"));
+        assert_eq!(world.show(&format!("{start}:new")), format!("{turn}\n"));
+    }
+
+    world.ends_with("turn_10", &[StorageRoom::Trim(u64::MAX)]);
+    assert_eq!(world.find("turn_9").expect_err("gone"), REMOVED);
+    let start = world.fork("turn_10");
+    assert_eq!(world.show(&format!("{start}:new")), "9\n");
+}
+
+/// A turn that there is no room for says why, and the next one is recorded again.
+#[test]
+fn a_turn_without_room_is_not_recorded() {
+    let world = World::new();
+    world.write("new", "1\n");
+    let full = StorageRoom::Stop("the disk is full".to_owned());
+    world.ends_with("turn_1", &[full.clone()]);
+    assert_eq!(
+        world.find("turn_1").expect_err("no room"),
+        "the disk is full"
+    );
+    // Nothing is there to drop, and the host is asked once more for what else can go.
+    world.ends_with("turn_2", &[StorageRoom::Trim(1), StorageRoom::Trim(1)]);
+    assert_eq!(
+        world.find("turn_2").expect_err("no room"),
+        "there was no more room for them"
+    );
+    world.ends_with("turn_3", &[]);
+    world.ends_with("turn_4", &[full]);
+    assert!(world.find("turn_3").is_ok());
 }

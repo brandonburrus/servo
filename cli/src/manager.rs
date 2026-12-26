@@ -1711,6 +1711,7 @@ impl Sessions for Manager {
                 if registered.moved {
                     forget(&session).await;
                 } else {
+                    crate::storage::ended(&*session).await;
                     self.tidy(&session).await;
                 }
                 ended

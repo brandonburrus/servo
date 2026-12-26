@@ -114,6 +114,9 @@ record files and one to restore them.
   an old turn too. `-r --fork` always takes the files as they are now, since it cannot ask.
 - **`worktree.snapshots` sets how many are kept**, 100 by default, and `0` turns them off. One adds at
   most 100 MiB, and old ones are trimmed. The setting is user-only. [Storage](storage.md) has the rules.
+- **It asks for room first**, through `SessionCtx::storage()`. Over the session's limit, a quarter of the
+  turns that take space go at a time, the oldest first, until there is enough. A turn that there is no room
+  for is not known, with the reason, and the question about a fork's files shows it.
 - The store uses the repository's own hash format, or nothing could be borrowed.
 
 ## What the fork is told

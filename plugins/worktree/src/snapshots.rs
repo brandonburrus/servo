@@ -70,7 +70,12 @@ impl TurnEndHook for TurnEnd {
                 let store = turns::store(&dir)?;
                 let ends = Instant::now() + LONGEST;
                 let run = |line: &str| runtime.block_on(run(&own, &store, line, ends));
-                turns::record(&dir, own.cwd(), &turn, most, own.is_sandboxed(), &run)
+                let session = turns::Session {
+                    sandbox: &run,
+                    confined: own.is_sandboxed(),
+                    room: &|| own.storage(),
+                };
+                turns::record(&dir, own.cwd(), &turn, most, session)
             });
             if let Ok(Err(refusal)) = work.await {
                 let told = ctx.with_state(|told: &mut Told| std::mem::replace(&mut told.0, true));

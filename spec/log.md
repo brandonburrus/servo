@@ -5,12 +5,26 @@
 - [A fork can start from the files of an earlier turn](tech/fork-worktrees.md#which-files-it-starts-with) (`S563`):
   `/fork` asks when they changed, and `--files turn|now` answers. The `worktree` plugin records each turn's files in the
   session's folder, `worktree.snapshots` of them, and `snapshots` can be [trimmed](tech/storage.md). `SessionCtx::spawn`
-  is new, for a plugin that starts a process in the session's sandbox.
+  is new, for a plugin that starts a process in the session's sandbox. The oldest records go when the session reaches
+  its [storage limit](tech/storage.md#while-a-session-is-open).
 - [A fork's worktree that was never used goes when its session closes](tech/fork-worktrees.md#cleanup), and a resume
   makes a missing one again at the same path (`S22`).
 - [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
   model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
   `session.moved` has an optional `fork`, so a resume tells the model the same words.
+- The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
+  and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
+  (part of `S568`).
+- An open session stays under `session.storage.session_limit`, 1 GiB, and stops writing extras while the disk has under 1 GiB
+  free ([storage](tech/storage.md#while-a-session-is-open), part of `S568`). The owner approved `SessionCtx::storage()`, which
+  a plugin asks before it writes more. Decided while building it: a kept session drops nothing and stops at its limit, job logs
+  go on when the disk is nearly full, a warning says so in place of the status row, and a file that was over
+  `checkpoints.max_file_size` stays out until it is gone. `checkpoints.max_history` and `max_file_size` are user-only.
+- [`/keybinds`](tech/surfaces.md#tui-keymap) opens with the keyboard on its list, searches after `/`, and groups its rows by
+  context, as the owner approved for the sessions screen. `/effort`, `/branch` and `/fork` complete their arguments (`S821`),
+  which the owner chose over pickers, and an [argument list](DESIGN.md#completion-list) opens at the space.
+- `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
+  skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
 - [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
   changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
@@ -34,6 +48,8 @@
   The list has the keyboard when it opens, and `/` begins a search.
 - `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
   answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
+- CI builds its tests without debug info, and runs `macOS` in two parts under the same required name, because the job had
+  reached its cap of ten minutes ([CI job durations](tech/quality.md)).
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first

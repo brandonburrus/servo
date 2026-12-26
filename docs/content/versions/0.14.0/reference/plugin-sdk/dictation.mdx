@@ -1,0 +1,118 @@
+---
+title: Dictation
+description: "The Dictation trait: turn speech into text that a frontend writes in its prompt field."
+order: 46
+---
+
+A plugin can contribute a source of spoken text. The source listens and
+recognizes words. The frontend owns the key, the prompt field, and the drawing,
+and it never sends what a source says: the person edits the text and sends it.
+
+## Dictation
+
+```rust
+pub trait Dictation: Send + Sync {
+    fn id(&self) -> &str;
+    fn record_mode(&self) -> RecordMode { RecordMode::Toggle }
+    fn setup(&self) -> Option<String> { None }
+    fn start(&self) -> Result<Recording>;
+}
+
+#[non_exhaustive]
+pub enum RecordMode {
+    Toggle,
+    Hold,
+}
+```
+
+| Method | Contract |
+|---|---|
+| `id` | The source's name inside its plugin. |
+| `record_mode` | What the key does. `Toggle` starts a recording with one press and stops it with the next. `Hold` records while the key is down. |
+| `setup` | The slash command line that asks the person for what the first recording still needs, such as a download, or `None` when a recording can start. The frontend asks on a keypress and runs the line in place of recording, so answer at once. |
+| `start` | Start listening. It runs inside a Tokio runtime and must return at once. A source that has to load something keeps what is said meanwhile and recognizes it after. |
+
+Register a source with `Registry::dictation(Arc::new(MySource))`. At most one
+enabled plugin may contribute one, and a second is a startup error that names
+both plugins.
+
+## Recordings
+
+`start` returns a `Recording`, built from a stream of events and a function that
+stops listening:
+
+```rust
+impl Recording {
+    pub fn new(
+        events: BoxStream<'static, DictationEvent>,
+        stop: impl FnOnce() + Send + 'static,
+    ) -> Self;
+    pub fn stop(&mut self);
+    pub async fn next(&mut self) -> Option<DictationEvent>;
+}
+```
+
+| `DictationEvent` | Meaning |
+|---|---|
+| `Partial(text)` | The words still being recognized, all of them. Each one replaces the last. |
+| `Settled(text)` | Text that will not change. It takes the place of the partial text, follows what was settled before it, and carries its own spacing. |
+| `Warning(warning)` | Something the person should know. The recording goes on. |
+| `Failed(warning)` | Why the recording cannot go on. Settled text stays. |
+
+After `stop`, settle the words already heard and then end the stream. When the
+frontend drops the `Recording`, stop listening at once and discard the rest.
+
+This source settles one line that was prepared earlier:
+
+```rust
+struct Greeting;
+
+impl Dictation for Greeting {
+    fn id(&self) -> &str {
+        "greeting"
+    }
+
+    fn start(&self) -> Result<Recording> {
+        let said = DictationEvent::Settled("hello there".to_owned());
+        let events = futures::stream::iter([said]);
+        Ok(Recording::new(Box::pin(events), || {}))
+    }
+}
+```
+
+## How frontends receive a source
+
+- `Frontend::install_dictations` is called once before `Frontend::run`. A
+  frontend with no prompt field can ignore it.
+- `StartupAnswer::dictations` carries the source when settling the project
+  changed it.
+- `SessionSurfaces::dictations` answers when a frontend opens or switches
+  sessions and after `/reload`. The frontend applies it through
+  `FrontendServices::replace_dictations`.
+
+`FrontendServices::dictate` starts a recording once the slash command that calls
+it has returned, or stops the one that is on. It ignores `record_mode`, because a
+typed command has no key to hold. The default refuses.
+
+## In the terminal
+
+`Ctrl+T` ([`prompt.dictate`](/reference/configuration/keybinds/#prompt)) starts
+and stops a recording. The status row shows `● Recording` ahead of everything
+else for as long as the source is listening, and words that may still change are
+dimmed.
+
+| While recording | What happens |
+|---|---|
+| `Ctrl+T` or `Enter` | Stops, and the last words settle. `Enter` does not send. |
+| Typing | Stops, and the key does what it always does. |
+| `Esc` | Stops and removes what this recording wrote. A running turn goes on. |
+
+With `Hold`, letting the key go stops the recording. A press shorter than 0.3
+seconds records nothing, and a terminal that loses focus stops it. In a terminal
+that does not report when a key is let go, the key toggles instead and Servo says
+so once.
+
+## Listing
+
+`servo plugin ls` shows a source under `DICTATION`, and `servo plugin ls --json`
+emits its id in `dictations`.
