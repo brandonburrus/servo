@@ -171,8 +171,9 @@ tasks:
     cmds:
       # The suite drives real binaries, and selecting one package does not build
       # another package's binary. `servo` is built on its own, with the features it
-      # is published with.
-      - cargo build -p servo-agent --bin servo --locked
+      # is published with, and in the profile of the tests: where `dev` and `test`
+      # differ, as in CI, every crate is compiled for each.
+      - cargo build -p servo-agent --bin servo --profile test --locked
       # The rest is one build, because each selection turns on features of its own
       # and compiles the workspace again. It includes `servo-fixture`, the test-only
       # binary that the hosted-command scenarios and TUI fixture tests invoke and no
