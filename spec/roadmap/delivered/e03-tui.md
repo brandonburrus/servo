@@ -128,6 +128,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
   - [x] **S622** — Complete `/help` with the commands and subcommands it can explain.
   - [x] **S623** — Write each command's help as a short lead and a bullet for each fact.
+  - [x] **S821** — Complete `/effort` with the model's levels, `/branch` with the branches it can switch to, and `/fork` with the finished turns, from the space after the name.
 - [x] **F168 — A terminal that never waits** (P1) ([ADR-0097](../../adr/0097-draw-before-trust.md), [spec](../../tech/surfaces.md#terminal-opening), [opening](../../../plugins/tui/src/opening.rs), [held lines](../../../plugins/tui/src/held.rs))
   - [x] **S757** — Decide on a project's trust from one walk of its tree for a whole start, the first session included, on several threads when the tree is large, and find the same files as before. ([trust](../../../core/src/trust.rs), [test](../../../cli/src/tests/walks.rs))
   - [x] **S758** — Draw the first frame from the person's own settings before the project is looked at, and settle the project beside it through `SessionControl::startup()`, saying `Checking project trust` or `Opening the session` once that takes a moment. ([manager](../../../cli/src/manager.rs), [test](../../../plugins/tui/src/opening/tests.rs))
@@ -147,3 +148,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
   - [x] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
   - [x] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.
+- [x] **F154 — Notifications** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md#notifications), [docs](../../../docs/content/latest/reference/configuration/config-json.mdx))
+  - [x] **S523** — Notify the owner through the terminal, or the bell, when a session or an agent needs an answer or a turn fails, only while the terminal is not in front. ([presence and sequences](../../../plugins/tui/src/notify.rs), [E2E](../../../testing/e2e/tests/hosts/notifying.rs), `a_question_in_a_window_that_is_not_in_front_is_told_by_its_terminal_alone`)
+  - [x] **S522** — Notify the owner when a long turn or the last running agent ends, under the same rule. ([surface](../../../plugins/tui/src/frontend/notifying.rs), [E2E](../../../testing/e2e/tests/hosts/notifying.rs), `work_with_an_agent_in_it_is_told_once_when_all_of_it_is_over`)
+- [x] **F180 — Help screen** (P1) (after `F147`) ([spec](../../tech/surfaces.md#help-screen), [screen](../../../plugins/tui/src/help.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S839** — Open `/help` as a screen of commands by topic, with each one's help beside it, a search over everything, and Enter writing the command in the prompt.
+  - [x] **S822** — Let a command name its topic and add a section to `/help`, and list the agents a person set up. ([agents](../../../plugins/agents/src/help.rs))

@@ -17,7 +17,7 @@
 //!
 //! `keys`, then `app`, `screen`, `terminal`, `adornments`, `frames`: whoever holds one
 //! takes only the ones after it. The rest (`commands`, `statuses`, `level`, `switched`,
-//! `submitted`, `parked`) are let go before anything else is taken.
+//! `submitted`, `parked`, `presence`) are let go before anything else is taken.
 //!
 //! None is held across an `await`. What a plugin's own code runs under one, to draw an
 //! adornment or to say a status, has no way back here to want another.
@@ -25,6 +25,7 @@
 use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
 use std::future::{Future, poll_fn};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -42,9 +43,10 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin,
-    StreamItem, Warning, WorktreeAdmin,
+    ListFilter, ModelOffers, ModelPick, NoticeKind, NotifyMethod, OwnerNotice, Page, PickItem,
+    PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
+    SessionHandle, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
+    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -57,9 +59,13 @@ use crate::frontend::here;
 use crate::history;
 use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
+use crate::models::{self, Models};
+use crate::notify::{Known, Presence};
 use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
+use crate::sessions::Drafts;
+use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 
@@ -93,6 +99,10 @@ pub(crate) fn nowhere() -> Tty {
     )
     .expect("a fixed viewport needs no terminal")
 }
+
+/// Why the list of sessions is still there after a person said no to a project.
+pub(crate) const NOT_TRUSTED: &str =
+    "The session was not opened, because its project is not trusted";
 
 /// More bytes than a full frame of a large terminal comes to.
 const FRAME: usize = 256 * 1024;
@@ -250,6 +260,8 @@ pub(crate) struct Shared {
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
     host: FrontendHost,
+    /// What was written and not sent in the sessions that are not on screen.
+    drafts: Drafts,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
@@ -260,8 +272,13 @@ pub(crate) struct Shared {
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     /// Told when something beside the loop changed what is to be shown.
-    changed: Notify,
+    changed: Arc<Notify>,
     frames: Mutex<Frames>,
+    /// Whether the person is at the terminal, by all that it has reported.
+    presence: Mutex<Presence>,
+    /// What the terminal was sent to tell the person something.
+    #[cfg(test)]
+    told: Mutex<Vec<String>>,
     /// Every frame drawn, as the text it showed, and a blank one for the terminal given
     /// back.
     #[cfg(test)]
@@ -294,13 +311,17 @@ impl Shared {
             dictate: AtomicBool::new(false),
             level: Mutex::new(level),
             host,
+            drafts: Drafts::default(),
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
             warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
-            changed: Notify::new(),
+            changed: Arc::new(Notify::new()),
             frames: Mutex::new(Frames::new()),
+            presence: Mutex::new(Presence::new(Instant::now())),
+            #[cfg(test)]
+            told: Mutex::new(Vec::new()),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
         }
@@ -332,6 +353,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .resume();
+        self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
         // Both buffers are emptied by swapping twice: `Terminal::clear` asks the
@@ -397,6 +419,51 @@ impl Shared {
         self.keys
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub(crate) fn presence(&self) -> MutexGuard<'_, Presence> {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Know which terminal this is.
+    pub(crate) fn is_in(&self, known: Known) {
+        self.presence().is_in(known);
+    }
+
+    /// Whether the person is looking elsewhere at `now`.
+    pub(crate) fn away(&self, now: Instant) -> bool {
+        self.presence().away(now)
+    }
+
+    /// Have the terminal say `notice` of the session called `title` by `method`.
+    pub(crate) fn tell(
+        &self,
+        method: NotifyMethod,
+        title: Option<&str>,
+        notice: &OwnerNotice,
+        id: &str,
+    ) {
+        let known = self.presence().known();
+        let Some(sequence) = known.says(method, title, notice, id) else {
+            return;
+        };
+        self.screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .tell(&sequence);
+        #[cfg(test)]
+        self.told
+            .lock()
+            .expect("the record is not poisoned")
+            .push(sequence);
+    }
+
+    /// What the terminal was sent to tell the person something, once each.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> Vec<String> {
+        std::mem::take(&mut *self.told.lock().expect("the record is not poisoned"))
     }
 
     /// Have the loop draw what changed, which it does at its next tick: a command that
@@ -496,9 +563,13 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if screen.reclaim() {
-            terminal.clear().map_err(terminal_error)?;
+            // Not `clear`, which asks the terminal where the cursor is: the keyboard's
+            // reader can take the answer, and two seconds without one end the surface.
+            let size = terminal.size().map_err(terminal_error)?;
+            terminal.resize(size.into()).map_err(terminal_error)?;
         }
         let mut settled = view::Settled::default();
+        let mut more = false;
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
@@ -517,8 +588,17 @@ impl Shared {
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
+                // Ahead of the frame, which is written when this returns.
+                let (pictures, unsent) = crate::pictures::show(frame.buffer_mut(), &self.changed);
+                more = unsent;
+                if !pictures.is_empty() {
+                    screen.tell(&pictures);
+                }
             })
             .map_err(terminal_error)?;
+        if more {
+            self.ask_for_frame();
+        }
         screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
@@ -557,7 +637,11 @@ impl Shared {
         // Only what was typed counts: a resize, a focus change, a mouse report and a key
         // going back up are the terminal talking to itself, and timing them would report a
         // keystroke nobody made.
-        if typed(&event) {
+        let typed = typed(&event);
+        // Here, where every reader passes: one that waits for the session to open drops the
+        // report, and a terminal says it once.
+        self.presence().heard(&event, typed, Instant::now());
+        if typed {
             self.frames().input();
         }
         Some(event)
@@ -726,14 +810,167 @@ impl Shared {
         named(&commands, name).cloned()
     }
 
+    /// Open the session that `to` names, for the loop to show once what asked for it is over.
+    pub(crate) async fn open(&self, to: SwitchTo) -> Result<Switched> {
+        let sessions = self.host.sessions();
+        let opening = Raised::new(&self.opening);
+        let opened = match to {
+            SwitchTo::Stored(stored) => {
+                sessions
+                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
+                    .await?
+            }
+            SwitchTo::New(new) => {
+                let mut opts = CreateOpts::none();
+                opts.cwd = new.cwd;
+                opts.worktree = new.worktree;
+                sessions.create(opts).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface cannot open what the command asked for".to_owned(),
+                ));
+            }
+        };
+        drop(opening);
+        for warning in &opened.warnings {
+            self.warn(warning);
+        }
+        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
+        // Held until the loop has caught up: the session is open here and shown
+        // there, and the loop is the one that can close what it replaces.
+        let unshown = self
+            .switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .replace(opened.session);
+        if let Some(unshown) = unshown {
+            self.discard(unshown).await;
+        }
+        seen::done();
+        Ok(switched)
+    }
+
+    /// Where the stored session `id` works, when its project may have to be asked about: one
+    /// that runs has settled that.
+    async fn works_in(&self, id: &str) -> Option<PathBuf> {
+        let running = self.host.library()?.running().await.unwrap_or_default();
+        if running.iter().any(|session| session.id.as_str() == id) {
+            return None;
+        }
+        let all = ListFilter::all().with_limit(usize::MAX);
+        let listed = self.host.sessions().list(all).await.ok()?;
+        // The start of an id is enough for the store, which refuses one that two have.
+        let mut entries = listed.entries.into_iter();
+        let named = entries.find(|meta| meta.id.as_str().starts_with(id))?;
+        Some(PathBuf::from(named.cwd))
+    }
+
+    /// Settle what a session in `dir` may be given of its project, asking the person when
+    /// that has to be. It is an error when they say no.
+    pub(crate) async fn settle_in(&self, dir: &Path) -> Result<()> {
+        let Some(control) = self.host.control() else {
+            return Ok(());
+        };
+        let answer = match control.startup_in(dir).await? {
+            StartupStep::Ready(answer) => answer,
+            StartupStep::Ask(question) => {
+                seen::asked();
+                let (reply, answered) = oneshot::channel();
+                self.app().asking_here(question, reply);
+                self.ask_for_frame();
+                // Nobody is there to say yes any more.
+                let accept = answered.await.unwrap_or(false);
+                control.answer_startup(accept).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface does not know what the session asks for".to_owned(),
+                ));
+            }
+        };
+        for warning in &answer.warnings {
+            self.warn(warning);
+        }
+        match answer.proceed {
+            true => Ok(()),
+            false => Err(Error::Invalid(NOT_TRUSTED.to_owned())),
+        }
+    }
+
+    /// What was written and not sent in the sessions that are not on screen.
+    pub(crate) fn drafts(&self) -> Drafts {
+        self.drafts.clone()
+    }
+
+    /// Every session there is, when the host can say.
+    pub(crate) fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
+        self.host.library()
+    }
+
     /// Put `shown` up and wait at it, for as long as the caller goes on waiting.
-    async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
+    pub(crate) async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
         // Declared first, so it goes last: what is up counts as abandoned once `answer`
         // has let go of its end of the channel.
         let _down = Down(self);
         self.app().show_modal(shown);
         self.ask_for_frame();
         answer.await
+    }
+
+    /// Show `offers` until something is chosen, asking `session` for them again when the
+    /// person wants that.
+    async fn models_screen(
+        &self,
+        offers: ModelOffers,
+        adds: bool,
+        on: Option<&str>,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Option<models::Outcome> {
+        let (heard, mut keys) = mpsc::unbounded_channel();
+        let shown = {
+            let height = self.height();
+            let app = self.app();
+            let mut screen =
+                Models::open(Arc::clone(&app.keymap), offers, height).with_adding(adds);
+            if let Some(provider) = on {
+                screen = screen.on(provider);
+            }
+            Shown::Models {
+                screen: Box::new(screen),
+                typing: app.released,
+                heard,
+            }
+        };
+        let answer = async move {
+            let mut asking = OptionFuture::default();
+            loop {
+                tokio::select! {
+                    key = keys.recv() => match key {
+                        Some(models::Outcome::Refresh) => {
+                            let session = session.clone();
+                            asking = Some(Box::pin(async move {
+                                match session {
+                                    Some(session) => session.models(true).await,
+                                    None => Err(Error::Other("there is no session to ask".to_owned())),
+                                }
+                            }))
+                            .into();
+                        }
+                        answer => return answer,
+                    },
+                    Some(offers) = &mut asking => {
+                        asking = OptionFuture::default();
+                        let offers = offers.map_err(|error| {
+                            format!("The models could not be refreshed: {error}")
+                        });
+                        self.app().models_offered(offers);
+                        self.ask_for_frame();
+                    }
+                }
+            }
+        };
+        self.wait_at(shown, answer).await
     }
 
     /// Open the box on `start` and wait for a row to be taken.
@@ -799,13 +1036,28 @@ impl Shared {
         }
     }
 
+    /// Show the `/help` screen, until it is closed. `redact` hides what the session would
+    /// not show, since a file can say anything of itself.
+    pub(crate) async fn help(&self, redact: impl Fn(&str) -> String) {
+        let clean = |text: &str| redact(&servo_agent_sdk::display_safe(text));
+        let (heard, closed) = oneshot::channel();
+        let shown = Shown::Help {
+            screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
+            typing: self.app().released,
+            heard,
+        };
+        if self.wait_at(shown, closed).await.is_ok() {
+            seen::done();
+        }
+    }
+
     /// How many rows the terminal has, for a box that has to be sized before the
     /// frame that draws it is built.
     ///
     /// The view sizes everything from the frame it is given; a box that scrolls is
     /// moved through between frames, so it needs the height a frame early. The
     /// terminal is asked once, and a resize keeps it true after that.
-    fn height(&self) -> u16 {
+    pub(crate) fn height(&self) -> u16 {
         self.terminal
             .lock()
             .map(|terminal| terminal.size().map_or(DEFAULT_ROWS, |size| size.height))
@@ -922,6 +1174,70 @@ impl FrontendServices for Shared {
         preview: &(dyn Fn(usize) + Send + Sync),
     ) -> Result<Option<usize>> {
         Ok(self.choose(title, items, start, Some(preview)).await)
+    }
+
+    /// Show the models, and ask the session for newer offers as often as the person does.
+    async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
+        seen::asked();
+        let session = seen::acts_on();
+        let admin = self.host.providers().filter(|_| session.is_some());
+        let mut offers = offers;
+        let mut on = None;
+        let picked = loop {
+            let answer = self
+                .models_screen(
+                    offers.clone(),
+                    admin.is_some(),
+                    on.as_deref(),
+                    session.clone(),
+                )
+                .await;
+            let (Some(models::Outcome::Add), Some(admin), Some(session)) =
+                (&answer, &admin, &session)
+            else {
+                break answer;
+            };
+            if let Some(set_up) = self.set_up(&**admin, Purpose::ForItsModels).await? {
+                on = Some(set_up.name);
+                // The provider is written down by now, so a session that cannot take it yet
+                // is not a setup that failed.
+                match session.reload().await {
+                    Ok(_) => offers = session.models(false).await?,
+                    Err(error) => {
+                        let name = on.as_deref().unwrap_or_default();
+                        self.warn(&Warning::new(
+                            format!("{name} was added, but this session does not have it: {error}"),
+                            "run /reload to try again",
+                        ));
+                        break None;
+                    }
+                }
+            }
+        };
+        match picked {
+            Some(models::Outcome::Picked(pick)) => Ok(Some(pick)),
+            _ => {
+                seen::refused();
+                Ok(None)
+            }
+        }
+    }
+
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.host.providers()
+    }
+
+    async fn set_up_provider(&self) -> Result<Option<ProviderSetUp>> {
+        let admin = self
+            .host
+            .providers()
+            .ok_or_else(|| Error::Invalid("this surface cannot set a provider up".to_owned()))?;
+        seen::asked();
+        let set_up = self.set_up(&*admin, Purpose::Asked).await?;
+        if set_up.is_none() {
+            seen::refused();
+        }
+        Ok(set_up)
     }
 
     fn theme(&self) -> Theme {
@@ -1071,43 +1387,12 @@ impl FrontendServices for Shared {
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
-        let sessions = self.host.sessions();
-        let opening = Raised::new(&self.opening);
-        let opened = match to {
-            SwitchTo::Stored(stored) => {
-                sessions
-                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
-                    .await?
-            }
-            SwitchTo::New(new) => {
-                let mut opts = CreateOpts::none();
-                opts.cwd = new.cwd;
-                opts.worktree = new.worktree;
-                sessions.create(opts).await?
-            }
-            _ => {
-                return Err(Error::Invalid(
-                    "this surface cannot open what the command asked for".to_owned(),
-                ));
-            }
-        };
-        drop(opening);
-        for warning in &opened.warnings {
-            self.warn(warning);
+        if let SwitchTo::Stored(stored) = &to
+            && let Some(dir) = self.works_in(&stored.id).await
+        {
+            self.settle_in(&dir).await?;
         }
-        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
-        // Held until the loop has caught up: the session is open here and shown
-        // there, and the loop is the one that can close what it replaces.
-        let unshown = self
-            .switched
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .replace(opened.session);
-        if let Some(unshown) = unshown {
-            self.discard(unshown).await;
-        }
-        seen::done();
-        Ok(switched)
+        self.open(to).await
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {
@@ -1249,23 +1534,7 @@ fn adopted(mut app: App, commands: &[Arc<SlashCommandEntry>], level: CommandLeve
 /// a command and not a second one, so it belongs on that command's entry rather
 /// than as a peer: see [`crate::commands::listing`], which is where it is named.
 pub(crate) fn listed(commands: &[Arc<SlashCommandEntry>]) -> Vec<CommandDoc> {
-    commands
-        .iter()
-        .map(|command| {
-            CommandDoc::new(command.name(), command.summary())
-                .with_usage(command.usage())
-                .with_kind(command.kind().map(str::to_owned))
-                .with_details(command.details())
-                .with_aliases(
-                    command
-                        .aliases()
-                        .iter()
-                        .map(|alias| (*alias).to_owned())
-                        .collect(),
-                )
-                .with_subcommands(command.subcommands())
-        })
-        .collect()
+    commands.iter().map(|command| command.doc()).collect()
 }
 
 /// Whether a terminal report is something the person at the keyboard did.

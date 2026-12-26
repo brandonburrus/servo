@@ -91,7 +91,7 @@ async fn a_steered_line_that_names_a_skill_shows_where_it_was_delivered() {
 
     assert_eq!(steered.steers(), [naming()]);
     assert!(steered.inputs().is_empty(), "it starts no turn");
-    assert_eq!(shared.app().queue.steering(), [naming().text]);
+    assert_eq!(shared.app().queue.steering(), [naming().text.as_str()]);
     assert!(shared.app().queue.queued().is_empty());
 
     let queued = Taking::delivering("queued", Delivery::Queued(TurnId::new("t2")));
@@ -103,7 +103,7 @@ async fn a_steered_line_that_names_a_skill_shows_where_it_was_delivered() {
     assert_eq!(queued.steers(), [naming()]);
     assert_eq!(
         shared.app().queue.queued(),
-        [naming().text],
+        [naming().text.as_str()],
         "it waits in the dock"
     );
     assert!(shared.app().queue.steering().is_empty());
@@ -773,7 +773,11 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
             .with_commands(servo_agent_sdk::CommandLevel::Output)
             .with_transcript(servo_agent_sdk::TranscriptVerbosity::Full)
             .with_submit_while_running(servo_agent_sdk::SubmitWhileRunning::Queue)
-            .with_editing_mode(servo_agent_sdk::EditingMode::Vim),
+            .with_editing_mode(servo_agent_sdk::EditingMode::Vim)
+            .with_notifications(
+                servo_agent_sdk::Notifications::default()
+                    .with_method(servo_agent_sdk::NotifyMethod::Off),
+            ),
     );
     let info = Finished::on("a/model").info.expect("the session has info");
     let mut app = App::new(String::new(), History::at(None));
@@ -788,6 +792,11 @@ fn a_switch_adopts_the_destination_workspaces_presentation() {
         "what Enter does is the destination workspace's too"
     );
     assert!(app.hands.is_some(), "and so is how the line is edited");
+    assert_eq!(
+        app.notifications.method,
+        servo_agent_sdk::NotifyMethod::Off,
+        "and so is what the person is told"
+    );
 }
 
 /// A manager that only writes down what it was asked to open, so the request a
@@ -989,6 +998,7 @@ pub(super) fn caps(manager: &Arc<Where>) -> Capabilities {
         sessions: Arc::clone(manager) as Arc<dyn Sessions>,
         control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
         surfaces: Some(Arc::clone(manager) as Arc<dyn SessionSurfaces>),
+        providers: None,
     }
 }
 
@@ -1988,7 +1998,7 @@ async fn deliver(
     monitor: &mut Monitor,
     line: String,
 ) -> Result<Option<EventStream>> {
-    let input = shared.app().wire(&line);
+    let input = shared.app().wire(&line).0;
     driven(shared, session, caps, monitor, |attended| {
         attended.send_placed(Outgoing::Prompt(input));
     })
@@ -2809,7 +2819,10 @@ pub(super) fn attended_on<'a>(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        diff: crate::diff::Watch::default(),
+        choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
+        reading: super::Reading::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
@@ -2820,6 +2833,7 @@ pub(super) fn attended_on<'a>(
         stopped: false,
         enter_again: false,
         listening: Listening::default(),
+        telling: Telling::default(),
         dirty: false,
         arrived: false,
         resized: false,

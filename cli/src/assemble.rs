@@ -14,12 +14,14 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use servo_agent_core::storage::Room;
 use servo_agent_core::{
-    ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter, Endpoint,
-    FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir, OpenSession,
-    Permissions, PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT,
-    ResponseFormat, ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings,
-    SessionStore, StoreError, StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
+    ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
+    Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
+    OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
+    recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -837,7 +839,7 @@ impl Installed {
             .chain(roles)
             .find_map(|(provider, endpoint)| match endpoint.key {
                 KeySource::Secret(secret) => Some(StoredKey { provider, secret }),
-                KeySource::Env(_) => None,
+                KeySource::Env(_) | KeySource::Unneeded => None,
             })
     }
 
@@ -1071,6 +1073,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         }
         _ => place.tree.limit_run(&open.meta().id, limits.into()),
     }
+    place.tree.set_room(Room::new(
+        store.clone(),
+        crate::storage::kinds()?,
+        prepared.config.session.storage.clone(),
+        open.meta().id.clone(),
+    ));
     let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an
@@ -1272,6 +1280,7 @@ async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<
 /// Re-reads config and plugin registrations for one live session.
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
+    pub(crate) changes: ChangeSources,
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a reload reads config under too.
     pub(crate) overrides: Given,
@@ -1365,6 +1374,7 @@ impl SessionRefresher for CliRefresher {
         let own = self.permissions.own;
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
+        let read_denied = prepared.attachment_read_denied();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
@@ -1379,13 +1389,17 @@ impl SessionRefresher for CliRefresher {
                 .check_review(&prepared.config.permissions, review)?;
         }
         let statuses = refreshed.statuses.clone();
+        let changes = self.changes.clone();
+        let change_sources = prepared.plugins.change_sources().to_vec();
         let on_commit = Box::new(move || {
+            changes.set(&change_sources);
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
+            hosting.set_read_denied(read_denied);
             // An agent is judged by this from its next request on.
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);
@@ -1456,12 +1470,17 @@ fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<
             let everywhere = extra
                 .contains_key("reasoning_effort")
                 .then_some("reasoning_effort");
-            let nested = effort_setting(&provider.api).filter(|setting| {
+            let set = |setting: &&str| {
                 let mut keys = setting.split('.');
                 let outer = keys.next().and_then(|key| extra.get(key));
                 keys.fold(outer, |value, key| value?.get(key))
                     .is_some_and(|effort| !effort.is_null())
-            });
+            };
+            let nested = provider
+                .possible_apis()
+                .into_iter()
+                .filter_map(effort_setting)
+                .filter(set);
             everywhere
                 .into_iter()
                 .chain(nested)
@@ -1596,17 +1615,30 @@ pub(crate) fn due_catalog(
     prepared: &app::Prepared,
     now: std::time::SystemTime,
 ) -> Option<(String, PathBuf)> {
-    let url = match prepared.env.get(servo_agent_core::MODELS_DEV_URL_VARIABLE) {
+    due(
+        &prepared.env,
+        prepared.home.as_deref(),
+        &prepared.config.catalog,
+        now,
+    )
+}
+
+/// [`due_catalog`] for what is known before a session is prepared: `catalog` is what
+/// `home` holds.
+pub(crate) fn due(
+    env: &BTreeMap<String, String>,
+    home: Option<&Path>,
+    catalog: &servo_agent_core::ModelCatalog,
+    now: std::time::SystemTime,
+) -> Option<(String, PathBuf)> {
+    let url = match env.get(servo_agent_core::MODELS_DEV_URL_VARIABLE) {
         Some(url) if url.is_empty() => return None,
         Some(url) => url.clone(),
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
-    let due = prepared
-        .config
-        .catalog
-        .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
+    let path = servo_agent_core::ModelCatalog::cache_path(home?);
+    let due = catalog.refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
     due.then_some((url, path))
 }
 

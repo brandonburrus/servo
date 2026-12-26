@@ -21,7 +21,7 @@ impl SlashCommand for Rename {
     }
 
     fn details(&self) -> &str {
-        "Names this session for `/resume` and `servo session ls`.\n\n\
+        "Names this session for `/sessions` and `servo session ls`.\n\n\
          - Takes the place of the first line of the first message, and survives a resume\n\
          - One line, trimmed and cut to 60 characters; naming again replaces it\n\
          - Works while a turn is running\n\

@@ -2,6 +2,33 @@
 
 ## 2026-12-26
 
+- kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
+  their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
+- An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
+  path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
+  uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
+- A model switch that leaves earlier thinking out commits one `session.warning` with code
+  `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
+  of it or there is none; a resume on another model says the same (`S554`).
+  [Provider APIs](tech/provider-apis.md) owns the rule.
+- The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
+  and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
+  (part of `S568`).
+- An open session stays under `session.storage.session_limit`, 1 GiB, and stops writing extras while the disk has under 1 GiB
+  free ([storage](tech/storage.md#while-a-session-is-open), part of `S568`). The owner approved `SessionCtx::storage()`, which
+  a plugin asks before it writes more. Decided while building it: a kept session drops nothing and stops at its limit, job logs
+  go on when the disk is nearly full, a warning says so in place of the status row, and a file that was over
+  `checkpoints.max_file_size` stays out until it is gone. `checkpoints.max_history` and `max_file_size` are user-only.
+- [`/keybinds`](tech/surfaces.md#tui-keymap) opens with the keyboard on its list, searches after `/`, and groups its rows by
+  context, as the owner approved for the sessions screen. `/effort`, `/branch` and `/fork` complete their arguments (`S821`),
+  which the owner chose over pickers, and an [argument list](DESIGN.md#completion-list) opens at the space.
+- `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
+  skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
+- [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
+  changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
+  files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
+  [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
+  prompt of its turn again: the start of the turn used to clear it.
 - `/changelog` is a page of every release with a search through all of them (`S823`, [surfaces](tech/surfaces.md)).
   The owner approved a bold headline at the start of each new changelog entry, and `PagePart::Markdown` for the pages
   of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
@@ -14,9 +41,38 @@
 - The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
   and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
   ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
+  surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
+  The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).
+  The list has the keyboard when it opens, and `/` begins a search.
+- `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
+  answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
+- CI builds its tests without debug info, and runs `macOS` in two parts under the same required name, because the job had
+  reached its cap of ten minutes ([CI job durations](tech/quality.md)).
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
+- Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
+  start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
+  configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in
+  provider's URL and no `api` gets that provider's [defaults](tech/provider-setup.md#defaults-by-provider), which settles
+  the open questions of `S798`.
+- xAI's URL in the approved presets was wrong, and is `https://api.x.ai/v1`. Z.ai's two plans are two choices, and so are OpenCode's
+  (`opencode-go`), which the first try with real providers asked for.
+- The lists of `/model` and of provider setup open with the keyboard on the list, and `/` starts a search
+  ([provider setup](tech/provider-setup.md#choosing-a-model)). The owner asked for it after trying them, as in the sessions list.
+- What `F103` was to do for the reviewer of [auto mode](tech/auto-permissions.md#systemone) is a feature of its own (`F179`).
+  Decision models are left out of `/model`, also where `api_by_model` puts one behind a gateway.
+- [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
+  that the session needs them, failed, or is done, with its own notification or the bell. The
+  [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.
+- A second `Ctrl+C` always [leaves the opening](tech/surfaces.md#terminal-opening), and a trust check that failed is
+  handed to the session's process instead of being made again there, which ran into its 10 second limit.
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
   agent only when it starts with that mention and names no other agent, and the main session handles the rest.
   Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.

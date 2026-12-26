@@ -734,7 +734,8 @@ fn planned_tui_keys_are_rejected_with_their_owner_hint() {
             "disabled": false,
             "hook_timeout_s": 5,
             "submit_while_running": "queue",
-            "editing_mode": "vim"
+            "editing_mode": "vim",
+            "diff_tint": false
         } }))
     .expect("current TUI keys are accepted");
 
@@ -1118,6 +1119,11 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("model.permissions", json!("p/m"), UserOnly("model.permissions"), Reload),
         ("providers", json!({}), Project, Reload),
         ("providers.any", json!({}), Project, Reload),
+        ("providers.any.preset", json!("x"), UserOnly("providers.any.preset"), Reload),
+        ("providers.any.api_by_model", json!({}), UserOnly("providers.any.api_by_model"), Reload),
+        ("providers.any.api_by_model.any", json!("x"), UserOnly("providers.any.api_by_model"), Reload),
+        ("providers.any.base_url_by_api", json!({}), UserOnly("providers.any.base_url_by_api"), Reload),
+        ("providers.any.base_url_by_api.any", json!("x"), UserOnly("providers.any.base_url_by_api"), Reload),
         ("providers.any.api", json!("x"), UserOnly("providers.any.api"), Reload),
         ("providers.any.base_url", json!("x"), UserOnly("providers.any.base_url"), Reload),
         ("providers.any.api_key_env", json!("x"), UserOnly("providers.any.api_key_env"), Reload),
@@ -1151,7 +1157,11 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.transcript_verbosity", json!("x"), Project, NextSession),
         ("tui.submit_while_running", json!("x"), UserOnly("tui.submit_while_running"), NextSession),
         ("tui.editing_mode", json!("x"), UserOnly("tui.editing_mode"), NextSession),
+        ("tui.diff_tint", json!(false), UserOnly("tui.diff_tint"), NextSession),
         ("tui.notifications", json!({}), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.method", json!("x"), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.on", json!([]), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.min_work_s", json!(1), UserOnly("tui.notifications"), NextSession),
         ("tui.notifications.detached", json!("x"), UserOnly("tui.notifications"), NextSession),
         ("tui.disabled", json!(true), UserOnly("tui.disabled"), NextSession),
         ("tui.hook_timeout_s", json!(1), UserOnly("tui.hook_timeout_s"), Reload),
@@ -1185,6 +1195,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("session.auto_title", json!(true), Project, NextSession),
         ("session.storage", json!({}), UserOnly("session.storage"), Restart),
         ("session.storage.limit", json!("1GiB"), UserOnly("session.storage"), Restart),
+        ("session.storage.session_limit", json!("1GiB"), UserOnly("session.storage"), Restart),
         ("session.storage.over_limit", json!("warn"), UserOnly("session.storage"), Restart),
         ("session.storage.trim", json!([]), UserOnly("session.storage"), Restart),
         ("session.storage.trim_after_days", json!(1), UserOnly("session.storage"), Restart),

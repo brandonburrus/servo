@@ -11,19 +11,21 @@ session, or edit `~/.servo/keybinds.json` to add a second key.
 
 ## Change a key in a session
 
-Type `/keybinds` to see every binding. Text after the command narrows the list
-to matching rows:
+Type `/keybinds` to see every binding. Text after the command opens the screen
+in a search for it:
 
 <Prompt>
   /keybinds scroll
 </Prompt>
 
-Each row shows the keys, the context where they work, and the action. The search
-line accepts a key such as `ctrl+b`, a context, an action name, or words from
-the description.
+The actions are grouped under the place where they work, and each row shows the
+keys and the action. A search finds a key such as `ctrl+b`, a place, an action
+name, or words from the description.
 
-1. Type to narrow the list. Each word has to match something on the row.
-2. Move with `Up` and `Down`, or use `PageUp`, `PageDown`, `Home`, and `End`.
+1. Press `/` and type to narrow the list. Each word has to match the action.
+   `Esc` goes back to the whole list and stays on the row you found.
+2. Move with the arrows or `j` and `k`, or use `PageUp`, `PageDown`, `Home`, and
+   `End`. In a search, `j` and `k` are text.
 3. Press `Enter` on the action you want to change.
 4. Press the new key. The very next key counts as the binding; `Esc` or
    `Ctrl+C` cancels.

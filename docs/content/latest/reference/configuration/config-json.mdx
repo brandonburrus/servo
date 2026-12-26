@@ -91,7 +91,7 @@ The published file describes the latest release.
 | `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, and `notifications` are user-only | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
@@ -195,10 +195,13 @@ does not change the reviewer.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), [`interactions`](#the-interactions-api), or [`systemone`](#the-systemone-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
-| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
+| `preset` | Yes | string | The [built-in provider](#built-in-providers) this entry takes its API, URL, and caching from. Any key beside it wins. Without `preset` and `api`, an entry whose `base_url` is a built-in provider's gets the same defaults. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default when no built-in provider is involved), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), [`interactions`](#the-interactions-api), or [`systemone`](#the-systemone-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api_by_model` | Yes | object | The API of the models a pattern matches, over `api`; see [An API for each model](#an-api-for-each-model). |
+| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless `preset` names a built-in provider or `SERVO_BASE_URL` overrides it. |
+| `base_url_by_api` | Yes | object | The endpoint root of one API, for a provider that serves each API at its own URL. The other APIs use `base_url`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
-| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
+| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`, except a built-in provider on this machine, which is sent no key. `SERVO_API_KEY_ENV` overrides either source. |
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched, except the few that the section on each API below names. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
@@ -215,13 +218,90 @@ itself:
 - `messages`: `x-api-key`, `anthropic-version`, `content-type`, and `accept`
 - `generate_content` and `interactions`: `x-goog-api-key`, `content-type`, and `accept`
 
-Two providers may share one encoder. No provider definitions are built in; every
-provider is defined in config or by the environment-only default. The `core`
+Two providers may share one encoder. Every provider in use is defined in config or by
+the environment-only default. The `core`
 plugin registers the built-in `chat_completions`, `messages`, `responses`,
 `generate_content`, `interactions`, and `systemone` provider factories; other plugins can register
 more `api` factories. The built-in providers follow a
 redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
 host you did not configure.
+
+### Built-in providers
+
+`preset` fills in what Servo knows about a provider, so an entry needs only its key:
+
+```jsonc
+{
+  "providers": {
+    "anthropic": { "preset": "anthropic", "api_key_env": "ANTHROPIC_API_KEY" }
+  }
+}
+```
+
+| Preset | API | Base URL | Prompt caching |
+|---|---|---|---|
+| `anthropic` | `messages` | `https://api.anthropic.com/v1` | `markers` |
+| `openai` | `responses` | `https://api.openai.com/v1` | `prefix`, with a cache key |
+| `google` | `interactions` | `https://generativelanguage.googleapis.com/v1` | `prefix` |
+| `xai` | `responses` | `https://api.x.ai/v1` | `prefix`, with a cache key |
+| `deepseek` | `chat_completions` | `https://api.deepseek.com` | `prefix` |
+| `mistral` | `chat_completions` | `https://api.mistral.ai/v1` | `prefix`, with a cache key |
+| `moonshot` | `chat_completions` | `https://api.moonshot.ai/v1` | `prefix` |
+| `zai` | `chat_completions` | `https://api.z.ai/api/paas/v4` | `prefix` |
+| `zai-coding` | `chat_completions` | `https://api.z.ai/api/coding/paas/v4` | `prefix` |
+| `minimax` | `messages` | `https://api.minimax.io/anthropic/v1` | `markers` |
+| `groq` | `chat_completions` | `https://api.groq.com/openai/v1` | `prefix` |
+| `cerebras` | `chat_completions` | `https://api.cerebras.ai/v1` | `prefix`, with a cache key |
+| `openrouter` | By model | `https://openrouter.ai/api/v1` | By model |
+| `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | By model |
+| `opencode` | By model | One for each API under `https://opencode.ai/inference` | By model |
+| `opencode-go` | By model | One for each API under `https://opencode.ai/inference/go` | By model |
+| `ollama` | `chat_completions` | `http://127.0.0.1:11434/v1` | `prefix` |
+| `lmstudio` | `chat_completions` | `http://127.0.0.1:1234/v1` | `prefix` |
+| `llamacpp` | `chat_completions` | `http://127.0.0.1:8080/v1` | `prefix` |
+
+- **A gateway uses the API of the model's maker**: `messages` for Claude models,
+  `responses` for GPT and Grok models, and `chat_completions` for everything else,
+  gpt-oss included. The two OpenCode ones follow the API that the models.dev catalog
+  records for the model first, and use `generate_content` for Gemini models. Claude and Qwen models are cached with `markers`, the others with
+  `prefix`.
+- **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
+  OpenCode Go wants to know which session a request belongs to, so Servo sends the
+  session's ID in `x-opencode-session`. A value under `headers` replaces it.
+- **A cache key** is the session's ID, sent as `prompt_cache_key` so that the provider
+  can find the cache again. A `prompt_cache_key` in `extra_body` replaces it, and
+  `null` sends none.
+- **The last three run on your machine** and are sent no key unless the entry names
+  one. If you stored one with `servo secret set`, name it with `api_key_secret`.
+- **An entry with no `preset` and no `api` gets the same defaults** when its
+  `base_url` is exactly one in this table. Set `"api": "chat_completions"` to use that
+  API instead, for example because you need `seed`, which `responses` does not take.
+- **A renamed entry keeps its prices and model facts**, because they are looked up by
+  the preset.
+
+### An API for each model
+
+`api_by_model` picks an API by the model's ID, for a gateway that serves several:
+
+```jsonc
+{
+  "providers": {
+    "work": {
+      "base_url": "https://llm.example.com/v1",
+      "api_by_model": { "claude-*": "messages" },
+      "base_url_by_api": { "messages": "https://llm.example.com/anthropic/v1" },
+      "api_key_env": "WORK_LLM_KEY"
+    }
+  }
+}
+```
+
+`*` stands for any run of characters, `/` included. When several patterns match, the
+one with the most characters that are not `*` wins, and two that tie are an error that
+names both. A model that no pattern matches uses `api`.
+
+Servo asks for the provider's model list once, over `api`. A `base_url_by_api` entry
+for an API that no model is asked over is an error.
 
 ### The Messages API
 
@@ -444,6 +524,8 @@ a probability. Servo sends `model`, `state`, and `questions` to `<base_url>/syst
 }
 ```
 
+- For a gateway that also serves other models, name its decision models in
+  [`api_by_model`](#an-api-for-each-model), such as `{ "typesafe/jev*": "systemone" }`.
 - Use it for `model.permissions` or `model.decision`. A decision model cannot hold a
   conversation, so naming one as `model.default`, `model.summarizer`, or with `-m` or
   `/model` is an error.
@@ -704,7 +786,9 @@ refused past 16 MiB.
 
 Some runs do wait for the catalog before they start: one with
 [`--output-schema`](/reference/commands/run/#get-the-answer-as-json) whose model is not
-known to support it, and one with `--max-cost` whose model has no known price.
+known to support it, and one with `--max-cost` whose model has no known price. On a
+machine with no catalog yet, the guided setup and the first interactive session wait up
+to 3 seconds for it.
 
 A cache that an older Servo wrote can lack prices or some capability facts, so it
 counts as stale, and the first session after an update replaces it. Offline, the last cache is used, and a model the cache does not list has an
@@ -1096,6 +1180,10 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
 | `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `diff_tint` | Yes | boolean | `true` | Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens. | next session |
+| `notifications.method` | Yes | `auto` \| `bell` \| `off` | `"auto"` | How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing. | next session |
+| `notifications.on` | Yes | array of strings | `["needs_you", "error", "finished"]` | What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done. | next session |
+| `notifications.min_work_s` | Yes | integer | `30` | Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does. | next session |
 | `notifications.detached` | Yes | `system` \| `off` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none. | next session |
 | `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
 | `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
@@ -1103,7 +1191,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 {/* /config */}
 
 `bash_verbosity`, `transcript_verbosity`, `submit_while_running`, `editing_mode`,
-and `notifications` are `tui` config read by core, accepted even in a build
+`diff_tint`, and `notifications` are `tui` config read by core, accepted even in a build
 without the TUI plugin linked.
 `disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
 plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
@@ -1112,29 +1200,65 @@ lists what `"editing_mode": "vim"` adds.
 
 ### Notifications
 
-`notifications.detached` is `system`, the default, or `off`, and is user-only. A session that
-no terminal shows then tells you through a notification of the system: with `osascript` on
-macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
-desktop.
+`notifications` says how Servo tells you that a session wants you while you look elsewhere. It
+is user-only.
 
 ```jsonc title="~/.servo/config.json"
-{ "tui": { "notifications": { "detached": "off" } } }
+{
+  "tui": {
+    "notifications": {
+      "method": "auto",
+      "on": ["needs_you", "error", "finished"],
+      "min_work_s": 30,
+      "detached": "system"
+    }
+  }
+}
 ```
 
 The title is that of the session, or `Servo` when it has none. The text is one of these lines,
 and never quotes the conversation:
 
-| Line | When |
-|---|---|
-| `Needs you: permission` | A command waits for your permission. |
-| `Needs you: question` | The model asks you something. |
-| `Needs you: keychain` | The OS keychain waits to be unlocked. |
-| `Stopped: error` | A turn failed, or a limit or a failed hook stopped it. |
-| `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
+| Line | In `on` | When |
+|---|---|---|
+| `Needs you: permission` | `needs_you` | A command of the session or of an agent waits for your permission. |
+| `Needs you: question` | `needs_you` | The model asks you something. |
+| `Needs you: keychain` | `needs_you` | The OS keychain waits to be unlocked. |
+| `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
+| `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
+
+A session is finished once no turn, agent, or `job wake` is left, so agents that work side by
+side give one notification at the end. An empty `on` turns every notification off, including the
+lines about other sessions.
 
 Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
-which names what needs you if anything does. Other open Servo terminals show a line about the
-session with either value.
+which names what needs you if anything does.
+
+#### While a terminal shows the session
+
+That terminal tells you, and only while it is not in front. With `"method": "auto"` it does what
+the terminal is known to support:
+
+| Terminal | What you get |
+|---|---|
+| Ghostty, kitty, WezTerm | A notification with the title and the text |
+| iTerm2 | A notification on one line |
+| tmux, or any other | The terminal bell |
+
+`"bell"` rings the bell in every terminal, and `"off"` does nothing. Servo recognizes a terminal
+by `TERM` and `TERM_PROGRAM`. Over SSH most systems pass on only `TERM`, which is enough for
+Ghostty and kitty.
+
+Servo asks the terminal to report when it comes to the front and when it leaves. Not every
+terminal does, so in any other than those four Servo takes you to be away after 30 seconds
+without a key, until a report arrives.
+
+#### While no terminal shows the session
+
+With `"detached": "system"`, the default, you get a notification of the system: with `osascript`
+on macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop. `"off"` shows none. Other open Servo terminals show a line about the session with either
+value.
 
 ## `theme`
 
@@ -1183,7 +1307,9 @@ follow that session's config while the process's exporter is shared.
 
 ## `logging`
 
-Local diagnostic log at `<servo_home>/logs/servo.log`.
+Local diagnostic log at `<servo_home>/logs/servo.log`. Servo begins a new file
+each day, and when one reaches 25 MiB. It keeps up to six earlier days as
+`servo.log.<date>`, at most 50 MiB in all, and drops the oldest lines first.
 
 {/* config:logging */}
 
@@ -1202,11 +1328,12 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 |---|---|---|---|---|---|
 | `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
 | `storage.limit` | Yes | string | `"16GiB"` | The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024). | restart |
-| `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes nothing by itself, whatever its age, and says when the total is over. | restart |
+| `storage.session_limit` | Yes | string | `"1GiB"` | The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the oldest checkpoints go first, then the saved output and job logs of agents that have ended. | restart |
+| `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes none of it by itself, whatever its age, and says when the total is over. | restart |
 | `storage.trim` | Yes | array of strings | `["checkpoints", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
 | `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
 | `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
-| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
+| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
 
 {/* /config */}
 
@@ -1700,7 +1827,13 @@ left out below except where shown for the host-owned keys they still accept.
     "transcript_verbosity": "condensed",
     "submit_while_running": "steer",
     "editing_mode": "default",
-    "notifications": { "detached": "system" },
+    "diff_tint": true,
+    "notifications": {
+      "method": "auto",
+      "on": ["needs_you", "error", "finished"],
+      "min_work_s": 30,
+      "detached": "system"
+    },
     "disabled": false,
     "hook_timeout_s": 5
   },

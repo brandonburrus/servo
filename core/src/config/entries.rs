@@ -1,0 +1,231 @@
+//! Adding a provider to the user config, and taking one out.
+
+use serde_json::{Map, Value, json};
+
+use super::extract::{endpoint_for, routing_from};
+use super::*;
+
+/// A provider to add to the user config.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewProvider {
+    /// What the config calls it.
+    pub name: String,
+    /// The built-in provider it is, which then supplies what is not said here.
+    pub preset: Option<&'static Preset>,
+    /// The API it is asked over.
+    pub api: Option<String>,
+    /// Where it is.
+    pub base_url: Option<String>,
+    /// The variable that holds its key. Without one the key is the secret
+    /// `provider/<name>`, or none is needed.
+    pub api_key_env: Option<String>,
+    /// A model to name in its entry.
+    pub model: Option<String>,
+    /// Whether `model` is also the one new sessions start on.
+    pub default: bool,
+    /// The effort `model` is asked for when a session starts on it.
+    pub effort: Option<String>,
+}
+
+impl NewProvider {
+    /// The built-in provider `preset`, under its own name.
+    #[must_use]
+    pub fn of(preset: &'static Preset) -> Self {
+        Self {
+            name: preset.name.to_owned(),
+            preset: Some(preset),
+            api: None,
+            base_url: None,
+            api_key_env: None,
+            model: None,
+            default: false,
+            effort: None,
+        }
+    }
+
+    /// What is written under `providers.<name>`.
+    fn entry(&self) -> Value {
+        let mut entry = Map::new();
+        let mut set = |key: &str, value: Option<&str>| {
+            if let Some(value) = value {
+                entry.insert(key.to_owned(), json!(value));
+            }
+        };
+        set("preset", self.preset.map(|preset| preset.name));
+        set("api", self.api.as_deref());
+        set("base_url", self.base_url.as_deref());
+        set("api_key_env", self.api_key_env.as_deref());
+        let effort = self.effort.as_deref();
+        if let Some(model) = &self.model
+            && (!self.default || effort.is_some())
+        {
+            let profile = match effort {
+                Some(effort) => json!({ "default_reasoning_effort": effort }),
+                None => json!({}),
+            };
+            entry.insert("models".to_owned(), json!({ model: profile }));
+        }
+        Value::Object(entry)
+    }
+
+    /// The entry as an override of the config that is loaded, for what is known of its
+    /// models before it is written.
+    #[must_use]
+    pub fn as_override(&self) -> Override {
+        Override {
+            key: vec!["providers".to_owned(), self.name.clone()],
+            value: self.entry(),
+        }
+    }
+
+    /// Where it will be asked for its models once it is added.
+    ///
+    /// # Errors
+    ///
+    /// The entry is not a provider the config could hold.
+    pub fn endpoint(&self) -> Result<Endpoint, ConfigError> {
+        let entry = routing_from(&self.name, &self.entry(), &Origins::new())?;
+        let entry = ProviderConfig {
+            api_key_env: self.api_key_env.clone(),
+            ..entry
+        };
+        let mut providers = BTreeMap::from([(self.name.clone(), entry)]);
+        endpoint_for(
+            (&self.name, None),
+            &mut providers,
+            &BTreeMap::new(),
+            false,
+            &BTreeSet::new(),
+        )
+    }
+}
+
+/// Refuse a name that a model could not be written with, or that stands for something
+/// else in the config.
+///
+/// # Errors
+///
+/// What is wrong with it.
+pub fn check_provider_name(name: &str) -> Result<(), ConfigError> {
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character));
+    if plain {
+        return Ok(());
+    }
+    Err(ConfigError::global(
+        format!("{name:?} cannot be a provider's name"),
+        "use up to 64 letters, digits, dots, dashes, and underscores",
+    ))
+}
+
+/// Add `provider` to the user config in one write, when `check` accepts the whole file
+/// that makes. Comments and order are kept.
+///
+/// # Errors
+///
+/// The name is taken or cannot be used, the file cannot be read or written, or
+/// `check` refused.
+pub fn add_provider<E: From<ConfigError>>(
+    sources: &Sources,
+    provider: &NewProvider,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    check_provider_name(&provider.name)?;
+    let path = user_file(sources)?;
+    let key = ["providers".to_owned(), provider.name.clone()];
+    let taken = || {
+        ConfigError::file(
+            path,
+            format!("already has a provider called {}", provider.name),
+            format!(
+                "choose another name, or remove it first with servo provider rm {}",
+                provider.name
+            ),
+        )
+    };
+    let entry = provider.entry();
+    let mut edits = vec![(key.to_vec(), Some(entry))];
+    if let Some(model) = provider.model.as_ref().filter(|_| provider.default) {
+        edits.push((
+            vec!["model".to_owned(), "default".to_owned()],
+            Some(json!(format!("{}/{model}", provider.name))),
+        ));
+    }
+    write::edit_keys_if(path, &edits, |before, after| {
+        if before
+            .get("providers")
+            .and_then(|providers| providers.get(&provider.name))
+            .is_some()
+        {
+            return Err(taken().into());
+        }
+        check(after)
+    })
+}
+
+/// Take the provider called `name` out of the user config, with everything set under
+/// it, when `check` accepts the whole file that makes.
+///
+/// # Errors
+///
+/// The file has no such provider, a model role is served by it, the file cannot be
+/// read or written, or `check` refused.
+pub fn remove_provider<E: From<ConfigError>>(
+    sources: &Sources,
+    name: &str,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let path = user_file(sources)?;
+    let user = read_user_config(sources)?;
+    let key = vec!["providers".to_owned(), name.to_owned()];
+    if user.get(&key).is_none() {
+        return Err(ConfigError::file(
+            path,
+            format!("has no provider called {name}"),
+            "servo provider ls shows the ones in use",
+        )
+        .into());
+    }
+    write::edit_keys_if(path, &[(key, None)], |before, after| {
+        let roles = roles_on(before, name);
+        if !roles.is_empty() {
+            return Err(ConfigError::file(
+                path,
+                format!("sets {} to a model of {name}", roles.join(" and ")),
+                "choose another model there first, for example with servo config set",
+            )
+            .into());
+        }
+        check(after)
+    })
+}
+
+/// The provider that serves the model `spec` names.
+fn served_by(spec: &Value) -> Option<&str> {
+    let spec = spec.as_str()?;
+    match spec.split_once('/') {
+        Some((provider, _)) => Some(provider),
+        None => model::family(spec),
+    }
+}
+
+/// The keys under `model` whose model is served by `provider`.
+fn roles_on(settings: &Value, provider: &str) -> Vec<String> {
+    let mut leaves = Vec::new();
+    collect_leaves(
+        settings.get("model").unwrap_or(&Value::Null),
+        &mut vec!["model".to_owned()],
+        &mut leaves,
+    );
+    leaves
+        .into_iter()
+        .filter(|(_, spec)| served_by(spec) == Some(provider))
+        .map(|(key, _)| key_text(&key))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -148,6 +148,7 @@ impl<'a> ModelRound<'a> {
             false
         };
         let (request, thinking_digest) = self.mark_thinking(request).await.map_err(unsent)?;
+        self.session.check_thinking_switch(&request);
         let request = Arc::new(request);
         let (messages_blob, tools_blob) = self
             .session
@@ -240,8 +241,8 @@ impl<'a> ModelRound<'a> {
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
         request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
-        request.cache_key =
-            takes_cache_key(&self.session.settings.api).then(|| self.session.cache_key());
+        request.cache_key = (profile.cache_key || takes_cache_key(&self.session.settings.api))
+            .then(|| self.session.cache_key());
         request
     }
 

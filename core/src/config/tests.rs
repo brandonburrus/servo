@@ -610,6 +610,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
 fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
     let mut openai = json!({
         "base_url": "https://api.openai.com/v1",
+        "api": "chat_completions",
         "api_key_env": "K",
         "models": {"gpt-5": model}
     });
@@ -661,6 +662,7 @@ fn a_model_the_config_does_not_name_inherits_the_endpoints_mode() {
         "model": {"default": "openai/gpt-6"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "caching": {"mode": "none"},
             "models": {"gpt-5": {"caching": {"mode": "markers"}}}
@@ -2031,12 +2033,43 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
 }
 
 #[test]
+fn a_session_header_named_like_the_folder_leaves_the_folder_readable() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/model"},
+            "providers": {"gateway": {
+                "base_url": "https://gateway.example/v1",
+                "headers": {
+                    "X-OpenCode-Session": "my-project",
+                    "x-gateway-pass": "gateway-header-secret"
+                }
+            }}
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, None).expect("loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
+    for values in [
+        config.sensitive_values_from_env(&sources.env),
+        config.credential_values_from_env(&sources.env),
+        setup.sensitive_values,
+    ] {
+        assert!(!values.iter().any(|value| value == "my-project"));
+        assert!(values.iter().any(|value| value == "gateway-header-secret"));
+    }
+}
+
+#[test]
 fn a_minimal_config_loads_with_every_default() {
     let (_dir, sources) = ready();
     let config = load(&sources, None).expect("loads");
     assert_eq!(config.model.provider, "openai");
     assert_eq!(config.model.id, "gpt-5");
-    assert_eq!(config.endpoint.api, DEFAULT_API);
+    assert_eq!(config.endpoint.api, "responses");
     assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
     assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
     assert_eq!(config.sandbox.mode, default_sandbox_mode());
@@ -2196,7 +2229,11 @@ fn a_missing_model_is_the_only_error_without_one() {
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let error = error(&sources, None);
     assert_eq!(error.problem(), "model is not set");
-    assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    assert!(
+        error.hint().contains("run servo to set a provider up"),
+        "{}",
+        error.hint()
+    );
 }
 
 #[test]
@@ -3073,25 +3110,32 @@ fn storage(storage: serde_json::Value) -> Result<StorageConfig, ConfigError> {
 fn session_storage_reads_each_key_over_its_default() {
     let default = StorageConfig::default();
     assert_eq!(default.limit, Some(16 << 30));
+    assert_eq!(default.session_limit, Some(1 << 30));
     assert_eq!(default.over_limit, OverLimit::Trim);
     assert_eq!(default.trim, ["checkpoints", "outputs", "jobs"]);
     assert_eq!(default.trim_after_days, Some(30));
     assert_eq!(storage(json!({})).expect("loads"), default);
 
     let read = storage(json!({
-        "limit": "2GB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
+        "limit": "2GB", "session_limit": "300MiB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
     }));
     let wanted = StorageConfig {
         limit: Some(2_000_000_000),
+        session_limit: Some(300 << 20),
         over_limit: OverLimit::Warn,
         trim: vec!["jobs".to_owned()],
         trim_after_days: Some(7),
     };
     assert_eq!(read.expect("loads"), wanted);
 
-    let off = storage(json!({ "limit": "none", "trim": [], "trim_after_days": 0 }));
+    let off = storage(json!({
+        "limit": "none", "session_limit": "none", "trim": [], "trim_after_days": 0
+    }));
     let off = off.expect("loads");
-    assert_eq!((off.limit, off.trim_after_days), (None, None));
+    assert_eq!(
+        (off.limit, off.session_limit, off.trim_after_days),
+        (None, None, None)
+    );
     assert!(off.trim.is_empty());
 }
 
@@ -3148,7 +3192,7 @@ fn session_storage_refuses_what_it_does_not_know() {
             "session.storage.trim_after_days",
         ),
         (
-            json!({ "session_limit": "1GiB" }),
+            json!({ "session_limit": "1 gigabyte" }),
             "session.storage.session_limit",
         ),
     ] {
@@ -3689,7 +3733,12 @@ fn a_model_named_later_is_resolved_against_the_same_config() {
 fn no_user_layer_and_no_environment_is_an_error_not_a_default() {
     let dir = tree(&[]);
     let sources = Sources::new(dir.path());
-    assert_eq!(error(&sources, None).problem(), "model is not set");
+    let nothing = error(&sources, None);
+    assert_eq!(nothing.problem(), "model is not set");
+    assert!(
+        nothing.to_string().contains("servo provider add"),
+        "{nothing}"
+    );
     assert!(load(&sources, Some("openai/gpt-5")).is_err());
 }
 
@@ -3871,6 +3920,51 @@ fn a_session_that_nobody_shows_notifies_through_the_system_unless_the_config_say
         error.problem()
     );
     assert!(error.hint().contains("system, off"), "{}", error.hint());
+}
+
+#[test]
+fn what_the_owner_is_told_of_and_how_is_read_from_the_config() {
+    let read = |block: &str| {
+        let config = format!(r#"{{"tui": {{"notifications": {block}}}}}"#);
+        let dir = tree(&[("home/config.json", &config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notifications)
+    };
+    let usual = Notifications::default();
+    assert_eq!(read("{}"), Ok(usual));
+    assert_eq!(
+        read(r#"{"method": "auto", "on": ["needs_you", "error", "finished"], "min_work_s": 30}"#),
+        Ok(usual)
+    );
+    assert_eq!(
+        read(r#"{"method": "bell", "on": ["error"], "min_work_s": 0}"#),
+        Ok(usual
+            .with_method(servo_agent_sdk::NotifyMethod::Bell)
+            .with_needs_you(false)
+            .with_finished(false)
+            .with_min_work_s(0))
+    );
+    let none = read(r#"{"on": []}"#).expect("nothing is a choice too");
+    assert!(!none.needs_you && !none.error && !none.finished);
+
+    for (block, problem, hint) in [
+        (
+            r#"{"method": "system"}"#,
+            "tui.notifications.method is system, which is not a way to be told",
+            "auto, bell, off",
+        ),
+        (
+            r#"{"on": ["error", "coffee"]}"#,
+            "tui.notifications.on has coffee, which is not something to be told of",
+            "needs_you, error, finished",
+        ),
+    ] {
+        let error = read(block).expect_err("no such value");
+        assert!(error.problem().contains(problem), "{}", error.problem());
+        assert!(error.hint().contains(hint), "{}", error.hint());
+    }
+    read(r#"{"min_work_s": -1}"#).expect_err("no such time");
 }
 
 /// The setting decides what a typed line does to a running turn, so a
@@ -7502,4 +7596,24 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
     for list in [&refused, &skipped] {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
+}
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
 }

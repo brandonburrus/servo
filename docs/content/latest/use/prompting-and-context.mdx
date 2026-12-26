@@ -36,9 +36,10 @@ text after your words. The transcript shows what you typed and each file it
 attached. If the message waits behind a running turn, Servo sends the file as it
 is once the message's turn comes, with any change made in the meantime.
 
-Servo reads a mentioned file only when it is inside the project folder and
-outside protected paths, is UTF-8 text, and is at most 256 KiB. All mentions in
-one line can total at most 1 MiB.
+Servo reads a mentioned text file only when it is inside the project folder and
+outside protected paths, is UTF-8, and is at most 256 KiB. All text mentions in
+one line can total at most 1 MiB. An image, a PDF, or a recording is
+[attached instead](#attach-an-image-a-pdf-or-a-recording).
 
 Write a path containing spaces as `@"my notes.txt"`. If a file cannot be read,
 Servo sends the mention as typed and warns you. The file list hides hidden
@@ -47,6 +48,44 @@ the file if it passes the checks.
 
 Servo scans only a line you typed that does not start with `/` or `!`. Pasted
 text and the model's own messages never become mentions.
+
+## Attach an image, a PDF, or a recording
+
+Show the model a screenshot, a design, or a spec instead of describing it. There
+are three ways to add a file while you write:
+
+- **Copy an image** and press `Ctrl+V`. A screenshot on your clipboard works
+  without saving it first.
+- **Drag a file onto the terminal**, or paste its full path. Several files at
+  once work too, up to 10.
+- **Name it with `@`**, as in `@mockup.png`. The file can be outside the project
+  too, as in `@~/Desktop/shot.png`.
+
+The first two put a placeholder in the prompt. `Backspace` over it removes the
+file:
+
+```text
+Why does the header overlap here? [Image: pasted-1.png]
+```
+
+Nothing is sent until you press `Enter`. The model then reads the files ahead of
+your words. A path in the middle of a pasted sentence stays text, and so does the
+path of a source file.
+
+In Ghostty and kitty, an image you sent also shows in the conversation, under your
+message. Other terminals show its file name.
+
+Servo accepts PNG, JPEG, GIF, and WebP images, PDFs, and WAV and MP3 recordings,
+each up to 32 MiB. It never attaches a protected file, such as one in `~/.ssh`. It
+also does not remove secrets from a file, so check a screenshot for keys before you
+send it.
+
+If the model does not take that kind of file, the message comes back to the prompt
+with its files. Remove the file, or choose another model with `/model`.
+
+Over SSH, `Ctrl+V` cannot reach the clipboard of the computer you sit at. Copy the
+file to the remote machine and name it with `@`. On Linux, `Ctrl+V` needs
+`wl-clipboard` or `xclip`.
 
 ## Speak instead of typing
 
@@ -128,13 +167,14 @@ behavior over `ssh`.
 
 `/clear` starts a fresh session with an empty screen, the same as `/new`. It
 deletes nothing. If the session you left has anything in it, Servo prints its
-ID, and `/resume` with that ID brings it back. Work that was going on in it
+ID, and `/sessions` with that ID brings it back. Work that was going on in it
 [continues](/docs/use/detach/).
 
 ## Recap
 
 - Describe the change and how to verify it in the same prompt.
 - Type `@path` to send a file with your message; use `@"name with spaces"`.
+- Press `Ctrl+V` to attach a copied image, or drag a file onto the terminal.
 - Type `!command` to run a shell command yourself between turns.
 - Press `Shift+Enter` for a new line, or `Ctrl+E` to edit a long prompt in your
   editor.

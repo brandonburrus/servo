@@ -686,6 +686,7 @@ impl Prepared {
     pub(crate) fn hint_context(&self) -> hint::Context {
         let provider = self.config.model.provider.clone();
         let key = match &self.config.endpoint.key {
+            KeySource::Unneeded => hint::KeyHint::Unneeded,
             KeySource::Env(name) => hint::KeyHint::Env(name.clone()),
             KeySource::Secret(name) => {
                 let default = self
@@ -826,6 +827,20 @@ impl Prepared {
     ) -> servo_agent_sdk::ExecutorContext {
         let boundary = self.redaction();
         self.executor_context_with_redaction(workspace, session, emitter, &boundary)
+    }
+
+    /// The paths a file a person attaches may not be read from, whatever confines the
+    /// session's commands.
+    pub(crate) fn attachment_read_denied(&self) -> Vec<PathBuf> {
+        let home = user_home(&self.env);
+        let read_deny =
+            servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
+        servo_agent_sdk::attachment_read_denied(
+            home.as_deref(),
+            self.home.as_deref(),
+            self.user_config.as_deref(),
+            &read_deny,
+        )
     }
 
     /// The executor context sharing the session's active redaction boundary.

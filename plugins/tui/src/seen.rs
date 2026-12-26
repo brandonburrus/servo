@@ -12,6 +12,9 @@
 
 use std::cell::Cell;
 use std::future::Future;
+use std::sync::Arc;
+
+use servo_agent_sdk::SessionHandle;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Seen {
@@ -35,6 +38,22 @@ impl Seen {
 
 tokio::task_local! {
     static SEEN: Cell<Seen>;
+    /// The session the command acts on.
+    static ACTS_ON: Arc<dyn SessionHandle>;
+}
+
+/// Run `command`, which acts on `session`.
+pub(crate) async fn acting_on<T>(
+    session: Arc<dyn SessionHandle>,
+    command: impl Future<Output = T>,
+) -> T {
+    ACTS_ON.scope(session, command).await
+}
+
+/// The session the running command acts on, for a screen it opened that asks the session
+/// something itself.
+pub(crate) fn acts_on() -> Option<Arc<dyn SessionHandle>> {
+    ACTS_ON.try_with(Arc::clone).ok()
 }
 
 /// Run `command`, and say what it was seen to do.

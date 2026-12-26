@@ -61,20 +61,57 @@ You do not have to leave Servo to change sessions, and you do not have to wait f
 a turn. The session you switch away from goes on running, and a line says what is
 still going in it.
 
-`/resume` opens a picker of this repository's sessions, newest first, worktrees
-included. Add words from a
-title to go straight to one:
+Press `Ctrl+G`, or type `/sessions`, to see them all:
+
+```text
+Needs you
+? Billing export      Run git push origin main?                4m
+
+Running
+◜ Rate limiter        Run the load test                        1h
+  Release notes       The notes are ready.                    30m
+
+Finished
+✓ Flaky upload test   The race was in the cleanup.             3h
+
+Saved in ~/servo
+  Theme colors                                             Dec 25
+```
+
+Sessions that run are listed whatever project they work in, and the ones that wait for you
+come first. `Finished` holds work that ended while you were not there. Below that are the
+saved sessions of this project, worktrees included. `Tab` shows those of every project.
+
+Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session. To find
+one by title or folder, press `/` and type a few letters. `Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
+
+### Answer a session from the list
+
+You do not have to go to a session to see what it wants. Press `Right` on it, and its
+conversation takes the place of the list.
+
+Say `Billing export` asks to run `git push origin main`. The preview shows its last reply
+with the question below it. Pick an answer and press `Enter`, and that session goes on while
+you stay where you were. `Esc` goes back to the list and leaves the question open.
+
+When nothing is asked, there is a message field instead. Type `run the tests again` and press
+`Enter` to send it. A saved session starts again for your message.
+
+### Go straight to a session
+
+Add words from its title:
 
 <Prompt>
-  /resume parser bug
+  /sessions parser bug
 </Prompt>
 
-Letters can be left out of a word, as in `cfg` for `config`. If several titles
-match, you pick from those. A session ID, or the start of one, works too.
+If several titles match, you pick from those. A session ID, or the start of one, works too. See
+[`/sessions`](/reference/slash-commands/sessions/) for renaming and stopping sessions from the
+list.
 
 `/fork` copies the session you are in up to its latest finished turn and
 switches to the copy. `/fork 2` keeps only the first two turns. Servo prints
-both IDs, so `/resume` takes you back to the original.
+both IDs, so `/sessions` with the first one takes you back to the original.
 
 `/new` starts an empty session in the folder this one works in. Two sessions that
 work in one folder change the same files, so give the second one a
@@ -223,6 +260,12 @@ points for `/undo`, long command output, and logs of background jobs. Servo
 removes those from sessions you have not used for 30 days, and sooner when all
 sessions together take more than 16 GiB.
 
+The session you are in has a limit of its own, 1 GiB with its agents. Over it,
+the oldest restore points go first, then what agents that have ended saved.
+
+Temporary files are different. What a command writes to `$TMPDIR` goes when the
+session ends, so have it write anything you want back later into your project.
+
 See what is stored, and what goes next:
 
 ```sh
@@ -240,16 +283,16 @@ Inside Servo, `/storage` shows the same report, `/storage sessions` lets you tri
 or keep one of the largest sessions, and `/sessions keep` keeps the one you are
 in.
 
-Change the limit or the age in your own config:
+Change the limits or the age in your own config:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "session": { "storage": { "limit": "40GiB", "trim_after_days": 90 } }
+  "session": { "storage": { "limit": "40GiB", "session_limit": "2GiB", "trim_after_days": 90 } }
 }
 ```
 
-Set `"over_limit": "warn"` there and Servo removes nothing by itself. It tells you
-when the sessions pass the limit, and you decide with
+Set `"over_limit": "warn"` there and Servo removes nothing but temporary files by
+itself. It tells you when the sessions pass the limit, and you decide with
 [`servo storage trim`](/reference/commands/storage/#servo-storage-trim).
 
 ## Inspect what the model saw
@@ -273,8 +316,8 @@ and output field.
 - `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn.
-- Inside Servo, `/resume` switches sessions and `/fork` branches the one you are
-  in. The session you leave goes on running.
+- `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
+  are in. The session you leave goes on running.
 - `/model` and `/effort` change the model for the conversation that follows.
 - `servo storage` shows what sessions take on disk, and `servo session keep <id>`
   protects one from the cleanup.

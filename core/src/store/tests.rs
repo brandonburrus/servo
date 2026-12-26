@@ -8,6 +8,7 @@ use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
 mod deleting;
+mod ending;
 mod unsaved;
 
 fn store() -> (tempfile::TempDir, SessionStore) {
@@ -3270,6 +3271,14 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.14.0",
         include_bytes!("../../tests/fixtures/logs/0.14.0.jsonl"),
+    ),
+    (
+        "0.15.0",
+        include_bytes!("../../tests/fixtures/logs/0.15.0.jsonl"),
+    ),
+    (
+        "0.16.0",
+        include_bytes!("../../tests/fixtures/logs/0.16.0.jsonl"),
     ),
 ];
 
