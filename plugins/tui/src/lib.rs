@@ -52,6 +52,7 @@ mod picker;
 mod plugin;
 mod queue;
 mod seen;
+mod sessions;
 mod setup;
 mod surface;
 mod terminal;

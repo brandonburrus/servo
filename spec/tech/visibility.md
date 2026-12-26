@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent visibility
-description: "The /diff screen, and the planned /cost screen, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+description: "The /diff screen, and the planned /cost screen and the cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
 tags: [spec, tech, tui, cli, notifications]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }

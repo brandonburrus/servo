@@ -130,7 +130,7 @@ fn only_what_needs_the_terminal_is_for_the_surface() {
         [
             "voice",
             "new",
-            "resume",
+            "sessions",
             "copy",
             "theme",
             "diff",

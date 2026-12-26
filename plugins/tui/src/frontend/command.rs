@@ -79,7 +79,7 @@ pub(crate) enum Ran {
 }
 
 impl Ran {
-    fn died(why: String) -> Self {
+    pub(super) fn died(why: String) -> Self {
         Self::refused(Refused {
             problem: format!("the command did not finish: {why}"),
             hint: "reload the plugin or try the command again".to_owned(),
@@ -173,6 +173,14 @@ impl Attended<'_> {
         {
             let mut app = self.shared.app();
             app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
+        if commands::SESSIONS.contains(&&*name) && args.is_empty() && self.show_sessions() {
+            // What was sent behind it was meant for the session that is picked, and it cannot
+            // go to the one that is still here.
+            let mut app = self.shared.app();
+            app.give_back_because(None, "no session has been picked yet");
             app.ended(Work::Command, Ending::Done);
             return;
         }
@@ -574,7 +582,7 @@ fn lowered(label: &str) -> String {
 }
 
 impl Job {
-    fn command(line: String, name: String, cancellable: bool) -> Self {
+    pub(super) fn command(line: String, name: String, cancellable: bool) -> Self {
         Self::Command {
             line,
             name,

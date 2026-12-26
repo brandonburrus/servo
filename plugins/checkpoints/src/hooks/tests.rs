@@ -476,6 +476,40 @@ fn the_state_directory_is_private_to_its_owner() {
     make_private_dir(&dir).expect("again is fine");
 }
 
+/// The session is not idle before its hooks are done, and a person who undoes the turn the
+/// moment it ends would be told that it still runs.
+#[tokio::test]
+async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
+    let project = Project::new();
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    let kept = project.plugin_dir().join("repo/refs/servo/turn-end");
+    let ctx = project.ctx();
+    let input = TurnEndInput::new(
+        servo_agent_sdk::TurnId::from("turn_1"),
+        servo_agent_sdk::TurnReason::Completed,
+    );
+    let shared = Arc::new(Shared::new(Settings::default()));
+    // Nothing else runs on this thread until something waits.
+    TurnEnd(shared).call(input, &ctx).await.expect("hook");
+    assert!(!kept.exists());
+    ended(&project.plugin_dir()).await;
+    assert!(kept.exists());
+}
+
+/// A turn that runs no command needs no checkpoint, so it does not say why there is none.
+#[tokio::test]
+async fn a_checkout_that_cannot_be_kept_is_named_by_the_first_command() {
+    let project = Project::new();
+    std::fs::remove_dir_all(project.root.join(".git/objects")).expect("removed");
+    project.turn("hello").await;
+    project.end_turn().await;
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    assert_eq!(project.warnings().len(), 1);
+}
+
 #[tokio::test]
 async fn a_long_run_can_be_taken_back_to_the_owners_latest_message() {
     let project = Project::shaped(Shape {
@@ -608,38 +642,4 @@ async fn nothing_can_be_taken_back_without_a_checkpoint_before_the_call() {
     });
     child.turn("go").await;
     assert!(!undoable(&child, &["README"]).await);
-}
-
-/// The session is not idle before its hooks are done, and a person who undoes the turn the
-/// moment it ends would be told that it still runs.
-#[tokio::test]
-async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
-    let project = Project::new();
-    project.turn("write it").await;
-    project.call("Write it", "x", |p| p.write("a", "1")).await;
-    let kept = project.plugin_dir().join("repo/refs/servo/turn-end");
-    let ctx = project.ctx();
-    let input = TurnEndInput::new(
-        servo_agent_sdk::TurnId::from("turn_1"),
-        servo_agent_sdk::TurnReason::Completed,
-    );
-    let shared = Arc::new(Shared::new(Settings::default()));
-    // Nothing else runs on this thread until something waits.
-    TurnEnd(shared).call(input, &ctx).await.expect("hook");
-    assert!(!kept.exists());
-    ended(&project.plugin_dir()).await;
-    assert!(kept.exists());
-}
-
-/// A turn that runs no command needs no checkpoint, so it does not say why there is none.
-#[tokio::test]
-async fn a_checkout_that_cannot_be_kept_is_named_by_the_first_command() {
-    let project = Project::new();
-    std::fs::remove_dir_all(project.root.join(".git/objects")).expect("removed");
-    project.turn("hello").await;
-    project.end_turn().await;
-    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
-    project.turn("write it").await;
-    project.call("Write it", "x", |p| p.write("a", "1")).await;
-    assert_eq!(project.warnings().len(), 1);
 }

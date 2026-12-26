@@ -198,6 +198,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         agents: None,
         diff: None,
         behind: None,
+        sessions: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
@@ -7391,12 +7392,12 @@ fn the_keybinds_screen_over_a_painted_page_leaves_no_hole_in_it() {
 fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
     let blocks = vec![turn("run the tests")];
     let status = Status::Idle;
-    let editor = screen("", 24);
+    let editor = screen("", 26);
     let view = View {
         keybinds: Some(&editor),
         ..view(&blocks, &status)
     };
-    let drawn = drawn_at(&view, 80, 24);
+    let drawn = drawn_at(&view, 80, 26);
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(
         rows[1].starts_with('╭') && rows[1].contains("Keybinds"),

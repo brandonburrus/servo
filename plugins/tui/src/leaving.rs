@@ -63,7 +63,7 @@ impl Going {
         };
         Some(match named {
             true => what,
-            false => format!("{what} /resume {id} goes back to it."),
+            false => format!("{what} /sessions shows it."),
         })
     }
 

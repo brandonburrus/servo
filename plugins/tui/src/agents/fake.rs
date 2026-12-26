@@ -164,6 +164,7 @@ pub(crate) fn page(log: &[Event], before: u64, limit: usize) -> HistoryPage {
 pub(crate) type Compared = std::result::Result<(ChangeSet, Vec<FileDiff>), String>;
 
 pub(crate) struct FakeTree {
+    pub(crate) id: Mutex<SessionId>,
     agents: Mutex<Vec<Arc<FakeAgent>>>,
     pub(crate) jobs: Arc<AtomicUsize>,
     /// Whether a turn is running.
@@ -255,6 +256,7 @@ impl FakeTree {
 
     pub(crate) fn of(agents: impl IntoIterator<Item = AgentInfo>) -> Arc<Self> {
         let tree = Self {
+            id: Mutex::new(SessionId::new("tree")),
             agents: Mutex::default(),
             jobs: Arc::default(),
             turn: watch::Sender::new(false),
@@ -501,7 +503,7 @@ impl FakeTree {
 #[async_trait]
 impl SessionRef for FakeTree {
     fn id(&self) -> SessionId {
-        SessionId::new("tree")
+        self.id.lock().expect("not poisoned").clone()
     }
 
     fn depth(&self) -> u8 {

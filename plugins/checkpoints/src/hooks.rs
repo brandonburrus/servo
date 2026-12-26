@@ -76,21 +76,21 @@ struct State {
     shadow: Slot,
     /// The first line of the message that opened this turn.
     prompt: Option<String>,
-    /// The owner has spoken since the last call ran.
-    spoke: bool,
     /// Whether that message came from somewhere else, and not from the person.
     outside: bool,
     /// Whether a turn runs. The message that opens one comes before its start, and a
     /// message steered into it comes after.
     running: bool,
+    /// The owner has spoken since the last call ran.
+    spoke: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
-    /// The snapshot before the latest call was taken, so the shadow holds how things
-    /// stood then.
-    current: bool,
     /// Keeping the files as they are at an end of the turn. Its first command waits for
     /// the start to be kept, and its first request does not.
     keeping: Option<tokio::task::JoinHandle<()>>,
+    /// The snapshot before the latest call was taken, so the shadow holds how things
+    /// stood then.
+    current: bool,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
 }

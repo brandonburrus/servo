@@ -7,15 +7,19 @@ use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::host::{HostFile, HostRecord, HostState};
 use servo_agent_core::rfc3339_millis;
 use servo_agent_sdk::{
-    Event, EventPayload, EventStream, OwnerNeed, SessionHandle, StreamItem, WatchFrom,
+    Activity, AttentionKind, CallId, Ended, Event, EventPayload, EventStream, OwnerNeed,
+    SessionHandle, StreamItem, TransientPayload, TurnReason, WatchFrom,
 };
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use super::notify::Telling;
 
 /// How often the session is looked at. The file is written only when what it says is no
 /// longer so, which the events of a turn mostly do not change.
 const LOOK: Duration = Duration::from_millis(250);
+
+/// How far apart two changes of only the words in the file are at least.
+const WORDS_APART: Duration = Duration::from_secs(1);
 
 /// A host's file, until it is removed. Nothing writes it again after that.
 pub(super) type Kept = Arc<Mutex<Option<HostFile>>>;
@@ -31,6 +35,8 @@ pub(super) struct Beside {
     pub(super) surfaces: Box<dyn Fn() -> usize + Send + Sync>,
     /// Whether it is being ended.
     pub(super) closing: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Keeps how the work ended while no surface showed it.
+    pub(super) ended: Arc<dyn Fn(Ended) + Send + Sync>,
     /// What a plugin waits for the owner with.
     pub(super) needs: Box<dyn Fn() -> Option<OwnerNeed> + Send + Sync>,
 }
@@ -48,17 +54,22 @@ pub(super) async fn keep(
     let Beside {
         surfaces,
         closing,
+        ended,
         needs,
     } = beside;
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut from = WatchFrom::Newest(1);
     let mut events: Option<EventStream> = None;
+    let mut doing = Doing::default();
+    // When the work ended with nobody there, until that is kept.
+    let mut over: Option<(String, AttentionKind)> = None;
+    let mut worded = None;
     loop {
         tokio::select! {
             item = next_of(&mut events) => {
                 match item {
-                    Some(item) if surfaces() == 0 => hear(&mut telling, &*session, &item),
+                    Some(item) if surfaces() == 0 => hear(&mut telling, &mut over, &*session, &item),
                     Some(_) => {}
                     None => events = None,
                 }
@@ -70,6 +81,7 @@ pub(super) async fn keep(
             Ok(watched) => {
                 from = WatchFrom::After(watched.moment.position);
                 events.get_or_insert(watched.events);
+                doing.follow(&watched.moment.page.events);
                 watched.moment.waiting
             }
             Err(_) => Vec::new(),
@@ -81,9 +93,10 @@ pub(super) async fn keep(
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
             line: match waiting.first() {
-                Some(question) => asks(question).map(|line| session.redact_text(&line)),
-                None => need.and_then(wants),
-            },
+                Some(question) => asks(question),
+                None => need.and_then(wants).or_else(|| doing.line(&activity)),
+            }
+            .map(|line| session.redact_text(&line)),
             news: telling.news(&*session, shown > 0),
             state: if activity.ended || closing() {
                 HostState::Ending
@@ -99,16 +112,34 @@ pub(super) async fn keep(
         if next.state != record.state {
             next.since = now();
         }
+        if let Some((at, kind)) = over.take_if(|_| shown > 0 || !activity.busy)
+            && shown == 0
+        {
+            keep_ended(&ended, at, kind, &doing, &*session).await;
+        }
+        // What it does in words can change many times a second, and nobody reads that fast.
+        if next.line != record.line
+            && (next.state, record.state) == (HostState::Working, HostState::Working)
+            && worded.is_some_and(|worded: Instant| worded.elapsed() < WORDS_APART)
+        {
+            next.line.clone_from(&record.line);
+        }
         // One that could not be written is tried again at the next look.
         if next != record && write(&file, &next).await {
+            if next.line != record.line {
+                worded = Some(Instant::now());
+            }
             record = next;
         }
         if activity.ended {
             // What it ended with may have come after the last look.
             while let Some(Some(item)) = next_of(&mut events).now_or_never() {
                 if shown == 0 {
-                    hear(&mut telling, &*session, &item);
+                    hear(&mut telling, &mut over, &*session, &item);
                 }
+            }
+            if let Some((at, kind)) = over.take() {
+                keep_ended(&ended, at, kind, &doing, &*session).await;
             }
             telling.finish(&*session).await;
             return;
@@ -124,13 +155,98 @@ async fn next_of(events: &mut Option<EventStream>) -> Option<StreamItem> {
     }
 }
 
-/// Take in `item` if it is something to tell the owner.
-fn hear(telling: &mut Telling, session: &dyn SessionHandle, item: &StreamItem) {
+/// Take in `item` if it is something to tell the owner, or says that the work is `over`.
+fn hear(
+    telling: &mut Telling,
+    over: &mut Option<(String, AttentionKind)>,
+    session: &dyn SessionHandle,
+    item: &StreamItem,
+) {
     if let StreamItem::Event { event, .. } = item
         && let EventPayload::Transient(what) = &event.payload
     {
+        if let TransientPayload::Attention { kind, .. } = what
+            && matches!(kind, AttentionKind::Finished | AttentionKind::Error)
+        {
+            *over = Some((now(), kind.clone()));
+        }
         telling.happened(session, what);
     }
+}
+
+/// Keep that the work of `session` ended `at` that time, and what it came to.
+async fn keep_ended(
+    ended: &Arc<dyn Fn(Ended) + Send + Sync>,
+    at: String,
+    kind: AttentionKind,
+    doing: &Doing,
+    session: &dyn SessionHandle,
+) {
+    let line = doing.line(&session.activity()).unwrap_or_default();
+    let what = Ended::new(at, kind, session.redact_text(&line));
+    let ended = Arc::clone(ended);
+    // One that cannot be kept is lost: nobody is there to be told of that.
+    let _ = tokio::task::spawn_blocking(move || ended(what)).await;
+}
+
+/// What the session does in words, as far as its log says.
+#[derive(Default)]
+struct Doing {
+    /// The commands that run, with what the model says they do, the oldest first.
+    commands: Vec<(CallId, String)>,
+    /// What the last request failed with, until a turn begins or another succeeds.
+    error: Option<String>,
+}
+
+impl Doing {
+    /// Go on with `events`, which the log has since the last ones.
+    fn follow(&mut self, events: &[Event]) {
+        for event in events {
+            match &event.payload {
+                EventPayload::ToolStarted {
+                    call_id,
+                    description,
+                    ..
+                } => self.commands.push((call_id.clone(), description.clone())),
+                EventPayload::ToolFinished { call_id, .. } => {
+                    self.commands.retain(|(running, _)| running != call_id);
+                }
+                EventPayload::ModelError { message, .. } => {
+                    self.error = Some(message.clone());
+                }
+                EventPayload::ModelResponse { .. } => self.error = None,
+                EventPayload::TurnStarted { .. } => *self = Self::default(),
+                EventPayload::TurnFinished { .. } => self.commands.clear(),
+                _ => {}
+            }
+        }
+    }
+
+    /// The command that began last while one runs, and once the session is at rest what it
+    /// said last, or failed with.
+    fn line(&self, now: &Activity) -> Option<String> {
+        if let Some((_, description)) = self.commands.last() {
+            return Some(description.clone());
+        }
+        if now.busy {
+            return None;
+        }
+        let last = now.last.as_ref()?;
+        match last.reason {
+            TurnReason::Error => self.error.clone(),
+            _ => first_words(&last.text),
+        }
+    }
+}
+
+/// The first line of `text` that says something, without the marks of a Markdown heading or
+/// list before it.
+fn first_words(text: &str) -> Option<String> {
+    let marks = |c: char| c.is_whitespace() || matches!(c, '#' | '*' | '-' | '>');
+    text.lines()
+        .map(|line| line.trim_matches(marks))
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
 }
 
 /// What the owner is asked by `question`, which waits for them, in one line.

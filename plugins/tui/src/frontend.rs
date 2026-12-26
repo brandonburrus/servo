@@ -192,7 +192,11 @@ pub(crate) async fn show(
     signals: Arc<Signals>,
 ) -> Result<u8> {
     let task = start.task.clone();
-    let ready = match opening::begin(&shared, &signals, &caps, start, warnings).await? {
+    let ended = match start.sessions {
+        true => opening::choose(&shared, &signals, &caps, start, warnings).await?,
+        false => opening::begin(&shared, &signals, &caps, start, warnings).await?,
+    };
+    let ready = match ended {
         Ended::Ready(ready) => ready,
         Ended::Left(code) => return Ok(code),
     };
@@ -276,6 +280,7 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         diff: crate::diff::Watch::default(),
+        choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
@@ -296,6 +301,7 @@ async fn attend(
     // start: the session is open and has a log, so this is held until the
     // session is closed and its id printed rather than returned as a session
     // that never began, which would drop the only pointer to what the run kept.
+    attended.bring_draft();
     let failure = attended.run().await.err();
     attended.leave(failure).await
 }
@@ -331,6 +337,8 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the open `/diff` screen is waiting on.
     diff: crate::diff::Watch,
+    /// What the open `/sessions` screen is waiting on.
+    choosing: crate::sessions::Watch,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
     /// What the session is being asked about the file that is being named.
@@ -404,6 +412,10 @@ impl Attended<'_> {
             }
             self.agents.follow(&self.shared.app(), self.session);
             self.diff.follow(&mut self.shared.app(), self.session);
+            let library = self.shared.library();
+            self.arrived |= self
+                .choosing
+                .follow(self.shared.app().sessions.as_mut(), library.as_ref());
             self.follow_offers();
             self.follow_dictation();
             tokio::select! {
@@ -488,6 +500,18 @@ impl Attended<'_> {
                 }
                 news = self.diff.next() => {
                     self.arrived |= crate::diff::heard(&mut self.shared.app(), news);
+                }
+                news = self.choosing.next() => {
+                    let mut app = self.shared.app();
+                    let (changed, refused) = self.choosing.heard(
+                        app.sessions.as_mut(),
+                        &self.shared.drafts(),
+                        news,
+                    );
+                    if let Some(refused) = refused {
+                        app.report(refused, "open /sessions to see how it stands");
+                    }
+                    self.arrived |= changed;
                 }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
@@ -952,6 +976,15 @@ impl Attended<'_> {
                 self.agents.ask(ask, self.session);
                 self.dirty = true;
             }
+            Action::ShowSessions => {
+                if !self.show_sessions() {
+                    self.shared.app().warning(
+                        "There is no list of sessions here",
+                        "/resume opens a stored session of this project",
+                    );
+                }
+            }
+            Action::Sessions(ask) => self.ask_of_a_session(ask),
             Action::Queue(ask) => self.decide(ask),
             Action::Resolve(id, decision) => {
                 // Refused only when the request is no longer
@@ -1967,11 +2000,13 @@ pub(crate) fn here() -> Result<PathBuf> {
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
 
+mod choosing;
 pub(crate) mod command;
 mod contributed;
 mod dictation;
 mod notifying;
 mod permission;
+pub(crate) use permission::settle;
 mod placing;
 pub(crate) mod queue;
 mod refused;
