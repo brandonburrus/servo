@@ -610,6 +610,7 @@ pub trait SessionRef: Send + Sync {
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
     fn hooks_active(&self, plugin: &str) -> bool;
     fn sandbox(&self) -> Option<SandboxPosture>;
+    fn read_denied(&self) -> Option<Vec<PathBuf>>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
@@ -830,6 +831,15 @@ typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A me
 started on is no longer in `queue` and is refused, so it is either edited or run. One sent
 with `with_from` can be dropped and not taken back, because sending it again would make it
 the owner's.
+
+`queue` and `unsent` describe the files of each message in `files`, as `QueuedFile` values with
+a `name`, a `kind` such as `image/png`, its size in `bytes`, and the `sha256` of its bytes.
+When the session runs in another process, a message with files can be taken back only by the
+frontend that sent them.
+
+`read_denied` lists the paths a frontend must not attach a person's file from: the protected
+paths and `sandbox.read_deny`, whatever the executor. `None` means the session cannot say.
+Then attach only files inside its folder.
 
 `unsent` holds the messages that still waited when the session was last open, as
 `UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the

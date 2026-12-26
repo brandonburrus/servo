@@ -532,6 +532,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   control characters removed, and one with nothing left in it is a file with no
   name. A message of files alone still draws its `◆` row, with the files under it,
   so the mark never stands over nothing.
+- **An image is drawn under its row where the terminal can.** It starts in the body's column, right
+  under `Image · shot.png`, with no border and no caption, on at most 60 columns and 16 rows
+  ([rules](tech/terminal-attachments.md#an-image-in-the-transcript)). It is the only thing on the surface
+  that is not text, and only the owner puts one there. A terminal that shows none has the row alone.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
   on the band when the line it carried failed — a `/nonesuch` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
