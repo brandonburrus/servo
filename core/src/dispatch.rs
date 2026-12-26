@@ -1545,6 +1545,21 @@ struct ModelQuestionHost {
     live: Arc<AtomicBool>,
     emitter: Emitter,
     redaction: Option<crate::plugins::RedactionBoundary>,
+    /// Told what the owner answers, which shows a reviewer what they want.
+    permissions: Option<Arc<crate::permissions::Permissions>>,
+}
+
+/// What the owner answered, in words.
+fn answer_text(reply: &QuestionReply) -> String {
+    match reply {
+        QuestionReply::Answered(answer) => answer.clone(),
+        QuestionReply::AnsweredChoices { choices, context } => {
+            let mut said = choices.clone();
+            said.extend(context.clone());
+            said.join("\n")
+        }
+        _ => String::new(),
+    }
 }
 
 #[async_trait::async_trait]
@@ -1588,6 +1603,7 @@ impl QuestionHost for ModelQuestionHost {
             self.emitter.clone(),
             release,
         )?;
+        let asked = request.question.clone();
         self.emitter.commit(CommittedPayload::QuestionRequested {
             question_id: question_id.clone(),
             call_id: self.call_id.clone(),
@@ -1618,6 +1634,9 @@ impl QuestionHost for ModelQuestionHost {
                 reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
             )) => {
                 attempt.finish(QuestionOutcome::Answered);
+                if let Some(permissions) = &self.permissions {
+                    permissions.history().answered(asked, answer_text(&reply));
+                }
                 Ok(reply)
             }
             Ok(Err(Nobody)) => {
@@ -1653,7 +1672,9 @@ impl Server {
         match checkpoint {
             Some(checkpoint) => {
                 let gate = &checkpoint.gate;
-                let mut inherited = gate.permissions.inherited(&checkpoint.around.workspace);
+                let mut inherited = gate
+                    .permissions
+                    .inherited(&checkpoint.around.workspace, &gate.reviews.session);
                 inherited.read_only = gate.read_only;
                 Frame::Inherited(Box::new(Response {
                     jsonrpc: VERSION.to_owned(),
@@ -2057,6 +2078,12 @@ impl Server {
                         live: Arc::clone(&active.live),
                         emitter: self.emitter.clone(),
                         redaction: boundary.cloned(),
+                        permissions: self
+                            .checkpoint
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_ref()
+                            .map(|checkpoint| Arc::clone(&checkpoint.gate.permissions)),
                     }) as Arc<dyn QuestionHost>
                 })
         });

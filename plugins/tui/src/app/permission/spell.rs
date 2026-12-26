@@ -60,7 +60,9 @@ pub(in crate::app) fn spell_question(
                 source.iter_mut().for_each(spell);
             }
             PermissionCause::Mode { source, .. } => source.iter_mut().for_each(spell),
-            PermissionCause::Guard { reason, .. } => spell(reason),
+            PermissionCause::Guard { reason, .. } | PermissionCause::Reviewer { reason, .. } => {
+                spell(reason);
+            }
             _ => {}
         }
     }

@@ -1355,6 +1355,7 @@ fn a_tail_is_cut_between_characters_rather_than_inside_one() {
 
 fn user_said(text: &str) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("m1".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -2584,6 +2585,7 @@ fn a_slash_line_is_never_steered() {
 
 fn user_message(text: &str, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("m2".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -2800,6 +2802,7 @@ fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
 /// first, in the order they were sent, then the words.
 fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("m3".to_owned()),
         content,
         steered,

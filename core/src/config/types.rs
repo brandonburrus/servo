@@ -21,6 +21,10 @@ pub(crate) const GENERATE_CONTENT_API: &str = "generate_content";
 /// Google's Interactions API.
 pub(crate) const INTERACTIONS_API: &str = "interactions";
 
+/// The API of decision models, which answer questions with probabilities and hold no
+/// conversation.
+pub const SYSTEMONE_API: &str = "systemone";
+
 /// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
 
@@ -49,6 +53,7 @@ pub const AVAILABLE_APIS: &[&str] = &[
     RESPONSES_API,
     GENERATE_CONTENT_API,
     INTERACTIONS_API,
+    SYSTEMONE_API,
 ];
 
 /// Headers that frame the connection. They belong to the transport, so no
@@ -204,6 +209,46 @@ pub struct ModelProfile {
     /// provider-level form: a seed or a response format is a property of one
     /// model's use, not of an endpoint.
     pub request: RequestKnobs,
+    /// The probability from which a decision model's answer counts as a yes.
+    pub flag_above: Option<Cutoff>,
+}
+
+/// The probability from which a decision model's answer to a question that raises a
+/// concern counts as a yes: above 0 and at most 0.5. One that excuses something
+/// counts from one minus it.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Cutoff(f64);
+
+/// It is never NaN.
+impl Eq for Cutoff {}
+
+impl Cutoff {
+    /// For Jev, from one published test on an older version of it.
+    const JEV: Self = Self(0.22);
+    /// For a decision model nobody has measured.
+    const UNKNOWN: Self = Self(0.2);
+
+    /// `None` for a value out of range.
+    #[must_use]
+    pub fn new(value: f64) -> Option<Self> {
+        (value > 0.0 && value <= 0.5).then_some(Self(value))
+    }
+
+    /// The estimate Servo ships for a model that the config sets none for.
+    #[must_use]
+    pub(crate) fn estimate(model: &str) -> Self {
+        let name = model.rsplit('/').next().unwrap_or(model);
+        if name.starts_with("jev") {
+            Self::JEV
+        } else {
+            Self::UNKNOWN
+        }
+    }
+
+    #[must_use]
+    pub fn get(self) -> f64 {
+        self.0
+    }
 }
 
 /// What the config and the models.dev cache say about one resolved model: its
@@ -678,6 +723,16 @@ pub struct ModelRoles {
     pub decision: ResolvedModel,
 }
 
+/// The model that reviews commands in the permission mode `auto`, as the owner's own
+/// config chooses it. What a project file says about models does not reach it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewerModel {
+    pub model: ResolvedModel,
+    /// What chose it: `model.permissions`, `model.decision`, `model.default`,
+    /// `--model`, or `$SERVO_MODEL`.
+    pub chosen_by: String,
+}
+
 /// Which wire protocol carries OTLP trace export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OtlpProtocol {
@@ -987,6 +1042,28 @@ pub struct PermissionsConfig {
     /// `permissions.read_only_commands`: whether the built-in list runs without
     /// a question in `manual`.
     pub read_only_commands: bool,
+    /// `permissions.auto`: what the reviewer is shown and told.
+    pub auto: AutoConfig,
+}
+
+/// How the permission mode `auto` reviews.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoConfig {
+    pub context: ReviewContext,
+    /// What the owner says is fine, in their words.
+    pub allow: Vec<ReviewPolicy>,
+    /// What to be careful about. A project's entries stand beside the owner's.
+    pub flag: Vec<ReviewPolicy>,
+}
+
+/// One entry of the policy a reviewer is given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewPolicy {
+    pub text: String,
+    /// The file that holds it, or `-c`.
+    pub source: Option<String>,
+    /// A project file holds it.
+    pub from_project: bool,
 }
 
 impl Default for PermissionsConfig {
@@ -1001,6 +1078,7 @@ impl Default for PermissionsConfig {
             commands: Vec::new(),
             files: Vec::new(),
             read_only_commands: true,
+            auto: AutoConfig::default(),
         }
     }
 }
@@ -1045,6 +1123,20 @@ pub enum ProjectConfigPolicy {
     UserOnly,
 }
 
+/// The owner's own `extra_body` by provider. It can hold a credential.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct OwnerExtraBody(pub(crate) BTreeMap<String, Map<String, Value>>);
+
+impl std::fmt::Debug for OwnerExtraBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let keys = self
+            .0
+            .iter()
+            .map(|(name, body)| (name, body.keys().collect::<Vec<_>>()));
+        f.debug_map().entries(keys).finish()
+    }
+}
+
 /// The merged, validated, resolved configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -1060,6 +1152,12 @@ pub struct Config {
     pub bash: BashConfig,
     /// All resolved model roles.
     pub model_roles: ModelRoles,
+    /// Who reviews commands in the permission mode `auto`. `None` when only a project
+    /// file names a model.
+    pub reviewer: Option<ReviewerModel>,
+    /// The `extra_body` of each provider without what a project file adds, which is
+    /// what a review sends.
+    pub(crate) owner_extra_body: OwnerExtraBody,
     /// Token budgets and soft warning limits.
     pub budgets: BudgetsConfig,
     /// What the terminal surface shows for a command.
@@ -1289,6 +1387,47 @@ impl Config {
     ) -> Result<Endpoint, ConfigError> {
         let mut providers = self.providers.clone();
         extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
+    }
+
+    /// The reviewer and the endpoint it is served from.
+    ///
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the default model, so they
+    /// apply only to a reviewer on the same provider.
+    pub fn resolve_reviewer(
+        &self,
+        reviewer: &ReviewerModel,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let mut providers = self.providers.clone();
+        if let Some(provider) = providers.get_mut(&reviewer.model.provider) {
+            provider.extra_body = self
+                .owner_extra_body
+                .0
+                .get(&reviewer.model.provider)
+                .cloned()
+                .unwrap_or_default();
+        }
+        extract::endpoint_for(
+            &reviewer.model.provider,
+            &mut providers,
+            env,
+            reviewer.model.provider == self.model.provider,
+            &self.overridden,
+        )
+    }
+
+    /// The cutoff for a decision model, and whether the config sets it.
+    #[must_use]
+    pub fn flag_above(&self, model: &ResolvedModel) -> (Cutoff, bool) {
+        let set = self
+            .providers
+            .get(&model.provider)
+            .and_then(|provider| provider.models.get(&model.id))
+            .and_then(|profile| profile.flag_above);
+        (
+            set.unwrap_or_else(|| Cutoff::estimate(&model.id)),
+            set.is_some(),
+        )
     }
 
     /// The endpoint a model of `provider` is served from when nothing else names one:
@@ -1634,13 +1773,24 @@ pub struct Sources {
 /// including the ones a project file may not.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Override {
-    /// The key path, as [`parse_key`] reads it.
+    /// The key path, as [`parse_key`] reads it. Empty for what `-m` named.
     pub key: Vec<String>,
     /// The value, as [`parse_value`] reads it.
     pub value: Value,
 }
 
 impl Override {
+    /// The model that `-m` named. It is no setting, because a session can go on to
+    /// another model, but it stays the owner's choice of who reviews commands when
+    /// their config names nobody for that.
+    #[must_use]
+    pub fn model_flag(spec: &str) -> Self {
+        Self {
+            key: Vec::new(),
+            value: Value::String(spec.to_owned()),
+        }
+    }
+
     /// Read one `key=value`.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let (key, value) = keys::split_assignment(text).map_err(|problem| {

@@ -46,7 +46,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -509,6 +509,10 @@ pub struct SendInput {
     /// [`Input::from`](crate::Input::from).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// The line as the person typed it, when `text` is not that: see
+    /// [`Input::typed`](crate::Input::typed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
 }
 
 impl SendInput {
@@ -521,6 +525,7 @@ impl SendInput {
             expand: Vec::new(),
             front: false,
             from: None,
+            typed: None,
         }
     }
 
@@ -529,6 +534,7 @@ impl SendInput {
         with_expand => expand: Vec<Range<usize>>,
         with_front => front: bool,
         with_from => from: Option<String>,
+        with_typed => typed: Option<String>,
     );
 }
 
@@ -563,6 +569,9 @@ pub struct SteerInput {
     /// As for [`SendInput::from`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// As for [`SendInput::typed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
 }
 
 impl SteerInput {
@@ -574,6 +583,7 @@ impl SteerInput {
             attachments: Vec::new(),
             expand: Vec::new(),
             from: None,
+            typed: None,
         }
     }
 
@@ -581,6 +591,7 @@ impl SteerInput {
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
         with_from => from: Option<String>,
+        with_typed => typed: Option<String>,
     );
 }
 

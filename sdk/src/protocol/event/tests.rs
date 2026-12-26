@@ -34,6 +34,7 @@ fn committed_events_are_flat_lines() {
 #[test]
 fn type_names_are_dotted() {
     let payload = CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -224,6 +225,7 @@ fn a_wake_trigger_without_a_valid_kind_or_count_is_refused() {
 #[test]
 fn a_steered_user_message_says_so_and_round_trips() {
     let payload = CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_2"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),

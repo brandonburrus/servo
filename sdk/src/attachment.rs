@@ -278,6 +278,10 @@ pub struct Input {
     /// The model reads it as an `outside.message`, which never counts as something the
     /// owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
     pub from: Option<String>,
+    /// The line as the person typed it, when `text` is not that: a command such as a
+    /// skill's put its own words around it. Only this counts as something the owner
+    /// asked for.
+    pub typed: Option<String>,
 }
 
 impl Input {
@@ -290,6 +294,7 @@ impl Input {
             front: false,
             expand: Vec::new(),
             from: None,
+            typed: None,
         }
     }
 
@@ -318,6 +323,13 @@ impl Input {
     #[must_use]
     pub fn with_from(mut self, from: Option<String>) -> Self {
         self.from = from;
+        self
+    }
+
+    /// The same message, for which the person typed `line`. See [`Input::typed`].
+    #[must_use]
+    pub fn typed_as(mut self, line: impl Into<String>) -> Self {
+        self.typed = Some(line.into());
         self
     }
 }

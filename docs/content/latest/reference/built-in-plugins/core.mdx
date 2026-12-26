@@ -13,7 +13,9 @@ disabled.
   event log entries.
 - The built-in `bash` tool and its system prompt guidance.
 - The [permission check](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
-  on every `bash` call, after `tool_before` hooks and before anything starts.
+  on every `bash` call, after `tool_before` hooks and before anything starts. In
+  `auto` mode it picks the reviewing model, gathers what the
+  [reviewer](/reference/built-in-plugins/reviewer/) sees, and acts on the result.
 - The owner-only `ask-user` command:
   `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...` asks the
   person at the session one question and prints the answer as ordinary output.

@@ -108,7 +108,7 @@ async fn an_environment_that_cannot_be_used_is_refused_without_its_values() {
     let hello = json!({
         "jsonrpc": "2.0", "id": 1, "method": "hello",
         "params": {
-            "protocol": 1, "version": "1", "client": "surface",
+            "protocol": 2, "version": "1", "client": "surface",
             "env": {"DISPLAY": ["a secret"]},
         },
     });

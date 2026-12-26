@@ -161,6 +161,21 @@ fn a_name_that_held_a_secret_stays_one_line() {
     assert!(!log.contains("hunter2"), "{log}");
 }
 
+/// What a skill's command sends is not what the person typed, also once a restart finds it
+/// and sends it: its words would otherwise count as theirs.
+#[tokio::test]
+async fn a_message_that_waits_keeps_what_its_owner_typed() {
+    let (board, heard) = board_by(|text| text.replace("hunter2", "[redacted]"));
+    let input = Input::new("Run the release steps.").typed_as("/ship with hunter2");
+    let message = board.describe(&Accepted::plain(input));
+    board.record(&message, false).expect("it is written");
+    let log = heard.1.lock().unwrap().clone();
+    let left = Left::by(&log).messages.remove(0);
+    let again = left.reread(None).await.expect("it can be sent");
+    assert_eq!(again.text, "Run the release steps.");
+    assert_eq!(again.typed.as_deref(), Some("/ship with [redacted]"));
+}
+
 /// The list and the log say where the names are in what they show, which the redaction
 /// may have moved.
 #[test]
@@ -215,6 +230,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             };
         };
         CommittedPayload::MessageQueued {
+            typed: None,
             queue_id: QueueId::new(id),
             text: text.trim_start_matches(['>', '^']).to_owned(),
             attachments: Vec::new(),

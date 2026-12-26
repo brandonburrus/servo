@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Auto permissions
-description: "The planned auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev."
+description: "The auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev."
 tags: [spec, tech, permissions, security, providers]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,15 +9,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Built, apart from what names a later feature (`F103`, `F127`, `F133`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
 the risky ones. This spec adds to [Permissions](permissions.md), whose rules, answers, and
 questions stay as they are.
 
-The owner approved the config keys, events, and SDK names below. A change to one goes back to the
-owner before it is built.
+The owner approved the config keys, events, and SDK names below on 2026-12-25. A change to one goes
+back to the owner before it is built.
 
 ## Configuration
 
@@ -28,7 +28,7 @@ owner before it is built.
   "model": {
     "default": "anthropic/claude-opus-5-6",
     "decision": "anthropic/claude-haiku-5-5",
-    "permissions": "typesafe/jev-1.16.0"
+    "permissions": "typesafe/jev-1.13"
   },
   "permissions": {
     "mode": "auto",
@@ -40,9 +40,10 @@ owner before it is built.
   },
   "providers": {
     "typesafe": {
-      "preset": "typesafe",
+      "api": "systemone",
+      "base_url": "https://api.typesafe.ai/v1",
       "api_key_env": "TYPESAFE_API_KEY",
-      "models": { "jev-1.16.0": { "flag_above": 0.22 } }
+      "models": { "jev-1.13": { "flag_above": 0.22 } }
     }
   }
 }
@@ -93,12 +94,12 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
 - **Core asks both the same way**: some content, and yes or no questions about it. Whatever
   else uses `model.decision` later gets both kinds without knowing which it has.
 - **A decision model cannot hold a conversation**, so naming one as `model.default`,
-  `model.summarizer`, or a backup of either is a config error. `/model` does not list them.
+  `model.summarizer`, or a backup of either is a config error, and `/model` refuses one.
 - **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config
   sets one for it, and a structured answer where it supports one. Elsewhere it is told the format,
   and an answer that does not fit counts as a failed review.
-- **A `backup` list works as [elsewhere](provider-setup.md#backup-models)**, and may mix both
-  kinds. `backup_switch: "ask"` does not apply, because a question about the reviewer would
+- **A `backup` list** (planned, `F127`) works as [elsewhere](provider-setup.md#backup-models), and may
+  mix both kinds. `backup_switch: "ask"` does not apply, because a question about the reviewer would
   come before the question about the command.
 
 ### `systemone`
@@ -107,15 +108,16 @@ This API is built into core. It sends `POST <base_url>/systemone`
 with `model`, `state`, and `questions`, and reads one probability per question. Its answers
 carry no reason.
 
-- **The `typesafe` preset** uses `https://api.typesafe.ai/v1` and `TYPESAFE_API_KEY`. Setup
+- **The `typesafe` preset** (planned, `F103`) uses `https://api.typesafe.ai/v1` and
+  `TYPESAFE_API_KEY`. Until then the provider is written by hand, as above. Setup
   offers it only when a reviewer is being chosen, since it cannot be a main model. Its key is
   checked with the free model list.
-- **OpenRouter and OpenCode** serve Jev under keys the owner may already have. Their presets
+- **OpenRouter and OpenCode** (planned, `F103`) serve Jev under keys the owner may already have. Their presets
   use `systemone` for the models they list as decision models. Vercel serves Jev on a path that
   has to be confirmed before it is built on.
 - **A local server** that speaks it works as a provider with `"api": "systemone"`.
 - **A model is pinned to a version.** TypeSafe says that its `jev-latest` alias can change
-  answers without notice, which would make the cutoff wrong. Servo warns once when an alias
+  answers without notice, which would make the cutoff wrong. `servo doctor` warns when an alias
   is configured.
 
 **The cutoff is an estimate for now.** Servo ships 0.22 for Jev and uses 0.2 for a decision
@@ -152,6 +154,7 @@ Writing files is most of what a coding session does, and the owner can take it b
 `/undo`. A command is a plain project edit when all of these hold:
 
 - The sandbox is on.
+- In a [named shell](named-shells.md), nothing changed there could alter what a command does.
 - It is `touch`, `mkdir`, `cp`, `mv`, `rm`, `tee`, `sed -i`, or a command on the read-only
   list whose output is redirected to a file. `cat > src/a.rs <<'EOF'` is the usual one.
 - Its options are ones Servo lists for it, as on the read-only list. A `sed` script may hold
@@ -164,16 +167,16 @@ Writing files is most of what a coding session does, and the owner can take it b
   whether the restore point just taken for this call holds what is there now, and would hold
   what is written. They say no for a file they skip, such as an ignored one or one in a nested
   repository, for a folder that holds one, when the last snapshot failed, when they are off, and
-  when they cannot tell within 50 ms.
+  when they cannot tell within 50 ms. They ask Git three things at once to keep to that, so a slow
+  Git means a review and never a wait.
 
 Asking checkpoints is safer than repeating their rules. For example, a file that is tracked and
 also matches `.gitignore` is not ignored to Git, but checkpoints skip it.
 
-**Two changes to checkpoints** make the promise hold for a long run alone:
+**Two rules of checkpoints** make the promise hold for a long run alone:
 
-- The restore point from the owner's latest message is never dropped. Today only the last 50
-  changing calls are kept.
-- `checkpoints.max_history` becomes user-only, so a project cannot lower it.
+- The restore point from the owner's latest message is never dropped, whatever `max_history` is.
+- `checkpoints.max_history` is user-only, so a project cannot lower it.
 
 **An agent's edits** are plain only in its own worktree, where a mistake stays on its branch, so
 the checkpoint condition does not apply. In a shared checkout they are reviewed, because
@@ -188,7 +191,7 @@ cannot see what it writes.
 |---|---|---|---|
 | The line, with comments removed and the parts to review marked | Yes | Yes | Yes |
 | What the owner typed in the top session | Yes | Yes | Yes |
-| Facts Servo knows about the line, such as "`data/` is in no checkpoint" and "this host is not in the sandbox's list" | Yes | Yes | Yes |
+| Facts Servo knows about the line, such as "`data/` is in no checkpoint" "this host is not in the sandbox's list", and which variables a named shell changed | Yes | Yes | Yes |
 | The project, the call's folder, the Git branch, what the sandbox allows, and reachable hosts | Yes | Yes | Yes |
 | The owner's `allow` and `flag` entries | Yes | Yes | Yes |
 | Earlier commands in this session, and whether each ran | | Yes | Yes |
@@ -207,7 +210,8 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   as `/name` and its arguments.
 - **Answers to `ask-user` are included**, with the question labelled as written by a model. They
   show what the owner wants. They approve nothing by themselves
-  ([ADR-0035](../adr/0035-owner-questions.md)).
+  ([ADR-0035](../adr/0035-owner-questions.md)). The log does not hold them, so a resumed session
+  reviews without the ones from before.
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
   owner asked for something, however deep the agent is.
 - **`scripts`** adds a file that `python`, `node`, `bash`, or a similar command is given by
@@ -222,7 +226,7 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 - **For an ordinary model**, the parts that stay the same come first, so its cache is used.
 
 **Another company may receive this.** Choosing Jev sends the owner's messages and commands to
-TypeSafe or the gateway. Setup and the docs say so before it is chosen.
+TypeSafe or the gateway. The docs say so, and setup will before it is chosen (`F103`).
 
 ## The questions
 
@@ -296,11 +300,11 @@ cause, its reason, and the earlier flags.
 - **Several calls in one reply count as one flag**, since the model wrote them before it saw the
   first refusal.
 - **In a headless run** nobody can be asked, so it is refused. `--on-ask fail` ends the run where the
-  owner would have been asked, not at a first flag. A detached session waits, unless
-  [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
+  owner would have been asked, not at a first flag. A detached session waits,
+  unless [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
 
-The transcript shows a flagged command with `Held back` and the reason, so the owner sees it
-even when the model finds another way.
+The terminal's transcript adds nothing for a command refused by a first flag, because the model
+usually finds another way. `/permissions` lists the review and its reason.
 
 ## Failures
 
@@ -321,8 +325,8 @@ Servo command, the script's timeout is paused during the review.
 ## Cost
 
 A review counts toward the session's tokens and cost, and toward their limits, but not toward
-`turns` or `requests`, which measure the working model. `/cost` shows the reviewer as its own
-row.
+`turns` or `requests`, which measure the working model. `servo usage` shows the reviewer's model as a
+row with no requests.
 
 A review is a side request, as compaction's is: it is priced, counted through the whole tree of
 agents, and logged as `model.side_request` with the purpose `review`. The model hooks do not run for
@@ -335,27 +339,29 @@ the turn stops. One `bash` call can need many reviews, because a script can call
 the next request of the working model would let all of them through. Only reviews that are already on their way can
 pass a limit.
 
-A provider that reports a request's cost is believed. Otherwise the price is the config's, the
-catalog's, or the one the `typesafe` preset ships.
+The price is the config's, the catalog's, or the one the `typesafe` preset ships (planned, `F103`).
 
 As a guide, a full 24,000-token review costs about $0.001 with Jev 1.16 and $0.0024 with
 Claude Haiku 5.5 before caching.
 
 ## Seeing what it does
 
-- **Status row**: `auto`, and `reviewing` while a review runs longer than a second.
+- **Status row**: `auto`, and `reviewing` while a review runs longer than a second. The terminal infers
+  that from the call and its records, so no event says that a review began.
 - **`/permissions`** adds the reviewer and which key chose it, the context level, the policy
   with each entry's source, the cutoff and whether it was measured, and the last 20 reviews
   with their answers.
 - **`Ctrl+P`** moves through `all`, `auto`, and `manual`. `auto` is skipped, with the reason,
   when it could not start.
 - **`servo doctor`** checks the reviewer's configuration without a request.
+- **`servo permissions check`** answers `review` for a command that `auto` would have reviewed, and
+  says when it is an edit that a checkpoint could excuse. It asks no model.
 
 ## Records
 
 `permission.reviewed` holds the line, the context level, each question's answer, the cutoff, the
-result, the reason, the wording's version, the time, and the `req_id` of its `model.side_request`,
-which has the model and the usage. What the reviewer
+result, the reason, the wording's version, the time, and the `req_ids` of its `model.side_request`
+records, which have the model and the usage. A project's `flag` entries make a second one. What the reviewer
 saw can be rebuilt from the log, and what the log does not hold, such as a script's text, is kept
 beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can
 name the reviewer as its cause. A resume restores the counts from these events.
@@ -373,10 +379,10 @@ Core holds no wording, so another reviewer can replace this one. Only one can be
 |---|---|
 | `Reviewer` | Takes what may be seen and returns allow or flag, with a reason |
 | `DecisionFactory` | A provider API that answers questions instead of holding a conversation |
-| `Decider`, a host extension | Asks the model of a role some questions, whichever kind it is |
-| A checkpoint query | Whether these paths could be put back as they are now |
-| `user.message.typed` | What the owner typed, before hooks and expansion. It takes up part of what [ADR-0050](../adr/0050-accepted-review-risks.md) left as it was (`ARCH-30`), because now something needs it |
-| `NarrowCheck::UserOnly` | A plugin's setting that no project may set, such as `checkpoints.max_history`. Today a plugin can only declare that a project may lower a number or turn a safeguard on |
+| `Decider`, passed to each review | Asks the model of a role some questions, whichever kind it is |
+| `UndoCheck` | Whether these paths could be put back as they are now |
+| `user.message.typed` | What the owner typed, before hooks and expansion. It takes up part of what [ADR-0050](../adr/0050-accepted-review-risks.md) left as it was (`ARCH-30`), because the reviewer needs it |
+| `NarrowCheck::UserOnly` | A plugin's setting that no project may set, such as `checkpoints.max_history` |
 
 ## Security
 
@@ -400,9 +406,13 @@ Core holds no wording, so another reviewer can replace this one. Only one can be
 | Metric | Target | Measured by |
 |---|---|---|
 | Added by Servo to a reviewed command, without the model or the checkpoint query | p99 at most 5 ms | Criterion bench |
-| Deciding that a command is a plain project edit | At most 50 ms, or it is reviewed | Criterion bench |
+| Deciding that a command is a plain project edit | At most 50 ms, or it is reviewed | Criterion bench, and a limit in core on the checkpoint query |
 | A review with Jev | p50 at most 1 s | The review times in the log |
 | A review with a small ordinary model | p50 at most 3 s | The review times in the log |
+
+`core/benches/permissions.rs` holds both benches in the group `auto`. In a Linux container on
+2026-12-25 a plain edit took 0.23 ms without the checkpoint query, and gathering a review of a 1 KB
+line after 200 commands took 0.68 ms.
 
 ## Measuring it
 
@@ -413,8 +423,9 @@ the bar for making `auto` the default, and the cutoffs above are replaced with m
 
 ## Testing
 
-End-to-end tests with a scripted reviewer must cover every row. They are the acceptance test for
-`F124`.
+End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/auto/` and
+`testing/e2e/tests/tui/auto.rs`. They are the acceptance test for `F124`. The backup case comes with
+`F127`.
 
 | Area | Cases |
 |---|---|

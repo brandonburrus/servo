@@ -268,6 +268,11 @@ impl Accounts {
         self.charge(session, bill, Origin::Live);
     }
 
+    /// Count what a review used, which is no request of `session`'s.
+    pub(super) fn reviewed(&mut self, session: &SessionId, bill: Bill) {
+        self.charge(session, bill, Origin::Live);
+    }
+
     /// `session` waits for no reply. A request that was not sent is not counted.
     pub(super) fn close(&mut self, session: &SessionId) {
         self.account(session).open = None;

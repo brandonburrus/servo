@@ -24,7 +24,7 @@ use servo_agent_core::{
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, OpenOptions, PermissionMode,
-    ReasoningEffort, RunTerms, SessionId, SpendLimits, Warning,
+    ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
     PromptAdornment, Provider, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
@@ -896,6 +896,26 @@ async fn settle_refresh_within(refresh: Option<tokio::task::JoinHandle<()>>, gra
     }
 }
 
+/// Get the reviewer of the mode `auto` ready when the session is in it, so that a key
+/// that is missing is found now and not at the first command.
+async fn ready_to_review(permissions: &Arc<Permissions>) -> Result<(), Fail> {
+    let permissions = Arc::clone(permissions);
+    // It can wait for the keychain.
+    tokio::task::spawn_blocking(move || permissions.ready())
+        .await
+        .map_err(|error| Error::Other(error.to_string()))
+        .flatten()
+        .map_err(|error| {
+            Fail::new(
+                match error {
+                    Error::Invalid(problem) => problem,
+                    other => other.to_string(),
+                },
+                "fix it, or start with --permissions manual or --permissions all",
+            )
+        })
+}
+
 /// Build the session the request describes.
 ///
 /// Every warning is returned rather than printed: the frontend that asked owns
@@ -1122,6 +1142,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     })?;
     warnings.extend(plan.warnings.iter().cloned());
     let hosting = plan.hosting.clone();
+    permissions.review_with(prepared.review_source(&hosting.place().tree.limits(hosting.id())));
     // What a frontend does with it, it does for the owner.
     let hosted_handle = CurrentSession::surface(
         hosting.clone(),
@@ -1160,6 +1181,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             )
         })?;
     }
+    ready_to_review(&permissions).await?;
     fanout.restore_history(log.events);
     // What the session was started with says it of an agent.
     if read_only && resumed.is_none() && !recorded_read_only {
@@ -1274,6 +1296,16 @@ pub(crate) struct CliRefresher {
     pub(crate) enforced: bool,
 }
 
+impl CliRefresher {
+    /// Every limit on the session once its own configured one is `cap`.
+    fn limits(&self, cap: SpendCap) -> Vec<SpendLimit> {
+        let own = self.hosting.id();
+        let mut limits = self.hosting.place().tree.limits(own);
+        limits.push(SpendLimit::new(None, false, cap));
+        limits
+    }
+}
+
 /// Who answers an approval request: the person when there is one, otherwise the
 /// flag, otherwise what the user's config says.
 pub(crate) fn effective_approval(
@@ -1337,6 +1369,15 @@ impl SessionRefresher for CliRefresher {
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
         let prices = prepared.config.price_table();
+        let review = self
+            .permissions
+            .own
+            .then(|| prepared.review_source(&self.limits(spend_cap)));
+        if let Some(review) = &review {
+            self.permissions
+                .held
+                .check_review(&prepared.config.permissions, review)?;
+        }
         let statuses = refreshed.statuses.clone();
         let on_commit = Box::new(move || {
             *installed
@@ -1379,8 +1420,9 @@ impl SessionRefresher for CliRefresher {
                 .permissions
                 .own
                 .then(|| prepared.config.permissions.clone()),
+            review,
             warnings: wired.warnings,
-            ignored: ignored_effort_warnings(&prepared.config.providers),
+            ignored: config_warnings(&prepared.config),
             on_commit: Some(on_commit),
         })
     }
@@ -1397,11 +1439,16 @@ fn effort_setting(api: &str) -> Option<&'static str> {
     })
 }
 
+/// What in a config that loads is not going to do what it says.
+pub(crate) fn config_warnings(config: &Config) -> Vec<Warning> {
+    let mut warnings = ignored_effort_warnings(&config.providers);
+    warnings.extend(unpinned_reviewer_warning(config));
+    warnings
+}
+
 /// An encoder sends an effort only from the session's level, so one a config
 /// still sets in `extra_body` is named rather than silently dropped.
-pub(crate) fn ignored_effort_warnings(
-    providers: &BTreeMap<String, ProviderConfig>,
-) -> Vec<Warning> {
+fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<Warning> {
     providers
         .iter()
         .flat_map(|(name, provider)| {
@@ -1434,6 +1481,24 @@ pub(crate) fn ignored_effort_warnings(
             )
         })
         .collect()
+}
+
+/// A decision model is judged by a cutoff that fits one version of it, and an alias
+/// can move to another without notice.
+fn unpinned_reviewer_warning(config: &Config) -> Option<Warning> {
+    let reviewer = &config.reviewer.as_ref()?.model;
+    let provider = config.providers.get(&reviewer.provider)?;
+    if provider.api != servo_agent_core::SYSTEMONE_API || !reviewer.id.ends_with("latest") {
+        return None;
+    }
+    let model = format!("{}/{}", reviewer.provider, reviewer.id);
+    Some(Warning::new(
+        format!(
+            "commands are reviewed by {model}, an alias that can move to a version its \
+             cutoff does not fit"
+        ),
+        "name a version of the model in model.permissions, such as jev-1.13",
+    ))
 }
 
 /// Refuse an explicit effort the prepared model does not declare.

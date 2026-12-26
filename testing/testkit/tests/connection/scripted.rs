@@ -24,7 +24,7 @@ impl Scripted {
         };
         let hello = host.asked("hello").await;
         let welcome = serde_json::json!({
-            "protocol": 1, "version": "1.2.3", "session_id": "sess_scripted",
+            "protocol": 2, "version": "1.2.3", "session_id": "sess_scripted",
             "running": {"turn": false, "queued": 0, "jobs": 0},
         });
         host.answer(&hello, welcome).await;

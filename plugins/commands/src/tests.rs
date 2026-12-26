@@ -139,6 +139,7 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
             ("permissions", "", "[command]"),
             ("permissions ls", "list", ""),
             ("permissions all", "", ""),
+            ("permissions auto", "", ""),
             ("permissions manual", "", ""),
             ("permissions forget", "rm remove delete", "<glob> | --all"),
             ("sandbox", "", ""),

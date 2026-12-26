@@ -20,16 +20,19 @@ mod find;
 #[cfg(feature = "fuzz")]
 mod fuzz;
 mod git;
+mod history;
 mod inherit;
 mod line;
 mod links;
 mod old_bash;
 mod options;
+mod plain;
 mod policy;
 mod read_only;
 mod reader;
 mod refused;
 mod runs;
+mod scripts;
 mod state;
 mod suggest;
 mod tools;
@@ -38,17 +41,21 @@ mod word;
 
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
-pub(crate) use examine::{Examined, InShell, Surroundings, examine, examine_command};
+pub(crate) use examine::{
+    Examined, InShell, Surroundings, ToReview, examine, examine_command, remembered_as,
+};
 pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissions};
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;
 pub(crate) use git::hardened_git_env;
+pub(crate) use history::{Before, Flag, History, Who};
 pub use inherit::Inherited;
 pub(crate) use inherit::METHOD_INHERIT;
 pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, sort as sort_refused};
 pub use state::Permissions;
 pub(crate) use state::Remembered;
+pub(crate) use state::plain_error;
 pub(crate) use tools::is_program;
 
 #[cfg(test)]
