@@ -311,6 +311,14 @@
           "minimum": 0,
           "type": "integer"
         },
+        "max_file_size": {
+          "default": "50MiB",
+          "description": "A file larger than this is left out of checkpoints, so `/undo` does not cover it. A size is a number with `KB`, `MB`, `GB`, `KiB`, `MiB`, or `GiB`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "max_history": {
           "default": 50,
           "description": "The restore points kept for a session. A new one past this drops the oldest.",
@@ -1543,6 +1551,11 @@
                 "trim",
                 "warn"
               ],
+              "type": "string"
+            },
+            "session_limit": {
+              "default": "1GiB",
+              "description": "The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the oldest checkpoints go first, then the saved output and job logs of agents that have ended.",
               "type": "string"
             },
             "trim": {

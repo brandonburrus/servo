@@ -84,6 +84,32 @@ over the limit, a warning names the three largest sessions. With
 `session.storage.over_limit` set to `warn`, Servo empties temporary folders,
 removes nothing else by itself, and only warns.
 
+## While a session is open
+
+The daily cleanup leaves an open session alone, so the session limits itself.
+[`session.storage.session_limit`](/reference/configuration/config-json/#session)
+is the most that its restore points, saved output, and job logs may take, its
+agents' included. It is 1 GiB by default, and `none` turns it off.
+
+Over the limit, Servo makes room as commands run, from the kinds in
+`session.storage.trim` only:
+
+1. The oldest restore points go, but none made since your latest message.
+2. Saved output and job logs go from agents that have ended.
+
+When that is not enough, no more restore points are made, and a warning says so.
+`/undo` does not cover changes made from then on until there is room again. A
+session you keep loses nothing, so its restore points stop at the limit.
+
+This happens whatever `session.storage.over_limit` says.
+
+## When the disk is nearly full
+
+With less than 1 GiB free on the disk that holds your sessions, Servo makes no
+restore points and does not save the full output of a command. The result of the
+command says that its output was not saved. The conversation and the logs of
+background jobs are still written. Both start again once there is space.
+
 ## Temporary folders
 
 Each session has a folder of its own for temporary files, which its commands see

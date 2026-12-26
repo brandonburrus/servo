@@ -58,7 +58,9 @@ recorded and never touched, in either direction, so an ignored file the model
 deleted cannot be brought back. Files matching
 [`checkpoints.exclude`](/reference/built-in-plugins/checkpoints/) are treated
 the same way, and so is a file that started being ignored after the restore
-point you pick was recorded. Nested repositories and submodules are left as they
+point you pick was recorded. A file larger than
+[`checkpoints.max_file_size`](/reference/built-in-plugins/checkpoints/#large-files)
+is left as it is, and the report names it if the restore point has it. Nested repositories and submodules are left as they
 are.
 
 If you changed files by hand or with a `!` command, or a background job did,

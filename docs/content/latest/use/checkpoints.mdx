@@ -88,7 +88,12 @@ See [/undo](/reference/slash-commands/undo/) for the list, report, and refusals.
 - Servo keeps the last 50 restore points by default. `checkpoints.max_history`
   takes a number from 1 to 1000. Older points are dropped when the cap is
   reached.
-- The cap counts changes, not bytes. Servo removes the restore points of sessions
+- A session and its agents may store 1 GiB of restore points, saved output, and
+  job logs. Over that, the oldest points go first. Points made since your latest
+  message stay, and a warning tells you if no more can be made.
+- A file over 50 MiB is not covered. A warning names it, and
+  `checkpoints.max_file_size` changes the size.
+- Servo removes the restore points of sessions
   you have not used for 30 days to
   [save disk space](/docs/use/sessions/#limit-what-sessions-take-on-disk), and
   `/undo` says so.
