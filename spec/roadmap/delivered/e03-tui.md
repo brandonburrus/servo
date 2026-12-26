@@ -170,7 +170,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S860** — Call models and providers by a display name wherever a person reads one, from the config, the catalog, or the ID, with the provider's before it only when two usable models read the same.
   - [x] **S861** — Say what needs the person on a line of its own above the status line, and that the microphone is on at the field's edge.
   - [x] **S862** — Close a turn with how it ended and how long it took, name the one command of a folded line, keep the question of a long answer in view, and show a running thought on one row unless `tui.thinking_verbosity` is `block`.
-  - [x] **S863** — Draw a short list in the place of the prompt field, scroll past the end until one row is left, and size the completion list with `tui.max_completions`.
+  - [x] **S867** — Draw a short list in the place of the prompt field, scroll past the end until one row is left, and size the completion list with `tui.max_completions`.
   - [x] **S864** — Show a tip in an empty conversation, from first steps to advanced ones and each once, unless `tui.tips` is off, and vary what an empty prompt asks with the time of day.
   - [x] **S865** — Add the cost and the changed lines of a turn to its closing row, and the cost of its agents as they go on. ([figures](../../../plugins/tui/src/figures.rs), [E2E](../../../testing/e2e/tests/tui/cost.rs))
   - [x] **S866** — Put the `/btw` sidebar beside the conversation on a terminal of 130 columns or more. ([view](../../../plugins/tui/src/view.rs))
