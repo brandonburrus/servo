@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-26
+
+- The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
+  and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
+  (part of `S568`).
+
 ## 2026-12-25
 
 - Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs

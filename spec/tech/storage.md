@@ -49,7 +49,7 @@ A planned key or value is refused as an unknown one until the code that reads it
 |---|---|
 | `limit` | The most that stored sessions may take together |
 | `session_limit` | The most that one session may take, also while it is open: its checkpoints and snapshots, and the saved output and job logs of the session and its agents. A [workflow](workflows.md) can start 1,000 agents, whose output would otherwise have no bound together |
-| `over_limit` | What happens over `limit`. `trim` removes extras. `delete` also removes whole sessions when that is not enough. `warn` removes nothing by itself, whatever its age, and says when the total is over |
+| `over_limit` | What happens over `limit`. `trim` removes extras. `delete` also removes whole sessions when that is not enough. `warn` removes no extras by itself, whatever their age, and says when the total is over |
 | `trim` | Which extras may be removed, in this order. One that is not listed is never removed by itself, except past the counts set by `worktree.snapshots` and `checkpoints.max_history` |
 | `trim_after_days` | Extras of a session unused for this long are removed even under the limit |
 | `worktree.snapshots` | How many [turn snapshots](fork-worktrees.md#turn-snapshots) a session keeps |
@@ -121,9 +121,11 @@ This runs whatever `over_limit` says, because an open session is what grows fast
 ### Everything else
 
 One pass runs in the background after a start, at most once a day, `servo run` included. It works for
-at most 10 seconds and continues at the next start. Nothing runs when a session closes, since the
+at most 10 seconds and continues at the next start. The pass never runs when a session closes, since the
 process is usually about to exit. No command waits for the pass: one that ends first leaves the rest to
 the next start. A run that a session's own command starts has none.
+
+Before anything else it empties the [temporary folders](#writing-less) of closed sessions. Then:
 
 1. **By age.** Extras in `trim` go from every session unused for `trim_after_days`.
 2. **By size.** While the total is over `limit`, they go from the least recently used session first.
@@ -188,6 +190,7 @@ Storage                                     1.8 GiB of 16 GiB
   outputs        402 MiB     22%
   jobs           190 MiB     10%     57 sessions
   conversations   96 MiB      5%    847 sessions, 3 kept
+  temporary          0 B      0%
   other           40 MiB      2%
 
 Outside the limit
@@ -204,7 +207,8 @@ Next trim: 41 sessions unused for 30 days, about 380 MiB
 - `/storage` prints the same in the terminal and opens nothing. `/storage sessions` offers the ten largest
   sessions in a pick, where one can be trimmed or kept. `/storage trim [--older-than <days>] [<kind>...]` always shows what goes and asks.
   Both reach core through [`StorageAdmin`](plugin-system.md#session-api).
-- `trim` with no arguments does what the daily pass would, without its time limit. A `KIND` that is
+- `trim` with no arguments does what the daily pass would, temporary folders included, without its time
+  limit. With a `KIND` it leaves those folders alone. A `KIND` that is
   not in the `trim` setting is allowed here, since the owner named it, and the age and size rules still
   choose the sessions. `--older-than` chooses them by age alone. It lists what goes and asks first,
   unless given `--yes`, and is refused when nobody is there to ask.
@@ -216,8 +220,8 @@ owner's work. They are often the largest thing, so they are always shown.
 
 ## Writing less
 
-Limits matter less when less is written. These are planned but for the first, and hold whatever the
-settings:
+Limits matter less when less is written. Built are the first, the temporary folder, and the size of the
+logs. The rest is planned. All of it holds whatever the settings:
 
 - **Checkpoints and snapshots borrow from the repository**, in its own hash format.
   Checkpoints do since [ADR-0058](../adr/0058-shadow-takes-the-checkouts-object-format.md). A store
@@ -235,9 +239,12 @@ settings:
 - **A review in [auto](auto-permissions.md#records) is rebuilt from the log.** Only what the log does
   not hold, such as a script's text, is stored.
 - **A session's temporary folder is emptied** when the session ends, and by the daily pass after a
-  crash. Commands use it as `TMPDIR`, and nothing clears it today.
-- **Logs have a total size.** The diagnostic log keeps seven days, as today, and at most 50 MiB. The
-  sandbox's log of refused connections, which only grows today, keeps 10 MiB.
+  crash. Commands use it as `TMPDIR`. The folders of its agents go with it and not before, since an
+  agent that has answered can be sent more work. A kept session loses nothing, and one that may have
+  left processes running waits for its resume.
+- **Logs have a total size.** The diagnostic log keeps seven days and at most 50 MiB: a file ends at 25
+  MiB, and so do all earlier ones together. The sandbox's log of refused connections keeps 10 MiB, in
+  two files.
 - **Copies of the `servo` program** that [running
   sessions](detached-sessions.md#versions-and-updates) use are kept in `programs/`, one for each version
   and program file, 33 MB each, and removed when nothing uses them. They count under "other". Their
@@ -308,11 +315,10 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 ## Order of work
 
 **Built**: the daily pass by age and size, the `limit`, `over_limit`, `trim`, and `trim_after_days`
-settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, and the line in `servo
-doctor`.
+settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, the line in `servo
+doctor`, the emptying of temporary folders, and the size of the logs.
 
-Next are the limits for an open session, the temporary folder, and
-the logs, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
+Next are the limits for an open session, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
 [turn snapshots](fork-worktrees.md#turn-snapshots) and [workflows](workflows.md).
 
 ## Decisions
