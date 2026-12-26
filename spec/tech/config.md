@@ -664,8 +664,7 @@ place.
           },
 
           // Shipped F87 — default for new sessions; flags and slash commands
-          // override per session. S301 covers saying where the value
-          // comes from ([session preferences](session-preferences.md)). There is no top-level `reasoning` root.
+          // override per session. There is no top-level `reasoning` root.
           "default_reasoning_effort": "medium",
 
           // Shipped F10 — tokens; user-only. Unset means unknown.

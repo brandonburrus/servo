@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
+  such as the `/model` picker, cover the need. `M11` no longer requires it.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
@@ -375,7 +377,7 @@
   fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
   `--on-ask wait` needs `--detach`.
 - Five terminal features have a design the owner approved; nothing is built.
-  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
   a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
