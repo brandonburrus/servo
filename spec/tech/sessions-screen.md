@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Sessions screen
-description: "The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, and a preview that sends and answers. New sessions are planned."
+description: "The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, a preview that sends and answers, and starting one in the background."
 tags: [spec, tech, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,8 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Sessions screen
 
-**Status**: The list, opening, switching, and [the preview](#preview) are built (`S581`, `S582`, `S583`).
-[Starting a session](#starting-a-session) with `tui.start` (`S584`) is planned · **Owner**: @brandonburrus
+**Status**: Built (`S581` to `S584`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F139`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 Sessions run without a terminal, so the owner needs one place that says what is running, what needs
@@ -21,7 +20,7 @@ them, and what is done. `/sessions` is that place, and it is where
 session library (`F23`) comes after this screen and widens the same field to everything said in a
 session, archived ones included.
 
-The owner approved the commands, flags, keys, and config keys below, those of the planned parts included.
+The owner approved the commands, flags, keys, and config keys below.
 
 ## The screen
 
@@ -47,10 +46,8 @@ The owner approved the commands, flags, keys, and config keys below, those of th
 │   Session store rewrite                                           Nov 28 │
 │                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────╯
- ~/billing                    Enter Open  → Preview  Ctrl+N New  Ctrl+K More
+ ~/billing                 Ctrl+N New  Right Preview  Enter Open  Ctrl+K More
 ```
-
-The bottom row names `→` and `Ctrl+N` once those parts are built.
 
 - **It shows no more than it takes to pick a session**: a title, one line, and a time. A blank row
   separates the groups. The folder of the selected session is at the bottom left, and its model, cost,
@@ -92,8 +89,8 @@ The bottom row names `→` and `Ctrl+N` once those parts are built.
 `-c`. Without a terminal it exits `2` and names `servo session ls`, and from a `bash` call it is refused.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
-user-only, and planned with [`Ctrl+N`](#starting-a-session): without that key, a person who set it could not
-start a session. `/resume` stays as a second name for `/sessions`. Words after either one open the session with that
+user-only, and any option or prompt after `servo` still starts a session, as does `servo` without a
+terminal. In the list [`Ctrl+N`](#starting-a-session) starts one. `/resume` stays as a second name for `/sessions`. Words after either one open the session with that
 ID or title at once. An action such as
 [`keep`](storage.md#everything-else) is taken first, so a session with that title is opened from
 the screen.
@@ -180,8 +177,6 @@ and a time limit does not run out on a question that is on the screen.
 
 ## Starting a session
 
-**Planned** (`S584`).
-
 `Ctrl+N` opens a field for a task in place of the list, with the folder at the bottom left:
 
 ```
@@ -194,10 +189,17 @@ and a time limit does not run out on a question that is on the screen.
 ```
 
 - **The folder** is this project, or one picked from the projects of earlier sessions, or a typed path.
+  This project is the folder that the terminal was opened in, or else that of the session on screen, and
+  its repository when that session was given a worktree. The list of folders works as the list of sessions
+  does: `/` searches it, and what begins with `/` or `~` there is a path.
 - It starts as `servo run --detach` does, with the config of that folder: its model, mode, and
   `worktree.auto`. `-c` and `--simple` carry over from this terminal, as they do for `/new`. Its other
   flags, such as `-m`, do not. Its environment does, `PATH` included, as for anything started from here.
 - A folder that is not trusted asks first.
+- The field is the prompt's, with vim editing when that is on, but it lists no files or commands. A line
+  that begins with `/` or `!` is refused, because a command needs a session.
+- `Enter` leads back to the list, with the cursor on the new session. `Esc` keeps what is written, and does not
+  stop a session that is starting.
 - An error, such as a missing key, is shown and the text stays in the field. One that comes later puts
   the session in `Finished`, with the error as its line.
 - `Alt+Enter` does the same as `Ctrl+Enter`, which some terminals do not report.
@@ -228,7 +230,7 @@ keep a `Ctrl` key by default, so that they work in a search too.
   is part of the log, so a host that still holds the session is not disturbed. Commands cannot write
   them, and a fork does not copy them. [Storage](storage.md) may later keep them in `storage.json`.
 - **A surface asks a `SessionLibrary` for all of this**, which `FrontendHost` offers. It lists what runs
-  and what is stored, marks as seen, renames, stops, gives a preview, and sends a message. `sessions.seen` of [`servo rpc`](rpc.md) uses
+  and what is stored, marks as seen, renames, stops, starts, gives a preview, and sends a message. `sessions.seen` of [`servo rpc`](rpc.md) uses
   it too.
 - **Only the preview connects to a host**, one at a time, for as long as it is open. So a list of fifty
   sessions opens no connections. Only then can it be known that a host does not answer, and the preview
@@ -258,15 +260,15 @@ These are goals. No benchmark measures them yet.
 ## Testing
 
 End-to-end tests cover each way in, the trust question, and switching with unsent text
-(`testing/e2e/tests/hosts/choosing.rs`), and reading, writing, and answering in a preview
-(`testing/e2e/tests/hosts/previewing.rs`). The rest of the built parts has tests in the crates
-(`plugins/tui/src/sessions/`, `cli/src/sessions/`). The rows of the planned parts are their acceptance test.
+(`testing/e2e/tests/hosts/choosing.rs`), reading, writing, and answering in a preview
+(`testing/e2e/tests/hosts/previewing.rs`), and starting a session (`testing/e2e/tests/hosts/starting.rs`). The rest has tests in the crates
+(`plugins/tui/src/sessions/`, `cli/src/sessions/`).
 
 | Area | Cases |
 |---|---|
 | The list | Each group and its order; other projects; a worktree of this project; `Tab`, with and without a search; one that finished and one that failed while nobody was there, after its host has ended; seen, and after 7 days; one held by `servo run`; a small terminal |
 | Its line | A question, a command, a reply, a failure; a secret in each |
-| Getting there | Each way; `-s` with nothing running, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start` (planned); `/resume` with and without an ID |
+| Getting there | Each way; `-s` with nothing running, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
 | Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
 | Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
 | Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |

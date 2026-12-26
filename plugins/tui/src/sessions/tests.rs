@@ -5,12 +5,14 @@ use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions};
 use std::sync::Arc;
 
 use super::fake::{FakeLibrary, failed, finished, runs, saved};
+use super::watch::Heard;
 use super::*;
 use crate::app::{Action, App};
 use crate::history::History;
 use crate::surface::Shared;
 use crate::view::View;
 
+mod compose;
 mod preview;
 
 /// 2026-12-26T12:00:00Z.
@@ -58,7 +60,7 @@ impl Surface {
     }
 
     /// One pass of the loop: wait for whatever is next, and put it on the screen.
-    async fn turn(&mut self) -> Option<String> {
+    async fn turn(&mut self) -> Heard {
         let library = Arc::clone(&self.library) as Arc<dyn SessionLibrary>;
         self.watch
             .follow(self.app.sessions.as_mut(), Some(&library));
@@ -66,9 +68,7 @@ impl Surface {
             .await
             .expect("something is waited for");
         let drafts = self.shared.drafts();
-        self.watch
-            .heard(self.app.sessions.as_mut(), &drafts, news)
-            .1
+        self.watch.heard(self.app.sessions.as_mut(), &drafts, news)
     }
 
     /// Passes of the loop until the frame shows `text`.
@@ -612,7 +612,7 @@ async fn what_was_refused_is_said_without_the_screen_too() {
     surface.ctrl('x');
     surface.press(KeyCode::Enter);
     surface.press(KeyCode::Esc);
-    let said = surface.turn().await;
+    let said = surface.turn().await.refused;
     assert_eq!(
         said.as_deref(),
         Some("Billing export could not be stopped: it did not answer")

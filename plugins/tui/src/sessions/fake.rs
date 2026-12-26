@@ -1,6 +1,7 @@
 //! A library of sessions that a test has written down.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -101,6 +102,22 @@ impl SessionLibrary for FakeLibrary {
         let mut running = self.running.lock().expect("not poisoned");
         running.retain(|session| session.id != *id);
         Ok(())
+    }
+
+    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId> {
+        self.does(format!("started in {}: {task}", cwd.display()))?;
+        let mut running = self.running.lock().expect("not poisoned");
+        let id = SessionId::new(format!("fresh-{}", running.len()));
+        let since = "2026-12-26T12:00:00.000Z";
+        running.push(runs(
+            id.as_str(),
+            task,
+            cwd.to_str().expect("a name"),
+            RunningState::Working,
+            since,
+            "",
+        ));
+        Ok(id)
     }
 
     async fn preview(&self, id: &SessionId) -> Result<Preview> {

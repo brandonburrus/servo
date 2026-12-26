@@ -59,7 +59,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
+use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig, TuiStart};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
     ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
@@ -645,6 +645,8 @@ fn surface(
         ));
     }
     overrides.extend(terminal.model.as_deref().map(ConfigOverride::model_flag));
+    // Whoever says more than `servo` wants a session for it.
+    let plain = terminal == TerminalArgs::default();
     let mut start = match started(&terminal) {
         Ok(start) => start,
         Err(fail) => {
@@ -684,6 +686,7 @@ fn surface(
             return usage(fail);
         }
     };
+    start.sessions |= plain && tui.start == TuiStart::Sessions && lists_on_screen();
     start.presentation = manager::presentation_of(&tui);
     style::adopt(&tui.theme);
     start.theme = tui.theme;

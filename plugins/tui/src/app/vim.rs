@@ -139,6 +139,10 @@ impl App {
 
     /// The mode the status row names, with vim editing on.
     pub(crate) fn editing_label(&self) -> Option<&'static str> {
+        if self.front() == Front::Sessions {
+            let field = self.sessions.as_ref().and_then(|screen| screen.field());
+            return field.and_then(Self::editing_label);
+        }
         self.field().normal().map(|normal| match normal {
             true => "NORMAL",
             false => "INSERT",
@@ -149,9 +153,9 @@ impl App {
     /// terminal's own.
     pub(crate) fn caret(&self) -> Option<Caret> {
         if self.front() == Front::Sessions
-            && let Some(preview) = self.sessions.as_ref().and_then(|screen| screen.preview())
+            && let Some(field) = self.sessions.as_ref().and_then(|screen| screen.field())
         {
-            return preview.caret();
+            return field.caret();
         }
         let normal = self.field().normal()?;
         let elsewhere = match self.front() {

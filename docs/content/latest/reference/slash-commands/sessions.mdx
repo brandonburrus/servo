@@ -1,6 +1,6 @@
 ---
 title: /sessions
-description: "See what your sessions are doing in every project, go to one or answer it from the list, and keep the current session's files."
+description: "See what your sessions are doing in every project, go to one or answer it from the list, start one in the background, and keep the current session's files."
 order: 11
 ---
 
@@ -36,6 +36,7 @@ Press `/` to find a session by its title or folder.
 | `Enter` | Go to the session. |
 | `Right` | [Preview](#preview-a-session) the session. In a search, this works at the end of the text. |
 | `/` | Search. What you type goes to the search until you press `Esc`. |
+| `Ctrl+N` | [Start a session](#start-a-session). |
 | `Tab` | List the saved sessions of every project, or only of this one. |
 | `Ctrl+X` | Stop a running session, after a confirmation. |
 | `Ctrl+K` | List the other actions: stop, mark as seen, rename, and show all projects. |
@@ -77,6 +78,39 @@ project first if you have not trusted it.
 Looking does not count as a terminal that shows the session. It still ends after 10 minutes with
 nothing to do, and [`session.on_disconnect`](/reference/configuration/config-json/#session)
 applies as before. A time limit in `session.on_ask_detached` does not run out while you look.
+
+## Start a session
+
+`Ctrl+N` opens a field for a task in place of the list. Write what the new session should do
+and press `Enter`. It starts in the background, and you are back at the list with the cursor
+on it.
+
+| Key | Action |
+|---|---|
+| `Enter` | Start the session. |
+| `Ctrl+Enter` / `Alt+Enter` | Start the session and go to it. |
+| `Shift+Enter` | Add a line. |
+| `Tab` | Choose the folder it works in. |
+| `Esc` / `Ctrl+C` | Go back to the list. What you wrote is there again the next time. |
+
+The task is text only. To attach an image, a PDF, or a recording, start the session with
+`Ctrl+Enter` and attach it there.
+
+The folder is at the bottom left. At first it is the one you opened Servo in, or the project of
+the session on screen when that is another one. `Tab` lists the projects of your earlier
+sessions. Press `/` there to find one by name, or to type a path that starts with `/` or `~`.
+Servo asks about a project you have not trusted first.
+
+The session starts as with [`servo run --detach`](/reference/commands/run/). It uses the model,
+the permission mode, and the other settings of its folder, not the ones you changed in the
+session on screen. The `-c` and `--simple` options of this terminal apply to it, and options such
+as `-m` do not.
+
+When it cannot start, for example because a key is missing, Servo says why and your task stays in
+the field. An error that comes later puts the session under `Finished` with a `✗`.
+
+To have plain `servo` open this screen, set
+[`tui.start`](/reference/built-in-plugins/tui/#settings) to `"sessions"` in your user config.
 
 ## Open a session by title or ID
 

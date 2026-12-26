@@ -1841,6 +1841,15 @@
           },
           "type": "object"
         },
+        "start": {
+          "default": "new",
+          "description": "What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the list of sessions, where `Ctrl+N` starts one. It opens a new session when an option or a prompt comes with it.",
+          "enum": [
+            "new",
+            "sessions"
+          ],
+          "type": "string"
+        },
         "submit_while_running": {
           "default": "steer",
           "description": "What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens.",

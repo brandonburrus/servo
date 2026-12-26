@@ -268,7 +268,8 @@ actions! {
     SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
     SessionsSearch, Sessions, "search", "Search", ["/"], false;
     SessionsPreview, Sessions, "preview", "Preview session", ["right"], false;
-    SessionsScope, Sessions, "scope", "This project or all", ["tab"], false;
+    SessionsNew, Sessions, "new", "New session", ["ctrl+n"], false;
+    SessionsScope, Sessions, "scope", "This project or all, or folder", ["tab"], false;
     SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
     SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
     SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;

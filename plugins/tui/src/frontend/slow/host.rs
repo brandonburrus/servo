@@ -325,6 +325,10 @@ impl SessionLibrary for SlowHost {
     async fn send(&self, _: &SessionId, _: Input) -> Result<()> {
         Err(Error::Invalid("nothing is sent here".to_owned()))
     }
+
+    async fn start(&self, _: &Path, _: &str) -> Result<SessionId> {
+        Err(Error::Invalid("nothing is started here".to_owned()))
+    }
 }
 
 impl SessionSurfaces for SlowHost {

@@ -97,6 +97,23 @@ you stay where you were. `Esc` goes back to the list and leaves the question ope
 When nothing is asked, there is a message field instead. Type `run the tests again` and press
 `Enter` to send it. A saved session starts again for your message.
 
+### Start a session in the background
+
+You can hand off a task without leaving the session you are in. Press `Ctrl+N` in the list and
+write the task, such as `Update the changelog for the last three releases`. `Enter` starts it in a
+session of its own and takes you back to the list, where you see it work. `Ctrl+Enter` starts it
+and goes there.
+
+To start it in another project, press `Tab` and pick the folder. If two tasks would change the same
+files, give each session [its own worktree](/docs/use/worktrees/).
+
+If you work this way all day, have `servo` open the list in place of a new session. Put this
+in `~/.servo/config.json`:
+
+```json
+{ "tui": { "start": "sessions" } }
+```
+
 ### Go straight to a session
 
 Add words from its title:

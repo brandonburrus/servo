@@ -3,7 +3,7 @@
 //! What runs is read from the files of the hosts and never asked of them, so one that hangs
 //! holds nothing up. Only what is done with one session connects to its host.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
@@ -12,11 +12,12 @@ use servo_agent_core::{SessionStore, StoreError, rfc3339_millis};
 use servo_agent_sdk::{
     AttentionKind, Ended, Error, Input, ListFilter, Preview, Result, RunningSession, RunningState,
     SessionDriver as _, SessionId, SessionLibrary, SessionOps as _, SessionRef as _, Sessions as _,
-    StoredList,
+    StoredList, WorktreeChoice,
 };
 
 use super::hosted::Hosted;
-use super::start::Asked;
+use super::run::Run;
+use super::start::{Asked, Start};
 use crate::manager::failed;
 use crate::sessions::{self, running, stopping};
 
@@ -133,6 +134,22 @@ impl SessionLibrary for Hosted {
         let sent = session.send(input).await;
         let _ = session.leave().await;
         sent.map(drop)
+    }
+
+    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId> {
+        let new = Asked::New {
+            cwd: Some(cwd.to_path_buf()),
+            model: None,
+            worktree: WorktreeChoice::Auto,
+            unsaved: false,
+        };
+        let start = Start {
+            run: Some(Run::aside(task)),
+            ..self.start_in(new, Some(cwd))
+        };
+        let begun = self.hosts.begin(&start).await.map_err(failed)?;
+        let taken = || Error::Other("the new session is in use by another process".to_owned());
+        begun.map(|begun| begun.session).ok_or_else(taken)
     }
 }
 

@@ -157,13 +157,13 @@ pub(super) async fn launch(
     start: &Start,
     limit: Duration,
 ) -> Result<Launched, Fail> {
-    let start_run = start.run.is_some();
+    let speaks = start.run.as_ref().is_some_and(|run| !run.from_screen);
     let start = serde_json::to_vec(start)
         .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
     host.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // A run says itself what it waits for, such as the keychain.
-        .stderr(match start_run {
+        .stderr(match speaks {
             true => Stdio::inherit(),
             false => Stdio::piped(),
         });
