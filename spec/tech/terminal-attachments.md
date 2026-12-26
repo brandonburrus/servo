@@ -50,7 +50,7 @@ A terminal sends nothing usable for a pasted image, so Servo fetches it. `prompt
   it, clearing the line, or switching sessions stops the read. A second press while one is running
   does nothing. Over SSH (`SSH_CONNECTION` or `SSH_TTY`, as for `/copy`) the key is refused: it
   would read the wrong machine.
-- **A clipboard image is named `Pasted image N.png`**, with the extension of its kind. `N` starts at 1
+- **A clipboard image is named `pasted-N.png`**, with the extension of its kind. `N` starts at 1
   when the terminal starts. Only image data is read: a file copied in a file manager is not.
 
 ### A pasted path

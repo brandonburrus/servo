@@ -256,20 +256,21 @@ fn the_key_attaches_what_was_copied_and_nothing_leaves_before_the_send() {
     assert_eq!(desk.asked(), 0, "only the key reads the clipboard");
 
     surface.type_at(CTRL_V);
-    surface.wait_for("pasted words [Image: Pasted image 1.png]");
+    surface.wait_for("pasted words [Image: pasted-1.png]");
     let mut kept = Vec::new();
     holding(&desk.at("home"), &image, &mut kept);
     assert_eq!(kept, Vec::<PathBuf>::new(), "nothing is kept yet");
     desk.copies("image/png", &png("second"));
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 2.png]");
+    surface.wait_for("[Image: pasted-2.png]");
     // The same one again is another place in the line, and no other image in the message.
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 3.png]");
+    // The box breaks the line inside this one.
+    surface.wait_for("pasted-3.png]");
     surface.type_at("what are these?");
     send(&mut surface, &said(0));
-    surface.wait_for("Image \u{b7} Pasted image 1.png");
-    surface.wait_for("Image \u{b7} Pasted image 2.png");
+    surface.wait_for("Image \u{b7} pasted-1.png");
+    surface.wait_for("Image \u{b7} pasted-2.png");
     assert_eq!(
         desk.sent(0),
         [
@@ -282,7 +283,7 @@ fn the_key_attaches_what_was_copied_and_nothing_leaves_before_the_send() {
 
     // Files with no words are a message too.
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 4.png]");
+    surface.wait_for("[Image: pasted-4.png]");
     send(&mut surface, &said(1));
     assert_eq!(desk.sent(1), ["<png second>"]);
     leave(surface);
@@ -302,7 +303,7 @@ fn the_key_can_be_moved() {
     surface.wait_for("typed");
     assert_eq!(desk.asked(), 0);
     surface.type_at("\u{1b}v");
-    surface.wait_for("[Image: Pasted image 1.png]");
+    surface.wait_for("[Image: pasted-1.png]");
     clear(&mut surface, "[Image");
     leave(surface);
 }
@@ -318,7 +319,7 @@ fn an_image_of_another_type_is_attached_or_refused_by_its_name() {
         command.env("DISPLAY", ":0");
     });
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 1.jpg]");
+    surface.wait_for("[Image: pasted-1.jpg]");
     send(&mut surface, &said(0));
     assert_eq!(desk.sent(0), ["<image>"]);
     desk.copies("image/bmp", b"BM");
