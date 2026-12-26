@@ -14,6 +14,8 @@
 - The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
   and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
   [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
   start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
   configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in

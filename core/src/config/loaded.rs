@@ -464,7 +464,7 @@ impl LoadedConfig {
             }
         };
         for provider in settings.providers.values() {
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut sensitive_values, value);
             }
             for value in provider.secrets() {
