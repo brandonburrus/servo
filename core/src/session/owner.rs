@@ -22,6 +22,7 @@ use crate::attention::Attention;
 use crate::events::Emitter;
 use crate::permissions::Allowed;
 
+pub(in crate::session) mod asking;
 pub(super) mod waiting;
 
 pub(crate) use waiting::Waiting;

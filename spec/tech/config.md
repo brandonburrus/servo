@@ -74,16 +74,17 @@ The following minimal file loads as written against the current build:
     "env_strip": []
   },
   // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
-  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "diff_tint": true },
+  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "diff_tint": true, "start": "new" },
   // `mcp.servers` is a map keyed by server name; the entry shapes are in the MCP client spec.
   "mcp": { "servers": { "github": { "command": "github-mcp-server", "args": ["stdio"] } } }
 }
 ```
 
-The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "diff_tint": true, "notifications": {}, "disabled": false, "hook_timeout_s": 5 }`;
-all eight are optional, `bash_verbosity` defaults to `"command"`,
+The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "diff_tint": true, "start": "new", "notifications": {}, "disabled": false, "hook_timeout_s": 5 }`;
+all nine are optional, `bash_verbosity` defaults to `"command"`,
 `transcript_verbosity` defaults to `"condensed"`, `submit_while_running` defaults
-to `"steer"`, `editing_mode` defaults to `"default"`, `diff_tint` defaults to `true`, `notifications` has the defaults in
+to `"steer"`, `editing_mode` defaults to `"default"`, `diff_tint` defaults to `true`,
+`start` defaults to `"new"`, `notifications` has the defaults in
 [agent visibility](visibility.md#notifications), and an omitted `hook_timeout_s` uses the five-second hook default.
 Keys reserved for later slices fail loudly rather than being ignored or mistaken
 for plugin ids, and the hint says only what this build reads: no roadmap ID, ADR,
@@ -291,6 +292,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
   - `tui.editing_mode`: how a person types is theirs alone
   - `tui.diff_tint`: how a person reads changes is theirs alone
+  - `tui.start`: where a person starts is theirs alone
   - `tui.notifications`: what appears on a person's screen is theirs alone
   - `session.on_disconnect` and `session.on_ask_detached`: what becomes of a session and of its questions is the person's to say, not the project's
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
@@ -318,7 +320,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   surface reads it when a session opens; an unreadable value is an error naming the
   two modes. `tui.editing_mode` is `default` or `vim`
   ([vim editing](vim-editing.md#turning-it-on)), user-only and read at the same time. `tui.diff_tint` is `true` (the default) or `false`, and says whether
-  [`/diff`](visibility.md#the-screen) fills changed lines, user-only and read at the same time. The remaining planned rendering key is
+  [`/diff`](visibility.md#the-screen) fills changed lines, user-only and read at the same time. `tui.start` is `new` (the default) or `sessions`, user-only, and says
+  what plain `servo` [opens](sessions-screen.md#getting-there). The remaining planned rendering key is
   `tui.components.titleline` / `tui.components.statusline` (each with `left`,
   `center`, and `right` lists; `F155`, [title and status rows](title-and-status-rows.md));
   it is rejected with a hint until it ships. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
@@ -732,6 +735,9 @@ place.
 
     // USER-ONLY (F125/S80): whether /diff fills added and removed lines with a color.
     "diff_tint": true,
+
+    // USER-ONLY (F139/S584): what plain `servo` opens, "new" or "sessions".
+    "start": "new",
     // PLANNED F155 — what each row draws. These are the defaults.
     "components": {
       "titleline": { "left": ["cwd", "branch"], "center": [], "right": ["tokens"] },

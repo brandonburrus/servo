@@ -7,6 +7,7 @@
 
 use super::{
     CacheMode, DEFAULT_API, GENERATE_CONTENT_API, INTERACTIONS_API, MESSAGES_API, RESPONSES_API,
+    SYSTEMONE_API,
 };
 
 /// One provider Servo ships support for.
@@ -34,7 +35,17 @@ pub struct Preset {
     pub(crate) chat_cache_key: bool,
     /// The header that has to name the conversation in each request, when it asks for one.
     pub(crate) session_header: Option<&'static str>,
+    /// What it calls each version of TypeSafe's Jev it serves over `systemone`, which
+    /// all cost [`JEV_PRICE`]. Empty where Jev is not served that way.
+    pub(crate) jev: &'static [&'static str],
 }
+
+/// What a million tokens of input and of output cost with Jev, in dollars: the same
+/// wherever a preset reaches it. The models.dev catalog does not list it.
+pub(crate) const JEV_PRICE: (f64, f64) = (0.042, 0.0);
+
+/// The versions of Jev, as the gateways of OpenCode call them.
+const OPENCODE_JEV: &[&str] = &["jev-1.13", "jev-1.14", "jev-1.16"];
 
 /// A hosted provider with one API and one address.
 const fn hosted(
@@ -55,6 +66,7 @@ const fn hosted(
         catalog: Some(name),
         chat_cache_key: false,
         session_header: None,
+        jev: &[],
     }
 }
 
@@ -166,6 +178,12 @@ pub static PRESETS: &[Preset] = &[
     },
     Preset {
         by_maker: true,
+        jev: &[
+            "typesafe/jev-1.13",
+            "typesafe/jev-1.14",
+            "typesafe/jev-1.16",
+            "~typesafe/jev-latest",
+        ],
         ..hosted(
             "openrouter",
             "OpenRouter",
@@ -192,7 +210,9 @@ pub static PRESETS: &[Preset] = &[
                 GENERATE_CONTENT_API,
                 "https://opencode.ai/inference/google/v1beta",
             ),
+            (SYSTEMONE_API, "https://opencode.ai/inference/systemone/v1"),
         ],
+        jev: OPENCODE_JEV,
         ..hosted(
             "opencode",
             "OpenCode",
@@ -213,7 +233,12 @@ pub static PRESETS: &[Preset] = &[
                 GENERATE_CONTENT_API,
                 "https://opencode.ai/inference/go/google/v1beta",
             ),
+            (
+                SYSTEMONE_API,
+                "https://opencode.ai/inference/go/systemone/v1",
+            ),
         ],
+        jev: OPENCODE_JEV,
         session_header: Some("x-opencode-session"),
         ..hosted(
             "opencode-go",
@@ -221,6 +246,24 @@ pub static PRESETS: &[Preset] = &[
             DEFAULT_API,
             "https://opencode.ai/inference/go/openai/v1",
             &["OPENCODE_API_KEY"],
+        )
+    },
+    // It serves only Jev, so it can review commands and not hold a conversation.
+    Preset {
+        catalog: None,
+        jev: &[
+            "jev-1.13.0",
+            "jev-1.14.0",
+            "jev-1.16.0",
+            "jev-latest",
+            "jev-preview",
+        ],
+        ..hosted(
+            "typesafe",
+            "TypeSafe",
+            SYSTEMONE_API,
+            "https://api.typesafe.ai/v1",
+            &["TYPESAFE_API_KEY"],
         )
     },
     local("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
@@ -253,6 +296,33 @@ impl Preset {
         self.key_env.is_empty()
     }
 
+    /// Whether its models only answer questions, so that none can hold a conversation.
+    #[must_use]
+    pub fn only_decides(&self) -> bool {
+        self.api == SYSTEMONE_API
+    }
+
+    /// What it calls the newest version of TypeSafe's Jev it serves, never an alias.
+    #[must_use]
+    pub fn newest_jev(&self) -> Option<&'static str> {
+        let pinned = |id: &&&str| !id.ends_with("latest") && !id.ends_with("preview");
+        self.jev.iter().rfind(pinned).copied()
+    }
+
+    /// What a million tokens of input and of output cost with Jev, in millionths of a
+    /// dollar.
+    #[must_use]
+    pub fn jev_price() -> (u64, u64) {
+        let micros = |dollars: f64| (dollars * 1e6).round() as u64;
+        (micros(JEV_PRICE.0), micros(JEV_PRICE.1))
+    }
+
+    /// Whether `model` is asked over `systemone` here, whatever a catalog says of it.
+    #[must_use]
+    pub fn decides(&self, model: &str) -> bool {
+        self.only_decides() || (!self.jev.is_empty() && is_jev(model))
+    }
+
     /// Every API it asks a model over when nothing else says.
     pub(crate) fn apis(&self) -> Vec<&'static str> {
         let mut apis = vec![self.api];
@@ -260,6 +330,9 @@ impl Preset {
             apis.extend([MESSAGES_API, RESPONSES_API]);
         }
         apis.extend(self.base_url_by_api.iter().map(|(api, _)| *api));
+        if !self.jev.is_empty() {
+            apis.push(SYSTEMONE_API);
+        }
         apis
     }
 
@@ -272,7 +345,9 @@ impl Preset {
     /// The API `model` is asked over when neither the config nor the catalog says.
     pub(crate) fn api_for(&self, model: &str) -> &'static str {
         let serves = |api: &str| self.base_url_by_api.iter().any(|(at, _)| *at == api);
-        if self.by_maker && serves(GENERATE_CONTENT_API) && is_gemini(model) {
+        if self.decides(model) {
+            SYSTEMONE_API
+        } else if self.by_maker && serves(GENERATE_CONTENT_API) && is_gemini(model) {
             GENERATE_CONTENT_API
         } else if self.by_maker {
             maker_api(model)
@@ -351,6 +426,17 @@ fn maker_api(model: &str) -> &'static str {
 fn is_gemini(model: &str) -> bool {
     let (maker, name) = maker_and_name(model);
     maker.as_deref() == Some("google") && !name.starts_with("gemma") || name.starts_with("gemini-")
+}
+
+/// Whether it is a version of Jev. TypeSafe's Jev Router has the same beginning and is
+/// an ordinary model.
+fn is_jev(model: &str) -> bool {
+    let (maker, name) = maker_and_name(model);
+    maker.is_none_or(|maker| maker == "typesafe")
+        && name.strip_prefix("jev-").is_some_and(|version| {
+            version.starts_with(|first: char| first.is_ascii_digit())
+                || matches!(version, "latest" | "preview")
+        })
 }
 
 fn is_qwen(model: &str) -> bool {

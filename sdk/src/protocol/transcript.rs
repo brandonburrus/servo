@@ -377,6 +377,7 @@ impl Transcript {
                 provider,
                 model,
                 api,
+                ..
             } => {
                 if let Some(session) = self.session.as_mut() {
                     session.model = safe_string(model.clone());

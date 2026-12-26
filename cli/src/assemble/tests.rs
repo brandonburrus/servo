@@ -228,6 +228,11 @@ fn a_reviewer_that_can_change_under_its_cutoff_is_warned_about() {
     assert!(warned("systemone", "jev-latest"));
     assert!(!warned("systemone", "jev-1.13"));
     assert!(!warned("chat_completions", "gpt-latest"));
+
+    let gateway = r#"{"model": {"default": "or/m", "permissions": "or/~typesafe/jev-latest"},
+        "providers": {"or": {"preset": "openrouter", "api_key_env": "PATH"}}}"#;
+    let config = prepared_with(dir.path(), gateway).config;
+    assert!(!config_warnings(&config).is_empty(), "behind a gateway too");
 }
 
 #[test]

@@ -15,8 +15,8 @@ use servo_agent_sdk::{
     CommittedPayload, ContentPart, Delivery, Error, Event, EventStream, FileDiff, HistoryPage,
     ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId, PermissionMode, PermissionReport,
     QuestionId, QuestionReply, QueueId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, Standing, StoppedBy, StreamItem, TransientPayload, TurnId,
-    TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
+    SessionSnapshot, Spawned, SpendingReport, Standing, StoppedBy, StreamItem, TransientPayload,
+    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -192,6 +192,8 @@ pub(crate) struct FakeTree {
     /// What it says changed: each view there is, with its files and how each differs, or
     /// why it cannot be given.
     pub(crate) changes: Mutex<Vec<(ChangeView, Compared)>>,
+    /// What it says was spent, or why it cannot say.
+    pub(crate) spent: Mutex<std::result::Result<Option<SpendingReport>, String>>,
     /// How a turn that is over ended.
     pub(crate) ends: Mutex<TurnReason>,
     /// Why it cannot say how a turn ended, when it cannot.
@@ -272,6 +274,7 @@ impl FakeTree {
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
             changes: Mutex::default(),
+            spent: Mutex::new(Ok(None)),
             ends: Mutex::new(TurnReason::Completed),
             unsaid: Mutex::default(),
             exits: Mutex::new(Some(ExecOutcome::new(1, "").with_exit_code(Some(0)))),
@@ -601,6 +604,10 @@ impl SessionDriver for FakeTree {
                 diffs.get(at).cloned()
             })
             .ok_or_else(|| Error::Other(format!("{path} cannot be read any more")))
+    }
+
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        lock(&self.spent).clone().map_err(Error::Other)
     }
 
     async fn ask(&self, _task: &str) -> Result<String> {

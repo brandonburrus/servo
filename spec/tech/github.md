@@ -240,7 +240,8 @@ project, or change the instructions.
 
 - **`ReferenceSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
   plugin's answer to the composer's `#` list and to a message that names a reference. The
-  session holds the sources and a reload replaces them, so no frontend installs any.
+  session holds the sources and a reload replaces them, so no frontend installs any. The trait exists for names after
+  `@`. What `#` adds to it (a second sign, and a source that is inactive or unavailable) is reviewed with the owner first.
 - **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
   no active source takes it and leaves it as typed.
 - **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),

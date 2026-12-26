@@ -283,7 +283,11 @@ pub fn edit_plugin_setting(
                 .path()
                 .parent()
                 .map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
-            files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
+            if edit.keep_trust {
+                edit_trusted(sources, &store, &file, lock_dir.as_deref(), &keys, &change)?
+            } else {
+                files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
+            }
         }
         _ => {
             return Err(ConfigError::global(
@@ -293,6 +297,73 @@ pub fn edit_plugin_setting(
         }
     };
     Ok(SettingEditReport::new(edited.path).with_changed(edited.changed))
+}
+
+/// Change a project file and keep the project trusted, when it is trusted with the file as it
+/// was and nothing else changed meanwhile.
+fn edit_trusted(
+    sources: &Sources,
+    store: &TrustStore,
+    file: &Path,
+    lock_dir: Option<&Path>,
+    keys: &[String],
+    change: &files::Change,
+) -> Result<files::ConfigEdit, ConfigError> {
+    let mut before = None;
+    let (edited, replaced) = files::edit_setting_if(file, lock_dir, keys, change, || {
+        // Read again, because a review can be older than the files.
+        let content = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
+        if !store.status(&content).map_err(trust_error)? {
+            return Err(ConfigError::global(
+                format!(
+                    "the project at {} changed since it was trusted, so its config is not written",
+                    content.root()
+                ),
+                "look at the change and run servo trust grant in the project first",
+            ));
+        }
+        before = Some(content);
+        Ok(())
+    })?;
+    let (Some(before), Some(replaced)) = (before, replaced) else {
+        return Ok(edited);
+    };
+    let after = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
+    // The project's root has its links followed. A link at the end is a file of the project.
+    let path = file
+        .parent()
+        .and_then(|dir| std::fs::canonicalize(dir).ok())
+        .zip(file.file_name())
+        .map_or_else(|| file.to_path_buf(), |(dir, name)| dir.join(name));
+    if !before.changed_only(&after, &path, replaced.old.as_deref(), &replaced.new) {
+        return Err(ConfigError::global(
+            format!(
+                "{} was written, and something else in the project changed at the same time, \
+                 so the project is no longer trusted",
+                file.display()
+            ),
+            "look at the change and run servo trust grant in the project",
+        ));
+    }
+    store.grant(&after).map_err(trust_error)?;
+    Ok(edited)
+}
+
+/// Approve one entry of a plugin's settings for the project `sources` is in, by the digest of
+/// its definition. The project has to be trusted as it is now.
+pub fn approve_plugin_entry(
+    sources: &Sources,
+    plugin: &str,
+    name: &str,
+    definition: &servo_agent_sdk::Sha256Hex,
+) -> Result<bool, ConfigError> {
+    // Walked again rather than taken from a review: an approval is kept, so a definition
+    // that changed since it was read must not get one.
+    let content = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
+    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+    store
+        .approve(&content, plugin, name, definition)
+        .map_err(trust_error)
 }
 
 /// The user config file an edit for `sources` writes.

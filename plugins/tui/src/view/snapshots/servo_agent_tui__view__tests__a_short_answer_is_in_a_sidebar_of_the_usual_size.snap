@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&view, 80, 24)"
+---
+~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+                              ╭────────────────────────────────────────────────╮
+ ◆ what is a mutex            │ Side question                         just now │
+                              │ ────────────────────────────────────────────── │
+ ● A mutex is a lock that one │ why                                            │
+                              │                                                │
+ ◆ and a semaphore            │ Because blue light scatters the most.          │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              │                                                │
+                              ╰────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ run the tests                                                              → │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+claude-sonnet-5                               c Copy  p Put in prompt  Esc Close

@@ -20,9 +20,9 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     Dictation, Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
-    PromptAdornment, PromptAdornmentSlot, RegisteredDictation, RegisteredPromptAdornment,
-    RegisteredSlashCommand, RegisteredStatus, Registry, Result, SlashCommandEntry,
-    StatusContribution,
+    PromptAdornment, PromptAdornmentSlot, ReferenceSource, Registered, RegisteredDictation,
+    RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,
+    SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -250,6 +250,18 @@ pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<SlashCommandEntry>> {
         .collect()
 }
 
+/// Every source of slash commands the loaded plugins registered, in load order.
+pub(crate) fn command_sources(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommandSource>> {
+    let sources = plugins.contributions().slash_command_sources();
+    sources.iter().map(Registered::item_arc).collect()
+}
+
+/// Every source of names after an `@` the loaded plugins registered, in load order.
+pub(crate) fn reference_sources(plugins: &PluginSet) -> Vec<Arc<dyn ReferenceSource>> {
+    let sources = plugins.contributions().reference_sources();
+    sources.iter().map(Registered::item_arc).collect()
+}
+
 /// Every prompt adornment the loaded plugins registered, in load order.
 pub(crate) fn adornments(plugins: &PluginSet) -> Vec<Arc<dyn PromptAdornment>> {
     plugins
@@ -327,6 +339,8 @@ struct Row {
     dictations: Vec<String>,
     /// Ids of the sources of what changed in the files.
     change_sources: Vec<String>,
+    /// Ids of the sources of what was spent.
+    spending_sources: Vec<String>,
     /// Frontend ids.
     frontends: Vec<String>,
     /// Secret-store ids.
@@ -376,6 +390,7 @@ impl From<PluginListing> for Row {
                 .collect(),
             dictations: contributions.dictations,
             change_sources: contributions.change_sources,
+            spending_sources: contributions.spending_sources,
             frontends: contributions.frontends,
             secret_stores: contributions.secret_stores,
             redactors: contributions.redactors,
@@ -663,6 +678,7 @@ fn render_table(rows: &[Row]) -> String {
         "STATUSES",
         "DICTATION",
         "CHANGES",
+        "SPENDING",
         "FRONTENDS",
         "STORES",
         "REDACTORS",
@@ -709,6 +725,7 @@ fn render_table(rows: &[Row]) -> String {
                 ),
                 column(&row.dictations),
                 column(&row.change_sources),
+                column(&row.spending_sources),
                 column(&row.frontends),
                 column(&row.secret_stores),
                 column(&row.redactors),
@@ -780,6 +797,7 @@ impl Row {
             "statuses": statuses,
             "dictations": self.dictations,
             "change_sources": self.change_sources,
+            "spending_sources": self.spending_sources,
             "frontends": self.frontends,
             "secret_stores": self.secret_stores,
             "redactors": self.redactors,

@@ -104,3 +104,38 @@ async fn the_draft_file_is_private_and_removed() {
         "{path}"
     );
 }
+
+/// A file is opened at a line in the way that the editor takes one, always by its whole path
+/// in an argument of its own.
+#[test]
+fn an_editor_that_is_known_is_told_the_line() {
+    let args = |editor: &str, line| -> Vec<String> {
+        at_line(editor, Path::new("/work/+q a.rs"), line)
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect()
+    };
+    for editor in ["vi", "/usr/bin/vim -p", "nvim", "nano", "emacs -nw"] {
+        assert_eq!(args(editor, Some(7)), ["+7", "/work/+q a.rs"], "{editor}");
+    }
+    assert_eq!(args("hx", Some(7)), ["/work/+q a.rs:7"]);
+    assert_eq!(args("zed --wait", Some(7)), ["/work/+q a.rs:7"]);
+    assert_eq!(args("code --wait", Some(7)), ["--goto", "/work/+q a.rs:7"]);
+    assert_eq!(args("cursor", Some(7)), ["--goto", "/work/+q a.rs:7"]);
+    assert_eq!(args("subl -w", Some(7)), ["/work/+q a.rs"]);
+    assert_eq!(args("vim", None), ["/work/+q a.rs"]);
+}
+
+#[tokio::test]
+async fn a_file_is_opened_as_it_is_and_a_failure_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let editor = format!("printf '%s|' > '{}'", out.display());
+    let opened = open(&editor, Path::new("/work/$(x) y"), Some(2)).await;
+    assert_eq!(opened, Ok(Edited::Saved(String::new())));
+    assert_eq!(std::fs::read_to_string(out).unwrap(), "/work/$(x) y|");
+    assert_eq!(
+        open("exit 3;", Path::new("/work/a"), None).await,
+        Ok(Edited::Failed("exit 3; exited with status 3".to_owned()))
+    );
+}
