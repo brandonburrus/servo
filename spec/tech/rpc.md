@@ -73,7 +73,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   large ones itself. It reads nothing else in them.
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
-  `not_open`, `too_many`, `needs_changed`, `not_available`, or `not_found`.
+  `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `busy`, or `exists`.
 - **The types are generated for other languages** from the schema that is checked in today. For that
   the schema gains a name for each event and block, the side that calls each method, and the
   envelope and error shapes.
@@ -123,8 +123,17 @@ with the reply in `answers`:
 *Proposed*, for the [Mac app](mac-app.md):
 
 - **`new` takes `chat: true`** in place of `cwd`, for a session [in a folder of its
-  own](../adr/0106-a-chat-is-a-session-in-a-folder-of-its-own.md). A row of `sessions.list` says
-  `chat`, which `session.created` gains.
+  own](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md). A row of `sessions.list` says
+  `chat`, which `session.created` gains, until the session is moved.
+- **`sessions.make_project`** takes the `id` of a chat, `path`, `name?`, and `git`, and answers `{}`. It makes the
+  folder `path`, copies the chat's files without following a link, runs `git init` there when `git` is `true`, [moves the
+  session](starting-sessions.md#moving-a-session), and then deletes the chat's folder. An app that has it open gets
+  `sessions.moved` with the same `id`.
+  - It is refused with `busy` while a turn or job runs, and with `exists` when there is something at `path`. A path in the
+    Servo home is refused too.
+  - Until the move is in the log nothing has changed for the chat, and a failure removes the folder that was made.
+  - The project is trusted, unless a copied file is one that trust covers. Then the next start asks, as for
+    any project.
 - **`sessions.pin`** takes `id` and `true` or `false`, and a row says `pinned`. It is only for
   showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
   `keep` is, so pinning does not count as using a session.

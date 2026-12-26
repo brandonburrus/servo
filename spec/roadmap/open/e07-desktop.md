@@ -20,11 +20,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, and questions and approvals that no stray key can answer.
   - [ ] **S188** — Attach files by drop and paste, and show pictures.
   - [ ] **S323** — Show changes with hunks, colors, and one or two columns, comment on lines, and show the tree of agents and the background jobs.
-  - [ ] **S854** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change.
-  - [ ] **S855** — Give a workspace a name, an icon, and a color, and start chats that belong to none.
-  - [ ] **S856** — Find sessions, files, commands, and settings from one field with a shortcut.
-  - [ ] **S857** — Dictate into the message field with the voice plugin.
-  - [ ] **S858** — Change every setting of Servo and of the app in a settings window, for all workspaces or for one.
+  - [ ] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change.
+  - [ ] **S871** — Give a workspace a name, an icon, and a color, start chats that belong to none, and make a chat a project.
+  - [ ] **S872** — Find sessions, files, commands, and settings from one field with a shortcut.
+  - [ ] **S873** — Dictate into the message field with the voice plugin.
+  - [ ] **S874** — Change every setting of Servo and of the app in a settings window, for all workspaces or for one.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
   - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
@@ -32,7 +32,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S727** — Show sessions in widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
-  - [ ] **S859** — Edit what the model sees from the inspector, as `/inspect` does.
+  - [ ] **S875** — Edit what the model sees from the inspector, as `/inspect` does.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
   - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.

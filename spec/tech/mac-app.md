@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Mac app
 
 **Status**: Approved by the owner on 2026-12-24 and changed by them on 2026-12-26. What is marked *Proposed* waits for the owner. Nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0106](../adr/0106-a-chat-is-a-session-in-a-folder-of-its-own.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
 while they work elsewhere, or show changes and pictures as a window can. This app does, and is
@@ -105,8 +105,20 @@ here and in the toolbar. A setting turns icons and colors off.
 ### Chats
 
 A chat is a session without a workspace, to ask or try something. It has the same field, model, and
-inspector, and no branch or files, and no panel until a [canvas](canvases.md) opens one. *Proposed*: it works in an empty folder of its own, which
-Servo makes and deletes with it ([ADR-0106](../adr/0106-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+inspector, and no branch or files, and no panel until a [canvas](canvases.md) opens one. It works in an
+empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo makes and deletes with it
+([ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+
+**A chat can become a project.** `Make a project` stands in the toolbar where a session has its branch,
+and is in [search](#search-everything) too. *Proposed*:
+
+- **It asks for three things**, each with a default, so `Return` is enough: the name, which starts as the
+  chat's title; the folder, which starts as that name in the folder last used for a project, or `~/Projects`; and
+  `Set up git`, which is on.
+- **The chat goes on in the new project** with its whole conversation, and the files that it made. Its row
+  moves from `Chats` to the new workspace, and the panel opens on its files.
+- **Git starts without a commit**, so those files show as new and the owner makes the first one.
+- **It waits for the turn to end.** The button is off while the chat works or has a job running.
 
 ### A new session
 
@@ -439,7 +451,7 @@ meet the scrolling target before the rest is built on it.
 | Area | Cases |
 |---|---|
 | Sidebar | Each grouping, order, and filter; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
-| New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted |
+| New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |

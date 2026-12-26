@@ -5,8 +5,8 @@
 - The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice
   and a read-only inspector included, with sessions grouped by workspace, a file tree, search over everything, and a settings
   window. Proposed for it, and waiting for the owner: `files.*`, `workspaces.*`, `inspect.*`, and `voice.*` in
-  [`servo rpc`](tech/rpc.md), [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and chats in a
-  folder of their own ([ADR-0106](adr/0106-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+  [`servo rpc`](tech/rpc.md), [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and how a chat becomes a
+  project. The owner chose that a chat works in a folder of its own ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.

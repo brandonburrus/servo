@@ -42,9 +42,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S718** — Make the conversation in the session's host, as blocks that every surface draws, and use them in the terminal.
   - [ ] **S719** — Add what an app cannot read from files: completion of files and arguments, full output, attached files, progress, and startup warnings.
   - [ ] **S720** — Offer config, providers, prompt history, usage, storage, and diagnosis over the same process.
-  - [ ] **S860** — List, find, read, and watch a workspace's files, keep the names of workspaces, and open chats, with nothing readable that an attachment could not name.
-  - [ ] **S861** — Take lines of a file with a message, as the owner saw them ([spec](../../tech/terminal-attachments.md#lines-of-a-file)).
-  - [ ] **S862** — Offer a session's records and requests, and voice input, to an app.
+  - [ ] **S876** — List, find, read, and watch a workspace's files, keep the names of workspaces, open chats, and make one a project, with nothing readable that an attachment could not name.
+  - [ ] **S877** — Take lines of a file with a message, as the owner saw them ([spec](../../tech/terminal-attachments.md#lines-of-a-file)).
+  - [ ] **S878** — Offer a session's records and requests, and voice input, to an app.
   - [ ] **S721** — Name every event, block, and call in the schema, and generate Swift and TypeScript types from it.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
