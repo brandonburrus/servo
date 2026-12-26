@@ -18,8 +18,8 @@ import json, os, sys
 
 assert sys.argv[1:4] == ["--server", "--stdio", "--no-auto-update"], sys.argv
 record = open(os.environ["HOME"] + "/copilot.jsonl", "a")
-said = []
-tools = False
+# What each conversation holds, and those that may run a command.
+said, able = {}, set()
 
 def write(message):
     body = json.dumps(dict(message, jsonrpc="2.0")).encode()
@@ -27,7 +27,7 @@ def write(message):
     sys.stdout.buffer.flush()
 
 def event(kind, **data):
-    write({"method": "session.event", "params": {"sessionId": "s", "event": {"type": kind, "data": data}}})
+    write({"method": "session.event", "params": {"sessionId": session, "event": {"type": kind, "data": data}}})
 
 def answer(text):
     event("assistant.message_delta", messageId="m", deltaContent=text)
@@ -49,21 +49,24 @@ while True:
     method, params = call["method"], call["params"]
     record.write(json.dumps([method, params]) + "\n")
     record.flush()
+    session = params.get("sessionId") or "s%d" % len(said)
     signed_in = os.environ.get("SIGNED_OUT") is None
     result = {
         "connect": {"protocolVersion": 4, "version": "1.0.129"},
         "account.getCurrentAuth": {"authInfo": {"type": "user"}} if signed_in else {},
-        "session.create": {"sessionId": "s"},
+        "session.create": {"sessionId": session},
         "models.list": {"models": [{"id": "claude-opus-5.6", "capabilities": {}}]},
     }.get(method, {})
     write({"id": call["id"], "result": result})
     if method == "session.create":
-        tools = "custom:bash" in params["tools"]["availableTools"]
+        said[session] = 0
+        if params["tools"]["availableTools"]:
+            able.add(session)
     if method == "session.history.importConversation":
-        said = [event["type"] for event in params["events"]]
+        said[session] = len(params["events"])
     if method == "session.sendMessages":
         prompt = " ".join(message["prompt"] for message in params["messages"])
-        if not tools:
+        if session not in able:
             answer("A title")
         elif "list" in prompt:
             arguments = {"command": "echo from-servo", "description": "Say a word"}
@@ -72,7 +75,7 @@ while True:
             event("external_tool.requested", requestId="r", toolCallId="call_1", toolName="bash",
                   arguments=arguments)
         else:
-            answer("I hold %d events." % len(said))
+            answer("I hold %d events." % said[session])
     if method == "session.tools.handlePendingToolCall":
         answer("It said " + params["result"]["textResultForLlm"].split()[-1])
 "#;
