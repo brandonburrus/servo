@@ -115,12 +115,17 @@ fn erases(desk: &Desk, text: &str) {
 }
 
 async fn waits(desk: &Desk, session: &FakeTree, texts: &[&str]) {
+    waits_as(desk, session, texts, texts).await;
+}
+
+/// [`waits`], where the dock shows them as `shown`.
+async fn waits_as(desk: &Desk, session: &FakeTree, texts: &[&str], shown: &[&str]) {
     desk.until(&format!("{texts:?} waiting"), |_| {
         session.waiting() == texts
     })
     .await;
-    desk.until(&format!("{texts:?} in the dock"), |desk| {
-        desk.shared.app().queue.queued() == texts
+    desk.until(&format!("{shown:?} in the dock"), |desk| {
+        desk.shared.app().queue.queued() == shown
     })
     .await;
 }
@@ -460,7 +465,7 @@ async fn a_message_whose_files_cannot_come_along_stays_where_it_is() {
     let files = vec![Attachment::new("plan.pdf", vec![1])];
     session.hears_from_elsewhere(Input::new("read this").with_attachments(files));
     desk.until("the list", |desk| {
-        desk.shared.app().queue.queued() == ["read this"]
+        desk.shared.app().queue.queued() == ["[File: plan.pdf] read this"]
     })
     .await;
     desk.writes("a draft");
@@ -476,7 +481,8 @@ async fn a_message_whose_files_cannot_come_along_stays_where_it_is() {
         ["That message stays in the queue: its files cannot be brought into the prompt"]
     );
     desk.draft_is("a draft").await;
-    waits(&desk, &session, &["read this"]).await;
+    let shown = ["[File: plan.pdf] read this"];
+    waits_as(&desk, &session, &["read this"], &shown).await;
 }
 
 /// Only what was typed as a name is one, whoever typed it.
@@ -490,16 +496,18 @@ async fn an_edited_message_keeps_its_names_and_its_files() {
         .with_attachments(vec![Attachment::new("plan.pdf", vec![1])]);
     session.hears_from_elsewhere(input);
     desk.until("the list", |desk| {
-        desk.shared.app().queue.queued() == [text]
+        desk.shared.app().queue.queued() == [format!("[File: plan.pdf] {text}").as_str()]
     })
     .await;
     edits_last(&desk);
-    desk.draft_is(text).await;
-    desk.shows("Editing queued message · 1 file").await;
+    desk.draft_is(&format!("[File: plan.pdf] {text}")).await;
+    desk.shows("Editing queued message").await;
     // The list of files does not open over a name that was only given back.
     assert!(desk.shared.app().list().is_none());
     desk.sends(" and @b.rs");
-    waits(&desk, &session, &["read @a.rs for the @Override and @b.rs"]).await;
+    let sent = "read @a.rs for the @Override and @b.rs";
+    let shown = format!("[File: plan.pdf] {sent}");
+    waits_as(&desk, &session, &[sent], &[&shown]).await;
     let named = session.named.lock().expect("not poisoned").clone();
     assert_eq!(named, ["@a.rs", "@b.rs"]);
     let files = session.files.lock().expect("not poisoned").clone();

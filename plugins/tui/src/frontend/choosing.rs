@@ -93,10 +93,7 @@ impl Attended<'_> {
         std::mem::swap(&mut app.input, &mut kept);
         let hands = app.hands.clone();
         app.edit_with(hands);
-        let since = kept.draft().text;
-        if !since.trim().is_empty() {
-            app.input.paste(&format!("\n{since}"));
-        }
+        app.input.append(kept.draft());
     }
 }
 
