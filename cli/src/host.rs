@@ -51,7 +51,7 @@ pub(crate) use hosted::Own;
 use keep::{Beside, Kept};
 use moving::{Mover, Next};
 pub(crate) use notify::by_name as notify_by_name;
-use notify::{Notify, Program};
+use notify::{Notify, Program, Telling};
 pub(crate) use open::{CHECK_IT, Hosts};
 pub(crate) use run::Run;
 use start::{Answer, Ready};
@@ -483,7 +483,7 @@ impl Host {
             record,
             Arc::clone(&session),
             beside,
-            self.notifies(&session),
+            self.telling(&session),
         ));
         let mut patience = Patience::default();
         if let Some(empty) = EMPTY_STAYS.get() {
@@ -515,14 +515,15 @@ impl Host {
         }
     }
 
-    /// What shows the owner a notification about `session` while nobody shows it, unless they
-    /// turned that off.
-    fn notifies(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn Notify>> {
+    /// What tells the owner about `session` while nobody shows it.
+    fn telling(&self, session: &Arc<dyn SessionHandle>) -> Telling {
         let tui = self.manager.style(session).map(|(_, tui)| tui);
-        match tui.unwrap_or_default().notify_detached {
+        let tui = tui.unwrap_or_default();
+        let by: Option<Arc<dyn Notify>> = match tui.notify_detached {
             NotifyDetached::System => Some(Arc::new(Program::HERE)),
             NotifyDetached::Off => None,
-        }
+        };
+        Telling::new(by, tui.notifications)
     }
 }
 

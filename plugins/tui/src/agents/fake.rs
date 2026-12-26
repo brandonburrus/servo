@@ -36,6 +36,7 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
     event(
         seq,
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("m{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -211,6 +212,8 @@ pub(crate) struct FakeTree {
     pub(crate) lists_all: AtomicBool,
     /// The message that a turn was accepted for and has not read, and its name in the list.
     opening: Mutex<Option<(String, Option<QueueId>)>>,
+    /// The models it offers each time it is asked, and it reloads as often as it has some.
+    pub(crate) offers: Mutex<Vec<servo_agent_sdk::ModelOffers>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -252,6 +255,7 @@ impl FakeTree {
             jobs: Arc::default(),
             turn: watch::Sender::new(false),
             unlisted: Mutex::default(),
+            offers: Mutex::default(),
             took: Mutex::default(),
             named: Mutex::default(),
             files: Mutex::default(),
@@ -385,6 +389,7 @@ impl FakeTree {
         };
         self.turn.send_replace(true);
         self.commit(CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("read-{}", waits.id)),
             content: vec![ContentPart::Text { text: input.text }],
             steered: false,
@@ -403,6 +408,7 @@ impl FakeTree {
                 self.queues(|queue| queue.take(id));
             }
             self.commit(CommittedPayload::UserMessage {
+                typed: None,
                 msg_id: MsgId::from(format!("m{}", self.seq.load(Ordering::SeqCst))),
                 content: vec![ContentPart::Text { text }],
                 steered: false,
@@ -743,6 +749,25 @@ impl SessionDriver for FakeTree {
 
     async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
         Err(Error::Other("this session stays on its model".into()))
+    }
+
+    async fn models(&self, _refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+        let mut offers = lock(&self.offers);
+        match offers.is_empty() {
+            true => Err(Error::Other("this session offers no models".into())),
+            false => Ok(offers.remove(0)),
+        }
+    }
+
+    async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {
+        if lock(&self.offers).is_empty() {
+            return Err(Error::Other("this session cannot be reloaded".into()));
+        }
+        let hash = "a".repeat(64);
+        Ok(servo_agent_sdk::ReloadReport::new(
+            servo_agent_sdk::Sha256Hex::new(hash.clone()),
+            servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+        ))
     }
 }
 

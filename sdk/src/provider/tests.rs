@@ -96,6 +96,25 @@ fn endpoint_secrets_scrub_every_derived_credential_and_preserve_longer_matches()
 }
 
 #[test]
+fn a_header_that_never_authenticates_is_not_a_secret_and_any_other_is() {
+    let mut endpoint = ProviderEndpoint::new("chat_completions");
+    for (name, value) in [
+        ("X-OpenCode-Session", "my-project"),
+        ("user-agent", "my-client/1.0"),
+        ("x-session", "session-secret"),
+        ("x-gateway-key", "gateway-secret"),
+    ] {
+        endpoint.headers.insert(name.to_owned(), value.to_owned());
+    }
+    let secrets = EndpointSecrets::from_endpoint(&endpoint);
+    assert_eq!(secrets.values(), ["gateway-secret", "session-secret"]);
+    assert_eq!(
+        secrets.scrub("/home/me/my-project session-secret"),
+        "/home/me/my-project [redacted]"
+    );
+}
+
+#[test]
 fn endpoint_secrets_ignore_short_values_and_keep_the_full_credential_url() {
     let secrets = EndpointSecrets::derive(
         Some("https://user:secret@host.test/v1"),

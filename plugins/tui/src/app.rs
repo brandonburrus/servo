@@ -17,8 +17,8 @@ use servo_agent_sdk::{
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
-    CommandLevel, Delivery, MentionedFile, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
-    TurnOutcome,
+    CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
+    TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -1416,6 +1416,8 @@ pub(crate) struct App {
     pub(crate) placed: bool,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
+    /// What the person is told while they are in another window, and how.
+    pub(crate) notifications: Notifications,
     /// The lines sent that could not go yet.
     pub(crate) waiting: Held,
     /// The Ctrl and Alt keys the terminal says are down right now, which only a
@@ -1625,6 +1627,7 @@ impl App {
             viewport: 0,
             placed: false,
             submit_while_running: SubmitWhileRunning::default(),
+            notifications: Notifications::default(),
             waiting: Held::default(),
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
@@ -2350,6 +2353,7 @@ impl App {
         }
         match self.modal_seen() {
             Some(true) => return self.modal_paste(text),
+            Some(false) if self.modal_follows() => return,
             Some(false) => return self.beneath_modal(|app| app.paste(text)),
             None => {}
         }
@@ -3113,6 +3117,7 @@ impl App {
                 self.modal_key(&keymap, &key);
                 return Action::None;
             }
+            Some(false) if self.modal_follows() => return Action::None,
             // It was typed at what was there before.
             Some(false) => return self.beneath_modal(|app| app.handle(key)),
             None => {}
@@ -3838,6 +3843,12 @@ impl App {
         self.parting = parting;
     }
 
+    /// Whether `event` is the key that interrupts, whatever that would do now.
+    pub(crate) fn interrupts(&self, event: &crossterm::event::Event) -> bool {
+        matches!(event, crossterm::event::Event::Key(key)
+            if self.keymap.focus(key) == Some(KeyAction::Interrupt))
+    }
+
     /// What ctrl-c does, which depends on what is happening.
     ///
     /// A busy session is interrupted, a line with text in it is thrown away, and
@@ -4218,6 +4229,7 @@ pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 mod queue;
+mod reviewing;
 pub(crate) mod vim;
 
 use vim::Field;

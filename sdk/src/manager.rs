@@ -19,6 +19,7 @@ use crate::admin::{
     ThemeList,
 };
 use crate::attachment::Attachment;
+use crate::attention::Notifications;
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
@@ -505,6 +506,10 @@ pub struct Presentation {
     pub submit_while_running: SubmitWhileRunning,
     /// How keys edit the line in the prompt field.
     pub editing_mode: EditingMode,
+    /// What the person is told while they look elsewhere, and how. A host from before it
+    /// had this says nothing of it.
+    #[serde(default)]
+    pub notifications: Notifications,
 }
 
 impl Presentation {
@@ -513,6 +518,7 @@ impl Presentation {
         with_transcript => transcript: TranscriptVerbosity,
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
         with_editing_mode => editing_mode: EditingMode,
+        with_notifications => notifications: Notifications,
     );
 }
 

@@ -147,3 +147,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
   - [x] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
   - [x] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.
+- [x] **F154 — Notifications** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md#notifications), [docs](../../../docs/content/latest/reference/configuration/config-json.mdx))
+  - [x] **S523** — Notify the owner through the terminal, or the bell, when a session or an agent needs an answer or a turn fails, only while the terminal is not in front. ([presence and sequences](../../../plugins/tui/src/notify.rs), [E2E](../../../testing/e2e/tests/hosts/notifying.rs), `a_question_in_a_window_that_is_not_in_front_is_told_by_its_terminal_alone`)
+  - [x] **S522** — Notify the owner when a long turn or the last running agent ends, under the same rule. ([surface](../../../plugins/tui/src/frontend/notifying.rs), [E2E](../../../testing/e2e/tests/hosts/notifying.rs), `work_with_an_agent_in_it_is_told_once_when_all_of_it_is_over`)

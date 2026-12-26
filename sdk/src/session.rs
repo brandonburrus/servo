@@ -743,6 +743,18 @@ pub trait SessionDriver: SessionOps {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    /// The models of every configured provider, for a person to choose from with
+    /// [`set_model`](Self::set_model).
+    ///
+    /// It answers from the lists that are kept, and only waits for a provider that was
+    /// never asked. With `refresh` every provider is asked again, which can unlock the
+    /// keychain. No provider that fails keeps the others from being offered.
+    async fn models(&self, refresh: bool) -> Result<crate::ModelOffers> {
+        let _ = refresh;
+        Err(crate::Error::Invalid(
+            "this session handle cannot list models".to_owned(),
+        ))
+    }
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///
@@ -1291,14 +1303,20 @@ pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// The levels the model offers, as configured.
+    /// The levels the model offers, as its source lists them.
     pub supported: Vec<String>,
+    /// Who listed `supported`, in words such as `your config`. Absent when nothing
+    /// lists levels for the model, so that any is sent; with a source, an empty
+    /// `supported` is a model that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl ReasoningInfo {
     with_fields!(
         with_effort => effort: Option<String>,
         with_supported => supported: Vec<String>,
+        with_source => source: Option<String>,
     );
 }
 

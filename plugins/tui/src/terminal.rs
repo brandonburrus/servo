@@ -173,7 +173,8 @@ impl Screen {
             EnterAlternateScreen,
             Clear(ClearType::All),
             EnableBracketedPaste,
-            // A key held to record may be let go in another window, which nobody reports.
+            // Who is in another window is told what they would miss. A key held to record
+            // may also be let go there, which nobody reports.
             EnableFocusChange,
             Print("\x1b[?1000h\x1b[?1006h"),
             Hide
@@ -198,6 +199,14 @@ impl Screen {
         SHAPED.store(true, Ordering::Relaxed);
         if execute!(stdout(), style).is_ok() {
             self.caret = caret;
+        }
+    }
+
+    /// Write `sequence`, which draws nothing, while the terminal is this surface's.
+    pub(crate) fn tell(&self, sequence: &str) {
+        if self.taken == Taken::Screen && self.epoch == RESTORED.load(Ordering::SeqCst) {
+            // One that is lost is no reason to end the surface.
+            let _ = execute!(stdout(), Print(sequence));
         }
     }
 

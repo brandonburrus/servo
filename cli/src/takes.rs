@@ -15,7 +15,11 @@ pub(crate) enum Value {
     Session,
     /// A model the config names.
     Model,
-    /// A reasoning level the model declares.
+    /// A provider the config names.
+    Provider,
+    /// A provider Servo has a preset for.
+    Preset,
+    /// A reasoning level the model takes.
     Effort,
     /// An agent definition.
     Agent,
@@ -108,6 +112,13 @@ pub(crate) const SIMPLE: Flag = switch(&["--simple"]);
 pub(crate) const PERMISSIONS: Flag = always(&["--permissions"], PERMISSION_MODE);
 pub(crate) const PROMPT: Flag = always(&["--prompt", "-p"], Value::Text);
 pub(crate) const SCOPE: Flag = always(&["--scope"], Value::OneOf(&["user", "project"]));
+pub(crate) const APIS: Value = Value::OneOf(&[
+    "chat_completions",
+    "messages",
+    "responses",
+    "generate_content",
+    "interactions",
+]);
 pub(crate) const PERMISSION_MODE: Value = Value::OneOf(&["all", "manual"]);
 
 pub(crate) const fn takes(words: &'static [Value], flags: &'static [Flag]) -> Takes {

@@ -1,5 +1,6 @@
 //! What a Servo command may do when it is invoked, by who invoked it.
 
+use crate::session::Reviews;
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandEffect, CommandGlob, PermissionAnswer, PermissionId,
     PermissionMode, PermissionPattern, PermissionVerdict,
@@ -94,6 +95,15 @@ impl World {
                     emitter,
                 ),
                 read_only: false,
+                reviews: Reviews {
+                    session: SessionId::from("01J0000000000000000000000D"),
+                    tree: crate::tree::Tree::new(),
+                    posture: servo_agent_sdk::SandboxPosture::from_executor(
+                        &crate::LocalExecutor::new(),
+                        true,
+                    ),
+                    session_dir: None,
+                },
             },
             around: Surroundings {
                 checkout: home.path().to_path_buf(),

@@ -150,6 +150,7 @@ impl Desk {
             sessions: Arc::clone(&host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(&host) as Arc<dyn SessionControl>),
             surfaces: Some(Arc::clone(&host) as Arc<dyn SessionSurfaces>),
+            providers: None,
         };
         let running = tokio::spawn(show(
             Arc::clone(&shared),

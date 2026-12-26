@@ -723,6 +723,34 @@ fn a_cache_from_before_facts_loads_with_its_windows_and_asks_for_one_refresh() {
     assert!(old.refresh_due(now, MAX_AGE), "nobody tried yet today");
 }
 
+/// A cache from the build before the effort levels has facts, and still asks for
+/// the ones it lacks, until a refresh.
+#[test]
+fn a_cache_with_fewer_facts_keeps_them_and_asks_for_a_refresh() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = ModelCatalog::cache_path(dir.path());
+    let now = UNIX_EPOCH + Duration::from_secs(2_000);
+    facts_cache().save(&path).expect("saved");
+    let mut cache: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+    cache
+        .as_object_mut()
+        .expect("an object")
+        .remove("facts_version")
+        .expect("this build writes one");
+    std::fs::write(&path, cache.to_string()).expect("written");
+
+    let older = ModelCatalog::load(&path);
+
+    assert_eq!(older.facts("deepseek", "r1").tool_call, Some(true));
+    assert!(older.is_stale(now, MAX_AGE));
+    older.save(&path).expect("saved");
+    assert!(
+        ModelCatalog::load(&path).is_stale(now, MAX_AGE),
+        "saving it again does not make it complete"
+    );
+}
+
 #[test]
 fn recording_an_attempt_does_not_pass_an_old_cache_off_as_having_facts() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -732,6 +760,12 @@ fn recording_an_attempt_does_not_pass_an_old_cache_off_as_having_facts() {
 
     let mut held = ModelCatalog::load(&path);
     held.attempted_at = 10_000_000;
+    held.save(&path).expect("saved");
+    assert!(
+        ModelCatalog::load(&path).refresh_due(now, MAX_AGE),
+        "an older build's attempt could not bring the facts it does not read"
+    );
+    held.attempted_version = FACTS_VERSION;
     held.save(&path).expect("saved");
 
     let reloaded = ModelCatalog::load(&path);
@@ -1175,4 +1209,45 @@ fn an_output_limit_is_a_fact_that_survives_the_cache_and_needs_agreement() {
     let path = dir.path().join("cache.json");
     catalog.save(&path).unwrap();
     assert_eq!(ModelCatalog::load(&path), catalog);
+}
+
+/// What it takes to set a provider up survives the cache, and one without a package that
+/// says what it speaks is not offered.
+#[test]
+fn a_provider_is_known_by_its_title_its_address_and_its_api() {
+    let body = r#"{
+        "plain": {"name": "Plain AI", "npm": "@ai-sdk/openai-compatible", "env": ["PLAIN_KEY"],
+            "api": "https://plain.test/v1", "models": {"m": {"limit": {"context": 5}}}},
+        "claude-like": {"npm": "@ai-sdk/anthropic", "env": ["A", 5, ""], "models": {}},
+        "odd": {"name": 5, "models": {}},
+        "sly": {"name": "Sly\u001b[2J", "npm": "x", "api": "https://a\u0007.test"}
+    }"#;
+    let catalog = ModelCatalog::from_catalog(body, 1).expect("a catalog");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = ModelCatalog::cache_path(dir.path());
+    catalog.save(&path).expect("it is kept");
+    let home = dir.path().display().to_string();
+    let env = BTreeMap::from([("SERVO_HOME".to_owned(), home)]);
+    for catalog in [catalog, ModelCatalog::kept(&env)] {
+        let known: Vec<_> = catalog.providers().collect();
+        let ids: Vec<&str> = known.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["claude-like", "plain", "sly"]);
+        let plain = known[1].1;
+        assert_eq!(plain.title, "Plain AI");
+        assert_eq!(plain.base_url.as_deref(), Some("https://plain.test/v1"));
+        assert_eq!(
+            (plain.api.as_str(), &plain.env[..]),
+            ("chat_completions", &["PLAIN_KEY".to_owned()][..])
+        );
+        assert_eq!(known[0].1.api, "messages");
+        assert_eq!(known[0].1.env, ["A"]);
+        assert_eq!(
+            (known[2].1.title.as_str(), &known[2].1.base_url),
+            ("sly", &None)
+        );
+    }
+    assert_eq!(
+        ModelCatalog::kept(&BTreeMap::new()),
+        ModelCatalog::default()
+    );
 }

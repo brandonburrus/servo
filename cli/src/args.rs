@@ -61,6 +61,7 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Worktree(WorktreeArgs),
     Permissions(PermissionsArgs),
+    Provider(ProviderArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     Doctor(DoctorArgs),
@@ -581,6 +582,49 @@ pub(crate) struct PermissionsArgs {
     pub json: bool,
 }
 
+/// `servo provider`: what to do with the providers the config names.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProviderArgs {
+    Ls,
+    Show {
+        name: String,
+    },
+    Add(ProviderAddArgs),
+    Rm {
+        name: String,
+    },
+    /// Say what an endpoint says about its models.
+    Test {
+        name: String,
+        /// Also send paid requests to find out what a model rejects.
+        probe: bool,
+    },
+}
+
+/// The provider `servo provider add` sets up.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProviderAddArgs {
+    /// A preset's name, or a URL.
+    pub provider: String,
+    pub name: Option<String>,
+    pub api: Option<String>,
+    pub model: Option<String>,
+    /// Whether new sessions start on `model`.
+    pub default: bool,
+    pub key: ProviderKey,
+    pub no_check: bool,
+}
+
+/// Where the key of a new provider comes from. It is never an argument, which every
+/// process on the machine can read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProviderKey {
+    /// The variable its preset names, when just one of them is set.
+    Found,
+    Env(String),
+    Stdin,
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
@@ -744,6 +788,12 @@ pub(crate) enum HelpTopic {
     WorktreeRm,
     Permissions,
     PermissionsCheck,
+    Provider,
+    ProviderLs,
+    ProviderShow,
+    ProviderAdd,
+    ProviderRm,
+    ProviderTest,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -1435,7 +1485,7 @@ pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Worktree(WorktreeArgs::Rm { name, yes }))
 }
 
-/// `servo permissions check "<command>" [--mode all|manual] [--json]`.
+/// `servo permissions check "<command>" [--mode all|auto|manual] [--json]`.
 pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut text = None;
     let mut mode = None;
@@ -1449,7 +1499,7 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let value = line.parser.value()?.into_string().ok();
                 let parsed = value.as_deref().and_then(PermissionMode::parse);
                 let parsed = parsed.ok_or_else(|| {
-                    Fail::new("--mode takes all or manual", "such as --mode manual")
+                    Fail::new("--mode takes all, auto, or manual", "such as --mode manual")
                 })?;
                 if mode.replace(parsed).is_some() {
                     return Err(Fail::new("--mode was given twice", "give it once"));
@@ -1474,6 +1524,142 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
         mode,
         json,
     }))
+}
+
+/// `servo provider test <name> [--probe]`.
+pub(crate) fn provider_test(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let example = "such as servo provider test openai; a provider is named under providers in \
+                   the config";
+    let mut name = None;
+    let mut probe = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("probe") => probe = true,
+            Value(value) if name.is_none() => {
+                name = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider's name has to be text", example))?,
+                );
+            }
+            Value(_) => return Err(Fail::new("provider test takes one provider", example)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| Fail::new("provider test needs a provider's name", example))?;
+    Ok(Command::Provider(ProviderArgs::Test { name, probe }))
+}
+
+/// `servo provider ls`.
+pub(crate) fn provider_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
+    match line.parser.next()? {
+        None => Ok(Command::Provider(ProviderArgs::Ls)),
+        Some(Short('h') | Long("help")) => Ok(Command::Help(line.verb.topic)),
+        Some(other) => Err(other.unexpected().into()),
+    }
+}
+
+/// `servo provider show|rm <name>`.
+pub(crate) fn provider_named(
+    line: &mut Line<'_>,
+    command: fn(String) -> ProviderArgs,
+) -> Result<Command, Fail> {
+    let hint = "servo provider ls lists them";
+    let mut name = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) if name.is_none() => {
+                name = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider's name has to be text", hint))?,
+                );
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(|| {
+        Fail::new(
+            format!("provider {} needs a provider's name", line.verb.name),
+            hint,
+        )
+    })?;
+    Ok(Command::Provider(command(name)))
+}
+
+/// `servo provider add <preset|url> [options]`.
+pub(crate) fn provider_add(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let example = "such as servo provider add anthropic; see servo provider add --help";
+    let mut provider = None;
+    let (mut name, mut api, mut model, mut key_env) = (None, None, None, None);
+    let (mut default, mut key_stdin, mut no_check) = (false, false, false);
+    while let Some(arg) = line.parser.next()? {
+        let (held, flag) = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("default") => {
+                default = true;
+                continue;
+            }
+            Long("key-stdin") => {
+                key_stdin = true;
+                continue;
+            }
+            Long("no-check") => {
+                no_check = true;
+                continue;
+            }
+            Long("name") => (&mut name, "--name"),
+            Long("api") => (&mut api, "--api"),
+            Long("model") | Short('m') => (&mut model, "--model"),
+            Long("key-env") => (&mut key_env, "--key-env"),
+            Value(value) if provider.is_none() => {
+                provider = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider has to be text", example))?,
+                );
+                continue;
+            }
+            Value(_) => return Err(Fail::new("provider add takes one provider", example)),
+            other => return Err(other.unexpected().into()),
+        };
+        let value = line.parser.value()?.into_string().ok();
+        let value = value.filter(|value| !value.trim().is_empty());
+        *held = Some(value.ok_or_else(|| Fail::new(format!("{flag} needs a value"), example))?);
+    }
+    let provider = provider
+        .filter(|provider: &String| !provider.trim().is_empty())
+        .ok_or_else(|| Fail::new("provider add needs a preset or a URL", example))?;
+    if default && model.is_none() {
+        return Err(Fail::new(
+            "--default needs the model new sessions start on",
+            "name it with --model",
+        ));
+    }
+    let key = match (key_env, key_stdin) {
+        (Some(_), true) => {
+            return Err(Fail::new(
+                "--key-env and --key-stdin cannot both say where the key is",
+                "keep one of them",
+            ));
+        }
+        (Some(variable), false) => ProviderKey::Env(variable),
+        (None, true) => ProviderKey::Stdin,
+        (None, false) => ProviderKey::Found,
+    };
+    Ok(Command::Provider(ProviderArgs::Add(ProviderAddArgs {
+        provider,
+        name,
+        api,
+        model,
+        default,
+        key,
+        no_check,
+    })))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -1814,8 +2000,9 @@ fn permission_mode(parser: &mut lexopt::Parser) -> Result<PermissionMode, Fail> 
         .and_then(PermissionMode::parse)
         .ok_or_else(|| {
             Fail::new(
-                "--permissions takes all or manual",
-                "all runs a command no entry decides, and manual asks about it",
+                "--permissions takes all, auto, or manual",
+                "all runs a command no entry decides, auto has a model review it, and manual \
+                 asks about it",
             )
         })
 }
@@ -3302,6 +3489,7 @@ Commands:
   usage [options]        Report the tokens and cost stored sessions used
   storage [options]      Show what stored sessions take on disk, or free some of it
   permissions <cmd>      Say what would decide a command here
+  provider <cmd>         Add, list, check, and remove model providers
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
@@ -3329,7 +3517,7 @@ Options:
                          typed there, so /name and !command work
       --permissions <mode>
                          With no command: start the session in permission mode
-                         `all` or `manual`
+                         `all`, `auto`, or `manual`
   -m, --model <model>    With no command: work on this model, as provider/model or
                          just model
       --effort <level>   With no command: work at this reasoning level, one the
@@ -3552,8 +3740,9 @@ Options:
                         permissions.approval.headless, else never)
       --permissions MODE
                         What happens to a command no entry in
-                        permissions.commands decides: `all` runs it, `manual`
-                        needs permission (default: permissions.mode, else all)
+                        permissions.commands decides: `all` runs it, `auto`
+                        has a model review it, `manual` needs permission
+                        (default: permissions.mode, else all)
       --on-ask ACTION   When a command needs permission, which nobody can give
                         here: `refuse` it and go on (the default), or `fail` the
                         run at the first one
@@ -3630,7 +3819,8 @@ Options:
       --effort <level>    Continue at this reasoning level, one the model supports;
                           --thinking is the same
       --permissions <mode>
-                          Continue in permission mode `all` or `manual`
+                          Continue in permission mode `all`, `auto`, or
+                          `manual`
   -p, --prompt <text>     Send this once the session is open, as if typed there
       --fork              Go on in a copy of the session, up to its last finished
                           turn, and leave the original as it is
@@ -4038,16 +4228,100 @@ Sub-commands:
 ";
 
 pub(crate) const PERMISSIONS_CHECK_HELP: &str = "\
-Usage: servo permissions check <command> [--mode all|manual] [--json]
+Usage: servo permissions check <command> [--mode all|auto|manual] [--json]
 
-Say whether this folder's config would allow, ask about, or deny <command>, then
-what decides each command and file in it. Nothing is run and no session starts.
+Say whether this folder's config would allow, review, ask about, or deny
+<command>, then what decides each command and file in it. Nothing is run and no session starts.
 Answers given in a session, hooks, and the sandbox are not covered. A tool of an
 MCP server is not asked what it does, so `manual` shows its command as asked.
+In `auto` nothing is sent to the reviewer.
 
 Options:
-  --mode <mode>   Decide in all or manual mode, over the configured one
+  --mode <mode>   Decide in all, auto, or manual mode, over the configured one
   --json          Print one JSON object
+";
+
+pub(crate) const PROVIDER_HELP: &str = "\
+Usage: servo provider <cmd>
+
+Model providers. Without a command, list them.
+
+Sub-commands:
+  ls                            List the providers in your config (alias: list)
+  show <name>                   Show how one is set up, without its key
+  add <preset|url> [options]    Add one, after checking its key
+  rm <name>                     Remove one, and its stored key (aliases: remove, delete)
+  test <name> [options]         Ask one for its models and show what is known of yours
+";
+
+pub(crate) const PROVIDER_LS_HELP: &str = "\
+Usage: servo provider ls
+
+List the providers in your config: the API each is asked over, where its key comes
+from, and whether it is there. The one new sessions start on is marked `default`.
+Aliases: `list`.
+";
+
+pub(crate) const PROVIDER_SHOW_HELP: &str = "\
+Usage: servo provider show <name>
+
+Show how a provider is set up: its preset, API, address, where its key comes from,
+how its prompt cache is used, and the models your config sets up for it. The key is
+never printed.
+";
+
+pub(crate) const PROVIDER_ADD_HELP: &str = "\
+Usage: servo provider add <preset|url> [options]
+
+Add a provider to your config. A preset brings the API, the address, and the variable
+its key is usually in:
+
+  anthropic, openai, google, xai, deepseek, mistral, moonshot, zai, zai-coding,
+  minimax, groq, cerebras, openrouter, vercel, opencode
+  ollama, lmstudio, and llamacpp for a server on this machine, which needs no key
+
+For any other provider give its URL, with --name and --api.
+
+The provider is asked for its models first, which costs nothing. When it cannot be
+reached or refuses the key, nothing is written and the command exits 1. Nothing is
+ever asked on the terminal, except for the key with --key-stdin.
+
+Options:
+  --name <name>      What to call it (default: the preset's name)
+  --api <api>        The API it speaks: chat_completions, messages, responses,
+                     generate_content, or interactions
+  -m, --model <id>   A model of it to set up
+  --default          Start new sessions on that model
+  --key-env <var>    Read the key from this environment variable
+  --key-stdin        Read the key from stdin and keep it in the keychain
+  --no-check         Add it without asking it anything
+";
+
+pub(crate) const PROVIDER_RM_HELP: &str = "\
+Usage: servo provider rm <name>
+
+Remove a provider from your config, with everything set under it, and its key from the
+keychain when no other provider uses it. Refused while one of the models in `model`
+is served by it.
+Aliases: `remove`, `delete`.
+";
+
+pub(crate) const PROVIDER_TEST_HELP: &str = "\
+Usage: servo provider test <name> [--probe]
+
+Ask the provider for its list of models, which costs nothing, and keep the list.
+Then show what is known about each model your config names for it, and who says so:
+your config, the provider's list, a probe, or the models.dev catalog. Starting a
+session never asks for the list.
+
+With --probe, also send short requests that the provider bills, to find out which
+effort levels and parameters a model rejects. Servo says how many before it sends
+them. What is rejected is kept and refused from then on. What is accepted is only
+shown, because a provider can accept something and ignore it. The model is the
+default one when this provider serves it, else the only one configured for it.
+
+Options:
+  --probe    Send the billed requests too
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\

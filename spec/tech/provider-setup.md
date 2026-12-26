@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Provider setup and backup models
-description: "The planned guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models."
+description: "The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and the planned backup models."
 tags: [spec, tech, providers, config, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,15 +9,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider setup and backup models
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Everything but [backup models](#backup-models) is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F103`, `F127`) · **Decisions**: [ADR-0053](../adr/0053-discover-models-and-capabilities.md), [ADR-0063](../adr/0063-provider-apis-and-thinking.md)
 
 Anyone should be able to use a model without editing a config file, and keep working when its
 provider is down. This spec covers setting a provider up, choosing a model, and switching to a
 backup. The [provider APIs](provider-apis.md) spec covers what goes over the wire.
-
-Setup is built after the provider APIs (`F9`) and model discovery (`F126`), so every preset below
-works and the model step has a list to show on the day setup ships.
 
 The owner approved the commands, flags, config keys, key bindings, and events below. A change
 to one goes back to the owner before it is built.
@@ -35,7 +32,7 @@ request.
 | `openai` | `responses` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
 | `anthropic` | `messages` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` |
 | `google` | `interactions` | `https://generativelanguage.googleapis.com/v1` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
-| `xai` | `responses` | `https://api.grok.com/v1` | `XAI_API_KEY` |
+| `xai` | `responses` | `https://api.x.ai/v1` | `XAI_API_KEY` |
 | `deepseek` | `chat_completions` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
 | `mistral` | `chat_completions` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
 | `moonshot` | `chat_completions` | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` |
@@ -46,17 +43,21 @@ request.
 | `cerebras` | `chat_completions` | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` |
 | `openrouter` | By model | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | `AI_GATEWAY_API_KEY` |
-| `opencode` | By model | One for each API | `OPENCODE_API_KEY` |
+| `opencode` | By model | `https://opencode.ai/inference/` with `openai/v1`, `anthropic/v1`, or `google/v1beta` | `OPENCODE_API_KEY` |
+| `opencode-go` | By model | The same under `https://opencode.ai/inference/go/` | `OPENCODE_API_KEY` |
 
-`zai` and `zai-coding` appear as one choice that asks which plan the key is for, because the
-keys do not work on each other's URL.
+`zai` and `zai-coding` are two choices, "Z.ai" and "Z.ai Coding Plan", because the keys do not
+work on each other's URL. `opencode` and `opencode-go`, "OpenCode" and "OpenCode Go", are two as well: the first is
+billed by use and the second is the subscription. OpenCode Go refuses a request without an
+`x-opencode-session` header, so Servo sends the session's ID in it, unless `headers` sets another value.
 
 **A gateway uses the API of the model's maker**, so a model keeps its own thinking and
 caching: Claude models use `messages`, GPT and Grok models use `responses`, and everything
 else uses `chat_completions`, open-weight models such as `openai/gpt-oss-120b` included.
 OpenCode decides for itself which API serves each model, for example Qwen over `messages` and
 Gemini over `generate_content`, each on its own URL. Its preset follows the catalog, which
-records that per model, and falls back to the rule above for a model the catalog lacks.
+records that per model. For a model the catalog lacks it asks Gemini over `generate_content`, and follows the
+rule above for the others.
 
 **A decision model** such as Jev can review commands but not hold a conversation. The `typesafe`
 preset for it, and how gateways serve them, are in
@@ -67,47 +68,47 @@ preset for it, and how gateways serve them, are in
 Each built-in provider brings its preferred API and a default prompt caching strategy, so that neither
 has to be known or set. Anthropic's API is `messages`, not `chat_completions`.
 
-The case that prompted it: an entry for `api.anthropic.com` with no `api` line speaks
-`chat_completions`. Requests succeed, but Claude caches nothing that way, and Servo does not say so.
-
 - **What the config says wins.** An `api` or `caching` beside `preset` replaces the default, like
   any other key.
 - **The preferred API stands in for `api`**, so [`api_by_model`](#in-config) still goes first: a
   glob that matches the model, then a configured `api`, then the provider's default.
 
-**Open questions**
-
-- What the caching strategy is for each provider, and whether it can depend on the model or the API.
-- Whether an entry with no `preset` gets these defaults when its `base_url` is a built-in
-  provider's, as in the case above. Until that is decided it keeps `chat_completions`.
+- **An entry with no `preset` and no `api` gets the same defaults** when its `base_url` is exactly a
+  built-in provider's. An error from the API that this chose names `"api": "chat_completions"` as the
+  way back.
+- **Caching follows the API and the model.** `messages` marks what to cache (`markers`), and so does
+  `chat_completions` for Claude and Qwen models behind a gateway. Everything else is `prefix`.
+- **OpenAI, xAI, Mistral, and Cerebras are sent the session's ID** as `prompt_cache_key`, so that the
+  provider finds the cache again. A key in `extra_body` replaces it, and `null` sends none.
 
 ### Local
 
-| Preset | Looked for at | API |
+| Preset | Base URL | API |
 |---|---|---|
-| `ollama` | `http://127.0.0.1:11434` | `chat_completions` |
-| `lmstudio` | `http://127.0.0.1:1234` | `chat_completions` |
-| `llamacpp` | `http://127.0.0.1:8080` | `chat_completions` |
+| `ollama` | `http://127.0.0.1:11434/v1` | `chat_completions` |
+| `lmstudio` | `http://127.0.0.1:1234/v1` | `chat_completions` |
+| `llamacpp` | `http://127.0.0.1:8080/v1` | `chat_completions` |
 
-Setup asks each address for its models, waiting at most 300 ms, only while setup is open, and
-only on this machine. A server that answers in the shape that preset expects is offered as
-running. None needs a key.
+Setup asks each for its models, waiting at most 300 ms, only while setup is open, and only on this
+machine. A server that answers in the shape that preset expects is offered as running. None needs a
+key, and none is sent one unless the entry names it.
 
 ### Everything else
 
-Searching in setup also finds the providers in the models.dev catalog, marked **untested**.
+Searching in setup also finds the providers in the models.dev catalog, marked
+**From models.dev**.
 Servo fills in the URL and key variable from there and uses `chat_completions`, or `messages`
-where the catalog says the provider speaks it. **Other** takes any URL and asks which API it
-speaks.
+where the catalog says the provider speaks it. **Another address** takes any URL and asks which
+API it speaks, what to call it, and whether it needs a key.
 
 The catalog is downloaded, so a wrong entry could send a key to the wrong place. Before the key
-is used, setup shows the host and the variable and asks for a yes. It also:
+is asked for, setup shows the whole address and asks for a yes. It also:
 
-- refuses a URL that is not HTTPS, except on this machine
+- leaves out a provider whose URL is not HTTPS, except on this machine
 - asks for each blank in a URL, such as the account in `https://${SNOWFLAKE_ACCOUNT}...`, and
   for the whole URL where the catalog has none
-- asks which variable holds the key when the catalog lists several, since some hold an account
-  name
+- lists the variables that are set when the catalog names several, since some hold an account
+  name, and never offers one that filled a blank
 
 ### In config
 
@@ -133,8 +134,8 @@ is used, setup shows the host and the variable and asks for a yes. It also:
   `backup` and `backup_switch` [below](#backup-models), as `model.permissions` is
   ([auto permissions](auto-permissions.md)) and unlike the model roles a project may set: a
   repository must not be able to choose where a conversation goes during an outage.
-- A provider with no `preset` keeps working as it does today, `chat_completions` included, unless
-  the open question on [defaults](#defaults-by-provider) changes that.
+- A provider with no `preset` speaks `chat_completions` unless its URL is a
+  [built-in provider's](#defaults-by-provider).
 - A provider's catalog facts and prices are looked up by its preset's catalog name, so
   renaming `anthropic` to `work` loses nothing.
 
@@ -145,27 +146,32 @@ The config file never holds a key, only `api_key_env` or `api_key_secret`.
 - When one of the preset's variables is set, setup offers to use it, and nothing is stored. When
   several are, it lists them, and the config names the chosen one.
 - A pasted key goes to the OS keychain as `provider/<name>`.
-- With no keychain, or with the `secrets` plugin off, setup names the variable to set and says
-  where it will be read from. It never falls back to a file.
+- With no keychain, or with the `secrets` plugin off, setup names the variable to set, or takes the
+  name of another. It never falls back to a file. It tries the keychain before it asks for a key, so
+  nobody pastes one that cannot be kept.
 - The key field shows how many characters it holds and nothing else. A key never reaches the
   transcript, prompt history, the log, or a command's arguments.
 
 ## Setup
 
-`servo` opens setup when no default model is configured. `/provider add` opens the same screen
-later.
+`servo` opens setup when no default model is configured, before it opens a session, and leaving it
+leaves Servo. `/provider add` opens the same screens later, and so does the last row of
+[the picker](#choosing-a-model).
 
 1. **Provider.** Presets, with a note on those whose variable is set or whose server is
    running. Typing searches.
 2. **Key.** Use the variable, or paste one. Skipped for a local server.
 3. **Check.** One free request that needs the key, described below.
-4. **Model.** The models that key can use, in the [picker](#choosing-a-model).
+4. **Model.** The models that key can use, in the [picker](#choosing-a-model). Skipped when the picker
+   opened setup, because it comes back with them.
 5. **Done.** The config is written, and the session starts on that model with no restart.
 
 - Nothing is written before the last step. `Esc` goes back a step, then leaves.
 - The write keeps the file's comments and order. If the file is not valid, setup says where
   and changes nothing.
-- When a default model already exists, setup asks before changing it.
+- In a session it asks whether the model is for this session, for new ones too, or for later.
+- What is typed before a step is on screen is dropped, because it may be a key and the prompt is
+  underneath.
 
 **Checking a key** sends no conversation and costs nothing. Most providers' model list needs
 the key. OpenRouter's and Vercel's do not, so their key and credit endpoints are used. For a
@@ -190,38 +196,62 @@ servo provider ls | show <name> | rm <name> | test <name> [--probe]
   another name.
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
-- `test` runs the check. `--probe` also sends the paid requests that
-  [ADR-0053](../adr/0053-discover-models-and-capabilities.md) allows, after saying how many.
-- `/provider` lists, and `/provider add|rm|test` match. A change applies to the open session at
-  once.
+- `test` asks the endpoint for its models, saves the list, and shows what is known of each
+  model the config names and who says so. An endpoint with no list passes. It exits 1 when the endpoint
+  fails or refuses the key, and 2 for a name that is not configured or a key that is not set.
+- `test --probe` also sends the paid requests that
+  [ADR-0053](../adr/0053-discover-models-and-capabilities.md) allows, after saying how many: a plain one,
+  one for each effort level nothing settles, one with a JSON schema, and one for each configured
+  `tool_choice`, `parallel_tool_calls`, and `seed` that `request_params` does not declare. It probes the
+  default model when the provider serves it, else the only one configured there, and otherwise asks for
+  one. Each asks for at most 16 tokens of output. Images and PDFs are not probed.
+- `/provider` lists, and `/provider add|rm|test` match. `rm` asks first, and refuses the provider of
+  the session's model. A change applies to the open session at once. During a turn the config is
+  changed, and Servo says to run `/reload`.
 - From a `bash` call, only `ls` and `show` run, and neither prints more of a key than where it
   comes from.
 
 ## Choosing a model
 
-`/model` with no argument opens a picker. `/model <name>` works as it does today.
+`/model` with no argument opens a picker over the whole band of the terminal. `/model <name>`
+switches without it. The owner approved it as a
+[drivable mock](https://claude.ai/artifact/7wrmXxj5QpCT4sh1ps1mcc).
 
 ```
-Models                                                  type to search
-
- anthropic
- > claude-opus-5-6      1M   $4.00 / $20.00    low medium [high] xhigh max
-   claude-haiku-5-5     1M   $0.10 /  $0.50    low medium high xhigh max
- ollama
-   qwen3.8:32b         40K   free              no levels
-
- Enter use   Left/Right effort   Ctrl+S use and make default   Ctrl+R refresh
+╭ Models ───────────────────────────────────── In use: anthropic/claude-opus-5-6 ╮
+│ / to search                                                                    │
+│ anthropic                                                                      │
+│ ● claude-opus-5-6                                            1M       $4 / $20 │
+│   claude-haiku-5-5                                           1M  $0.10 / $0.50 │
+│   9 more                                                                       │
+│                                                                                │
+│ + Add a provider                                                               │
+├────────────────────────────────────────────────────────────────────────────────┤
+│ anthropic/claude-haiku-5-5                                                     │
+│ Effort     [model's choice] low  medium  high  xhigh  max                      │
+│ Reads      Images and PDFs                                                     │
+│ Switching  Reads this conversation again, 142K tokens, about 1 cent            │
+╰ Prices: in / out per 1M tokens ────────────────────────────────────────────────╯
 ```
 
 - It lists the models each configured provider offers, from the listings
   [ADR-0053](../adr/0053-discover-models-and-capabilities.md#decision) caches. Opening it refreshes a list
-  that is over a day old, where the key was already read. A
-  provider that cannot list shows the catalog's models for it, marked as not confirmed.
+  that is over a day old, where the key was already read. A provider that cannot list shows the
+  catalog's models for it, or those the config names, and says which.
+- The list has the keyboard when it opens, here and in setup: the arrows or `j` and `k` move, and `/`
+  starts a search. `Esc` ends the search and stays on the row it found, then leaves.
+- `Enter` uses a model, `Ctrl+S` also makes it the default, `←` and `→` change its effort, and
+  `Ctrl+R` asks the providers again.
+- A provider that cannot be used has one row that says why: no key, a refused key, a server that is
+  not running, or no answer.
 - Models that the catalog says cannot call tools are left out, since Servo cannot work with
   them. Searching for one by name still finds it, with that reason.
-- An unknown window, price, or set of levels is left blank, not guessed.
-- Choosing applies between turns, as today. A model whose window is smaller than the
-  conversation is refused with both numbers.
+- An unknown window or price is left blank, and unknown effort levels are called unknown.
+- Choosing applies between turns. A model whose window is smaller than the conversation cannot be
+  chosen, and both numbers are shown.
+- The session answers what it offers (`SessionDriver::models`, `session.models` on the wire), because
+  a session in a process of its own is the one that knows its config and its conversation. The surface
+  draws it (`FrontendServices::pick_model`).
 
 ## Backup models
 
@@ -313,14 +343,20 @@ on the one the parent is using now, because the outage is still on.
 
 | Metric | Target | Measured by |
 |---|---|---|
-| Setup is ready to use | At most 400 ms, local servers included | End-to-end test |
-| The picker opens with 1,000 models | At most 100 ms from the cache | In-process test |
-| Starting with a provider set up | No new network request | End-to-end test |
+| Setup is ready to use | At most 400 ms, local servers included | By hand |
+| The picker opens with 1,000 models | At most 100 ms from the cache | By hand |
+| Starting with a provider set up | No new network request, except the wait below | By hand |
+
+**The first catalog is waited for.** A machine that has no models.dev catalog yet has no prices, windows, or effort
+levels, and cannot follow a gateway's own choice of API. So the check in the guided setup, and then the first session
+that a person opens, wait up to 3 seconds for it. One that takes longer goes on in the background, and a failed one is
+tried again the next day.
 
 ## Testing
 
-End-to-end tests with mock servers must cover every row. With the rows in
-[provider APIs](provider-apis.md#testing), they are the acceptance test for `F103`.
+The tests of the terminal surface, the host, and the core cover the cases of each row with mock
+servers. End-to-end tests take the first start, `/provider`, and the picker through the real binary.
+The row on backups belongs to `F127`.
 
 | Area | Cases |
 |---|---|
@@ -333,7 +369,7 @@ End-to-end tests with mock servers must cover every row. With the rows in
 
 ## Out of scope
 
-- **Azure OpenAI.** "Other" may reach some deployments, and is not tested for it.
+- **Azure OpenAI.** "Another address" may reach some deployments, and is not tested for it.
 - **Tools a provider runs itself**, such as its web search. They work outside `bash` and the
   owner's permissions.
 - **Signing in with a subscription.** Already deferred on the roadmap.

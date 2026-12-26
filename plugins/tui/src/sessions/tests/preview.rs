@@ -187,6 +187,7 @@ async fn what_is_said_next_is_followed() {
             text: "And the signup route".to_owned(),
         }],
         steered: false,
+        typed: None,
         queue_id: None,
     });
     surface.sees("And the signup route").await;

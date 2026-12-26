@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent visibility
-description: "The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+description: "The planned /diff and /cost screens and the cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
 tags: [spec, tech, tui, cli, notifications]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are the [events](#notifications), delays, and wording of notifications, and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). The rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). The rest is not (`F125`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -83,8 +83,8 @@ A comment is a note on one or more lines. Comments stay with the session until t
 or deleted, in memory only, and the file list shows how many each file has.
 
 `s` closes the screen and puts them in the prompt field as pasted text. Pasted text is never
-read for `@` mentions, `!`, or `/`, so a line of code or a file name cannot attach a file or
-run a command. Nothing is sent until the owner presses Enter:
+read for `@` mentions, `#` references, `!`, or `/`, so a line of code or a file name cannot
+attach a file, reference an issue, or run a command. Nothing is sent until the owner presses Enter:
 
 ```
 src/parser.rs:90
@@ -220,9 +220,10 @@ Servo can tell the owner that something happened while they are in another windo
 The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
 `detached`, for a session that nobody is attached to.
 
-Those that a terminal sends for the session it shows are planned (`F154`). The
+A terminal sends them for the session it shows. The
 [system notification](detached-sessions.md#while-nobody-is-attached) for a session that nobody is attached
-to is built, and has the same events, delays, and wording.
+to has the same events, delays, and wording, and follows `on` and `min_work_s` too. A host sends that only
+while no terminal shows its session, so the owner is told of a thing once. `method` is the terminal's alone.
 
 | Event | Fires when |
 |---|---|
@@ -242,6 +243,8 @@ to is built, and has the same events, delays, and wording.
   not the end of the work, and neither is the last agent ending, because its result starts
   another turn. Waiting for all of it gives one notification, at the end. Work whose last turn ended
   in an error gives `error` alone.
+- **Each terminal goes by its own focus.** One in the background tells the owner also of a session that
+  another terminal shows in front, because neither knows of the other.
 - **Only when the terminal is not in front.** Servo asks the terminal to report when it gains
   and loses focus. Terminals report only changes, so in one known to support this (Ghostty,
   kitty, WezTerm, and iTerm2) the owner counts as present until the first report. Anywhere
@@ -268,14 +271,15 @@ With `auto`, Servo uses the first that applies:
 |---|---|
 | kitty | OSC 99, with title and body |
 | Ghostty, WezTerm | OSC 777, with title and body |
-| iTerm2 | OSC 9, one line |
+| iTerm2 | OSC 9, one line: the fixed line, then the title |
 | tmux, or anything else | The bell |
 
-A terminal is recognized by `TERM_PROGRAM` or `TERM`, and `TERM` also arrives over SSH. It is
-never asked, because the reply would arrive as typed characters. tmux
+A terminal is recognized by `TERM`, which also arrives over SSH, and otherwise by `TERM_PROGRAM`, which
+a terminal can inherit from the one it was started in. It is never asked, because the reply would arrive as typed characters. tmux
 drops these sequences unless it is set to pass them through, and it shows a bell in its own
 way, so the bell is used there. An OSC 9 message never starts with a digit and a semicolon,
-which terminals read as a progress report.
+which terminals read as a progress report. A semicolon in a title becomes a comma in OSC 777, where it
+would end the title.
 
 With no terminal attached, [detached sessions](detached-sessions.md#while-nobody-is-attached) says
 how the owner is told. Otherwise, native macOS notifications wait for the desktop app. A
@@ -309,8 +313,8 @@ from standard input, when the task does not come from there.
 - **Only where the provider enforces it.** The schema goes with every request in the
   provider's own form, in strict mode, under the name `answer`. The run is refused before
   anything is stored or sent when the model is known not to support it, and also when nothing
-  says whether it does. A declaration in `capabilities.request_params` decides, and the
-  models.dev catalog where there is none
+  says whether it does. A declaration in `capabilities.request_params` decides, and where there is
+  none, one yes from the endpoint's saved model list or the models.dev catalog
   ([ADR-0053](../adr/0053-discover-models-and-capabilities.md)). The refusal names that key,
   where the owner can add `response_format`. When a fact is missing and the catalog is due to
   be fetched, the run waits for it once, so a first run on a new machine is not refused for
@@ -404,6 +408,9 @@ pub trait SpendingSource: Send + Sync {
   carries what the first line says, such as a turn whose end was not seen.
 - A run takes three options: `OpenOptions` has its limits and an output schema, and
   `CreateOpts::unsaved` is only for a new session.
+
+- `Presentation` has `notifications: Notifications`: `method` (`NotifyMethod`), `needs_you`, `error`,
+  `finished`, and `min_work_s`. `Notifications::notice` gives the `OwnerNotice` that an event is worth.
 
 Each is additive, and every struct and enum is open to new fields and variants.
 

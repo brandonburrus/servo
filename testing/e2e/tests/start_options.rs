@@ -270,6 +270,9 @@ fn the_sandbox_keeps_a_read_only_session_from_writing_to_the_project() {
 #[test]
 fn a_fork_goes_on_in_a_copy_also_of_a_session_that_is_running() {
     let work = Workspace::repo();
+    work.configure(&json!({"providers": {"mock": {"capabilities": {
+        "reasoning": {"efforts": ["low", "high"]},
+    }}}}));
     let mock = Mock::start(vec![
         to("first", says("one")),
         to("on the copy", says("two")),

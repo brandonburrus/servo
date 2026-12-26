@@ -59,11 +59,14 @@ pub(super) fn no_ending() -> ProviderError {
 /// be as a response. What the API says about itself wins over the status, because
 /// a gateway can answer with a status of its own. Quota and context length are left
 /// as they are: their codes already say so, and the retry and the meter read those.
-fn with_kind<D: Decoder>(mut error: Error) -> Error {
+fn with_kind(
+    mut error: Error,
+    named: impl Fn(Option<&str>, Option<&str>) -> Option<&'static str>,
+) -> Error {
     if error.is_quota() || error.is_context_length() {
         return error;
     }
-    let named = D::error_kind(error.error_type(), error.code());
+    let named = named(error.error_type(), error.code());
     let Error::Status {
         status, api_error, ..
     } = &mut error
@@ -120,23 +123,7 @@ pub(super) async fn send<D: Decoder>(
             },
         )
         .body(wire.body);
-    let response = tokio::select! {
-        biased;
-        () = cancel.cancelled() => return Err(cancelled()),
-        response = tokio::time::timeout(
-            timeouts.first_byte,
-            request.send(),
-        ) => match response {
-            Ok(response) => response.map_err(|error| transport(error, url, secrets))?,
-            Err(_) => {
-                return Err(ProviderError::Timeout(format!(
-                    "the endpoint sent no response headers within {}",
-                    duration_label(timeouts.first_byte)
-                ))
-                .into());
-            }
-        },
-    };
+    let response = headers(request, url, &cancel, secrets, timeouts.first_byte).await?;
     let status = response.status();
     let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
     if !status.is_success() {
@@ -147,30 +134,17 @@ pub(super) async fn send<D: Decoder>(
             body_timeout(deadline, timeouts.request),
         )
         .await?;
-        // A status alone does not say which URL earned it, and a 404 is
-        // almost always the URL. Name it here, where it is known.
-        let url = secrets.scrub(&servo_agent_sdk::redacted_url(url));
         let raw = String::from_utf8_lossy(&body);
         if let Some(deltas) = D::refusal(&raw, secrets) {
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok))));
         }
-        let parsed = serde_json::from_str::<Value>(&raw).ok();
-        let detail = parsed
-            .as_ref()
-            .and_then(|body| body.get("error")?.get("message")?.as_str())
-            .map(|message| error_excerpt(message, secrets))
-            .unwrap_or_else(|| error_excerpt(&raw, secrets));
-        let detail = detail.trim();
-        return Err(with_kind::<D>(Error::Status {
-            status: status.as_u16(),
-            message: match detail {
-                "" => url,
-                detail => format!("{url}: {detail}"),
-            },
+        return Err(status_error::<D>(
+            status.as_u16(),
             retry_after_ms,
-            // From the body as sent: redacting it as text can break its JSON.
-            api_error: D::api_error(status.as_u16(), &raw, secrets),
-        }));
+            &raw,
+            url,
+            secrets,
+        ));
     }
     if !stream {
         let body = read_body(
@@ -180,8 +154,8 @@ pub(super) async fn send<D: Decoder>(
             body_timeout(deadline, timeouts.request),
         )
         .await?;
-        let deltas =
-            D::body(&body).map_err(|error| redact_error(with_kind::<D>(error), secrets))?;
+        let deltas = D::body(&body)
+            .map_err(|error| redact_error(with_kind(error, D::error_kind), secrets))?;
         return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
             as BoxStream<'static, Result<ModelDelta>>);
     }
@@ -192,6 +166,113 @@ pub(super) async fn send<D: Decoder>(
             item.map(|item| (item, events))
         },
     )))
+}
+
+/// Send `request` and wait for the headers of its response.
+async fn headers(
+    request: reqwest::RequestBuilder,
+    url: &str,
+    cancel: &CancellationToken,
+    secrets: &EndpointSecrets,
+    limit: Duration,
+) -> Result<reqwest::Response> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(cancelled()),
+        response = tokio::time::timeout(limit, request.send()) => match response {
+            Ok(response) => response.map_err(|error| transport(error, url, secrets)),
+            Err(_) => Err(ProviderError::Timeout(format!(
+                "the endpoint sent no response headers within {}",
+                duration_label(limit)
+            ))
+            .into()),
+        },
+    }
+}
+
+/// The error for a response with a failure status and the body `raw`.
+fn failed(
+    status: u16,
+    url: &str,
+    raw: &str,
+    retry_after_ms: Option<u64>,
+    api_error: Option<Box<ApiError>>,
+    secrets: &EndpointSecrets,
+) -> Error {
+    // A status alone does not say which URL earned it, and a 404 is
+    // almost always the URL. Name it here, where it is known.
+    let url = secrets.scrub(&servo_agent_sdk::redacted_url(url));
+    let parsed = serde_json::from_str::<Value>(raw).ok();
+    let detail = parsed
+        .as_ref()
+        .and_then(|body| body.get("error")?.get("message")?.as_str())
+        .map_or_else(
+            || error_excerpt(raw, secrets),
+            |message| error_excerpt(message, secrets),
+        );
+    Error::Status {
+        status,
+        message: match detail.trim() {
+            "" => url,
+            detail => format!("{url}: {detail}"),
+        },
+        retry_after_ms,
+        api_error,
+    }
+}
+
+/// Send a JSON body and read the whole JSON answer, for an API that streams nothing.
+pub(super) async fn exchange(
+    request: reqwest::RequestBuilder,
+    url: &str,
+    body: Vec<u8>,
+    cancel: &CancellationToken,
+    secrets: &EndpointSecrets,
+    limit: Duration,
+) -> Result<Vec<u8>> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let request = request
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .body(body);
+    let response = headers(request, url, cancel, secrets, limit).await?;
+    let status = response.status();
+    let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
+    let body = read_body(
+        response,
+        cancel,
+        secrets,
+        body_timeout(Some(deadline), limit),
+    )
+    .await?;
+    if status.is_success() {
+        return Ok(body);
+    }
+    let raw = String::from_utf8_lossy(&body);
+    let api_error = api_error_of(&raw, secrets);
+    let error = failed(
+        status.as_u16(),
+        url,
+        &raw,
+        retry_after_ms,
+        api_error,
+        secrets,
+    );
+    Err(with_kind(error, |_, _| None))
+}
+
+/// The error for a response with a failure `status`, whose body is `raw`.
+pub(super) fn status_error<D: Decoder>(
+    status: u16,
+    retry_after_ms: Option<u64>,
+    raw: &str,
+    url: &str,
+    secrets: &EndpointSecrets,
+) -> Error {
+    // From the body as sent: redacting it as text can break its JSON.
+    let api_error = D::api_error(status, raw, secrets);
+    let error = failed(status, url, raw, retry_after_ms, api_error, secrets);
+    with_kind(error, D::error_kind)
 }
 
 /// One streamed reply, read an event at a time.
@@ -397,7 +478,10 @@ impl<D: Decoder> Events<D> {
     /// Hand the reader one failure, and remember that it has been told.
     fn fail(&mut self, error: impl Into<Error>) {
         self.failed = true;
-        let error = self.failure(redact_error(with_kind::<D>(error.into()), &self.secrets));
+        let error = self.failure(redact_error(
+            with_kind(error.into(), D::error_kind),
+            &self.secrets,
+        ));
         self.ready.push_back(Err(error));
     }
 
@@ -616,7 +700,7 @@ fn is_bidi_control(c: char) -> bool {
 /// Map a transport failure onto the kind the retry wrapper understands. The words
 /// are the client's and not the endpoint's, so `url`, the one the request was sent
 /// to, is named as a status failure names it.
-fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecrets) -> Error {
+pub(super) fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecrets) -> Error {
     let error = error.without_url();
     let text = format!(
         "{} for url ({})",
@@ -736,7 +820,12 @@ pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String
 
 /// Redact every error string while keeping the variant, status, and pacing.
 pub(super) fn redact_error(error: Error, secrets: &EndpointSecrets) -> Error {
-    let clean = |text: &str| redact_error_text(secrets, text);
+    clean_error(error, |text| redact_error_text(secrets, text))
+}
+
+/// Replace every string of an error with what `clean` makes of it, while keeping the
+/// variant, status, and pacing.
+pub(super) fn clean_error(error: Error, clean: impl Fn(&str) -> String) -> Error {
     match error {
         Error::Connect(text) => Error::Connect(clean(&text)),
         Error::Timeout(text) => Error::Timeout(clean(&text)),

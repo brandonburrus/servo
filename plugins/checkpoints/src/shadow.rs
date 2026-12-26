@@ -212,6 +212,11 @@ const ROWS_REF: &str = "refs/servo/checkpoints";
 /// held can go.
 pub(crate) const PRUNE_DUE: &str = "prune-due";
 
+/// The file in the shadow that holds the number of the last row recorded before
+/// the owner's latest message. It is in the repository so that a history that
+/// starts over takes it along.
+const MESSAGE_FILE: &str = "servo-message";
+
 /// What a label becomes when nothing is left of it.
 const UNLABELLED: &str = "(unlabelled)";
 
@@ -718,6 +723,28 @@ impl Shadow {
         Ok(self.snapshot_locked(&spec)?.recorded.map(|(row, _)| row))
     }
 
+    /// Note that the owner has just spoken: the next row recorded is the way back
+    /// to here, and it is kept until they speak again.
+    pub(crate) fn mark_message(&self) -> Result<(), Refusal> {
+        let _guard = self.guard();
+        let last = self.row_refs()?.last().map_or(0, |(seq, _)| *seq);
+        write_if_changed(&self.message_file(), last.to_string().as_bytes()).map(drop)
+    }
+
+    fn message_file(&self) -> PathBuf {
+        self.plugin_dir.join("repo").join(MESSAGE_FILE)
+    }
+
+    /// The first of `refs` recorded since the owner's latest message.
+    fn first_since_message(&self, refs: &[(u64, String)]) -> Option<u64> {
+        let last: u64 = fs::read_to_string(self.message_file())
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        refs.iter().map(|(seq, _)| *seq).find(|seq| *seq > last)
+    }
+
     /// The kept restore points, newest first.
     ///
     /// One `for-each-ref` reads every row, whatever their number: a session can
@@ -942,6 +969,84 @@ impl Shadow {
         Ok(self.repo.run(&["write-tree"])?.trim().to_owned())
     }
 
+    /// Whether the newest state holds each of `paths` as it is now, and the next one
+    /// would hold what is written there: none is skipped by a rule, in a nested
+    /// repository, or a folder with something in it that is.
+    ///
+    /// It asks git and does not repeat its rules, except that a tracked file an ignore
+    /// rule also names counts as skipped, as it is by [`Shadow::capture`].
+    pub(crate) fn holds(&self, paths: &[PathBuf]) -> Result<bool, Refusal> {
+        let _guard = self.guard();
+        let mut args = vec!["ls-files", "--others", "--modified", "-z", "--"];
+        let mut specs = Vec::new();
+        let mut ruled = Vec::new();
+        for path in paths {
+            let Some(name) = self.name_in_root(path) else {
+                return Ok(false);
+            };
+            // A path that is not there yet may become a folder, and some rules are
+            // for folders alone.
+            let absent = self.root.join(&name).symlink_metadata().is_err();
+            for ending in ["\0", "/\0"].iter().take(1 + usize::from(absent)) {
+                ruled.extend_from_slice(name.as_bytes());
+                ruled.extend_from_slice(ending.as_bytes());
+            }
+            specs.push(format!(":(literal){name}"));
+        }
+        args.extend(specs.iter().map(String::as_str));
+        // A command waits for this, so git is asked for everything at once.
+        let (head, changed, matched) = std::thread::scope(|scope| {
+            let head = scope.spawn(|| self.head());
+            let changed = scope.spawn(|| self.repo.output(&args, b""));
+            let matched = self
+                .repo
+                .output(&["check-ignore", "--no-index", "-z", "--stdin"], &ruled);
+            (head.join(), changed.join(), matched)
+        });
+        let broken = |_| Refusal::new("asking git broke down");
+        if head.map_err(broken)??.is_none() || !changed.map_err(broken)??.bytes()?.is_empty() {
+            return Ok(false);
+        }
+        // It fails when no rule matches, and says why only when something is wrong.
+        let matched = matched?;
+        Ok(!matched.success && matched.stdout.is_empty() && matched.stderr.trim().is_empty())
+    }
+
+    /// `path` from the root, with the links before its last part followed. `None` for
+    /// the root itself, for what is outside it, and for what git keeps to itself.
+    fn name_in_root(&self, path: &Path) -> Option<String> {
+        let mut parent = path.parent()?;
+        let mut missing = vec![path.file_name()?];
+        let real = loop {
+            match fs::canonicalize(parent) {
+                Ok(real) => break real,
+                // A link to nothing is not a folder still to be made.
+                Err(_) if parent.symlink_metadata().is_ok() => return None,
+                Err(_) => {
+                    missing.push(parent.file_name()?);
+                    parent = parent.parent()?;
+                }
+            }
+        };
+        let mut at = real;
+        at.extend(missing.into_iter().rev());
+        let name = at.strip_prefix(&self.root).ok()?.to_owned();
+        let inner = |part: std::path::Component<'_>| match part {
+            std::path::Component::Normal(part) => !part.eq_ignore_ascii_case(".git"),
+            _ => false,
+        };
+        if name.as_os_str().is_empty() || !name.components().all(inner) {
+            return None;
+        }
+        let nested = at
+            .ancestors()
+            .take_while(|folder| *folder != self.root)
+            .any(|folder| folder.join(".git").symlink_metadata().is_ok());
+        (!nested)
+            .then(|| name.to_str().map(str::to_owned))
+            .flatten()
+    }
+
     fn head(&self) -> Result<Option<Head>, Refusal> {
         let line = self
             .repo
@@ -1016,7 +1121,9 @@ impl Shadow {
 
     /// Make a row whose before state is `before_tree` and after state is
     /// `after_tree`, move the newest state to it, and drop the oldest rows
-    /// beyond the history this shadow keeps.
+    /// beyond the history this shadow keeps. The first row since the owner's
+    /// latest message stays beside them, so a long run can always be taken back
+    /// to where they left it.
     ///
     /// A row is two commits, the before state with no parent and the after state
     /// on top of it, and the ref names the second. Dropping a row deletes its ref
@@ -1065,12 +1172,17 @@ impl Shadow {
             row_ref(seq),
             head.commit
         );
-        let dropped = (refs.len() + 1).saturating_sub(self.max_history.max(1));
-        for (old_seq, commit) in refs.iter().take(dropped) {
-            commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+        let beyond = (refs.len() + 1).saturating_sub(self.max_history.max(1));
+        let kept = self.first_since_message(&refs);
+        let mut dropped = false;
+        for (old_seq, commit) in refs.iter().take(beyond) {
+            if Some(*old_seq) != kept {
+                commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+                dropped = true;
+            }
         }
         self.update_refs(&commands)?;
-        if dropped > 0 {
+        if dropped {
             // The refs have moved, so the row stands whatever happens here. A
             // marker that cannot be written only leaves the dropped rows' content
             // on disk until a later drop writes it.

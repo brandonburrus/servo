@@ -156,6 +156,7 @@ async fn attended<'a>(
         stopped: false,
         enter_again: false,
         listening: Listening::default(),
+        telling: Telling::default(),
         dirty: false,
         arrived: false,
         resized: false,
@@ -418,7 +419,7 @@ async fn the_mode_key_moves_the_session_and_the_status_row_together() {
     let fake = Arc::new(FakeSession::new(fold).with_permissions(report));
     let mut session: Arc<dyn SessionHandle> = fake.clone();
     let mut attended = attended(&mut session, None).await;
-    for mode in [PermissionMode::Manual, PermissionMode::All] {
+    for mode in PermissionMode::MODES.map(PermissionMode::next) {
         attended
             .act(Action::CyclePermissions)
             .await

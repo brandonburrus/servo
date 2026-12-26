@@ -36,8 +36,9 @@ Picking a row does not restore anything yet. Servo asks **Restore the files to
 before this change?** in a list that starts on **Keep**. Pick **Restore** to go
 ahead. **Keep** and `Esc` change nothing.
 
-The list holds at most `checkpoints.max_history` rows, 50 by default. Older ones
-have been dropped and cannot be restored. When Servo removed a session's older
+The list holds at most `checkpoints.max_history` rows, 50 by default, and the
+first one after your latest message. Older ones have been dropped and cannot be
+restored. When Servo removed a session's older
 points [to free disk space](/reference/commands/storage/), the title of the list
 says so.
 

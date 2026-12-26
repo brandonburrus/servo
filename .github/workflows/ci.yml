@@ -246,13 +246,13 @@ jobs:
   # other, and its own cache keeps those builds out of the `Test` job's target
   # directory.
   e2e:
-    name: End-to-end (${{ matrix.part }} of 2)
+    name: End-to-end (${{ matrix.part }} of 3)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -272,7 +272,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       - name: Run end-to-end tests
-        run: task test:e2e -- --no-fail-fast --partition slice:${{ matrix.part }}/2
+        run: task test:e2e -- --no-fail-fast --partition slice:${{ matrix.part }}/3
 
   # Required on `main`, as the job `Test` is.
   e2e-passed:
@@ -282,7 +282,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check that both halves passed
+      - name: Check that every part passed
         env:
           RESULT: ${{ needs.e2e.result }}
         run: test "$RESULT" = success

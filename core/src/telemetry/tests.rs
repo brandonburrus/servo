@@ -311,6 +311,7 @@ impl EventSink for Recorder {
 fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
     trace.observe(&EventPayload::from(session_created("sess-1")));
     trace.observe(&EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg-0"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: format!("USER_{suffix}"),
@@ -692,6 +693,7 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
     {
         let mut trace = session.lock().unwrap();
         let user = |id: &str, text: &str, steered: bool| EventPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(id),
             content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
             steered,
@@ -750,6 +752,7 @@ async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
         let mut trace = session.lock().unwrap();
         trace.observe(&session_created("sess-late").into());
         trace.observe(&EventPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg-late"),
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
@@ -809,6 +812,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
         let mut trace = session.lock().unwrap();
         trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg-0"),
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: format!("USER_VISIBLE {message}"),

@@ -74,6 +74,8 @@ mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
 #[cfg(feature = "plugin")]
+mod offers;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -88,9 +90,13 @@ mod prompt;
 #[cfg(feature = "plugin")]
 mod provider;
 #[cfg(feature = "plugin")]
+mod providers;
+#[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
 pub mod resume;
+#[cfg(feature = "plugin")]
+mod review;
 #[cfg(feature = "plugin")]
 mod sandbox;
 #[cfg(feature = "schema")]
@@ -145,7 +151,9 @@ pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
 #[cfg(feature = "protocol")]
-pub use attention::{AttentionKind, OwnerNeed, OwnerNotice, OwnerNotices, Standing};
+pub use attention::{
+    AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
+};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
@@ -212,6 +220,10 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, split_mentions};
+#[cfg(feature = "plugin")]
+pub use offers::{
+    ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
+};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
@@ -228,16 +240,17 @@ pub use paths::{
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, ProjectMode,
+    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
+    ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredDictation, RegisteredExecutor, RegisteredExternalCommand,
-    RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry,
-    SettingsLayer,
+    RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation, RegisteredExecutor,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
+    RegisteredProvider, RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore,
+    RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
@@ -248,7 +261,21 @@ pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]
-pub use provider::{EndpointSecrets, Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+pub use provider::{
+    EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
+    redacted_url, secret_header_values,
+};
+#[cfg(feature = "plugin")]
+pub use providers::{
+    ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
+};
+#[cfg(feature = "plugin")]
+pub use review::{
+    Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
+    FlagEntry, OwnerRefusal, Probabilities, Question, REVIEW_PURPOSE, Review, ReviewPlace,
+    ReviewRequest, ReviewedScript, Reviewer, Said, Speaker, UndoCheck,
+};
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,

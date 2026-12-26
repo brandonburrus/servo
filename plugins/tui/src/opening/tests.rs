@@ -241,11 +241,20 @@ impl Desk {
     }
 
     fn with(start: FrontendStart) -> Self {
-        Self::on(start, None)
+        Self::on(start, None, None)
     }
 
-    /// A desk whose host has `library`.
-    fn on(start: FrontendStart, library: Option<Arc<FakeLibrary>>) -> Self {
+    /// The same on a host that can set providers up.
+    pub(crate) fn over(start: FrontendStart, providers: Option<Arc<dyn ProviderAdmin>>) -> Self {
+        Self::on(start, None, providers)
+    }
+
+    /// A desk whose host has `library` and can set `providers` up.
+    fn on(
+        start: FrontendStart,
+        library: Option<Arc<FakeLibrary>>,
+        providers: Option<Arc<dyn ProviderAdmin>>,
+    ) -> Self {
         let host = Arc::new(Host::default());
         let (typed, mut keys) = mpsc::unbounded_channel();
         let mut app = blank(&start, Keymap::default(), History::at(None));
@@ -259,6 +268,9 @@ impl Desk {
         if let Some(library) = library {
             offers = offers.with_library(library);
         }
+        if let Some(providers) = &providers {
+            offers = offers.with_providers(Arc::clone(providers));
+        }
         let shared = Arc::new(Shared::detached_with(app, offers));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
         shared.read_with(Keyboard::reading(Some(keys)));
@@ -267,6 +279,7 @@ impl Desk {
             sessions: Arc::clone(&host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(&host) as Arc<dyn SessionControl>),
             surfaces: Some(Arc::clone(&host) as Arc<dyn SessionSurfaces>),
+            providers,
         };
         let running = tokio::spawn(crate::frontend::show(
             Arc::clone(&shared),
@@ -741,6 +754,48 @@ async fn lines_sent_before_a_start_that_fails_or_is_declined_are_kept_to_recall(
             "{name}"
         );
     }
+}
+
+/// The first throws the draft away, as it does in a session, and says what the next does.
+/// The host never answers here, so nothing else ends the start.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_a_start_that_does_not_end() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("hello");
+    desk.draft_is("hello").await;
+
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("Checking project trust, press Ctrl+C again to quit")
+        .await;
+    assert_eq!(desk.shared.app().input.text(), "");
+
+    // Somebody who goes on writing did not ask to leave.
+    desk.writes("more");
+    desk.until("said no longer", |desk| !desk.screen().contains("again"))
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.press(
+        KeyCode::Modifier(crossterm::event::ModifierKeyCode::LeftControl),
+        KeyModifiers::CONTROL,
+    );
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
+/// A draft that comes between, or anything else that takes the key, holds nobody.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_whatever_the_first_was_taken_for() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("one");
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.pastes("two");
+    desk.draft_is("two").await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
 }
 
 /// Somebody who leaves on purpose has let go of what they had sent.
@@ -1977,6 +2032,7 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
             sessions: Arc::clone(host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(host) as Arc<dyn SessionControl>),
             surfaces: None,
+            providers: None,
         };
         let nowhere = nowhere.clone();
         async move {
@@ -2080,7 +2136,7 @@ fn two_sessions() -> Arc<FakeLibrary> {
 
 /// A desk with a session on it and others to go to.
 async fn among_others() -> Desk {
-    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()));
+    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None);
     desk.shared.replace_slash_commands(Vec::new());
     desk.host.goes_on();
     desk.ready().await;
@@ -2173,7 +2229,7 @@ async fn leaving_the_list_leaves_the_session_as_it_was() {
 /// A line sent behind `/sessions` while the session was still opening was not meant for it.
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_the_list_is_not_sent_to_the_session_under_it() {
-    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()));
+    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None);
     desk.shared.replace_slash_commands(Vec::new());
     desk.sends("/sessions");
     desk.sends("then this");
@@ -2234,7 +2290,7 @@ fn at_the_list() -> FrontendStart {
 /// Nothing is opened before the person has picked it.
 #[tokio::test(start_paused = true)]
 async fn a_start_at_the_list_opens_the_session_that_is_picked() {
-    let desk = Desk::on(at_the_list(), Some(two_sessions()));
+    let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
     desk.shows("Docs search").await;
     settled().await;
     assert!(!desk.host.open.asked() && !desk.host.startup.asked());
@@ -2273,7 +2329,7 @@ async fn a_start_at_the_list_can_be_left_with_no_session() {
         (KeyCode::Esc, KeyModifiers::NONE),
         (KeyCode::Char('c'), KeyModifiers::CONTROL),
     ] {
-        let desk = Desk::on(at_the_list(), Some(two_sessions()));
+        let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
         desk.shows("Docs search").await;
         desk.press(code, held);
         let host = Arc::clone(&desk.host);
@@ -2285,7 +2341,7 @@ async fn a_start_at_the_list_can_be_left_with_no_session() {
 /// The session comes after they have left, and goes on without them.
 #[tokio::test(start_paused = true)]
 async fn leaving_while_one_is_opened_lets_go_of_it() {
-    let desk = Desk::on(at_the_list(), Some(two_sessions()));
+    let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
     desk.shows("Docs search").await;
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.until("asked for", |desk| desk.host.open.asked()).await;

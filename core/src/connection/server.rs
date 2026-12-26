@@ -17,9 +17,9 @@ use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Complete,
     Data, DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
     Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place, ReadData, ReadDetail,
-    Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
-    SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
-    TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    ReadModels, Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set,
+    ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop,
+    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
@@ -894,11 +894,12 @@ impl Served {
                 self.run(id, params, |sent: SendInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let input = files
+                    let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
                         .with_front(sent.front)
                         .with_from(sent.from);
+                    input.typed = sent.typed;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -910,10 +911,11 @@ impl Served {
                 self.run(id, params, |sent: SteerInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let input = files
+                    let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
                         .with_from(sent.from);
+                    input.typed = sent.typed;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1047,6 +1049,9 @@ impl Served {
             }
             ReadData::METHOD => self.run(id, params, |asked: ReadData| async move {
                 read_data(session, asked).await
+            }),
+            ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
+                session.models(asked.refresh).await
             }),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             Leave::METHOD => {
