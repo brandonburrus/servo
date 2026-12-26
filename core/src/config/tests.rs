@@ -7617,3 +7617,21 @@ fn changed_lines_are_tinted_until_the_user_config_says_no() {
         error.problem()
     );
 }
+
+#[test]
+fn only_the_user_config_says_what_plain_servo_opens() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let list = r#"{"tui": {"start": "sessions"}}"#;
+    assert_eq!(read("{}", "{}").expect("the default").start, TuiStart::New);
+    let start = read(list, "{}").expect("the owner's word").start;
+    assert_eq!(start, TuiStart::Sessions);
+    let refused = read(r#"{"tui": {"start": "last"}}"#, "{}").expect_err("no such start");
+    assert!(refused.hint().contains("new or sessions"), "{refused:?}");
+    let refused = read("{}", list).expect_err("a project may not set it");
+    let only = "tui.start, which only user config may set";
+    assert!(refused.problem().contains(only), "{refused:?}");
+}
