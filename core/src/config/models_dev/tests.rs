@@ -723,6 +723,34 @@ fn a_cache_from_before_facts_loads_with_its_windows_and_asks_for_one_refresh() {
     assert!(old.refresh_due(now, MAX_AGE), "nobody tried yet today");
 }
 
+/// A cache from the build before the effort levels has facts, and still asks for
+/// the ones it lacks, until a refresh.
+#[test]
+fn a_cache_with_fewer_facts_keeps_them_and_asks_for_a_refresh() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = ModelCatalog::cache_path(dir.path());
+    let now = UNIX_EPOCH + Duration::from_secs(2_000);
+    facts_cache().save(&path).expect("saved");
+    let mut cache: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+    cache
+        .as_object_mut()
+        .expect("an object")
+        .remove("facts_version")
+        .expect("this build writes one");
+    std::fs::write(&path, cache.to_string()).expect("written");
+
+    let older = ModelCatalog::load(&path);
+
+    assert_eq!(older.facts("deepseek", "r1").tool_call, Some(true));
+    assert!(older.is_stale(now, MAX_AGE));
+    older.save(&path).expect("saved");
+    assert!(
+        ModelCatalog::load(&path).is_stale(now, MAX_AGE),
+        "saving it again does not make it complete"
+    );
+}
+
 #[test]
 fn recording_an_attempt_does_not_pass_an_old_cache_off_as_having_facts() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -732,6 +760,12 @@ fn recording_an_attempt_does_not_pass_an_old_cache_off_as_having_facts() {
 
     let mut held = ModelCatalog::load(&path);
     held.attempted_at = 10_000_000;
+    held.save(&path).expect("saved");
+    assert!(
+        ModelCatalog::load(&path).refresh_due(now, MAX_AGE),
+        "an older build's attempt could not bring the facts it does not read"
+    );
+    held.attempted_version = FACTS_VERSION;
     held.save(&path).expect("saved");
 
     let reloaded = ModelCatalog::load(&path);
@@ -1153,4 +1187,26 @@ fn a_save_that_cannot_replace_the_target_reports_it_and_leaves_no_temp_file() {
         })
         .collect();
     assert_eq!(left, ["models-dev.json"]);
+}
+
+#[test]
+fn an_output_limit_is_a_fact_that_survives_the_cache_and_needs_agreement() {
+    let text = r#"{
+        "anthropic": {"models": {"claude": {"limit": {"context": 1000000, "output": 128000}},
+                                 "bare": {"limit": {"context": 1000000}}}},
+        "gateway": {"models": {"claude": {"limit": {"output": 64000}},
+                               "solo": {"limit": {"output": 32000}}}}
+    }"#;
+    let catalog = ModelCatalog::from_catalog(text, 1).unwrap();
+    let limit = |provider: &str, model: &str| catalog.facts(provider, model).max_output_tokens;
+    assert_eq!(limit("anthropic", "claude"), Some(128_000));
+    assert_eq!(limit("anthropic", "bare"), None);
+    // Another name for the provider gets only what every listing agrees on.
+    assert_eq!(limit("mine", "claude"), None);
+    assert_eq!(limit("mine", "solo"), Some(32_000));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.json");
+    catalog.save(&path).unwrap();
+    assert_eq!(ModelCatalog::load(&path), catalog);
 }

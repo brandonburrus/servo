@@ -63,10 +63,10 @@ pub use event::{
 pub use hook::{HookPoint, ModelRef, SessionView};
 pub use log::{LogReadError, visit_committed};
 pub use message::{
-    AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
-    ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho, ReasoningEffort,
-    ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage, WireRequest,
-    outside_words,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
+    ModelReply, ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho,
+    ReasoningEffort, ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage,
+    WireRequest, outside_words,
 };
 pub use permission::{
     AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess,

@@ -88,7 +88,10 @@ See [/undo](/reference/slash-commands/undo/) for the list, report, and refusals.
 - Servo keeps the last 50 restore points by default. `checkpoints.max_history`
   takes a number from 1 to 1000. Older points are dropped when the cap is
   reached.
-- The cap counts changes, not bytes.
+- The cap counts changes, not bytes. Servo removes the restore points of sessions
+  you have not used for 30 days to
+  [save disk space](/docs/use/sessions/#limit-what-sessions-take-on-disk), and
+  `/undo` says so.
 - The first look reads every file your checkout does not ignore, so a very large
   checkout can take a while.
 - A fork starts with no checkpoints from its source. A resumed session keeps its

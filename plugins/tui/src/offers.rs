@@ -9,8 +9,8 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
     CommandDoc, Completion, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
-    PluginAdmin, Result, SessionControl, SessionHandle, Sessions, SlashCommandEntry, SwitchTo,
-    Switched, WorktreeAdmin,
+    PluginAdmin, Result, SessionControl, SessionHandle, Sessions, SlashCommandEntry, StorageAdmin,
+    SwitchTo, Switched, WorktreeAdmin,
 };
 
 use crate::menu::{Candidate, Kind, Offered};
@@ -140,6 +140,10 @@ impl FrontendServices for Reading {
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.host.worktrees()
+    }
+
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.host.storage()
     }
 
     async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {

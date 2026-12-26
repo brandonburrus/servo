@@ -18,9 +18,9 @@ use crate::args::Resume;
 use crate::plugins;
 
 use super::{
-    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
-    models_dev_refresh, scan, settle_below, settle_descendants, settle_refresh_within, spec,
-    workspace,
+    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, ignored_effort_warnings,
+    lock, missing, models_dev_refresh, scan, settle_below, settle_descendants,
+    settle_refresh_within, spec, workspace,
 };
 
 fn id() -> SessionId {
@@ -209,6 +209,82 @@ async fn a_reasoning_effort_in_extra_body_is_warned_about() {
         "{:?}",
         built.warnings
     );
+}
+
+#[test]
+fn an_effort_is_warned_about_where_the_api_would_read_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let warned = |api: &str, extra_body: &str| {
+        let config = format!(
+            r#"{{"model": {{"default": "mine/m"}}, "providers": {{"mine": {{
+                "api": "{api}", "base_url": "http://localhost/v1", "api_key_env": "PATH",
+                "extra_body": {extra_body}}}}}}}"#
+        );
+        ignored_effort_warnings(&prepared_with(dir.path(), &config).config.providers)
+            .into_iter()
+            .map(|warning| {
+                let (key, _) = warning
+                    .message
+                    .split_once(" is ignored")
+                    .expect("what is ignored");
+                key.to_owned()
+            })
+            .collect::<Vec<String>>()
+    };
+    for (api, setting, nested) in [
+        (
+            "messages",
+            "output_config.effort",
+            r#""output_config": {"effort": "high"}"#,
+        ),
+        (
+            "responses",
+            "reasoning.effort",
+            r#""reasoning": {"effort": "high"}"#,
+        ),
+        (
+            "generate_content",
+            "generationConfig.thinkingConfig.thinkingLevel",
+            r#""generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}"#,
+        ),
+        (
+            "interactions",
+            "generation_config.thinking_level",
+            r#""generation_config": {"thinking_level": "high"}"#,
+        ),
+    ] {
+        let setting = format!("providers.mine.extra_body.{setting}");
+        assert_eq!(
+            warned(api, &format!("{{{nested}}}")),
+            std::slice::from_ref(&setting)
+        );
+        assert_eq!(
+            warned(api, &format!(r#"{{"reasoning_effort": "high", {nested}}}"#)),
+            [
+                "providers.mine.extra_body.reasoning_effort".to_owned(),
+                setting
+            ]
+        );
+        // Sent as it is to an API that has no such field of its own.
+        assert!(warned("chat_completions", &format!("{{{nested}}}")).is_empty());
+    }
+    for (api, nothing_dropped) in [
+        ("messages", "{}"),
+        ("messages", r#"{"output_config": {"format": null}}"#),
+        ("responses", r#"{"reasoning": null}"#),
+        ("responses", r#"{"reasoning": {"summary": null}}"#),
+        ("responses", r#"{"reasoning": {"effort": null}}"#),
+        (
+            "generate_content",
+            r#"{"generationConfig": {"thinkingConfig": {"thinkingBudget": 1024}}}"#,
+        ),
+        (
+            "interactions",
+            r#"{"generation_config": {"thinking_summaries": "none"}}"#,
+        ),
+    ] {
+        assert!(warned(api, nothing_dropped).is_empty(), "{nothing_dropped}");
+    }
 }
 
 /// A session that has already run, so a resume has a log to pick up.
@@ -1452,7 +1528,8 @@ async fn an_explicit_effort_is_wired_into_the_session_and_hosted_handle() {
             "low".to_owned(),
             "medium".to_owned(),
             "high".to_owned(),
-        ]);
+        ])
+        .with_source(Some("your config".to_owned()));
     assert_eq!(built.session.reasoning_info(), expected);
     assert_eq!(built.hosted.reasoning(), expected);
 }
@@ -1497,7 +1574,8 @@ async fn the_configured_default_effort_is_effective_without_a_flag() {
             "low".to_owned(),
             "medium".to_owned(),
             "high".to_owned(),
-        ]);
+        ])
+        .with_source(Some("your config".to_owned()));
     assert_eq!(built.session.reasoning_info(), expected);
     assert_eq!(built.hosted.reasoning(), expected);
 }
@@ -1525,8 +1603,8 @@ async fn an_explicit_effort_the_model_does_not_declare_is_refused() {
     assert!(message.contains("--effort"), "{message}");
 }
 
-/// A model that declares no levels cannot take an explicit effort, and the
-/// refusal says where to declare them.
+/// A model declared to have no levels cannot take an explicit effort, and the
+/// refusal says where to declare some. One nothing is said about is sent it.
 #[tokio::test]
 async fn an_explicit_effort_without_declared_levels_points_at_the_config() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -1535,7 +1613,16 @@ async fn an_explicit_effort_without_declared_levels_points_at_the_config() {
     let failed = build(Request {
         workspace: dir.path().to_string_lossy().into_owned(),
         effort: Some(ReasoningEffort::parse("low").expect("a valid level")),
-        ..request(&store, prepared(dir.path()), open)
+        ..request(
+            &store,
+            prepared_with(
+                dir.path(),
+                &LEVELS
+                    .replace(r#"["low", "medium", "high"]"#, "[]")
+                    .replace(r#""default_reasoning_effort": "medium""#, ""),
+            ),
+            open,
+        )
     })
     .await
     .err()
@@ -2056,7 +2143,7 @@ fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
                     "providers": {{"openai": {{
                         "base_url": "https://api.example.test/v1",
                         "api_key_env": "PATH",
-                        "capabilities": {{"reasoning": {{"echo": "none"}}, "parts": ["text"]}},
+                        "capabilities": {{"reasoning": {{"echo": "none", "efforts": []}}, "parts": ["text"]}},
                         {provider}
                         "models": {{"gpt-5": {{{model}}}}}
                     }}}}
@@ -2108,7 +2195,7 @@ fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
 fn a_stated_window_and_price_still_ask_the_catalog_for_an_undeclared_capability() {
     let dir = tempfile::tempdir().expect("temp dir");
     let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
-    let echo = r#""reasoning": {"echo": "reasoning"}"#;
+    let echo = r#""reasoning": {"echo": "reasoning", "efforts": ["low"]}"#;
     let parts = r#""parts": ["text"]"#;
     let knob = r#""request": {"tool_choice": "auto"}"#;
     let format = r#""request": {"response_format": "json_object"}"#;
@@ -2221,7 +2308,7 @@ fn a_configured_window_keeps_the_one_attempt_a_day_rule_and_the_opt_out() {
     std::fs::create_dir_all(cache.parent().expect("a parent")).expect("cache dir");
     std::fs::write(
         &cache,
-        r#"{"fetched_at": 1, "attempted_at": 9999990, "windows": {}}"#,
+        r#"{"fetched_at": 1, "attempted_at": 9999990, "attempted_version": 2, "windows": {}}"#,
     )
     .expect("a cache after a failed attempt");
     tried.config.catalog = servo_agent_core::ModelCatalog::load(&cache);

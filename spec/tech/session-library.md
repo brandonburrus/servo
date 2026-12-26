@@ -29,7 +29,7 @@ servo session unarchive <id>...
 servo session rm <id>... [--yes]
 ```
 
-`/session search|export|archive|unarchive|rm` does the same in the terminal, beside `/session keep`,
+`/sessions search|export|archive|unarchive|rm` does the same in the terminal, beside `/sessions keep`,
 and so does the list that `Ctrl+K` opens in `/sessions`.
 `remove` and `delete` also mean `rm`, as everywhere. From a `bash` call all of them are refused. Letting
 the model read earlier sessions waits for the decision on memory (`F131`).
@@ -55,13 +55,13 @@ Sessions                                                     All projects
      $ rg "token bucket" src/
 ```
 
-- **Titles match at once**, and the conversations follow as they are found. `/session search <text>`
+- **Titles match at once**, and the conversations follow as they are found. `/sessions search <text>`
   opens the same screen with the text filled in.
 - **What is searched**: titles, what the owner typed, the model's replies, and commands with their
   descriptions, in every project. Command output and thinking are not, since they are long and mostly
-  noise, and neither are the contents of files and skills that a prompt brought in. `user.message`
+  noise, and neither are the contents of files, skills, and references that a prompt brought in. `user.message`
   [records the typed text by itself](auto-permissions.md#what-the-reviewer-sees) for this. In older
-  logs, the blocks that a mention or a skill added are left out by their markers.
+  logs, the blocks that a mention, a reference, or a skill added are left out by their markers.
 - **How it matches**: every word has to be in the same message, in any order and also inside a longer
   word, ignoring case in every language. `"two words"` keeps words together, across a line break too,
   and `\"` is a quote mark. There are no patterns.
@@ -99,7 +99,7 @@ do the limits of 1,000 prompts and 256 KiB. The file keeps its form, so an older
 **Markdown** is for reading and sharing:
 
 - The title, dates, model, and number of turns, then each message in order.
-- What the owner typed, and the names of files and skills that came with it, without their contents.
+- What the owner typed, and the names of files, skills, and references that came with it, without their contents.
 - Each command with its description, the command, and the output as the model saw it, already
   shortened. A refused command and an interrupted reply say so, and so does the place where the
   conversation was compacted or forked. Agents' answers appear where the model read them.
@@ -113,7 +113,7 @@ and so is the text of files and skills that a prompt brought in. Attached files,
 the logs of its agents are not. An agent's session can be exported by
 its own ID.
 
-- `servo session export` writes to standard output, or to `--out`. `/session export [file]` writes to
+- `servo session export` writes to standard output, or to `--out`. `/sessions export [file]` writes to
   `exports/` in Servo's home, readable only by the owner, and prints the path. It does not write to the
   project, where the next snapshot or commit would pick it up. Neither overwrites a file.
 - A running session is exported up to its last recorded event. The source is never changed.
@@ -158,7 +158,7 @@ Delete "Rate limiter for the API"?
   A repository that cannot be read counts as that case.
 - **A running session is refused.** The message names `servo session stop`, or the process when it is a
   plain `servo run` or an older Servo. The session that is open cannot delete itself.
-- **A session kept with `/session keep`** can be deleted, and the first line of the box says that it is
+- **A session kept with `/sessions keep`** can be deleted, and the first line of the box says that it is
   kept. `keep` protects it from [trimming](storage.md), not from its owner.
 - **`--yes` skips the question** for scripts. It refuses a session that is kept, and one whose deletion
   would lose the only copy of some work.
@@ -197,9 +197,9 @@ End-to-end tests must cover every row. They are the acceptance test for `F23`.
 
 | Area | Cases |
 |---|---|
-| Search | A title, a prompt, a reply, and a command; not output, thinking, or a mentioned file; several words, quotes, a quote mark, a backslash, a line break, and capital letters outside ASCII; plain letters that find the Kelvin sign and `ß`; this folder first; a fork beside its source and without it; an archived, a running, and an agent's session; opens at the match; a broken log; a secret in a result; each flag |
+| Search | A title, a prompt, a reply, and a command; not output, thinking, a mentioned file, or a referenced issue or PR; several words, quotes, a quote mark, a backslash, a line break, and capital letters outside ASCII; plain letters that find the Kelvin sign and `ß`; this folder first; a fork beside its source and without it; an archived, a running, and an agent's session; opens at the match; a broken log; a secret in a result; each flag |
 | Recall | From another session; edited and not sent; a deleted session's prompts are gone; an older Servo reads the file |
-| Export | Markdown with a fence and a heading inside output, a refused command, an agent, a mention, and an attachment; `--thinking`; `--json` read back; a secret learned later; a file that exists; a running session |
+| Export | Markdown with a fence and a heading inside output, a refused command, an agent, a mention, a reference, and an attachment; `--thinking`; `--json` read back; a secret learned later; a file that exists; a running session |
 | Archive | Hidden and found; brought back by use, also in an older Servo; passed over without an ID; its agents; refused while running |
 | Delete | Yes and no; one agent alone; each reason a worktree stays; an unmerged branch; a fork's and an agent's only copy, with `--yes` too, and with the repository gone; running, in each way; several; a crash after each step |
 | Refused | Each command from a `bash` call |

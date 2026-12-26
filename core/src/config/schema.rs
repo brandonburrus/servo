@@ -214,8 +214,21 @@ const CACHING: Node = Node::Object(&[
         "mode",
         UserOnly,
         Reload,
-        doc(Text("`prefix`"), "How the endpoint's prompt cache is fed."),
+        doc(
+            Text("`markers` for the `messages` API, else `prefix`"),
+            "How the endpoint's prompt cache is fed.",
+        ),
         Node::OneOf(CACHE_MODES),
+    ),
+    entry(
+        "ttl",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`5m`"),
+            "How long the `messages` API keeps a cache entry: `5m` or `1h`.",
+        ),
+        Node::String,
     ),
     entry(
         "read_per_mtok",
@@ -889,6 +902,10 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
+/// What a storage pass does over the limit, held to
+/// [`OverLimit`](super::OverLimit) by a test.
+pub(super) const OVER_LIMIT: &[&str] = &["trim", "warn"];
+
 const SESSION: Node = Node::Object(&[
     entry(
         "auto_title",
@@ -902,6 +919,66 @@ const SESSION: Node = Node::Object(&[
              makes no request.",
         ),
         Node::Bool,
+    ),
+    entry(
+        "storage",
+        UserOnly,
+        Restart,
+        doc(
+            Unset,
+            "How much disk space stored sessions may take, and what Servo removes to stay \
+             under it. Conversations are never removed.",
+        ),
+        Node::Object(&[
+            entry(
+                "limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""16GiB""#),
+                    "The most that all stored sessions may take together, or `none`. A size is a \
+                     number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, \
+                     `GiB`, or `TiB` (powers of 1024).",
+                ),
+                Node::String,
+            ),
+            entry(
+                "over_limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""trim""#),
+                    "`trim` removes what `trim` lists, first by age and then from the least \
+                     recently used sessions until the total is under `limit`. `warn` removes \
+                     nothing by itself, whatever its age, and says when the total is over.",
+                ),
+                Node::OneOf(OVER_LIMIT),
+            ),
+            entry(
+                "trim",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#"["checkpoints", "outputs", "jobs"]"#),
+                    "What may be removed from a stored session, in this order. `checkpoints` is \
+                     what `/undo` goes back to, `outputs` is command output that was too long to \
+                     show the model, and `jobs` is the logs of background jobs. What is not \
+                     listed is never removed by itself.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "trim_after_days",
+                UserOnly,
+                Restart,
+                doc(
+                    Json("30"),
+                    "Remove what `trim` lists from every session unused for this many days, even \
+                     under the limit. `0` turns this off.",
+                ),
+                Node::Integer,
+            ),
+        ]),
     ),
     entry(
         "on_disconnect",
@@ -1833,8 +1910,8 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         ),
         "session" => Some(
             "the session settings this build reads are session.auto_title, \
-             session.on_disconnect, and session.on_ask_detached; worktree settings are \
-             worktree.root and worktree.auto",
+             session.on_disconnect, session.on_ask_detached, and session.storage; worktree \
+             settings are worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \
@@ -1868,7 +1945,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads default_reasoning_effort, context_window, \
-             capabilities, pricing, caching.mode, the cache rates \
+             capabilities, pricing, caching.mode, caching.ttl, the cache rates \
              caching.read_per_mtok and caching.write_per_mtok, and request \
              (tool_choice, parallel_tool_calls, response_format, strict_tools, \
              max_completion_tokens, seed)",

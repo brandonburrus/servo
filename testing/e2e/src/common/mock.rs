@@ -1,4 +1,5 @@
-//! The fake Chat Completions endpoint the scenarios script.
+//! The fake endpoint the scenarios script: Chat Completions, and Messages, Responses,
+//! Generate Content, and Interactions at the paths those APIs have.
 //!
 //! It replays `reply` one entry per request, asserts on each request *before*
 //! answering it, and remembers every request so a test can see what the wire
@@ -20,12 +21,17 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use futures::{StreamExt as _, stream};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::scenario::{Assert, Reply};
+
+pub mod generate_content;
+pub mod interactions;
+pub mod messages;
+pub mod responses;
 
 /// A running fake endpoint. Dropping it stops the server.
 #[derive(Debug)]
@@ -65,7 +71,12 @@ impl Mock {
                     .send(listener.local_addr().expect("the bound address"))
                     .expect("the test is still waiting");
                 let app = Router::new()
-                    .route("/v1/chat/completions", post(handle))
+                    .route("/v1/chat/completions", post(chat_completions))
+                    .route("/v1/messages", post(messages::serve))
+                    .route("/v1/responses", post(responses::serve))
+                    .route("/v1/models", get(models))
+                    .route("/v1/models/{*call}", post(generate_content::serve))
+                    .route("/v1/interactions", post(interactions::serve))
                     .with_state(serving);
                 axum::serve(listener, app)
                     .with_graceful_shutdown(async {
@@ -127,6 +138,20 @@ impl Mock {
         self
     }
 
+    /// List `models`, the `data` of the answer to `GET /v1/models`. Without this the
+    /// address is not there, as on an endpoint that has no list.
+    #[must_use]
+    pub fn listing(self, models: Value) -> Self {
+        self.lock().models = Some(models);
+        self
+    }
+
+    /// How many times the endpoint was asked for its models.
+    #[must_use]
+    pub fn asked_for_models(&self) -> usize {
+        self.lock().asked_for_models
+    }
+
     /// Every title request the endpoint received, in order.
     #[must_use]
     pub fn titles(&self) -> Vec<Value> {
@@ -163,8 +188,20 @@ struct Script {
     /// What a title request is answered with, when a test wants one.
     title: Option<String>,
     titles: Vec<Value>,
+    /// The models it lists, when a test gives it a list.
+    models: Option<Value>,
+    asked_for_models: usize,
     /// When the previous scripted reply was sent, for `min_gap_ms`.
     last_answered: Option<Instant>,
+}
+
+async fn models(State(script): State<Arc<Mutex<Script>>>) -> Response {
+    let mut script = script.lock().expect("the mock's lock");
+    script.asked_for_models += 1;
+    match &script.models {
+        Some(models) => axum::Json(json!({"object": "list", "data": models})).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// The opening of the instructions servo gives the summarizer for a title
@@ -173,13 +210,34 @@ const TITLE_REQUEST: &str = "You write short titles for conversations";
 
 /// Whether this request is servo asking for a session title.
 fn asks_for_a_title(request: &Value) -> bool {
-    request
-        .get("messages")
-        .and_then(Value::as_array)
-        .and_then(|messages| messages.first())
-        .and_then(|message| message.get("content"))
-        .and_then(Value::as_str)
-        .is_some_and(|content| content.starts_with(TITLE_REQUEST))
+    let chat_completions = &request["messages"][0]["content"];
+    let messages = &request["system"];
+    let responses = &request["input"][0]["content"];
+    let generate_content = &request["systemInstruction"]["parts"][0]["text"];
+    let interactions = &request["system_instruction"];
+    let instructions = [
+        chat_completions,
+        messages,
+        &messages[0]["text"],
+        responses,
+        generate_content,
+        interactions,
+    ];
+    instructions
+        .into_iter()
+        .filter_map(Value::as_str)
+        .any(|content| content.starts_with(TITLE_REQUEST))
+}
+
+/// How an API writes a reply, streamed or whole.
+type Answer = fn(&Reply, bool) -> Response;
+
+async fn chat_completions(
+    State(script): State<Arc<Mutex<Script>>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    handle(script, headers, body, answer).await
 }
 
 /// Whether the session that sent `request` was told `text`.
@@ -237,9 +295,10 @@ async fn arrived(script: &Mutex<Script>, count: usize) {
 
 /// One request: record it, check it, then answer it.
 async fn handle(
-    State(script): State<Arc<Mutex<Script>>>,
+    script: Arc<Mutex<Script>>,
     headers: HeaderMap,
     body: String,
+    answer: Answer,
 ) -> Response {
     let (reply, request) = {
         let mut state = script.lock().expect("the mock's lock");
@@ -261,7 +320,7 @@ async fn handle(
                 ..Reply::default()
             };
             drop(state);
-            return respond(&title, streamed);
+            return respond(&title, streamed, answer);
         }
         let previous = state.requests.last().cloned();
         state.requests.push(request.clone());
@@ -300,11 +359,14 @@ async fn handle(
         tokio::time::sleep(delay).await;
     }
     script.lock().expect("the mock's lock").last_answered = Some(Instant::now());
-    respond(&reply, streamed)
+    respond(&reply, streamed, answer)
 }
 
-fn respond(reply: &Reply, streamed: bool) -> Response {
-    let mut response = answer(reply, streamed);
+fn respond(reply: &Reply, streamed: bool, answer: Answer) -> Response {
+    let mut response = match reply.status {
+        Some(status) => refuse(reply, status),
+        None => answer(reply, streamed),
+    };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
@@ -319,22 +381,21 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     response
 }
 
-fn answer(reply: &Reply, streamed: bool) -> Response {
-    if let Some(status) = reply.status {
-        let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let mut response = match &reply.error_body {
-            Some(body) => (status, axum::Json(body.clone())).into_response(),
-            None => failure(status, "scenario failure"),
-        };
-        if let Some(seconds) = reply.retry_after_s {
-            let value = HeaderValue::from_str(&seconds.to_string());
-            if let Ok(value) = value {
-                response.headers_mut().insert(header::RETRY_AFTER, value);
-            }
-        }
-        return response;
+fn refuse(reply: &Reply, status: u16) -> Response {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = match &reply.error_body {
+        Some(body) => (status, axum::Json(body.clone())).into_response(),
+        None => failure(status, "scenario failure"),
+    };
+    if let Some(seconds) = reply.retry_after_s
+        && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
+    {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
     }
+    response
+}
 
+fn answer(reply: &Reply, streamed: bool) -> Response {
     let ordinary = if reply.tool_calls.is_empty() {
         "stop"
     } else {

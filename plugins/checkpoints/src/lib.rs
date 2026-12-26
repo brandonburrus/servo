@@ -22,7 +22,7 @@ mod undo;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{Extra, Manifest, Plugin, PluginConfig, Registry, Result};
 
 use hooks::Shared;
 pub use settings::ID;
@@ -66,6 +66,8 @@ impl Plugin for Checkpoints {
             "Checkpoints: a shadow git repository of each tool call's changes, and /undo",
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
+        // The other files here say whose history it was, and that it is gone.
+        .with_extras(&[Extra::new("checkpoints", &["repo", "index"])])
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

@@ -43,6 +43,7 @@ mod person_shell;
 mod phase;
 mod reasoning;
 mod run;
+pub(crate) mod thinking;
 mod turn_state;
 
 pub(crate) use escalation::Approvals;
@@ -60,6 +61,7 @@ use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 pub(crate) use run::RunAtWork;
 pub use run::{AnswerCheck, HeldRun};
+use thinking::{Recipient, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::TurnState;
 
@@ -69,7 +71,9 @@ use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
-use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
+use crate::config::{
+    CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
+};
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
@@ -79,6 +83,7 @@ use crate::outside;
 use crate::permissions::{InShell, Permissions, Remembered, Surroundings, hardened_git_env};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
+use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{
@@ -568,6 +573,9 @@ struct IdentityState {
     /// `model.changed`. The record's own mutex cannot be this lock: the write
     /// runs under it, and a sink that reads the record would deadlock.
     settling: Mutex<()>,
+    /// The key of another session's prompt cache this one shares, where it was
+    /// forked from that session or started by it.
+    cache_key: Mutex<Option<String>>,
 }
 
 impl Identity {
@@ -584,6 +592,7 @@ impl Identity {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(false),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -599,6 +608,7 @@ impl Identity {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(true),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -609,6 +619,7 @@ impl Identity {
                 record: Mutex::new(records),
                 written: AtomicBool::new(written),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -624,6 +635,23 @@ impl Identity {
             .record
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = records;
+    }
+
+    /// The prompt cache this session shares, when it is not its own.
+    pub(crate) fn cache_key(&self) -> Option<String> {
+        self.state
+            .cache_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn share_cache(&self, key: Option<String>) {
+        *self
+            .state
+            .cache_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = key;
     }
 
     fn mark_written(&self) {
@@ -828,6 +856,8 @@ pub struct Session {
     selector: Option<ModelSelector>,
     /// Per-model reasoning effort memory and the selector a surface reads it through.
     reasoning: ReasoningMemory,
+    /// The replies whose thinking can be sent back.
+    thinking: Arc<Mutex<ThinkingMemory>>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
@@ -871,6 +901,11 @@ pub struct Session {
     /// next reply's is compared with. Forgotten by a model switch and a reload,
     /// and not read back from the log on a resume.
     last_fingerprint: Option<String>,
+    /// The models a session said once that nothing lists the levels of.
+    effort_noted: Mutex<BTreeSet<ModelKey>>,
+    /// The level to go back to when the endpoint rejects the one chosen since. It
+    /// is there from the choice until a request with it is answered.
+    untried_effort: Option<Option<ReasoningEffort>>,
     /// The fingerprints a change to has already been reported, so a gateway that
     /// alternates between backends is not reported on every reply.
     fingerprints_noted: BTreeSet<String>,
@@ -1002,6 +1037,7 @@ impl Session {
             cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning: ReasoningMemory::new(),
+            thinking: Arc::default(),
             ids: Ids::new(),
             turn: TurnState::new(),
             run: None,
@@ -1018,6 +1054,8 @@ impl Session {
             response_format_omitted: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
+            effort_noted: Mutex::default(),
+            untried_effort: None,
             fingerprints_noted: BTreeSet::new(),
             turn_started: Mutex::new(None),
             refresher: None,
@@ -1138,10 +1176,15 @@ impl Session {
         let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
         session.announce_source = "resume";
         session.reasoning = reasoning;
+        session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured.map(|(usage, _)| usage);
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
+        // A fork's log starts as a copy, so it goes on in the cache it was cut from.
+        session
+            .identity
+            .share_cache(recorded_cache_key(&log.events));
         session.remembered = Remembered::from_events(&log.events);
         session.left = Left::by(&log.events);
         session.set_permissions(Arc::default());
@@ -1411,6 +1454,7 @@ impl Session {
             self.provider = provider;
             // Another model answers from another backend.
             self.last_fingerprint = None;
+            self.untried_effort = None;
             // A switch before the first turn is part of what this session is, so the
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
@@ -1444,6 +1488,11 @@ impl Session {
         let retained = remembered
             .clone()
             .filter(|effort| reasoning.supports(effort));
+        if retained.is_none() {
+            reasoning
+                .check_default(&choice.provider, &choice.model)
+                .map_err(|(problem, hint)| Error::Invalid(format!("{problem}; {hint}")))?;
+        }
         if let Some(effort) = retained.as_ref().or(reasoning.default.as_ref()) {
             provider
                 .accepts_reasoning_effort(effort)
@@ -1483,6 +1532,12 @@ impl Session {
         ReasoningInfo::default()
             .with_effort(effort)
             .with_supported(supported)
+            .with_source(
+                self.settings
+                    .reasoning
+                    .efforts_source
+                    .map(|source| source.as_str().to_owned()),
+            )
     }
 
     /// The effort the next model request carries, if any.
@@ -1688,6 +1743,12 @@ impl Session {
                     .with_entries(self.context_entries())
                     .with_last_input_tokens(self.last_usage.map(|usage| usage.input_tokens))
                     .with_limit(self.settings.reasoning.context_window)
+                    .with_limit_source(
+                        self.settings
+                            .reasoning
+                            .context_window_source
+                            .map(|source| source.as_str().to_owned()),
+                    )
                     .with_summarizer_limit(
                         self.settings
                             .providers
@@ -1733,6 +1794,7 @@ impl Session {
                 .entries()
                 .iter()
                 .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+            &self.settings.api,
             self.settings.reasoning.dialect.reasoning_echo,
         );
         sizes
@@ -1781,6 +1843,14 @@ impl Session {
         if let Some(effort) = &requested {
             self.check_encoder(effort)?;
         }
+        let previous = self.settings.reasoning_effort.clone();
+        self.put_reasoning(requested)?;
+        self.untried_effort.get_or_insert(previous);
+        Ok(self.reasoning_info())
+    }
+
+    /// Record `requested` as the explicit effort and use it from the next request.
+    fn put_reasoning(&mut self, requested: Option<ReasoningEffort>) -> Result<()> {
         let identity = self.identity.clone();
         let _settling = identity.settling();
         if self.identity.written() {
@@ -1796,7 +1866,45 @@ impl Session {
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
-        Ok(self.reasoning_info())
+        Ok(())
+    }
+
+    /// Give up the effort the endpoint has just rejected, so that the next turn does
+    /// not fail the same way, and say where the level came from.
+    ///
+    /// The session goes back to the level it had before the one it rejected. A level
+    /// that came with the model's configured default has none before it.
+    fn give_up_rejected_effort(&mut self) -> Result<()> {
+        let Some(rejected) = self.effective_effort().cloned() else {
+            return Ok(());
+        };
+        let chosen = self.settings.reasoning_effort.is_some();
+        if chosen {
+            let before = self.untried_effort.take().flatten();
+            self.put_reasoning(before.filter(|effort| *effort != rejected))?;
+        }
+        let now = self.effective_effort().cloned();
+        let from = match (chosen, self.settings.reasoning.efforts_source) {
+            (false, _) => "it is the model's default_reasoning_effort in your config".to_owned(),
+            (true, Some(source)) => format!("it is one of the levels from {source}"),
+            (true, None) => "nothing lists the levels this model takes".to_owned(),
+        };
+        let next = match &now {
+            Some(now) if *now == rejected => "the next request asks for it again".to_owned(),
+            Some(now) => format!("the next request asks for {now}"),
+            None => "the next request asks for no level".to_owned(),
+        };
+        self.emitter.commit(CommittedPayload::Warning {
+            code: EFFORT_WARNING.to_owned(),
+            message: format!(
+                "provider {} model {} rejected reasoning effort {rejected}; {from}; {next}",
+                self.settings.provider, self.settings.model
+            ),
+            hint: Some(format!(
+                "choose another level with /effort or --effort, or {REASONING_CAPABILITIES_HINT}"
+            )),
+        });
+        Ok(())
     }
 
     /// Remember or clear the explicit effort for the model this session asks.
@@ -2270,6 +2378,7 @@ impl Session {
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
+        self.untried_effort = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
@@ -2317,6 +2426,12 @@ impl Session {
         let retained = chosen
             .clone()
             .filter(|effort| refresh.reasoning.supports(effort));
+        if retained.is_none() {
+            refresh
+                .reasoning
+                .check_default(&self.settings.provider, &self.settings.model)
+                .map_err(|(problem, hint)| Error::Invalid(format!("{problem}; {hint}")))?;
+        }
         if let Some(effort) = retained.as_ref().or(refresh.reasoning.default.as_ref()) {
             refresh
                 .provider
@@ -2654,6 +2769,13 @@ impl Session {
         self.permissions.settle();
     }
 
+    /// The key this session's requests name their prompt cache by.
+    fn cache_key(&self) -> String {
+        self.identity
+            .cache_key()
+            .unwrap_or_else(|| self.settings.session_id.to_string())
+    }
+
     /// What does the same as [`ensure_created`](Self::ensure_created) for a message that
     /// is written down while something else holds the session.
     pub(crate) fn begins_log(&self) -> impl Fn() + Send + Sync + 'static {
@@ -2682,6 +2804,7 @@ impl Session {
         let own = self.identity.clone();
         let _settling = identity.settling();
         identity.seal(self.identity_records());
+        identity.share_cache(own.cache_key());
         // Everything a commit raised from here on sees is settled: either the
         // record it is about to write says this session, or the handle it reads
         // finds the record already in the log.
@@ -3652,7 +3775,10 @@ impl Session {
                 .run(cancel, std::mem::take(&mut opening))
                 .await
             {
-                Round::Reply(reply) => reply,
+                Round::Reply(reply) => {
+                    self.untried_effort = None;
+                    reply
+                }
                 Round::Interrupted(reply) => {
                     return self.interrupt_round(&turn_id, reply, cancel).await;
                 }
@@ -3825,6 +3951,9 @@ impl Session {
             self.set_rejected_for_length(true);
         } else if error.status().is_some() {
             self.set_rejected_for_length(false);
+        }
+        if crate::provider::rejects_effort(&error) {
+            self.give_up_rejected_effort()?;
         }
         self.turn_finished(turn_id, TurnReason::Error, None).await;
         Err(error)
@@ -4708,6 +4837,14 @@ fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk:
     Some((usage, edits.unwrap_or(0)))
 }
 
+/// The prompt cache the last request in the log was sent under.
+fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
+    events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest { cache_key, .. } => cache_key.clone(),
+        _ => None,
+    })
+}
+
 /// Why a resumed session's first request cannot read the cache its last one wrote.
 ///
 /// Both are compared with what the log says the last request was built from: the
@@ -5106,6 +5243,10 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
+
+/// The `session.warning` code for a reasoning level nothing lists, or one the
+/// endpoint rejected.
+const EFFORT_WARNING: &str = "reasoning_effort";
 
 /// The ending an endpoint's content filter gives a reply it cut.
 pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";
@@ -5935,7 +6076,8 @@ impl ToolCallSlots {
                         .next_back()
                         .map_or(0, |max| max.saturating_add(1));
                     while !self.used.insert(candidate) {
-                        candidate = candidate.saturating_add(1);
+                        // Wraps, because an endpoint can use the last index there is.
+                        candidate = candidate.wrapping_add(1);
                     }
                     candidate
                 };

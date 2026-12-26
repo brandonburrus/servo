@@ -1,4 +1,4 @@
-use servo_agent_sdk::SessionRef;
+use servo_agent_sdk::{ReasoningInfo, SessionRef};
 
 use crate::builtins;
 use crate::testing::{Fake, Said, does_its_work, named};
@@ -39,7 +39,11 @@ async fn a_bare_effort_command_with_no_levels_says_so() {
         .expect("reporting effort is not an error");
     assert_eq!(
         surface.said(),
-        vec!["No reasoning effort is set. This model declares no reasoning levels".to_owned()]
+        vec![
+            "No reasoning effort is set. Nothing lists the levels this model takes, so any level \
+             is sent as it is"
+                .to_owned()
+        ]
     );
 }
 
@@ -131,7 +135,11 @@ async fn a_bare_effort_command_answers_while_a_turn_is_running() {
         .expect("reading effort is not an error");
     assert_eq!(
         surface.said(),
-        vec!["No reasoning effort is set. This model declares no reasoning levels".to_owned()]
+        vec![
+            "No reasoning effort is set. Nothing lists the levels this model takes, so any level \
+             is sent as it is"
+                .to_owned()
+        ]
     );
 }
 
@@ -187,4 +195,22 @@ async fn an_effort_that_was_not_set_is_not_work_done() {
             surface.said()
         );
     }
+}
+
+/// The readout names who listed the levels, or who says there are none.
+#[test]
+fn the_effort_readout_names_where_the_levels_come_from() {
+    let info = |levels: &[&str], source: &str| {
+        ReasoningInfo::default()
+            .with_supported(levels.iter().map(|level| (*level).to_owned()).collect())
+            .with_source(Some(source.to_owned()))
+    };
+    assert_eq!(
+        super::reasoning_readout(&info(&["low", "high"], "the models.dev catalog")),
+        "No reasoning effort is set. This model supports: low, high (from the models.dev catalog)"
+    );
+    assert_eq!(
+        super::reasoning_readout(&info(&[], "your config")),
+        "No reasoning effort is set. This model has no reasoning levels (from your config)"
+    );
 }

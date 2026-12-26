@@ -744,6 +744,14 @@
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
     },
+    "CacheTtl": {
+      "description": "How long a provider keeps a prompt cache entry that a request marks.",
+      "enum": [
+        "5m",
+        "1h"
+      ],
+      "type": "string"
+    },
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
       "type": "string"
@@ -1370,8 +1378,12 @@
       "type": "object"
     },
     "Dialect": {
-      "description": "The places an OpenAI-compatible endpoint's wire format varies, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
+      "description": "The places the wire format of one API varies between endpoints, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
       "properties": {
+        "google_response_format": {
+          "description": "Whether a structured answer is asked for with the `responseFormat` of\nGoogle's own Generate Content API, and not the older `responseJsonSchema`.",
+          "type": "boolean"
+        },
         "reasoning_echo": {
           "$ref": "#/$defs/ReasoningEcho",
           "default": "undeclared"
@@ -1606,7 +1618,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 7,
+              "default": 8,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -2051,9 +2063,27 @@
             "body_sha256": {
               "$ref": "#/$defs/Sha256Hex"
             },
+            "cache_key": {
+              "description": "The conversation whose prompt cache the request was sent under: this\nsession's, or that of the session it was forked from or started by.\nRecorded for an API that takes such a key.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "cache_markers": {
               "description": "Whether the encoder marked the request for the provider's prompt\ncache. Only the fact is recorded: the markers themselves are part of\nthe wire bytes and never of the transcript. Absent means no markers.",
               "type": "boolean"
+            },
+            "cache_ttl": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CacheTtl"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How long the provider keeps the cache entries `cache_markers` asked\nfor. Absent means its default."
             },
             "context_edits": {
               "description": "How many context edits were in force when the view was built.",
@@ -2076,6 +2106,15 @@
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
+            },
+            "max_output_tokens": {
+              "description": "The output limit sent when `params` sets none, for an API that\nrequires one.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "message_count": {
               "description": "How many identified messages the transcript held when the request was\nbuilt.",
@@ -2135,6 +2174,17 @@
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex"
             },
+            "thinking_digest": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sha256Hex"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A digest of the conversation as sent: the system prompt, the tools,\nevery message, and which reasoning went back. A later request sends\nthis reply's reasoning only where it matches. Recorded for an API that\nrejects reasoning when anything before it changed."
+            },
             "tools_blob": {
               "anyOf": [
                 {
@@ -2167,6 +2217,26 @@
             "system_prompt_sha256",
             "body_sha256",
             "body_len"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "req_id": {
+              "$ref": "#/$defs/ReqId"
+            },
+            "through": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "type": {
+              "const": "thinking.dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "req_id",
+            "through"
           ],
           "type": "object"
         },
@@ -5867,11 +5937,19 @@
       "type": "string"
     },
     "ReasoningField": {
-      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
-      "enum": [
-        "reasoning"
-      ],
-      "type": "string"
+      "description": "Where a reply's reasoning text arrived, recorded only when that was not a\n`reasoning_content` field. A log written before this existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "oneOf": [
+        {
+          "const": "reasoning",
+          "description": "The `reasoning` field of Chat Completions.",
+          "type": "string"
+        },
+        {
+          "const": "native",
+          "description": "The form an API other than Chat Completions has for its model's thinking.\nIt has no place in a request to an endpoint that names no shape for it.",
+          "type": "string"
+        }
+      ]
     },
     "ReasoningInfo": {
       "description": "The reasoning effort a session is asking for and what its model supports.",
@@ -5883,8 +5961,15 @@
             "null"
           ]
         },
+        "source": {
+          "description": "Who listed `supported`, in words such as `your config`. Absent when nothing\nlists levels for the model, so that any is sent; with a source, an empty\n`supported` is a model that has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "supported": {
-          "description": "The levels the model offers, as configured.",
+          "description": "The levels the model offers, as its source lists them.",
           "items": {
             "type": "string"
           },

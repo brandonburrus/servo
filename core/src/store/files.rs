@@ -199,7 +199,7 @@ pub(super) fn within_limit(read: u64) -> io::Result<()> {
 }
 
 /// The whole of a session-owned file, under [`open_bounded`]'s rules.
-pub(super) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
     let mut file = open_bounded(path)?;
     let len = file.get_ref().metadata()?.len();
     let mut bytes = Vec::with_capacity(len as usize);

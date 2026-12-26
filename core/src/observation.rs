@@ -532,6 +532,11 @@ impl<'a> Observation<'a> {
                 .content(Some("message"), Some("servo.content.error_message"), || {
                     message.as_deref().unwrap_or_default()
                 }),
+            EventPayload::ThinkingDropped { req_id, through } => {
+                new("thinking.dropped", LogLevel::Warn)
+                    .log("req_id", req_id.as_str())
+                    .log("through", through.as_str())
+            }
             EventPayload::ToolStarted {
                 call_id,
                 description,

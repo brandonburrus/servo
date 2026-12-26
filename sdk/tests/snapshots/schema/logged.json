@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 7,
+          "default": 8,
           "minimum": 0
         },
         "servo_version": {
@@ -609,9 +609,27 @@
         "body_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "cache_key": {
+          "description": "The conversation whose prompt cache the request was sent under: this\nsession's, or that of the session it was forked from or started by.\nRecorded for an API that takes such a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cache_markers": {
           "description": "Whether the encoder marked the request for the provider's prompt\ncache. Only the fact is recorded: the markers themselves are part of\nthe wire bytes and never of the transcript. Absent means no markers.",
           "type": "boolean"
+        },
+        "cache_ttl": {
+          "description": "How long the provider keeps the cache entries `cache_markers` asked\nfor. Absent means its default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "context_edits": {
           "description": "How many context edits were in force when the view was built.",
@@ -633,6 +651,15 @@
         "encoder_version": {
           "type": "integer",
           "format": "uint32",
+          "minimum": 0
+        },
+        "max_output_tokens": {
+          "description": "The output limit sent when `params` sets none, for an API that\nrequires one.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
           "minimum": 0
         },
         "message_count": {
@@ -693,6 +720,17 @@
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "thinking_digest": {
+          "description": "A digest of the conversation as sent: the system prompt, the tools,\nevery message, and which reasoning went back. A later request sends\nthis reply's reasoning only where it matches. Recorded for an API that\nrejects reasoning when anything before it changed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tools_blob": {
           "description": "The tool list a hook left in the request, as the JSON array of the\n`ToolDefinition` list, when the hook changed it. Absent means the\nbuilt-in `bash` schema.",
           "anyOf": [
@@ -725,6 +763,26 @@
         "system_prompt_sha256",
         "body_sha256",
         "body_len"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "through": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "type": {
+          "type": "string",
+          "const": "thinking.dropped"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "through"
       ]
     },
     {
@@ -2661,6 +2719,14 @@
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
     },
+    "CacheTtl": {
+      "description": "How long a provider keeps a prompt cache entry that a request marks.",
+      "type": "string",
+      "enum": [
+        "5m",
+        "1h"
+      ]
+    },
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
       "type": "string"
@@ -3032,9 +3098,13 @@
       ]
     },
     "Dialect": {
-      "description": "The places an OpenAI-compatible endpoint's wire format varies, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
+      "description": "The places the wire format of one API varies between endpoints, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
       "type": "object",
       "properties": {
+        "google_response_format": {
+          "description": "Whether a structured answer is asked for with the `responseFormat` of\nGoogle's own Generate Content API, and not the older `responseJsonSchema`.",
+          "type": "boolean"
+        },
         "reasoning_echo": {
           "$ref": "#/$defs/ReasoningEcho",
           "default": "undeclared"
@@ -3712,10 +3782,18 @@
       "type": "string"
     },
     "ReasoningField": {
-      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
-      "type": "string",
-      "enum": [
-        "reasoning"
+      "description": "Where a reply's reasoning text arrived, recorded only when that was not a\n`reasoning_content` field. A log written before this existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "oneOf": [
+        {
+          "description": "The `reasoning` field of Chat Completions.",
+          "type": "string",
+          "const": "reasoning"
+        },
+        {
+          "description": "The form an API other than Chat Completions has for its model's thinking.\nIt has no place in a request to an endpoint that names no shape for it.",
+          "type": "string",
+          "const": "native"
+        }
       ]
     },
     "ReportedAgent": {

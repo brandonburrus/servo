@@ -26,11 +26,11 @@ the cost of a cache loss.
 
 ## Set reasoning effort
 
-Reasoning effort tells a model how much time to spend before it answers. Your
-provider declares the levels its models accept.
+Reasoning effort tells a model how much time to spend before it answers. Each model
+accepts its own set of levels.
 
-Run `/effort` without an argument to see the current effort and the levels the
-model supports. Set one with a level name:
+Run `/effort` without an argument to see the current effort, the levels the
+model supports, and who lists them. Set one with a level name:
 
 <Prompt>
   /effort high
@@ -39,10 +39,15 @@ model supports. Set one with a level name:
 `/thinking` is an alias for `/effort`. An explicit level outranks the model's
 `default_reasoning_effort`, and when neither is set, requests carry no effort.
 
-Servo refuses a level the model does not declare and leaves the session
-unchanged. If a model's available levels are missing, declare them under
+Servo reads the levels from the [models.dev](https://models.dev) catalog, so most
+models need no setup. It refuses a level the model is not listed with and leaves the
+session unchanged. If the list is wrong, declare the levels under
 `providers.<name>.capabilities.reasoning.efforts` or on one model. The
-[config.json reference](/reference/configuration/config-json/) lists the fields.
+[config.json reference](/reference/configuration/config-json/#reasoning-effort) lists the
+fields.
+
+When nothing lists a model's levels, Servo sends the one you set and warns you once. If
+the provider rejects it, the session goes back to the level it had.
 
 The terminal interface remembers an effort level per provider and model. To start
 at a level, or on another model, say so on the command line:
@@ -55,6 +60,23 @@ servo run --effort high "Refactor the parser."
 Both options also work when you reopen a session with `servo -r`.
 
 `--thinking` works as an alias.
+
+## Check what Servo knows about a model
+
+Servo combines what your config, your provider, and the models.dev catalog say about a
+model, such as its context window and the files it reads. To see the result, name the
+provider:
+
+```sh
+servo provider test openai
+```
+
+It asks the provider for its list of models, which costs nothing, and prints each value
+with its source. Servo keeps the list and uses it in later sessions.
+
+If you still do not know which effort levels a model takes, add `--probe`. It sends a few
+short requests that your provider bills, and tells you how many first.
+[`servo provider`](/reference/commands/provider/) explains the output.
 
 ## Choose a default model
 
@@ -86,10 +108,10 @@ Whether a model can read a file depends on the endpoint behind it. Declare
 
 - If a kind is declared and missing, Servo refuses a new attachment of that kind
   before storing anything.
-- If no parts are declared, Servo sends the file. It refuses audio for a model
-  the [models.dev](https://models.dev) catalog lists without audio input, and
-  names the catalog in the refusal. Declaring `audio` overrides the catalog.
-  For any other undeclared kind, if the endpoint refuses it, the session records
+- If no parts are declared, Servo sends the file unless your provider's saved model
+  list and the [models.dev](https://models.dev) catalog say the model does not read
+  that kind. The refusal names who says so, and declaring the kind overrides it.
+- If the endpoint then refuses a file you have not declared, the session records
   one warning naming the setting to declare.
 - If you switch to a model that cannot read a kind the session already holds,
   Servo sends a note in the file's place and says so once per turn. The file is
@@ -104,20 +126,51 @@ Endpoints that speak Chat Completions differ in small ways. A model may expect
 `developer` as its first message role, expect its reasoning in a particular
 field on later requests, or accept only some request options.
 
-Declare those differences instead of relying on Servo to detect them. Set
+Declare those differences when a request fails because of one. Set
 `capabilities.system_role`, `capabilities.reasoning.echo`, and
 `capabilities.request_params` on the provider or model, and set request options
 such as `tool_choice` or `seed` under `models.<id>.request`.
 
-Your declaration wins. Failing that, Servo uses a fact the
-[models.dev](https://models.dev) catalog publishes for the model, and otherwise
-sends the usual default. A request option that your declaration or the catalog
-says the model lacks fails at startup with the setting named.
+Your declaration wins. Failing that, Servo uses what your provider's saved model list
+and the [models.dev](https://models.dev) catalog say about the model, and otherwise
+sends the usual default. A request option the model is known to lack fails at startup
+with the setting named.
 
 Servo refuses requests for more than one answer, log probabilities, spoken
 output, or search annotations. It reads one text answer and would discard the
 rest. The [config.json reference](/reference/configuration/config-json/#dialect-and-request-knobs)
 lists every key and value.
+
+## Use Claude with its own API
+
+Anthropic's API carries Claude's thinking from one step to the next and caches your
+conversation, which costs less than sending it fresh each time. Set
+`"api": "messages"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-anthropic) shows.
+
+Compacting the conversation leaves some of Claude's earlier thinking out of later
+requests, because Claude rejects thinking when something before it has changed.
+The messages and results themselves are still sent.
+
+## Use OpenAI models with the Responses API
+
+OpenAI's Responses API carries a reasoning model's thinking from one step to the next.
+Set `"api": "responses"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#use-openais-responses-api) shows.
+
+The thinking comes back encrypted, so only the model that wrote it can read it. When you
+switch models, Servo leaves the earlier model's thinking out until you switch back. Servo
+sends the whole conversation each time and asks OpenAI not to store it.
+
+## Use Gemini with its own API
+
+Google's API carries Gemini's thinking from one step to the next and caches your
+conversation. Set `"api": "interactions"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
+Compacting or editing the conversation keeps the thinking that is still in it.
+
+For a gateway that serves Gemini through Google's Generate Content API, set
+`"api": "generate_content"` instead.
 
 ## Understand reply warnings
 
@@ -154,8 +207,9 @@ Two kinds of limit are not retried:
 - **A wait the remaining attempts cannot cover**, which is more than 5 minutes
   on the first failure. A subscription that has used up its monthly allowance is
   the usual case. The turn ends at once and the error names the wait.
-- **Spent credit**, when a 429 response reports `insufficient_quota`. Waiting
-  does not restore credit, so it is recorded as a quota failure.
+- **Spent credit**, when a 402 or 429 response reports
+  `insufficient_quota`. Waiting does not restore credit, so it is recorded as a
+  quota failure.
 
 To keep working before a limit resets, switch to another provider with `/model`.
 
@@ -189,6 +243,7 @@ failed attempt stay in its history.
 - Use `/model` between turns; switching sends the whole conversation and costs a
   cache loss.
 - Use `/effort` or `--effort` to set reasoning effort.
+- Run `servo provider test <name>` to see what Servo knows about your models.
 - Set `model.default` to `<provider>/<model>` in your config.
 - `servo run --attach` sends images, PDFs, and audio when the model accepts them.
 - Failed requests retry according to `model.retry`, then end the turn with an

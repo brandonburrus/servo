@@ -42,12 +42,14 @@ pub struct Manifest {
     pub priority: PluginPriority,
     pub hook_timeout_s: Option<u64>,
     pub narrow: Cow<'static, [NarrowRule]>,
+    pub extras: Vec<Extra>,
 }
 
 impl Manifest {
     pub fn new(id: &'static str, version: &'static str, description: &'static str) -> Self;
     pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self;
     pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self;
+    pub fn with_extras(mut self, extras: &[Extra]) -> Self;
 }
 ```
 
@@ -60,6 +62,7 @@ impl Manifest {
 | `priority` | Load order; lower runs first. Defaults to `0`. |
 | `hook_timeout_s` | Optional per-plugin hook timeout, set with `with_hook_timeout_s`. |
 | `narrow` | Optional manifest-declared rules a project layer may only keep or tighten, set with `with_narrow`. Defaults to none. |
+| `extras` | Optional files of a session that Servo may remove to free disk space, set with `with_extras`. Defaults to none. |
 
 A plugin id that collides with an installed plugin or a built-in fails at
 startup rather than replacing it. Plugin manifest ids are also config block
@@ -117,6 +120,25 @@ line and are not narrowed. A refusal names the project file, the plugin id, and
 the key, and hints to remove the setting from the project file or set it in
 `~/.servo/config.json`. A `PluginConfig` built manually without layers has no
 layered scope to check.
+
+### Files that can be removed
+
+A plugin that keeps files for a session lists the ones the session can do without:
+
+```rust
+Manifest::new("example", env!("CARGO_PKG_VERSION"), "Example plugin")
+    .with_extras(&[Extra::new("previews", &["thumbnails", "index"])])
+```
+
+The name is what [`session.storage.trim`](/reference/configuration/config-json/#session)
+and [`servo storage`](/reference/commands/storage/) call them. It has the shape of
+a plugin id, and no other plugin may use it. Each path is relative to the plugin's
+own folder in the session and stays inside it.
+
+Servo removes them all together, only from a session that is closed, and also when
+the plugin is turned off. It does not ask or tell the plugin, so the plugin has to
+work when they are gone. A name that is not in `session.storage.trim` is removed
+only when a person asks for it.
 
 ## Plugin contract
 

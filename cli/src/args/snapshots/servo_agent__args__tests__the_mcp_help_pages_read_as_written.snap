@@ -11,6 +11,7 @@ Commands:
   skill <cmd>            List the skills a session here can load, or print one
   mcp <cmd>              List MCP servers and their tools
   usage [options]        Report the tokens and cost stored sessions used
+  storage [options]      Show what stored sessions take on disk, or free some of it
   plugin <cmd>           List plugins
   sandbox <cmd>          Show how commands would be confined
   worktree <cmd>         List git worktrees

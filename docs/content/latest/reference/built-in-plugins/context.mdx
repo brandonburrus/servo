@@ -59,7 +59,7 @@ log. See [Events](/reference/servo-events/).
 used against the model's window, then one row per message:
 
 ```text
-context: 900 of 8000 tokens (11%)
+context: 900 of 8000 tokens (11%), window from the models.dev catalog
 messages:
   msg_2  user       12 bytes  pinned
   msg_4  assistant  40 bytes  out of view
@@ -86,9 +86,9 @@ no messages prints `messages: none`. The first line depends on what is known:
 
 | State | First line |
 |---|---|
-| Usage and window known | `context: 900 of 8000 tokens (11%)` |
+| Usage and window known | `context: 900 of 8000 tokens (11%), window from your config`, naming who states the window |
 | Window not set | `context: 900 tokens (the model's window is not set: ...)`, naming `providers.<name>.models.<id>.context_window` |
-| No reply yet | `context: window 8000 tokens; no reply has reported its usage yet` |
+| No reply yet | `context: window 8000 tokens from your config; no reply has reported its usage yet` |
 | Neither known | `context: usage unknown: no reply has reported it and the model's window is not set` |
 
 A resumed session reports the usage of its last reply. After a context edit or a
@@ -123,7 +123,9 @@ A `drop` or a `summarize` also says that the provider's prompt cache is
 invalidated from the earliest message it names, unless the model's
 [`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`
 : messages after that point are sent at full price again, so an edit near the
-end costs less than one near the start. Naming a pinned message in `drop` or
+end costs less than one near the start. On the `messages` API it also leaves out
+the model's earlier thinking from that point on, because Claude rejects thinking
+whose earlier messages changed. Naming a pinned message in `drop` or
 `summarize` is refused, and the message says to unpin it first.
 
 ### Exit status
@@ -176,10 +178,11 @@ names the command:
 The line is part of the result the model reads and the log records.
 `context usage` reports exact tokens at any time.
 
-The window comes from `providers.<name>.models.<id>.context_window`, or from the
-cached models.dev catalog when that is unset. See
+The window comes from `providers.<name>.models.<id>.context_window`. When that is unset, it
+is the smaller of what the provider's saved model list and the cached models.dev catalog
+state. See
 [Configuration](/reference/configuration/config-json/#context-window). When
-neither has a value, the window is unknown and Servo says so rather than
+none has a value, the window is unknown and Servo says so rather than
 guessing.
 
 ## Settings

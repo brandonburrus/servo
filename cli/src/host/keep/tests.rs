@@ -380,6 +380,23 @@ impl Keeping {
     fn news(&self) -> Option<HostNews> {
         read(self.home.path()).news
     }
+
+    /// Wait for the record to say what `done` looks for. It is written to a disk that may
+    /// be busy, so how many looks that takes is not known.
+    async fn until_news(&self, done: impl Fn(Option<&HostNews>) -> bool) -> Option<HostNews> {
+        let written = async {
+            loop {
+                let news = self.news();
+                if done(news.as_ref()) {
+                    return news;
+                }
+                looks().await;
+            }
+        };
+        tokio::time::timeout(LOOK * 80, written)
+            .await
+            .expect("the record says it in the end")
+    }
 }
 
 #[tokio::test]
@@ -387,9 +404,9 @@ async fn the_owner_is_told_of_a_session_that_no_surface_shows() {
     let kept = Keeping::start().await;
     kept.session
         .says(attention(AttentionKind::NeedsYou, "Needs you: question"));
-    looks().await;
+    let news = kept.until_news(|news| news.is_some()).await;
+    let news = news.expect("another terminal finds it");
     assert_eq!(kept.shown.all(), ["Use [redacted]: Needs you: question"]);
-    let news = kept.news().expect("another terminal finds it");
     assert_eq!(news.kind, NewsKind::NeedsYou);
     assert_eq!(news.line, "Needs you: question");
     assert_ne!(news.at, record().since);
@@ -403,8 +420,7 @@ async fn the_owner_is_told_of_a_session_that_no_surface_shows() {
 
     // Whoever attaches has seen it.
     kept.session.set(|told| told.surfaces = 1);
-    looks().await;
-    assert_eq!(kept.news(), None);
+    assert_eq!(kept.until_news(|news| news.is_none()).await, None);
 }
 
 #[tokio::test]

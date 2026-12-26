@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretEntry, SecretStore,
-    SecretValue,
+    Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory, Result,
+    SecretEntry, SecretStore, SecretValue,
 };
 
 use crate::config::{KeySource, Sources, load};
@@ -1016,4 +1016,386 @@ fn a_selector_that_does_not_resolve_has_no_redaction_values() {
 
     assert!(providers.redaction_values("nonsense").is_empty());
     assert!(!providers.redaction_values("local/other").is_empty());
+}
+
+#[test]
+fn data_google_stored_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |extra: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "google/gemini"}}, "providers": {{"google": {{
+                    "api": "generate_content", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "extra_body": {extra}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(super::GenerateContentFactory) as Arc<dyn ProviderFactory>])
+            .resolve("google/gemini")
+            .map(|(provider, _, _)| provider.id().to_owned())
+    };
+    assert_eq!(resolve("{}").expect("resolves"), "generate_content");
+    let error = resolve(r#"{"cachedContent": "c"}"#).expect_err("refused");
+    assert!(error.to_string().contains("cachedContent"), "{error}");
+}
+
+#[test]
+fn what_interactions_would_store_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |extra: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "google/gemini"}}, "providers": {{"google": {{
+                    "api": "interactions", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "extra_body": {extra}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(super::InteractionsFactory) as Arc<dyn ProviderFactory>])
+            .resolve("google/gemini")
+            .map(|(provider, _, _)| provider.id().to_owned())
+    };
+    assert_eq!(resolve("{}").expect("resolves"), "interactions");
+    let error = resolve(r#"{"store": true}"#).expect_err("refused");
+    assert!(error.to_string().contains("store"), "{error}");
+}
+
+#[test]
+fn a_parameter_the_messages_api_lacks_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |extra: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "claude/opus"}}, "providers": {{"claude": {{
+                    "api": "messages", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "extra_body": {extra}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(super::MessagesFactory) as Arc<dyn ProviderFactory>])
+            .resolve("claude/opus")
+            .map(|(provider, _, _)| provider.id().to_owned())
+    };
+    assert_eq!(resolve("{}").expect("resolves"), "messages");
+    let error = resolve(r#"{"temperature": 0.2}"#).expect_err("refused");
+    assert!(error.to_string().contains("temperature"), "{error}");
+}
+
+#[test]
+fn a_forced_tool_call_a_claude_model_rejects_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |api: &str, model: &str, choice: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "claude/{model}"}}, "providers": {{"claude": {{
+                    "api": "{api}", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "models": {{"{model}": {{"request": {{"tool_choice": "{choice}"}}}}}}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        let providers = ConfiguredProviders::new(config, sources.env, None).with_factories([
+            Arc::new(super::MessagesFactory) as Arc<dyn ProviderFactory>,
+            Arc::new(super::ChatCompletionsFactory),
+        ]);
+        let started = providers
+            .lazy_primary()
+            .map(|provider| provider.id().to_owned());
+        let switched = providers
+            .resolve(&format!("claude/{model}"))
+            .map(|(provider, _, _)| provider.id().to_owned());
+        assert_eq!(
+            started.as_ref().map_err(ToString::to_string),
+            switched.as_ref().map_err(ToString::to_string),
+            "a session starts on a model exactly when it can switch to it"
+        );
+        started
+    };
+    let error = resolve("messages", "claude-opus-5-6", "required").expect_err("refused");
+    let said = error.to_string();
+    assert!(said.contains("claude-opus-5-6"), "{said}");
+    assert!(said.contains("tool_choice"), "{said}");
+    for (api, model, choice) in [
+        ("messages", "claude-opus-5-6", "auto"),
+        ("messages", "claude-haiku-5-5", "required"),
+        // Another API's endpoint may take it, whatever the model is called there.
+        ("chat_completions", "claude-opus-5-6", "required"),
+    ] {
+        assert_eq!(resolve(api, model, choice).expect("resolves"), api);
+    }
+}
+
+#[test]
+fn what_the_responses_api_would_store_is_refused_before_the_first_request() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let resolve = |extra: &str| {
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"model": {{"default": "gpt/sol"}}, "providers": {{"gpt": {{
+                    "api": "responses", "base_url": "http://h.test/v1", "api_key_env": "K",
+                    "extra_body": {extra}}}}}}}"#
+            ),
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(super::ResponsesFactory) as Arc<dyn ProviderFactory>])
+            .resolve("gpt/sol")
+            .map(|(provider, _, _)| provider.id().to_owned())
+    };
+    assert_eq!(resolve("{}").expect("resolves"), "responses");
+    let error = resolve(r#"{"store": true}"#).expect_err("refused");
+    assert!(error.to_string().contains("store"), "{error}");
+}
+
+#[test]
+fn only_googles_own_hosts_take_its_newer_response_format() {
+    let takes = |url| super::takes_google_response_format("generate_content", url);
+    for url in [
+        "https://googleapis.com/v1",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "https://GenerativeLanguage.GoogleAPIs.com/v1beta",
+        "https://us-central1-aiplatform.googleapis.com/v1",
+    ] {
+        assert!(takes(url), "{url}");
+    }
+    for url in [
+        "https://gateway.example.com/gemini/v1beta",
+        "https://googleapis.com.example.com/v1",
+        "https://notgoogleapis.com/v1",
+        "https://googleapis.com@example.com/v1",
+        "https://example.com/googleapis.com",
+        "http://127.0.0.1:4000/v1",
+        "not a url",
+    ] {
+        assert!(!takes(url), "{url}");
+    }
+    assert!(!super::takes_google_response_format(
+        "chat_completions",
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+    ));
+}
+
+#[test]
+fn a_switched_model_takes_the_response_format_of_the_address_it_is_sent_to() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"model": {"default": "local/qwen"}, "providers": {
+            "local": {"base_url": "http://h.test/v1", "api_key_env": "K"},
+            "google": {"api": "generate_content", "api_key_env": "K",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta"}
+        }}"#,
+    )
+    .expect("write the config");
+    let newer = |env: &[(&str, &str)]| {
+        let mut sources = Sources::new(dir.path())
+            .with_user_config(path.clone())
+            .with_env("K", "k");
+        for (name, value) in env {
+            sources = sources.with_env(name, value);
+        }
+        let config = load(&sources, None).expect("loads");
+        let (_, _, reasoning) = ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([
+                Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>,
+                Arc::new(super::GenerateContentFactory) as Arc<dyn ProviderFactory>,
+            ])
+            .resolve("google/gemini")
+            .expect("resolves");
+        reasoning.dialect.google_response_format
+    };
+    assert!(newer(&[]));
+    assert!(!newer(&[("SERVO_BASE_URL", "http://gateway.test/v1")]));
+}
+
+/// A plugin's provider that answers for its models without a network.
+struct Lists(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl ProviderFactory for Lists {
+    fn api(&self) -> &str {
+        "lists"
+    }
+
+    fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
+        Err(Error::Invalid("nothing is sent here".to_owned()))
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        _: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key = endpoint.api_key.clone().expect("the key is read first");
+        match asked {
+            0 => Ok(Some(vec![
+                ListedModel::new("one"),
+                ListedModel::new(format!("bad-{key}")),
+            ])),
+            1 => Err(Error::Other(format!("refused {key}"))),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_providers_list_is_kept_until_it_is_asked_for_again() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"model": {"default": "p/one"}, "providers": {
+            "p": {"api": "lists", "base_url": "http://h.test/v1", "api_key_env": "K"},
+            "other": {"api": "none", "base_url": "http://h.test/v1", "api_key_env": "K"},
+            "locked": {"api": "lists", "base_url": "http://h.test/v1", "api_key_env": "UNSET"}}}"#,
+    )
+    .expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("SERVO_HOME", &dir.path().display().to_string())
+        .with_env("K", "a-long-enough-key");
+    let config = load(&sources, None).expect("loads");
+    let lists = Arc::new(Lists(std::sync::atomic::AtomicUsize::new(0)));
+    let providers = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::clone(&lists) as Arc<dyn ProviderFactory>]);
+
+    assert_eq!(providers.listed_models("p"), None);
+    assert_eq!(
+        lists.0.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "looking at the list asks for nothing"
+    );
+    let listed = providers.list_models("p").await.expect("lists");
+    assert_eq!(listed.models(), Some(&[ListedModel::new("one")][..]));
+    assert_eq!(providers.listed_models("p").as_deref(), Some(&listed));
+
+    let error = providers.list_models("p").await.expect_err("refused");
+    assert!(!error.to_string().contains("a-long-enough-key"), "{error}");
+    assert_eq!(
+        providers.listed_models("p").as_deref(),
+        Some(&listed),
+        "a failure leaves the list from before"
+    );
+    let none = providers.list_models("p").await.expect("answers");
+    assert_eq!(none.models(), None);
+    assert_eq!(providers.listed_models("p").as_deref(), Some(&none));
+
+    for (provider, says) in [
+        ("other", "no enabled plugin implements"),
+        ("locked", "UNSET"),
+        ("missing", "is not defined"),
+    ] {
+        let error = providers.list_models(provider).await.expect_err("fails");
+        assert!(error.to_string().contains(says), "{error}");
+    }
+}
+
+#[test]
+fn what_the_endpoint_lists_reaches_the_model_and_the_checks_of_its_config() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"model": {"default": "p/one"}, "providers": {
+            "p": {"base_url": "http://h.test/v1", "api_key_env": "K"},
+            "q": {"base_url": "http://q.test/v1", "api_key_env": "K", "models": {
+                "strict": {"request": {"response_format": "json_object"}}}}}}"#,
+    )
+    .expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("SERVO_HOME", &dir.path().display().to_string())
+        .with_env("K", "k");
+    let config = load(&sources, None).expect("loads");
+    let list = |config: &crate::config::Config, provider: &str, model: ListedModel| {
+        let endpoint = config
+            .provider_endpoint(provider, &sources.env)
+            .expect("is configured");
+        let listing =
+            crate::config::ModelListing::new(Some(vec![model]), std::time::SystemTime::now());
+        config.listings.save(&endpoint, &listing).expect("saves");
+    };
+    list(
+        &config,
+        "p",
+        ListedModel::new("one")
+            .with_context_window(Some(64_000))
+            .with_efforts(Some(vec!["deep".parse().expect("a level")])),
+    );
+
+    let providers = ConfiguredProviders::new(config.clone(), sources.env.clone(), None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let (_, _, profile) = providers.resolve("p/one").expect("resolves");
+    assert_eq!(profile, config.reasoning_profile(&config.model));
+    assert_eq!(profile.context_window, Some(64_000));
+    let refused = profile.refusal("p", "one", &"high".parse().expect("a level"));
+    assert!(
+        refused.contains("supported: deep (from the provider's model list)"),
+        "{refused}"
+    );
+
+    // An address from the environment is another endpoint, which has listed nothing.
+    let mut moved = sources.env.clone();
+    moved.insert(
+        "SERVO_BASE_URL".to_owned(),
+        "http://moved.test/v1".to_owned(),
+    );
+    let providers = ConfiguredProviders::new(config.clone(), moved, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let (_, _, profile) = providers.resolve("p/one").expect("resolves");
+    assert_eq!(profile.context_window, None);
+
+    list(
+        &config,
+        "q",
+        ListedModel::new("strict").with_structured_output(Some(false)),
+    );
+    let refused = load(&sources, None).expect_err("refused").to_string();
+    assert!(
+        refused
+            .contains("q/strict is listed without structured output in the provider's model list"),
+        "{refused}"
+    );
+    let diagnosed = crate::config::diagnose(&mut sources.clone());
+    assert!(
+        diagnosed
+            .errors
+            .iter()
+            .any(|error| error.to_string() == refused),
+        "the diagnosis refuses what a load does"
+    );
 }

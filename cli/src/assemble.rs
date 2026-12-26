@@ -1386,23 +1386,49 @@ impl SessionRefresher for CliRefresher {
     }
 }
 
-/// The encoder sends `reasoning_effort` only from the session's level, so one a
-/// config still sets in `extra_body` is named rather than silently dropped.
+/// The setting of its own that a built-in API takes an effort in.
+fn effort_setting(api: &str) -> Option<&'static str> {
+    Some(match api {
+        "messages" => "output_config.effort",
+        "responses" => "reasoning.effort",
+        "generate_content" => "generationConfig.thinkingConfig.thinkingLevel",
+        "interactions" => "generation_config.thinking_level",
+        _ => return None,
+    })
+}
+
+/// An encoder sends an effort only from the session's level, so one a config
+/// still sets in `extra_body` is named rather than silently dropped.
 pub(crate) fn ignored_effort_warnings(
     providers: &BTreeMap<String, ProviderConfig>,
 ) -> Vec<Warning> {
     providers
         .iter()
-        .filter(|(_, provider)| provider.extra_body.contains_key("reasoning_effort"))
-        .map(|(name, _)| {
+        .flat_map(|(name, provider)| {
+            let extra = &provider.extra_body;
+            let everywhere = extra
+                .contains_key("reasoning_effort")
+                .then_some("reasoning_effort");
+            let nested = effort_setting(&provider.api).filter(|setting| {
+                let mut keys = setting.split('.');
+                let outer = keys.next().and_then(|key| extra.get(key));
+                keys.fold(outer, |value, key| value?.get(key))
+                    .is_some_and(|effort| !effort.is_null())
+            });
+            everywhere
+                .into_iter()
+                .chain(nested)
+                .map(move |key| (name, key))
+        })
+        .map(|(name, key)| {
             Warning::new(
                 format!(
-                    "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels \
+                    "providers.{name}.extra_body.{key} is ignored: declare the levels \
                      in providers.{name}.capabilities.reasoning.efforts and the default in \
                      providers.{name}.models.<id>.default_reasoning_effort"
                 ),
                 format!(
-                    "remove providers.{name}.extra_body.reasoning_effort and set session \
+                    "remove providers.{name}.extra_body.{key} and set session \
                      reasoning effort or declare it in the provider's capabilities"
                 ),
             )
@@ -1419,29 +1445,18 @@ pub(crate) fn validate_reasoning(
     if reasoning.supports(effort) {
         return Ok(());
     }
-    let provider = &prepared.config.model.provider;
-    let model = &prepared.config.model.id;
-    if reasoning.supported.is_empty() {
-        return Err(Fail::new(
-            format!(
-                "provider {provider} model {model} declares no reasoning levels, so \
-                 {effort} cannot be selected"
-            ),
-            REASONING_CAPABILITIES_HINT,
-        ));
-    }
-    let supported: Vec<&str> = reasoning
-        .supported
-        .iter()
-        .map(ReasoningEffort::as_str)
-        .collect();
-    Err(Fail::new(
+    let model = &prepared.config.model;
+    let hint = if reasoning.supported.is_empty() {
+        REASONING_CAPABILITIES_HINT.to_owned()
+    } else {
         format!(
-            "provider {provider} model {model} does not support reasoning effort \
-             {effort}; supported: {}",
-            supported.join(", ")
-        ),
-        "pass a supported level with --effort, or clear the override",
+            "pass a supported level with --effort, or clear the override; to allow another, \
+             {REASONING_CAPABILITIES_HINT}"
+        )
+    };
+    Err(Fail::new(
+        reasoning.refusal_problem(&model.provider, &model.id, effort),
+        hint,
     ))
 }
 

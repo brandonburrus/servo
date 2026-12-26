@@ -61,12 +61,14 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Worktree(WorktreeArgs),
     Permissions(PermissionsArgs),
+    Provider(ProviderArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     Doctor(DoctorArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
     Usage(UsageArgs),
+    Storage(StorageArgs),
     Docs(DocsArgs),
     Config(ConfigArgs),
     VoiceRm,
@@ -340,6 +342,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
+    /// Keep a session's files out of the storage limit's reach, or stop.
+    Keep {
+        id: String,
+        off: bool,
+    },
     /// Give a stored session another folder.
     Move {
         id: String,
@@ -537,6 +544,15 @@ pub(crate) struct PermissionsArgs {
     pub json: bool,
 }
 
+/// `servo provider test`: what an endpoint says about its models.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProviderArgs {
+    /// The provider's name in the config.
+    pub name: String,
+    /// Also send paid requests to find out what a model rejects.
+    pub probe: bool,
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
@@ -605,6 +621,24 @@ pub(crate) struct UsageArgs {
     pub(crate) json: bool,
 }
 
+/// `servo storage`: what stored sessions take on disk, and removing some of it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StorageArgs {
+    Show { json: bool },
+    Trim(StorageTrimArgs),
+}
+
+/// `servo storage trim`: what to remove, and from which sessions.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct StorageTrimArgs {
+    pub(crate) dry_run: bool,
+    pub(crate) yes: bool,
+    pub(crate) older_than: Option<u64>,
+    pub(crate) session: Option<String>,
+    /// Empty for the kinds the settings list.
+    pub(crate) kinds: Vec<String>,
+}
+
 /// `servo sandbox`: what so far confines a session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SandboxArgs {
@@ -663,6 +697,7 @@ pub(crate) enum HelpTopic {
     SessionFork,
     SessionRename,
     SessionMove,
+    SessionKeep,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -681,6 +716,8 @@ pub(crate) enum HelpTopic {
     WorktreeRm,
     Permissions,
     PermissionsCheck,
+    Provider,
+    ProviderTest,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -703,6 +740,8 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Storage,
+    StorageTrim,
     Completions,
     Docs,
     Config,
@@ -1252,6 +1291,68 @@ pub(crate) fn voice(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
 }
 
+/// `servo storage [--json]`, or one of its sub-commands.
+pub(crate) fn storage(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut json = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("json") => json = true,
+            Value(value) if !json => {
+                let sub = value.to_string_lossy();
+                let Some(verb) = verbs::resolve(line.verb.topic, &sub) else {
+                    return Err(Fail::new(
+                        format!("storage {sub} is not a sub-command"),
+                        "servo storage shows what is stored, and servo storage trim removes some \
+                         of it",
+                    ));
+                };
+                return line.run(verb);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Storage(StorageArgs::Show { json }))
+}
+
+/// `servo storage trim [--dry-run] [--yes] [--older-than DAYS] [--session ID] [KIND...]`.
+pub(crate) fn storage_trim(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut args = StorageTrimArgs::default();
+    let parser = &mut *line.parser;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("dry-run") => args.dry_run = true,
+            Long("yes") => args.yes = true,
+            Long("older-than") => {
+                let days = parser.value()?;
+                let days = days.to_string_lossy();
+                args.older_than = Some(days.parse().map_err(|_| {
+                    Fail::new(
+                        format!("--older-than {days} is not a number of days"),
+                        "write a whole number, such as --older-than 14",
+                    )
+                })?);
+            }
+            Long("session") => args.session = Some(session_id(parser.value()?)?),
+            Value(kind) => {
+                let kind = kind.to_string_lossy().into_owned();
+                if !args.kinds.contains(&kind) {
+                    args.kinds.push(kind);
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if args.session.is_some() && args.older_than.is_some() {
+        return Err(Fail::new(
+            "--session and --older-than cannot be used together",
+            "--session trims that session whatever its age",
+        ));
+    }
+    Ok(Command::Storage(StorageArgs::Trim(args)))
+}
+
 /// A verb that takes nothing but `--help`.
 pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Command, Fail> {
     match line.parser.next()? {
@@ -1338,6 +1439,33 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
         mode,
         json,
     }))
+}
+
+/// `servo provider test <name> [--probe]`.
+pub(crate) fn provider_test(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let example = "such as servo provider test openai; a provider is named under providers in \
+                   the config";
+    let mut name = None;
+    let mut probe = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("probe") => probe = true,
+            Value(value) if name.is_none() => {
+                name = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider's name has to be text", example))?,
+                );
+            }
+            Value(_) => return Err(Fail::new("provider test takes one provider", example)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| Fail::new("provider test needs a provider's name", example))?;
+    Ok(Command::Provider(ProviderArgs { name, probe }))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -2184,6 +2312,26 @@ pub(crate) fn session_move(line: &mut Line<'_>) -> Result<Command, Fail> {
         _ => Err(Fail::new(
             "session move takes a session id and a folder",
             needs,
+        )),
+    }
+}
+
+/// `servo session keep <id> [--off]`.
+pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut id, mut off) = (None, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("off") => off = true,
+            Value(value) if id.is_none() => id = Some(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    match id {
+        Some(id) if !id.is_empty() => Ok(Command::Session(SessionArgs::Keep { id, off })),
+        _ => Err(Fail::new(
+            "session keep takes a session id",
+            "such as servo session keep 01MAN5; see servo session ls",
         )),
     }
 }
@@ -3135,7 +3283,9 @@ Commands:
   skill <cmd>            List the skills a session here can load, or print one
   mcp <cmd>              List, add, or remove MCP servers, or log in to one
   usage [options]        Report the tokens and cost stored sessions used
+  storage [options]      Show what stored sessions take on disk, or free some of it
   permissions <cmd>      Say what would decide a command here
+  provider <cmd>         Check a model provider and what its models can do
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
@@ -3262,6 +3412,46 @@ rate, so that nothing the model reads depends on a cache hit. Needs the
 `budgeting` plugin, which `servo plugin enable budgeting` turns on.
 ";
 
+pub(crate) const STORAGE_HELP: &str = "\
+Usage: servo storage [--json]
+       servo storage <cmd>
+
+Show the disk space that stored sessions take, by kind, against the limit in
+`session.storage.limit`, and what the next cleanup removes. Servo cleans up by
+itself after a start, at most once a day, and never removes a conversation.
+
+Sub-commands:
+  trim [options] [<kind>...]
+                 Remove old checkpoints, saved output, and job logs now
+
+Options:
+  --json         Write one JSON object instead of the report
+";
+
+pub(crate) const STORAGE_TRIM_HELP: &str = "\
+Usage: servo storage trim [options] [<kind>...]
+
+Remove files that stored sessions can do without. With no arguments it does what
+the daily cleanup does: the kinds in `session.storage.trim` go from every session
+unused for `session.storage.trim_after_days`, and then from the least recently used
+sessions until the total is under `session.storage.limit`. It says what goes and
+asks first.
+
+Arguments:
+  <kind>              Remove only this: `checkpoints`, `outputs`, or `jobs`; one
+                      that the setting leaves out is allowed here. Repeatable
+
+Options:
+  --dry-run           Say what would go, and remove nothing
+  --yes               Do not ask
+  --older-than <days> Trim the sessions unused for this many days, whatever the
+                      settings say about age and size
+  --session <id>      Trim this session and its agents, however recent it is
+
+A session that is open, kept with `servo session keep`, or was cut off with commands
+that may still run is left alone. A trimmed session still resumes and forks.
+";
+
 pub(crate) const RUN_HELP: &str = "\
 Usage: servo run <task|-> [options]
 
@@ -3383,6 +3573,7 @@ Sub-commands:
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
+  keep <id> [--off]  Never remove this session's files to free disk space
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -3540,6 +3731,19 @@ Arguments:
 A session another servo process is running cannot be renamed by its id. Inside a
 session, `--current` names that session, as `/rename` does. Prints the name as it
 is stored.
+";
+
+pub(crate) const SESSION_KEEP_HELP: &str = "\
+Usage: servo session keep <id> [--off]
+
+Keep every file of a session and its agents: neither the daily cleanup nor `servo
+storage trim` removes anything from it. The session can be open.
+
+Arguments:
+  <id>     A session id, or enough of one to name it
+
+Options:
+  --off    Stop keeping it
 ";
 
 pub(crate) const SESSION_MOVE_HELP: &str = "\
@@ -3824,6 +4028,33 @@ MCP server is not asked what it does, so `manual` shows its command as asked.
 Options:
   --mode <mode>   Decide in all or manual mode, over the configured one
   --json          Print one JSON object
+";
+
+pub(crate) const PROVIDER_HELP: &str = "\
+Usage: servo provider <cmd>
+
+Model providers. Without a command, test one.
+
+Sub-commands:
+  test <name> [options]    Ask a provider for its models and show what is known of yours
+";
+
+pub(crate) const PROVIDER_TEST_HELP: &str = "\
+Usage: servo provider test <name> [--probe]
+
+Ask the provider for its list of models, which costs nothing, and keep the list.
+Then show what is known about each model your config names for it, and who says so:
+your config, the provider's list, a probe, or the models.dev catalog. Starting a
+session never asks for the list.
+
+With --probe, also send short requests that the provider bills, to find out which
+effort levels and parameters a model rejects. Servo says how many before it sends
+them. What is rejected is kept and refused from then on. What is accepted is only
+shown, because a provider can accept something and ignore it. The model is the
+default one when this provider serves it, else the only one configured for it.
+
+Options:
+  --probe    Send the billed requests too
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\

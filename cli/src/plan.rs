@@ -300,6 +300,11 @@ impl SessionPlan {
         let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
         if let Some(effort) = &effort {
             validate_reasoning(prepared, &reasoning, effort)?;
+        } else {
+            let model = &prepared.config.model;
+            reasoning
+                .check_default(&model.provider, &model.id)
+                .map_err(|(problem, hint)| Fail::new(problem, hint))?;
         }
         let reasoning_selector = ReasoningSelector::new(
             ReasoningInfo::default()
@@ -315,6 +320,11 @@ impl SessionPlan {
                         .iter()
                         .map(|effort| effort.as_str().to_owned())
                         .collect(),
+                )
+                .with_source(
+                    reasoning
+                        .efforts_source
+                        .map(|source| source.as_str().to_owned()),
                 ),
         );
         let identity = Identity::pending();
