@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
+  model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
+  `session.moved` has an optional `fork`, so a resume tells the model the same words.
 - [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
   with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
   Added while building it: a report names its sessions and messages and splits each cost by part,

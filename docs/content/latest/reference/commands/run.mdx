@@ -54,7 +54,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
-| `--fork` | With `-r`, continue in a copy and leave the original as it is. See [Continue a copy](#continue-a-copy). |
+| `--fork` | With `-r`, continue in a copy with a worktree of its own and leave the original as it is. See [Continue a copy](#continue-a-copy). |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
 | `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
 | `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. |
@@ -119,10 +119,13 @@ servo run -r 01K3TA --fork "try it without the cache"
 ```
 
 `--fork` copies the session up to its latest finished turn, as
-[`servo session fork`](/reference/commands/session/#servo-session-fork-id---at-turn)
-does, and sends the task to the copy. The original does not change, so this also
-works while another process is running it. Without `--resume` it exits `2`. If the
-run cannot start, the copy is deleted again.
+[`servo session fork`](/reference/commands/session/#servo-session-fork-id---at-turn---here)
+does, and sends the task to the copy. The copy works in a git worktree of its own, and
+standard error names it. The original does not change, so this also works while another
+process is running it.
+
+Without `--resume` it exits `2`, and so does a run that the model starts. If the run
+cannot start, the copy and its worktree are deleted again.
 
 ## Pipe input in
 

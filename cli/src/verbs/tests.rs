@@ -628,7 +628,7 @@ fn the_before_parse_gate_leaves_allowed_and_possible_commands_to_the_parser() {
         &["help", "usage"][..],
         &["--help"][..],
         &["--version"][..],
-        &["session", "fork", "resume"][..],
+        &["session", "rename", "resume", "x"][..],
         &["run", "secret"][..],
         &["run", "--cwd", "sub", "task"][..],
         &["-c", "x=y", "run", "task"][..],

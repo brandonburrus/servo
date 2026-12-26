@@ -20,7 +20,7 @@ like any other checkout, and `git worktree list` shows it beside the rest.
 
 ## Create a worktree
 
-There are three ways to get one:
+There are four ways to get one:
 
 - `servo --worktree` opens a session in a new one, and `servo run --worktree`
   creates one before the task runs.
@@ -29,6 +29,8 @@ There are three ways to get one:
 - `worktree.auto` gives every new top-level session one automatically, the first
   time you send a prompt. If you open `servo` and quit without typing, nothing
   is created.
+- [Forking a session](/docs/use/sessions/#fork-a-session) puts the copy in a new one,
+  with the files as they are now.
 
 ```jsonc title="~/.servo/config.json"
 {

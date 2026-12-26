@@ -314,6 +314,10 @@ fn a_fork_goes_on_in_a_copy_also_of_a_session_that_is_running() {
     );
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert_eq!(work.logs().len(), count);
+    let worktrees = work.git(&["worktree", "list"]);
+    assert_eq!(worktrees.lines().count(), 3, "the two forks: {worktrees}");
+    let kept = work.git(&["for-each-ref", "refs/servo/forks"]);
+    assert_eq!(kept.lines().count(), 2, "{kept}");
 
     let mut terminal = work.command(&mock);
     terminal.args(["trust", "grant"]);

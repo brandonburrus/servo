@@ -16,7 +16,9 @@ use servo_agent_sdk::{
     TurnReason, Warning,
 };
 
+use crate::app::Given;
 use crate::args::{Access, Fail};
+use crate::forks;
 use crate::out::Out;
 use crate::table::printable_json;
 use running::{Now, Running};
@@ -366,10 +368,10 @@ fn rows<'a>(metas: &'a [SessionMeta], running: &'a Running) -> Vec<Row<'a>> {
 /// The new id goes to stdout with the command that resumes it, because the fork
 /// is what this command produces: a script that forks reads the id from where it
 /// reads any answer.
-pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
+pub(crate) fn fork(id: &str, at: Option<u32>, here: bool, given: &Given) -> Result<u8, Fail> {
     let (store, _) = store()?;
     let source = store.resolve(id).map_err(fail)?;
-    let forked = store.fork(&source, at).map_err(fail)?;
+    let forked = forks::fork(&store, &source, at, here, given)?;
     let mut out = Out::stdout();
     out.line(crate::style::stdout(format_args!(
         "Forked {source} at turn {}{} into {}.",
@@ -377,6 +379,12 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
         ended(forked.reason),
         forked.id
     )))?;
+    for (label, fact) in forks::facts(&forked) {
+        out.line(crate::style::stdout(format_args!("{label}: {fact}")))?;
+    }
+    for note in &forked.notes {
+        out.line(crate::style::stdout(note))?;
+    }
     out.line(crate::style::stdout(format_args!(
         "Resume with: servo session resume {}",
         forked.id
@@ -388,7 +396,7 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
 /// go on in. The original is read without its lock, so it can be running.
 ///
 /// What was copied is said on stderr, since the copy is the session the caller drives.
-pub(crate) fn fork_to_resume(named: Option<&str>) -> Result<SessionId, Fail> {
+pub(crate) fn fork_to_resume(named: Option<&str>, given: &Given) -> Result<SessionId, Fail> {
     let (store, cwd) = store()?;
     let source = match named {
         Some(id) => store.resolve(id).map_err(fail)?,
@@ -404,20 +412,30 @@ pub(crate) fn fork_to_resume(named: Option<&str>) -> Result<SessionId, Fail> {
             id
         }
     };
-    let forked = store.fork(&source, None).map_err(fail)?;
+    let forked = forks::fork(&store, &source, None, false, given)?;
     crate::style::say(crate::style::stderr(format_args!(
         "servo: forked {source} at turn {}{} into {}",
         forked.from.turn,
         ended(forked.reason),
         forked.id
     )));
+    if let [(_, worktree), (_, branch), ..] = forks::facts(&forked).as_slice() {
+        crate::style::say(crate::style::stderr(format_args!(
+            "servo: it works in {worktree} on branch {branch}"
+        )));
+    }
+    for note in &forked.notes {
+        crate::style::say(crate::style::stderr(format_args!("servo: {note}")));
+    }
     Ok(forked.id)
 }
 
-/// Delete the copy `--fork` made for a start that did not come to open it.
-pub(crate) fn drop_fork(id: &SessionId) {
+/// Delete the copy `--fork` made for a start that did not come to open it, and the worktree
+/// that was made for it.
+pub(crate) fn drop_fork(id: &SessionId, given: &Given) {
     let dropped = store().and_then(|(store, _)| {
         let locked = store.lock_only(id).map_err(fail)?;
+        forks::drop_worktree(&store, id, given);
         store.remove(locked).map_err(fail)
     });
     if dropped.is_err() {

@@ -95,6 +95,7 @@ pub(crate) use files::{
     create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
     read_private,
 };
+pub use forking::ForkPlace;
 #[cfg(test)]
 use forking::publish_fork;
 pub(crate) use locking::is_at;
