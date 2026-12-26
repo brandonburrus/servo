@@ -32,6 +32,8 @@ pub struct Preset {
     /// Whether `chat_completions` there takes a key that names the conversation a
     /// prompt cache belongs to.
     pub(crate) chat_cache_key: bool,
+    /// The header that has to name the conversation in each request, when it asks for one.
+    pub(crate) session_header: Option<&'static str>,
 }
 
 /// A hosted provider with one API and one address.
@@ -52,6 +54,7 @@ const fn hosted(
         key_env,
         catalog: Some(name),
         chat_cache_key: false,
+        session_header: None,
     }
 }
 
@@ -198,6 +201,28 @@ pub static PRESETS: &[Preset] = &[
             &["OPENCODE_API_KEY"],
         )
     },
+    // The subscription. The same key on the addresses above is billed by use.
+    Preset {
+        by_maker: true,
+        base_url_by_api: &[
+            (
+                MESSAGES_API,
+                "https://opencode.ai/inference/go/anthropic/v1",
+            ),
+            (
+                GENERATE_CONTENT_API,
+                "https://opencode.ai/inference/go/google/v1beta",
+            ),
+        ],
+        session_header: Some("x-opencode-session"),
+        ..hosted(
+            "opencode-go",
+            "OpenCode Go",
+            DEFAULT_API,
+            "https://opencode.ai/inference/go/openai/v1",
+            &["OPENCODE_API_KEY"],
+        )
+    },
     local("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
     local("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
     local("llamacpp", "llama.cpp", "http://127.0.0.1:8080/v1"),
@@ -246,7 +271,10 @@ impl Preset {
 
     /// The API `model` is asked over when neither the config nor the catalog says.
     pub(crate) fn api_for(&self, model: &str) -> &'static str {
-        if self.by_maker {
+        let serves = |api: &str| self.base_url_by_api.iter().any(|(at, _)| *at == api);
+        if self.by_maker && serves(GENERATE_CONTENT_API) && is_gemini(model) {
+            GENERATE_CONTENT_API
+        } else if self.by_maker {
             maker_api(model)
         } else {
             self.api
@@ -318,6 +346,11 @@ fn maker_api(model: &str) -> &'static str {
     } else {
         DEFAULT_API
     }
+}
+
+fn is_gemini(model: &str) -> bool {
+    let (maker, name) = maker_and_name(model);
+    maker.as_deref() == Some("google") && !name.starts_with("gemma") || name.starts_with("gemini-")
 }
 
 fn is_qwen(model: &str) -> bool {

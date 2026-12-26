@@ -785,7 +785,8 @@ impl SessionDriver for RemoteSession {
             .with_attachments(files)
             .with_expand(input.expand)
             .with_front(input.front)
-            .with_from(input.from);
+            .with_from(input.from)
+            .with_typed(input.typed);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
         Ok(sent.turn_id)
     }
@@ -797,7 +798,8 @@ impl SessionDriver for RemoteSession {
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
-            .with_from(input.from);
+            .with_from(input.from)
+            .with_typed(input.typed);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;

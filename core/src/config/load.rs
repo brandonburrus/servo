@@ -391,7 +391,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
 
     // `-c` is the person's own command line, above every file: it is not
     // narrowed as a project is, and it may set user-only keys.
-    if !sources.overrides.is_empty() {
+    if sources.overrides.iter().any(|item| !item.key.is_empty()) {
         let (layer, layer_origins) = override_layer(&sources.overrides)?;
         // Nearest of all, so a plugin that applies its own precedence between files
         // sees what the command line said as the last word.

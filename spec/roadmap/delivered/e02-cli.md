@@ -107,7 +107,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret.
 - [x] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))
   - [x] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
-  - [x] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
+  - [x] **S528** — Ship sixteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
   - [x] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
   - [x] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
   - [x] **S798** — Give each built-in provider a preferred API, `messages` for Anthropic, and a default prompt caching strategy, chosen automatically and replaced by what the config says ([spec](../../tech/provider-setup.md#defaults-by-provider)).

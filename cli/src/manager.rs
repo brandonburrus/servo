@@ -46,7 +46,7 @@ use crate::worktree::{Made, Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
-mod facts;
+pub(crate) mod facts;
 mod owner;
 
 pub(crate) use owner::{Assembled, Move, Unopened};

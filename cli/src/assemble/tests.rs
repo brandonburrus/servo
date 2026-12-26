@@ -18,9 +18,9 @@ use crate::args::Resume;
 use crate::plugins;
 
 use super::{
-    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, ignored_effort_warnings,
-    lock, missing, models_dev_refresh, scan, settle_below, settle_descendants,
-    settle_refresh_within, spec, workspace,
+    NO_SESSION, Request, build, config_warnings, effective_hook_timeouts, hook_timeouts,
+    ignored_effort_warnings, lock, missing, models_dev_refresh, scan, settle_below,
+    settle_descendants, settle_refresh_within, spec, workspace,
 };
 
 fn id() -> SessionId {
@@ -209,6 +209,25 @@ async fn a_reasoning_effort_in_extra_body_is_warned_about() {
         "{:?}",
         built.warnings
     );
+}
+
+#[test]
+fn a_reviewer_that_can_change_under_its_cutoff_is_warned_about() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let warned = |api: &str, model: &str| {
+        let config = format!(
+            r#"{{"model": {{"default": "openai/m", "permissions": "judge/{model}"}},
+                "providers": {{
+                    "openai": {{"base_url": "http://localhost/v1", "api_key_env": "PATH"}},
+                    "judge": {{
+                        "api": "{api}", "base_url": "http://localhost/v1", "api_key_env": "PATH"
+                    }}}}}}"#
+        );
+        !config_warnings(&prepared_with(dir.path(), &config).config).is_empty()
+    };
+    assert!(warned("systemone", "jev-latest"));
+    assert!(!warned("systemone", "jev-1.13"));
+    assert!(!warned("chat_completions", "gpt-latest"));
 }
 
 #[test]
@@ -554,6 +573,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
     emitter.commit(opening);
     emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
+        typed: None,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
@@ -1233,6 +1253,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
     use servo_agent_sdk::{BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId};
     vec![
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,

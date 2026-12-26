@@ -894,7 +894,7 @@ All of them work while a turn runs. The defaults return an error, and all but
 | Method | Purpose |
 |---|---|
 | `permissions` | The `PermissionReport`: what decides the session's commands now. |
-| `set_permission_mode` | Choose `PermissionMode::All` or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
+| `set_permission_mode` | Choose `PermissionMode::All`, `Auto`, or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |
 | `resolve_permission_always` | Answer it with `Always(patterns)`, and run the `write` you pass to add the entries only once this answer is the one that counts. An id that is not pending is refused, and `write` does not run. |
@@ -907,7 +907,10 @@ All of them work while a turn runs. The defaults return an error, and all but
 - `entries`, each a `PermissionEntry` of `pattern`, `verdict`, and `source`;
 - `answers`, the patterns allowed for the session;
 - `read_only_commands`, empty when the list is off;
-- `files_enforced`, whether the sandbox also holds the file entries.
+- `files_enforced`, whether the sandbox also holds the file entries;
+- `reviewer`, a `ReviewerReport` in `Auto`: the model, what chose it, a `problem` that
+  keeps it from working, the context level, the cutoff, the policy, and the last
+  reviews.
 
 `PermissionAnswer` is one of:
 

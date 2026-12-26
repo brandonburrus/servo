@@ -234,6 +234,8 @@ the rest, including record types a newer Servo adds.
   even when it would parse.
 - A fork's copied records, up to the `seq` its `session.created` names, are
   skipped, so a session's totals are the requests it sent.
+- A `model.side_request` with the purpose `review` adds its tokens and cost and is
+  not counted as a request.
 - Retries of one round are one request. A round with no reply counts as a
   request with no tokens.
 - A request is priced at the prices the plugin took when it registered, so a

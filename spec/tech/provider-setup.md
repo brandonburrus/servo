@@ -44,16 +44,20 @@ request.
 | `openrouter` | By model | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | `AI_GATEWAY_API_KEY` |
 | `opencode` | By model | `https://opencode.ai/inference/` with `openai/v1`, `anthropic/v1`, or `google/v1beta` | `OPENCODE_API_KEY` |
+| `opencode-go` | By model | The same under `https://opencode.ai/inference/go/` | `OPENCODE_API_KEY` |
 
 `zai` and `zai-coding` are two choices, "Z.ai" and "Z.ai Coding Plan", because the keys do not
-work on each other's URL.
+work on each other's URL. `opencode` and `opencode-go`, "OpenCode" and "OpenCode Go", are two as well: the first is
+billed by use and the second is the subscription. OpenCode Go refuses a request without an
+`x-opencode-session` header, so Servo sends the session's ID in it, unless `headers` sets another value.
 
 **A gateway uses the API of the model's maker**, so a model keeps its own thinking and
 caching: Claude models use `messages`, GPT and Grok models use `responses`, and everything
 else uses `chat_completions`, open-weight models such as `openai/gpt-oss-120b` included.
 OpenCode decides for itself which API serves each model, for example Qwen over `messages` and
 Gemini over `generate_content`, each on its own URL. Its preset follows the catalog, which
-records that per model, and falls back to the rule above for a model the catalog lacks.
+records that per model. For a model the catalog lacks it asks Gemini over `generate_content`, and follows the
+rule above for the others.
 
 **A decision model** such as Jev can review commands but not hold a conversation. The `typesafe`
 preset for it, and how gateways serve them, are in
@@ -338,7 +342,12 @@ on the one the parent is using now, because the outage is still on.
 |---|---|---|
 | Setup is ready to use | At most 400 ms, local servers included | By hand |
 | The picker opens with 1,000 models | At most 100 ms from the cache | By hand |
-| Starting with a provider set up | No new network request | By hand |
+| Starting with a provider set up | No new network request, except the wait below | By hand |
+
+**The first catalog is waited for.** A machine that has no models.dev catalog yet has no prices, windows, or effort
+levels, and cannot follow a gateway's own choice of API. So the check in the guided setup, and then the first session
+that a person opens, wait up to 3 seconds for it. One that takes longer goes on in the background, and a failed one is
+tried again the next day.
 
 ## Testing
 

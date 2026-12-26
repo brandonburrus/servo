@@ -1438,7 +1438,7 @@ pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Worktree(WorktreeArgs::Rm { name, yes }))
 }
 
-/// `servo permissions check "<command>" [--mode all|manual] [--json]`.
+/// `servo permissions check "<command>" [--mode all|auto|manual] [--json]`.
 pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut text = None;
     let mut mode = None;
@@ -1452,7 +1452,7 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let value = line.parser.value()?.into_string().ok();
                 let parsed = value.as_deref().and_then(PermissionMode::parse);
                 let parsed = parsed.ok_or_else(|| {
-                    Fail::new("--mode takes all or manual", "such as --mode manual")
+                    Fail::new("--mode takes all, auto, or manual", "such as --mode manual")
                 })?;
                 if mode.replace(parsed).is_some() {
                     return Err(Fail::new("--mode was given twice", "give it once"));
@@ -1953,8 +1953,9 @@ fn permission_mode(parser: &mut lexopt::Parser) -> Result<PermissionMode, Fail> 
         .and_then(PermissionMode::parse)
         .ok_or_else(|| {
             Fail::new(
-                "--permissions takes all or manual",
-                "all runs a command no entry decides, and manual asks about it",
+                "--permissions takes all, auto, or manual",
+                "all runs a command no entry decides, auto has a model review it, and manual \
+                 asks about it",
             )
         })
 }
@@ -3457,7 +3458,7 @@ Options:
                          typed there, so /name and !command work
       --permissions <mode>
                          With no command: start the session in permission mode
-                         `all` or `manual`
+                         `all`, `auto`, or `manual`
   -m, --model <model>    With no command: work on this model, as provider/model or
                          just model
       --effort <level>   With no command: work at this reasoning level, one the
@@ -3680,8 +3681,9 @@ Options:
                         permissions.approval.headless, else never)
       --permissions MODE
                         What happens to a command no entry in
-                        permissions.commands decides: `all` runs it, `manual`
-                        needs permission (default: permissions.mode, else all)
+                        permissions.commands decides: `all` runs it, `auto`
+                        has a model review it, `manual` needs permission
+                        (default: permissions.mode, else all)
       --on-ask ACTION   When a command needs permission, which nobody can give
                         here: `refuse` it and go on (the default), or `fail` the
                         run at the first one
@@ -3757,7 +3759,8 @@ Options:
       --effort <level>    Continue at this reasoning level, one the model supports;
                           --thinking is the same
       --permissions <mode>
-                          Continue in permission mode `all` or `manual`
+                          Continue in permission mode `all`, `auto`, or
+                          `manual`
   -p, --prompt <text>     Send this once the session is open, as if typed there
       --fork              Go on in a copy of the session, up to its last finished
                           turn, and leave the original as it is
@@ -4165,15 +4168,16 @@ Sub-commands:
 ";
 
 pub(crate) const PERMISSIONS_CHECK_HELP: &str = "\
-Usage: servo permissions check <command> [--mode all|manual] [--json]
+Usage: servo permissions check <command> [--mode all|auto|manual] [--json]
 
-Say whether this folder's config would allow, ask about, or deny <command>, then
-what decides each command and file in it. Nothing is run and no session starts.
+Say whether this folder's config would allow, review, ask about, or deny
+<command>, then what decides each command and file in it. Nothing is run and no session starts.
 Answers given in a session, hooks, and the sandbox are not covered. A tool of an
 MCP server is not asked what it does, so `manual` shows its command as asked.
+In `auto` nothing is sent to the reviewer.
 
 Options:
-  --mode <mode>   Decide in all or manual mode, over the configured one
+  --mode <mode>   Decide in all, auto, or manual mode, over the configured one
   --json          Print one JSON object
 ";
 

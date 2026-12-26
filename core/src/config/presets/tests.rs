@@ -224,6 +224,11 @@ fn a_gateway_uses_the_api_of_the_models_maker() {
         ("opencode", "gpt-6.2-sol", "responses", Prefix),
         ("opencode", "grok-4.7", "responses", Prefix),
         ("opencode", "kimi-k3", "chat_completions", Prefix),
+        // It has an address of its own there, and none at the other gateways.
+        ("opencode", "gemini-4-argon", "generate_content", Prefix),
+        ("opencode-go", "gemini-4-argon", "generate_content", Prefix),
+        ("opencode-go", "claude-haiku-5-5", "messages", Markers),
+        ("opencode-go", "deepseek-v4-pro", "chat_completions", Prefix),
     ];
     for (name, model, api, caching) in cases {
         let config = preset(name, model);
@@ -233,6 +238,10 @@ fn a_gateway_uses_the_api_of_the_models_maker() {
     assert_eq!(
         preset("opencode", "claude-opus-5-6").endpoint.base_url,
         "https://opencode.ai/inference/anthropic/v1"
+    );
+    assert_eq!(
+        preset("opencode-go", "claude-haiku-5-5").endpoint.base_url,
+        "https://opencode.ai/inference/go/anthropic/v1"
     );
 }
 

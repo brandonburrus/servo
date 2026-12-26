@@ -1006,6 +1006,8 @@ impl SessionDriver for Driven {
             .hosted
             .sandbox()
             .is_some_and(|posture| posture.sandboxed);
+        // Whoever tells a connected surface about the session takes the answer at once or
+        // not at all, so nothing here may wait.
         Ok(self.permissions.report(sandboxed))
     }
 
@@ -1013,7 +1015,8 @@ impl SessionDriver for Driven {
     // reached back for its own session is refused, as it is for a send.
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.choose(mode)
+        let permissions = Arc::clone(&self.permissions);
+        off_the_runtime(move || permissions.choose(mode)).await
     }
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
@@ -1232,6 +1235,15 @@ impl SessionDriver for Driven {
     // From the events already committed and what the session published, not from
     // the mailbox: the session belongs to the turn that is running, and a copy is
     // owed to a person who asked while it ran.
+}
+
+/// Do `work` where it may block: getting a reviewer ready can wait for the keychain.
+async fn off_the_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Error::Other(format!("the permissions could not be changed: {error}")))?
 }
 
 /// The model a message's files are checked against, and where they are stored, for the

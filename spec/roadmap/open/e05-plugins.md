@@ -47,14 +47,19 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
-- [ ] **F59 — Auto-merge plugin** (M20) (P3) (after `F58`)
+- [ ] **F59 — Auto-merge plugin** (M20) (P3) (after `F58`, `F95`)
   - [ ] **S159** — Ship the PR review and merge workflow as a removable `auto-merge` plugin with scoped feedback access.
   - [ ] **S160** — Let the owner review changes and stop the run.
   - [ ] **S161** — Gate merge on explicit authorization and record the outcome.
-- [ ] **F95 — GitHub issue and PR mentions** (M20) (P3) (after `F45`, `F59`)
+- [ ] **F95 — GitHub issue and PR mentions** (M20) (P3) (after `F45`, `F23`, `F124`) ([ADR-0099](../../adr/0099-github-references-resolve-through-gh.md), [spec](../../tech/github.md))
   - [ ] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
-  - [ ] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing.
+  - [ ] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing, through `gh`, sending one that cannot be reached as typed with a warning.
   - [ ] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
+  - [ ] **S813** — Complete a typed `#<number>` from the repository's issues and PRs, open before closed, through `gh` cached in memory, without holding up the field, and put the kind and whether it is closed on each row.
+- [ ] **F178 — Agent mentions** (M12) (P3) (after `F54`, `S229`) ([spec](../../tech/agent-mentions.md))
+  - [ ] **S815** — Send a line that starts with an `@agent` mention, and names no other agent, straight to that agent, starting one when none is running, and tell the main session.
+  - [ ] **S816** — Send any other line that mentions agents to the main session, with a note that names each one and what is running.
+  - [ ] **S817** — Offer agents beside files in the list `@` opens, and show in the field where the line will go before it is sent, after the owner has reviewed a mock.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.

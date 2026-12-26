@@ -70,7 +70,7 @@ pub async fn check_provider(
             known.join(", ")
         ))
     })?;
-    let keyed = wire_endpoint(endpoint, key);
+    let keyed = wire_endpoint(endpoint, key, "servo");
     // First, because a list that anyone may read says nothing of a wrong key.
     let public = model_list_is_public(&endpoint.base_url);
     let asked = match key_question(&endpoint.base_url) {

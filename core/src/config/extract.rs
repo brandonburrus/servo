@@ -25,7 +25,7 @@ use super::schema::CORE_ROOTS;
 use super::source::FactSource;
 use super::theme;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Cutoff, DEFAULT_API, Endpoint,
     INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
     ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities, ProviderConfig,
@@ -643,6 +643,17 @@ fn extract_model(
         origins,
         &append(model_path, &["pricing"]),
     )?;
+    let flag_above = match profile.get("flag_above") {
+        None => None,
+        Some(value) => Some(value.as_f64().and_then(Cutoff::new).ok_or_else(|| {
+            located(
+                origins,
+                &append(model_path, &["flag_above"]),
+                format!("{owner}.flag_above is {value}, which is not above 0 and at most 0.5"),
+                "set it to a number such as 0.22: a lower one flags more commands",
+            )
+        })?),
+    };
     let caching_path = append(model_path, &["caching"]);
     let apis = BTreeSet::from([api]);
     let caching = extract_caching(
@@ -670,6 +681,7 @@ fn extract_model(
         caching,
         cache_ttl,
         request,
+        flag_above,
     })
 }
 

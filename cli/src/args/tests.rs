@@ -897,8 +897,15 @@ fn permissions_names_a_mode_for_a_session_or_a_run() {
     };
     assert_eq!(args.permissions, Some(PermissionMode::All));
 
+    assert_eq!(
+        parse_args(&["--permissions", "auto"]).unwrap(),
+        Command::Tui(TerminalArgs {
+            permissions: Some(PermissionMode::Auto),
+            ..TerminalArgs::default()
+        })
+    );
+
     for bad in [
-        &["--permissions", "auto"][..],
         &["--permissions"][..],
         &["run", "--permissions", "none", "x"][..],
         // Before a command it would name no session, and saying nothing would

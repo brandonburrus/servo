@@ -84,6 +84,16 @@ fn the_build_links_the_voice_plugin() {
 }
 
 /// The side-question plugin is linked like the other shipped plugins, so
+/// Permission mode `auto` needs the reviewer in every build.
+#[test]
+fn the_build_links_the_reviewer_plugin() {
+    assert!(
+        ids().contains(&servo_agent_plugin_reviewer::ID),
+        "{:?}",
+        ids()
+    );
+}
+
 /// `/btw` exists in every build and `servo plugin` can switch it off.
 #[test]
 fn the_build_links_the_btw_plugin() {

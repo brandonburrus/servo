@@ -876,9 +876,10 @@ impl Attended<'_> {
             }
             Came::Mode {
                 changed,
+                skipped,
                 report,
                 since,
-            } => self.mode_settled(changed, report, since),
+            } => self.mode_settled(changed, skipped, report, since),
             // What went wrong is said where the page would have been.
             Came::Older { before, page } => self.shared.app().older_came(before, page.ok()),
             // Acted on by `finish`, which can wait for what is still awaited in the loop.

@@ -191,6 +191,10 @@ A budget stops a model doing its job. It cannot stop one working around it.
 - A limit does not stop a [compaction](/docs/use/context-management/). What its
   requests used counts toward requests, tokens, and cost right after, and never
   as turns.
+- A [review](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) in `auto`
+  permission mode counts toward tokens and cost, and not toward requests. Both limits
+  are checked before each review. When one is reached, the command does not run and the
+  turn stops.
 - A fork starts a fresh budget and is not charged for its copied history.
 - A failed or retried attempt that gave no reply records no tokens, so a retry
   storm can leave `tokens` and `cost` below what the provider billed. The

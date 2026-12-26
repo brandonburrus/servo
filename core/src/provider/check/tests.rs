@@ -101,7 +101,7 @@ async fn a_gateway_is_asked_about_the_key_and_its_credit() {
     let ask = |status: u16, body: Value| async move {
         let (url, server) = serve(vec![(status, body)]).await;
         let endpoint = endpoint(&url, KeySource::Env("K".to_owned()));
-        let keyed = wire_endpoint(&endpoint, &SecretValue::new("sk-mine"));
+        let keyed = wire_endpoint(&endpoint, &SecretValue::new("sk-mine"), "servo");
         let answer = ask_about_key(&format!("{url}/key"), &keyed).await;
         let asked = server.await.expect("served");
         assert!(asked[0].starts_with("get /v1/key "), "{asked:?}");

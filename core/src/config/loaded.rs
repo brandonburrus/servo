@@ -6,15 +6,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::Value;
+use servo_agent_sdk::{ConfigScope, PermissionMode};
 
 use super::extract::{self, Settings};
 use super::facts;
-use super::files::FileStamp;
+use super::files::{self, FileStamp, Origins};
 use super::{
-    Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, PermissionsConfig,
-    ProjectTrustGate, PromptSetup, ResolvedModel, RuntimeSelection, SandboxSetup, SessionConfig,
-    Sources, StorageConfig, TuiConfig, catalog_cache, env_model, model, overridden_keys,
-    price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
+    PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
+    RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig,
+    TuiConfig, catalog_cache, env_model, model, overridden_keys, price_table, read_catalog,
+    read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -25,6 +27,113 @@ fn env_provides(env: &BTreeMap<String, String>) -> bool {
     DEFAULT_ENDPOINT_OVERRIDES
         .iter()
         .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+}
+
+/// The `extra_body` of each provider in `owners`.
+fn owner_extra_body(owners: &Value) -> OwnerExtraBody {
+    let providers = owners.get("providers").and_then(Value::as_object);
+    let bodies = providers
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, provider)| {
+            let extra_body = provider.get("extra_body")?.as_object()?;
+            (!extra_body.is_empty()).then(|| (name.clone(), extra_body.clone()))
+        });
+    OwnerExtraBody(bodies.collect())
+}
+
+/// The error of a config whose mode is `auto` and that has nobody to review.
+pub(super) fn no_reviewer() -> ConfigError {
+    ConfigError::global(
+        "permissions.mode is auto, and only a project file names a model, which may not \
+         review commands",
+        "set model.permissions in ~/.servo/config.json",
+    )
+}
+
+/// The owner's own files and flags as one, without any project's.
+pub(super) fn owners(layers: &[files::LayerSource]) -> (Value, Origins) {
+    let mut owners = Value::Object(serde_json::Map::new());
+    let mut origins = Origins::new();
+    for layer in layers {
+        if layer.scope == ConfigScope::User {
+            let mut from = Origins::new();
+            files::collect_origins(&layer.value, &mut Vec::new(), &layer.path, &mut from);
+            files::merge_origins(&mut owners, layer.value.clone(), &mut origins, &from);
+        }
+    }
+    (owners, origins)
+}
+
+/// Who reviews commands: the first of the owner's own `model.permissions`,
+/// `model.decision`, and default model. `merged` is where every key came from.
+pub(super) fn reviewer(
+    sources: &Sources,
+    (owners, origins): &(Value, Origins),
+    merged: &Origins,
+    providers: &BTreeMap<String, ProviderConfig>,
+) -> Result<Option<ReviewerModel>, ConfigError> {
+    let env_provides = env_provides(&sources.env);
+    let of_role = |name: &str| {
+        owners
+            .pointer(&format!("/model/{name}"))
+            .and_then(Value::as_str)
+            .map(|spec| {
+                resolve_file_role(name, spec, origins, providers, env_provides, None)
+                    .map(|model| (model, format!("model.{name}")))
+            })
+            .transpose()
+    };
+    // Not the model a session is on, which an agent's definition can choose.
+    let flag = sources.overrides.iter().rev();
+    let flag = flag
+        .filter(|item| item.key.is_empty())
+        .find_map(|item| item.value.as_str());
+    let chosen = if let Some(chosen) = of_role("permissions")? {
+        Some(chosen)
+    } else if let Some(chosen) = of_role("decision")? {
+        Some(chosen)
+    } else if let Some(spec) = flag {
+        let source = "--model";
+        let model = model::resolve(spec, providers, env_provides, source)?;
+        Some((model, source.to_owned()))
+    } else if let Some(spec) = env_model(&sources.env, merged) {
+        let source = "$SERVO_MODEL";
+        let model = model::resolve(spec, providers, env_provides, source)
+            .map_err(|error| error.with_source(source))?;
+        Some((model, source.to_owned()))
+    } else {
+        of_role("default")?
+    };
+    Ok(chosen.map(|(model, chosen_by)| ReviewerModel { model, chosen_by }))
+}
+
+/// Refuse a decision model for a role that holds a conversation or writes prose.
+pub(super) fn refuse_decision_model(
+    role: &str,
+    model: &ResolvedModel,
+    providers: &BTreeMap<String, ProviderConfig>,
+    origins: &Origins,
+) -> Result<(), ConfigError> {
+    let decides = providers
+        .get(&model.provider)
+        .is_some_and(|provider| provider.api_for(&model.id) == SYSTEMONE_API);
+    if !decides {
+        return Ok(());
+    }
+    Err(extract::located(
+        origins,
+        &vec!["model".to_owned(), role.to_owned()],
+        format!(
+            "model.{role} is {}/{}, a decision model, which answers questions and cannot hold a \
+             conversation",
+            model.provider, model.id
+        ),
+        format!(
+            "set model.{role} to an ordinary model, and use this one for model.permissions or \
+             model.decision"
+        ),
+    ))
 }
 
 /// The catalogues this process has parsed, by cache file. Parsing one costs more
@@ -226,6 +335,18 @@ impl LoadedConfig {
             decision,
         };
 
+        for (name, model) in [
+            ("default", &roles.default),
+            ("summarizer", &roles.summarizer),
+        ] {
+            refuse_decision_model(name, model, &providers, origins)?;
+        }
+        let owners = owners(&self.layers.sources);
+        let reviewer = reviewer(sources, &owners, origins, &settings.providers)?;
+        if reviewer.is_none() && settings.permissions.mode == PermissionMode::Auto {
+            return Err(no_reviewer());
+        }
+
         // Completeness and credential checks cover the default plus every role whose
         // provider was explicitly selected, deduplicated by provider.
         let mut checked = std::collections::BTreeSet::new();
@@ -290,6 +411,8 @@ impl LoadedConfig {
         Ok(Config {
             model: default,
             model_roles: roles,
+            reviewer,
+            owner_extra_body: owner_extra_body(&owners.0),
             endpoint,
             providers,
             sandbox: settings.sandbox.clone(),
@@ -362,7 +485,7 @@ impl LoadedConfig {
         sensitive_values.dedup();
         let env_provides = env_provides(env);
         let default_model = self.default_model();
-        let role_models: Vec<_> = ["/model/summarizer", "/model/decision"]
+        let role_models: Vec<_> = ["/model/summarizer", "/model/decision", "/model/permissions"]
             .iter()
             .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
             .filter_map(|spec| {

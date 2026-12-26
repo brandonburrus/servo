@@ -37,6 +37,7 @@ impl ConfiguredProviders {
         let mut names: BTreeSet<&str> = self.config.providers.keys().map(String::as_str).collect();
         // One that only the environment sets up has no entry.
         names.insert(&self.config.model.provider);
+        names.retain(|name| !self.only_decides(name));
         let listed = join_all(names.iter().map(|name| self.standing(name, asked.refresh))).await;
         let named: Vec<String> = names.into_iter().map(str::to_owned).collect();
         let this = self.clone();
@@ -192,17 +193,20 @@ impl ConfiguredProviders {
         let unlisted = ListedModel::default();
         let mut models: Vec<(ModelFacts, OfferedModel)> = ids
             .into_iter()
-            .map(|id| {
+            .filter_map(|id| {
                 let model = ResolvedModel {
                     provider: provider.to_owned(),
                     id,
                 };
+                if self.decides(&model) {
+                    return None;
+                }
                 let facts = catalog.facts(catalog_name, &model.id);
                 let listed = listing
                     .and_then(|listing| listing.model(&model.id))
                     .unwrap_or(&unlisted);
                 let offered = self.offered(model, (&facts, listed), asked, prices);
-                (facts, offered)
+                Some((facts, offered))
             })
             .collect();
         // A stable sort, so models with no date keep the order the provider lists them in.

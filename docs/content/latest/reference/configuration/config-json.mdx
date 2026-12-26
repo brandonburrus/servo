@@ -21,7 +21,7 @@ Later layers override earlier ones, key by key:
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
-| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|auto\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
 config, sessions, history, logs, the project trust store (`trust.json`), user
@@ -108,7 +108,7 @@ The published file describes the latest release.
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
+`jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
 `mcp`, `budgeting`, and `hooks`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
@@ -122,7 +122,8 @@ Model roles are `<provider>/<model-id>` or a bare `<model-id>`.
 |---|---|---|
 | `default` | Yes | The session's primary work. |
 | `summarizer` | No | Summarization calls, including the title of a new session; falls back to the resolved default. |
-| `decision` | No | Lightweight decision calls; falls back to the resolved default. |
+| `decision` | No | Lightweight decision calls; falls back to the resolved default. It can be a [decision model](#the-systemone-api). |
+| `permissions` | No, user-only | The model that reviews commands in the [`auto` permission mode](#the-reviewer). It can be a decision model too. |
 
 With a provider prefix, the name before the first `/` must be a defined
 provider; everything after it is sent on the wire unchanged, so
@@ -142,8 +143,23 @@ hint suggests the `<provider>/<model-id>` form. Each explicitly configured role
 validates its provider, `base_url`, and its key source (`api_key_env` or
 `api_key_secret`) at startup, without reading the key.
 
-`SERVO_MODEL` and `-m` replace only the `default` role. Configured `summarizer`
-and `decision` roles stay where they are.
+`SERVO_MODEL` and `-m` replace only the `default` role. The other roles you
+configured stay where they are.
+
+### The reviewer
+
+In the `auto` [permission mode](#permissions), a model reviews the commands that your
+rules leave open. Servo uses the first of these that you have set:
+
+1. `model.permissions`
+2. `model.decision`
+3. the model that `-m`, `SERVO_MODEL`, or `model.default` names, in that order
+
+Only your own settings count. A project file cannot set `model.permissions`, and what
+it sets for the other roles, or as `extra_body` for the reviewer's provider, is left
+out of reviews. If only a project file names a model, `auto` is a configuration error
+that asks you to set `model.permissions`. Changing the session's model with `/model`
+does not change the reviewer.
 
 ## `providers`
 
@@ -180,7 +196,7 @@ and `decision` roles stay where they are.
 | Field | User-only | Type | Notes |
 |---|---|---|---|
 | `preset` | Yes | string | The [built-in provider](#built-in-providers) this entry takes its API, URL, and caching from. Any key beside it wins. Without `preset` and `api`, an entry whose `base_url` is a built-in provider's gets the same defaults. |
-| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default when no built-in provider is involved), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), or [`interactions`](#the-interactions-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default when no built-in provider is involved), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), [`interactions`](#the-interactions-api), or [`systemone`](#the-systemone-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
 | `api_by_model` | Yes | object | The API of the models a pattern matches, over `api`; see [An API for each model](#an-api-for-each-model). |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless `preset` names a built-in provider or `SERVO_BASE_URL` overrides it. |
 | `base_url_by_api` | Yes | object | The endpoint root of one API, for a provider that serves each API at its own URL. The other APIs use `base_url`. |
@@ -191,20 +207,21 @@ and `decision` roles stay where they are.
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
 | `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed and `caching.ttl` how long it keeps an entry (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, and `request` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, `request`, and `flag_above` (see below). |
 
 Headers config may not set: `host`, `content-length`, `connection`, and
 `transfer-encoding` for any `api`. A built-in API also refuses the ones it sets
 itself:
 
-- `chat_completions` and `responses`: `authorization`, `content-type`, and `accept`
+- `chat_completions`, `responses`, and `systemone`: `authorization`, `content-type`,
+  and `accept`
 - `messages`: `x-api-key`, `anthropic-version`, `content-type`, and `accept`
 - `generate_content` and `interactions`: `x-goog-api-key`, `content-type`, and `accept`
 
 Two providers may share one encoder. Every provider in use is defined in config or by
 the environment-only default. The `core`
 plugin registers the built-in `chat_completions`, `messages`, `responses`,
-`generate_content`, and `interactions` provider factories; other plugins can register
+`generate_content`, `interactions`, and `systemone` provider factories; other plugins can register
 more `api` factories. The built-in providers follow a
 redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
 host you did not configure.
@@ -238,15 +255,19 @@ host you did not configure.
 | `openrouter` | By model | `https://openrouter.ai/api/v1` | By model |
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | By model |
 | `opencode` | By model | One for each API under `https://opencode.ai/inference` | By model |
+| `opencode-go` | By model | One for each API under `https://opencode.ai/inference/go` | By model |
 | `ollama` | `chat_completions` | `http://127.0.0.1:11434/v1` | `prefix` |
 | `lmstudio` | `chat_completions` | `http://127.0.0.1:1234/v1` | `prefix` |
 | `llamacpp` | `chat_completions` | `http://127.0.0.1:8080/v1` | `prefix` |
 
 - **A gateway uses the API of the model's maker**: `messages` for Claude models,
   `responses` for GPT and Grok models, and `chat_completions` for everything else,
-  gpt-oss included. OpenCode follows the API that the models.dev catalog records for
-  the model first. Claude and Qwen models are cached with `markers`, the others with
+  gpt-oss included. The two OpenCode ones follow the API that the models.dev catalog
+  records for the model first, and use `generate_content` for Gemini models. Claude and Qwen models are cached with `markers`, the others with
   `prefix`.
+- **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
+  OpenCode Go wants to know which session a request belongs to, so Servo sends the
+  session's ID in `x-opencode-session`. A value under `headers` replaces it.
 - **A cache key** is the session's ID, sent as `prompt_cache_key` so that the provider
   can find the cache again. A `prompt_cache_key` in `extra_body` replaces it, and
   `null` sends none.
@@ -483,6 +504,39 @@ The same settings apply as for `chat_completions`, with these differences:
 - **Files**: images, PDFs, and audio are sent.
 - `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
 
+### The systemone API
+
+`"api": "systemone"` is for decision models, such as TypeSafe's Jev. A decision model
+does not write text. It answers yes or no questions about a piece of content, each with
+a probability. Servo sends `model`, `state`, and `questions` to `<base_url>/systemone`:
+
+```jsonc
+{
+  "model": { "permissions": "typesafe/jev-1.13" },
+  "providers": {
+    "typesafe": {
+      "api": "systemone",
+      "base_url": "https://api.typesafe.ai/v1",
+      "api_key_env": "TYPESAFE_API_KEY",
+      "models": { "jev-1.13": { "flag_above": 0.22 } }
+    }
+  }
+}
+```
+
+- For a gateway that also serves other models, name its decision models in
+  [`api_by_model`](#an-api-for-each-model), such as `{ "typesafe/jev*": "systemone" }`.
+- Use it for `model.permissions` or `model.decision`. A decision model cannot hold a
+  conversation, so naming one as `model.default`, `model.summarizer`, or with `-m` or
+  `/model` is an error.
+- `flag_above` is the probability from which an answer counts as a risk, above `0` and
+  at most `0.5`. A lower number flags more commands. The default is `0.22` for a Jev
+  model and `0.2` for any other. Both are estimates.
+- Name a version, such as `jev-1.13`. An alias such as `jev-latest` can move to a model
+  that needs another cutoff.
+- `extra_body` is sent with every request, except the keys `model`, `state`, and
+  `questions`.
+
 ### Reasoning effort
 
 - `capabilities.reasoning.efforts` (provider and model) declares the levels the
@@ -504,7 +558,7 @@ The same settings apply as for `chat_completions`, with these differences:
   `/effort`, and a resumed session's stored override take precedence.
 - There is no top-level `reasoning` root.
 - Provider `capabilities`, provider `caching`, provider `models`, and model
-  `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`
+  `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`/`flag_above`
   are user-only and rejected in project files.
 
 ### Prompt caching
@@ -732,7 +786,9 @@ refused past 16 MiB.
 
 Some runs do wait for the catalog before they start: one with
 [`--output-schema`](/reference/commands/run/#get-the-answer-as-json) whose model is not
-known to support it, and one with `--max-cost` whose model has no known price.
+known to support it, and one with `--max-cost` whose model has no known price. On a
+machine with no catalog yet, the guided setup and the first interactive session wait up
+to 3 seconds for it.
 
 A cache that an older Servo wrote can lack prices or some capability facts, so it
 counts as stale, and the first session after an update replaces it. Offline, the last cache is used, and a model the cache does not list has an
@@ -999,10 +1055,13 @@ when there is nobody to ask. See
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `mode` | No, narrows only | `all` \| `manual` | `"all"` | What happens to a command no entry decides. `all` runs it, and `manual` asks you first. A project can choose `manual`, but not `all` when you chose `manual`. | after `/reload` |
+| `mode` | No, narrows only | `all` \| `auto` \| `manual` | `"all"` | What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else. | after `/reload` |
 | `commands` | No, narrows only | object | `{}` | What happens to the commands a glob names: `allow`, `ask`, or `deny`. `"git push": "ask"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
 | `files` | No, narrows only | object | `{}` | What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
-| `read_only_commands` | No, narrows only | boolean | `true` | Whether `manual` runs a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on. | after `/reload` |
+| `read_only_commands` | No, narrows only | boolean | `true` | Whether `auto` and `manual` run a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on. | after `/reload` |
+| `auto.context` | Yes | `minimal` \| `commands` \| `scripts` | `"commands"` | What the reviewing model sees. `minimal` is the command, what you typed, and facts about the project. `commands` adds the earlier commands of the session, and `scripts` adds the text of a script the command runs. | after `/reload` |
+| `auto.allow` | Yes | array of strings | `[]` | What is fine, in plain words, such as `Pushing to feature branches`. It is advice the reviewer interprets. At most 50 entries of 500 characters. | after `/reload` |
+| `auto.flag` | No | array of strings | `[]` | What to be careful about, in plain words. It wins over `allow`. A project can add entries. To stop a command whatever the reviewer says, use `deny` in `permissions.commands`. At most 50 entries of 500 characters. | after `/reload` |
 | `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
 | `approval.roots` | Yes | array of strings | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. | after `/reload` |
 | `approval.hosts` | Yes | array of strings | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. | after `/reload` |
@@ -1038,10 +1097,11 @@ beside yours with their own source and never replace one, so the strictest match
 wins across files. A project may:
 
 - add `ask` and `deny` entries;
-- set `mode` to one at least as strict as the one in force;
+- set `mode` to `manual`;
+- add `auto.flag` entries;
 - set `read_only_commands` to `false`.
 
-A project `allow` entry, a looser mode, or `read_only_commands: true` over your
+A project `allow` entry, `auto` as its mode, `all` over a stricter one, `auto.allow`, or `read_only_commands: true` over your
 `false` is a configuration error that names the file and key, whether or not the
 project is trusted. The restrictions of an untrusted project apply too, unless
 you decline trust with `trust.deny_behavior: "no_config"`, which skips all of the
@@ -1500,7 +1560,7 @@ many restore points `/undo` keeps and which files it skips.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, and the space only they used is reclaimed when the session ends. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
+| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, except the first since your latest message, and the space only they used is reclaimed when the session ends. A project file that sets it is refused. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
 | `exclude` | array of strings | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores, including tracked files. Each is one non-empty line not starting with `!` or `#`; anything else is an error naming `checkpoints.exclude`. A `!` rule in a `.gitignore` still wins. |
 
 Any other key is an error. The host-owned `checkpoints.hook_timeout_s` applies;

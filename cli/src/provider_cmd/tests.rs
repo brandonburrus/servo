@@ -163,6 +163,7 @@ fn an_add_says_where_the_key_is_and_what_was_checked() {
     };
     let said = said_of_add(&adding, &added, Some(&check));
     for part in [
+        "Added opencode, asked over the API of each model's maker, in /c.json",
         "Its key is read from $OPENCODE_API_KEY",
         "It lists 1 model. It has no free way to check a key",
         "Use it with servo --model opencode/missing",

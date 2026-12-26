@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use servo_agent_core::{
-    Config, ConfigOverride, ConfiguredProviders, FactSource, KeySource, KeyVerdict, ModelListing,
-    NewProvider, Part, Preset, ProbeAnswer, ProbeOutcome, ProbeReport, ProviderCheck,
+    Config, ConfigOverride, ConfiguredProviders, FactSource, KeySource, KeyVerdict, LoadedConfig,
+    ModelListing, NewProvider, Part, Preset, ProbeAnswer, ProbeOutcome, ProbeReport, ProviderCheck,
     ResolvedModel, model_list_is_public,
 };
 use servo_agent_sdk::{Error, redacted_url};
@@ -130,12 +130,20 @@ fn found_key(
 fn said_of_add(adding: &Adding, added: &Added, check: Option<&ProviderCheck>) -> String {
     let provider = &adding.provider;
     let name = &provider.name;
-    let mut text = format!(
-        "Added {name}, asked over {} at {}, in {}\n",
-        added.endpoint.api,
-        redacted_url(&added.endpoint.base_url),
-        added.path
-    );
+    let by_maker = provider.preset.is_some_and(|preset| preset.by_maker) && provider.api.is_none();
+    let mut text = if by_maker {
+        format!(
+            "Added {name}, asked over the API of each model's maker, in {}\n",
+            added.path
+        )
+    } else {
+        format!(
+            "Added {name}, asked over {} at {}, in {}\n",
+            added.endpoint.api,
+            redacted_url(&added.endpoint.base_url),
+            added.path
+        )
+    };
     text.push_str(&match &added.endpoint.key {
         KeySource::Unneeded => String::new(),
         KeySource::Env(variable) => format!("Its key is read from ${variable}\n"),
@@ -315,12 +323,13 @@ pub(crate) fn unknown<'n>(name: &str, known: impl Iterator<Item = &'n str>) -> F
 
 /// `servo provider test`.
 fn test(name: &str, paid: bool, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    let prepared =
-        app::prepare_with_policy(None, None, None, verb.needs.policy()?, &overrides.into())?;
+    let given = overrides.into();
+    let prepared = prepared_for(
+        &app::read_at(None, verb.needs.policy()?, &given)?,
+        &given,
+        name,
+    )?;
     let config = &prepared.config;
-    if !config.providers.contains_key(name) {
-        return Err(unknown(name, config.providers.keys().map(String::as_str)));
-    }
     // Chosen first, so a probe that cannot run says so before anything is asked.
     let probed = paid.then(|| probed_model(config, name)).transpose()?;
     let endpoint = config
@@ -342,6 +351,32 @@ fn test(name: &str, paid: bool, verb: &Verb, overrides: &[ConfigOverride]) -> Re
             None => Ok(0),
         }
     })
+}
+
+/// The model that stands in for a default when none is chosen. No session asks it.
+const NO_MODEL: &str = "no-model-chosen";
+
+/// What it takes to ask the provider called `name`, which needs no default model.
+pub(crate) fn prepared_for(
+    loaded: &LoadedConfig,
+    given: &app::Given,
+    name: &str,
+) -> Result<app::Prepared, Fail> {
+    let runtime = loaded.prompt_setup().runtime;
+    // One that only the environment sets up has no entry.
+    if runtime.default_model().is_some() {
+        let prepared = app::prepare_from(loaded, given, None, None, None)?;
+        let known = &prepared.config.providers;
+        if !known.contains_key(name) {
+            return Err(unknown(name, known.keys().map(String::as_str)));
+        }
+        return Ok(prepared);
+    }
+    if runtime.provider_config(name).is_none() {
+        return Err(unknown(name, runtime.named_providers()));
+    }
+    let model = format!("{name}/{NO_MODEL}");
+    app::prepare_from(loaded, given, Some(&model), None, None)
 }
 
 /// Print why the provider could not be asked. A failure of the endpoint exits 1,
@@ -379,9 +414,7 @@ pub(crate) fn named_models(config: &Config, provider: &str) -> Vec<ResolvedModel
         .get(provider)
         .into_iter()
         .flat_map(|provider| provider.models.keys());
-    let default = Some(&config.model)
-        .filter(|model| model.provider == provider)
-        .map(|model| &model.id);
+    let default = default_at(config, provider).map(|model| &model.id);
     let mut models: Vec<ResolvedModel> = Vec::new();
     for id in default.into_iter().chain(configured) {
         if !models.iter().any(|model| model.id == *id) {
@@ -394,10 +427,15 @@ pub(crate) fn named_models(config: &Config, provider: &str) -> Vec<ResolvedModel
     models
 }
 
+/// The default model, when one is chosen and `provider` serves it.
+fn default_at<'c>(config: &'c Config, provider: &str) -> Option<&'c ResolvedModel> {
+    Some(&config.model).filter(|model| model.provider == provider && model.id != NO_MODEL)
+}
+
 /// The one model a probe asks about.
 fn probed_model(config: &Config, provider: &str) -> Result<ResolvedModel, Fail> {
     let mut models = named_models(config, provider);
-    if config.model.provider == provider || models.len() == 1 {
+    if default_at(config, provider).is_some() || models.len() == 1 {
         return Ok(models.swap_remove(0));
     }
     Err(Fail::new(

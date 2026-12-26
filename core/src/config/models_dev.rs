@@ -518,7 +518,8 @@ impl ModelCatalog {
     }
 
     /// Whether it lists no model, as before the first refresh.
-    pub(crate) fn is_empty(&self) -> bool {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.facts.is_empty()
     }
 

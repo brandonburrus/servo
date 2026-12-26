@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use servo_agent_core::{
@@ -17,7 +18,8 @@ use servo_agent_sdk::{
 use super::{Adding, api_text, key_state, stored_names, unanswered, variables_set};
 use crate::app::Given;
 use crate::args::Fail;
-use crate::manager::{Manager, failed, finished};
+use crate::assemble::due;
+use crate::manager::{Manager, facts, failed, finished};
 use crate::verbs::Load;
 use crate::{app, provider_cmd};
 
@@ -138,6 +140,17 @@ fn is_private(url: &str) -> bool {
             url.strip_prefix(host)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
         })
+}
+
+/// Fetch the public catalog when this machine has none.
+async fn first_catalog(sources: &Sources) {
+    let kept = ModelCatalog::kept(&sources.env);
+    let home = sources.servo_home();
+    if kept.is_empty()
+        && let Some((url, path)) = due(&sources.env, home.as_deref(), &kept, SystemTime::now())
+    {
+        let _ = facts::fetched(url, path, facts::FIRST_CATALOG).await;
+    }
 }
 
 /// What to tell the person of a provider that answered.
@@ -286,7 +299,13 @@ impl ProviderAdmin for Admin {
                 Ok((sources, plugins, adding, endpoint))
             })
             .await?;
-        let check = match super::check(&sources, &plugins, &adding).await {
+        // Prices, windows, and effort levels are not on a provider's own list, and a first
+        // setup is where they are first shown.
+        let (checked, ()) = tokio::join!(
+            super::check(&sources, &plugins, &adding),
+            first_catalog(&sources)
+        );
+        let check = match checked {
             Ok(check) => check,
             Err(error) => {
                 let name = &adding.provider.name;
@@ -328,13 +347,7 @@ impl ProviderAdmin for Admin {
         let prepared = self
             .beside("the look at the config", move |admin| {
                 let loaded = LoadedConfig::read(&(admin.sources)()?).map_err(app::fail_from)?;
-                let prepared = app::prepare_from(&loaded, &admin.given, None, None, None)?;
-                let known = &prepared.config.providers;
-                if !known.contains_key(&wanted) {
-                    let known = known.keys().map(String::as_str);
-                    return Err(provider_cmd::unknown(&wanted, known));
-                }
-                Ok(prepared)
+                provider_cmd::prepared_for(&loaded, &admin.given, &wanted)
             })
             .await?;
         let config = &prepared.config;

@@ -15,6 +15,7 @@ fn committed(seq: u64, payload: CommittedPayload) -> Event {
 
 fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -657,6 +658,7 @@ fn damage_names_the_first_few_lines_and_counts_the_rest() {
 #[test]
 fn a_steered_message_is_listed_where_the_log_put_it() {
     let steered = CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_3"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),

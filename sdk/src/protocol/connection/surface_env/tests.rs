@@ -5,7 +5,7 @@ use crate::protocol::connection::{Call as _, ClientKind, Hello};
 
 /// A greeting whose `env` is `env`, as a host reads it.
 fn read(env: &Value) -> Result<Option<SurfaceEnv>, String> {
-    let hello = json!({"protocol": 1, "version": "1", "client": "surface", "env": env});
+    let hello = json!({"protocol": 2, "version": "1", "client": "surface", "env": env});
     serde_json::from_str::<Hello>(&hello.to_string())
         .map(|hello| hello.env)
         .map_err(|error| error.to_string())
@@ -19,7 +19,7 @@ fn everything(name: &str) -> Option<String> {
 fn a_surface_sends_the_five_variables_that_it_has() {
     let all = Hello::new(ClientKind::Surface, "1").with_env(Some(SurfaceEnv::of(everything)));
     let wire = json!({
-        "protocol": 1,
+        "protocol": 2,
         "version": "1",
         "client": "surface",
         "env": {

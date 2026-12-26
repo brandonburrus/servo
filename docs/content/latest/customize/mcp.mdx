@@ -76,7 +76,9 @@ In the `manual` permission mode, Servo asks about every tool call no entry
 allows, with one exception. A tool that its server tags as read-only, and not as
 destructive, runs without a question, and so does listing tools or reading their
 help. The tag is the server's word, so add an `ask` entry for a tool you want to
-see each time.
+see each time. In `auto`, a model
+[reviews](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) the calls that
+`manual` would ask about.
 
 ## Add a stdio server
 

@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{ProviderFactory, ReasoningEffort};
+use servo_agent_sdk::{DecisionFactory, ProviderFactory, ReasoningEffort};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::*;
 use crate::config::{ModelCatalog, Sources, load};
-use crate::provider::ChatCompletionsFactory;
+use crate::provider::{ChatCompletionsFactory, SystemOneFactory};
 
 /// A server that answers each request with the next of `replies`, after `wait`.
 async fn serve(replies: Vec<(u16, Value)>, wait: Duration) -> String {
@@ -124,6 +124,38 @@ async fn the_newest_models_come_first_and_what_was_named_is_always_there() {
         .await
         .expect("offers");
     assert_eq!(again.providers, offers.providers);
+}
+
+/// One that answers questions holds no conversation, wherever it is served.
+#[tokio::test]
+async fn a_decision_model_is_not_offered() {
+    let list = json!({"data": [{"id": "old"}, {"id": "typesafe/jev-1.13"}]});
+    let url = serve(vec![(200, list)], Duration::ZERO).await;
+    let mut config = one_provider(&url);
+    config["providers"]["acme"]["api_by_model"] = json!({"typesafe/jev*": "systemone"});
+    config["providers"]["typesafe"] =
+        json!({"api": "systemone", "base_url": "http://127.0.0.1:1/v1", "api_key_env": "K"});
+    config["model"]["permissions"] = json!("acme/typesafe/jev-1.13");
+    let (_dir, providers) = configured(&config, &json!({}));
+    let providers =
+        providers.with_decision_factories([Arc::new(SystemOneFactory) as Arc<dyn DecisionFactory>]);
+
+    let offers = providers
+        .offer(asked("acme/old", 10))
+        .await
+        .expect("offers");
+
+    let [acme] = offers.providers.as_slice() else {
+        panic!("one provider: {offers:?}");
+    };
+    let ids: Vec<&str> = acme.models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["old"]);
+    let reviewer = providers.config().reviewer.clone().expect("a reviewer");
+    assert!(providers.decides(&reviewer.model));
+    let endpoint = providers
+        .config()
+        .resolve_reviewer(&reviewer, &providers.env);
+    assert_eq!(endpoint.expect("an endpoint").api, "systemone");
 }
 
 #[tokio::test]

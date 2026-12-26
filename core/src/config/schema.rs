@@ -390,6 +390,18 @@ const MODEL_PROFILE: Node = Node::Object(&[
         ),
         CACHING,
     ),
+    entry(
+        "flag_above",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`0.22` for Jev and `0.2` for any other decision model"),
+            "For a decision model that reviews commands: the probability from which its \
+             answer counts as a risk, above 0 and at most 0.5. An answer that excuses \
+             something counts from one minus it.",
+        ),
+        Node::Number,
+    ),
 ]);
 
 const PROVIDER: Node = Node::Object(&[
@@ -656,7 +668,23 @@ const MODEL: Node = Node::Object(&[
         "decision",
         Project,
         Reload,
-        doc(Text("the default model"), "Lightweight decision calls."),
+        doc(
+            Text("the default model"),
+            "Lightweight decision calls. It takes a decision model too, which is one whose \
+             provider `api` is `systemone`.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "permissions",
+        UserOnly,
+        Reload,
+        doc(
+            Text("your own `model.decision`, then your default model"),
+            "The model that reviews commands when `permissions.mode` is `auto`. It takes a \
+             decision model too. What a project file sets for the other roles is not used \
+             for this.",
+        ),
         Node::String,
     ),
 ]);
@@ -1043,11 +1071,11 @@ const PERMISSIONS: Node = Node::Object(&[
         Reload,
         doc(
             Json(r#""all""#),
-            "What happens to a command no entry decides. `all` runs it, and `manual` asks \
-             you first. A project can choose `manual`, but not `all` when you chose \
-             `manual`.",
+            "What happens to a command no entry decides. `all` runs it, `auto` \
+             has a model review it, and `manual` asks you first. A project can choose \
+             `manual`, and nothing else.",
         ),
-        Node::OneOf(&["all", "manual"]),
+        Node::OneOf(&["all", "auto", "manual"]),
     ),
     entry(
         "commands",
@@ -1101,11 +1129,54 @@ const PERMISSIONS: Node = Node::Object(&[
         Reload,
         doc(
             Json("true"),
-            "Whether `manual` runs a short built-in list of commands that cannot change \
+            "Whether `auto` and `manual` run a short built-in list of commands that cannot change \
              anything, such as `ls` and `git status`, without asking. A project can turn it \
              off, but not back on.",
         ),
         Node::Bool,
+    ),
+    entry(
+        "auto",
+        Project,
+        Reload,
+        doc(Unset, "How commands are reviewed when `mode` is `auto`."),
+        Node::Object(&[
+            entry(
+                "context",
+                UserOnly,
+                Reload,
+                doc(
+                    Json(r#""commands""#),
+                    "What the reviewing model sees. `minimal` is the command, what you typed, \
+                     and facts about the project. `commands` adds the earlier commands of the \
+                     session, and `scripts` adds the text of a script the command runs.",
+                ),
+                Node::OneOf(&["minimal", "commands", "scripts"]),
+            ),
+            entry(
+                "allow",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "What is fine, in plain words, such as `Pushing to feature branches`. It is \
+                     advice the reviewer interprets. At most 50 entries of 500 characters.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "flag",
+                Project,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "What to be careful about, in plain words. It wins over `allow`. A project \
+                     can add entries. To stop a command whatever the reviewer says, use `deny` \
+                     in `permissions.commands`. At most 50 entries of 500 characters.",
+                ),
+                Node::Strings,
+            ),
+        ]),
     ),
     entry(
         "approval",

@@ -9,6 +9,8 @@ mod files;
 #[cfg(unix)]
 mod git;
 #[cfg(unix)]
+mod plain;
+#[cfg(unix)]
 mod read_only;
 mod reading;
 mod sharing;

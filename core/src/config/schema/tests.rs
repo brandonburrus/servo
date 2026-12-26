@@ -1115,6 +1115,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("model.default", json!("p/m"), Project, NextSession),
         ("model.summarizer", json!("p/m"), Project, Reload),
         ("model.decision", json!("p/m"), Project, Reload),
+        ("model.permissions", json!("p/m"), UserOnly("model.permissions"), Reload),
         ("providers", json!({}), Project, Reload),
         ("providers.any", json!({}), Project, Reload),
         ("providers.any.preset", json!("x"), UserOnly("providers.any.preset"), Reload),
@@ -1177,6 +1178,10 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("permissions.files.any.read", json!("allow"), Narrow("{}"), Reload),
         ("permissions.files.any.write", json!("allow"), Narrow("{}"), Reload),
         ("permissions.read_only_commands", json!(true), Narrow(r#"{"permissions":{"read_only_commands":false}}"#), Reload),
+        ("permissions.auto", json!({}), Project, Reload),
+        ("permissions.auto.context", json!("minimal"), UserOnly("permissions.auto.context"), Reload),
+        ("permissions.auto.allow", json!([]), UserOnly("permissions.auto.allow"), Reload),
+        ("permissions.auto.flag", json!(["x"]), Project, Reload),
         ("permissions.approval", json!({}), UserOnly("permissions.approval"), Reload),
         ("permissions.approval.headless", json!("x"), UserOnly("permissions.approval"), Reload),
         ("permissions.approval.roots", json!([]), UserOnly("permissions.approval"), Reload),
@@ -1242,6 +1247,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         keys.push((key, value, UserOnly("providers.any.models.any.request"), Reload));
     }
     for (key, value) in [
+        ("providers.any.models.any.flag_above", json!(0.2)),
         ("providers.any.models.any.default_reasoning_effort", json!("x")),
         ("providers.any.models.any.context_window", json!(1)),
     ] {

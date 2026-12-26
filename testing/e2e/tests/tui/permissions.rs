@@ -359,6 +359,8 @@ pub(super) fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
     surface.type_at("go\r");
     world.wait_for("started");
     surface.type_at(CTRL_P);
+    surface.wait_for("Auto permissions");
+    surface.type_at(CTRL_P);
     surface.wait_for("Manual permissions");
     surface.wait_for("Command: touch made");
     surface.type_at(ESC);

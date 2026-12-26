@@ -130,6 +130,50 @@ async fn a_provider_is_checked_without_a_trace_and_then_added() {
     assert!(kept.to_string().contains("model.default"), "{kept}");
 }
 
+/// The first setup shows prices, so it brings the catalog when there is none.
+#[tokio::test]
+async fn a_first_check_knows_what_the_models_cost() {
+    let catalog = json!({"work": {"models": {"large": {
+        "limit": {"context": 1_000},
+        "cost": {"input": 1, "output": 2},
+    }}}});
+    let (listener, body) = (
+        TcpListener::bind("127.0.0.1:0").expect("a port"),
+        catalog.to_string(),
+    );
+    let catalog = format!("http://{}/", listener.local_addr().expect("an address"));
+    std::thread::spawn(move || {
+        let (mut connection, _) = listener.accept().expect("somebody asks");
+        let _ = connection.read(&mut [0_u8; 4_096]);
+        let length = body.len();
+        let _ = write!(
+            connection,
+            "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        );
+    });
+    let env = [("GOOD", "good"), ("SERVO_MODELS_DEV_URL", catalog.as_str())];
+    let home = Home::new(&json!({}), &env);
+    let checked = home.admin.check(&setup(&provider(), "GOOD")).await;
+    let models = checked.expect("good").models;
+    assert_eq!(models[0].id, "large");
+    assert_eq!(models[0].context_window, Some(1_000));
+    assert!(models[0].price.is_some());
+}
+
+#[tokio::test]
+async fn a_provider_is_tested_before_a_model_is_chosen() {
+    let entry = json!({"api": "chat_completions", "base_url": provider(), "api_key_env": "GOOD"});
+    let home = Home::new(&json!({"providers": {"work": entry}}), &[("GOOD", "good")]);
+    let said = home.admin.test("work").await.expect("it answers");
+    assert!(said.starts_with("work lists 2 models at "), "{said}");
+    assert!(!said.contains("no-model-chosen"), "{said}");
+    let unknown = home.admin.test("other").await.expect_err("not there");
+    assert!(
+        unknown.to_string().contains("other is not configured"),
+        "{unknown}"
+    );
+}
+
 #[tokio::test]
 async fn one_that_nothing_uses_is_removed() {
     let config = json!({"providers": {"a": {"base_url": "http://a.test", "api_key_env": "K"}}});

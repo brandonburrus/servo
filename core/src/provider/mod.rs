@@ -14,6 +14,7 @@ mod messages;
 mod offers;
 mod probe;
 mod responses;
+mod systemone;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,15 +22,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use servo_agent_sdk::{
-    ContentPart, Error, ListedModel, ModelListFormat, ModelOffers, Provider, ProviderEndpoint,
-    ProviderFactory, Result, SecretError, SecretStore, SecretValue,
+    ContentPart, DecisionFactory, Error, ListedModel, ModelListFormat, ModelOffers, Provider,
+    ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore, SecretValue,
 };
 
 use crate::config::{
-    CacheMode, Config, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, MESSAGES_API,
-    ModelListing, RESPONSES_API,
+    CacheMode, Config, Cutoff, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource,
+    MESSAGES_API, ModelListing, RESPONSES_API, ReviewerModel, SYSTEMONE_API,
 };
+use crate::decision::{Judge, JudgeKind};
 use crate::plugins::RedactionBoundary;
+use crate::retry::RetryPolicy;
 use crate::session::{
     ModelChoice, OffersAsked, Providers, ResolvedProvider, ResolvedProviderWithRedaction,
 };
@@ -38,6 +41,7 @@ pub use chat_completions::ChatCompletions;
 pub use check::{KeyVerdict, ProviderCheck, check_provider, keep_listing, running_locally};
 pub use list::model_list_is_public;
 pub use probe::{Probe, ProbeAnswer, ProbeOutcome, ProbeReport, ProbeSubject};
+pub use systemone::SystemOneFactory;
 
 /// The headers `api`'s encoder sets on every request, which config may
 /// therefore not set, and what to say when it tries. Only the built-ins answer
@@ -50,7 +54,7 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS_HINT,
         ),
         MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
-        RESPONSES_API => (
+        RESPONSES_API | SYSTEMONE_API => (
             chat_completions::OWN_HEADERS,
             chat_completions::OWN_HEADERS_HINT,
         ),
@@ -608,7 +612,10 @@ pub struct ConfiguredProviders {
     env: Arc<BTreeMap<String, String>>,
     store: Option<Arc<dyn SecretStore>>,
     factories: Arc<BTreeMap<String, Arc<dyn ProviderFactory>>>,
+    decision_factories: Arc<BTreeMap<String, Arc<dyn DecisionFactory>>>,
     redaction: RedactionBoundary,
+    /// What a provider that routes by conversation is told this one is called.
+    conversation: Arc<str>,
     /// The stored keys that were read already, so reading one again surprises nobody.
     read: Arc<Mutex<BTreeSet<String>>>,
 }
@@ -672,7 +679,9 @@ impl ConfiguredProviders {
             env: Arc::new(env),
             store,
             factories: Arc::new(BTreeMap::new()),
+            decision_factories: Arc::new(BTreeMap::new()),
             redaction,
+            conversation: Arc::from("servo"),
             read: Arc::default(),
         }
     }
@@ -707,6 +716,105 @@ impl ConfiguredProviders {
                 .collect(),
         );
         self
+    }
+
+    /// Name the conversation that these providers are asked for.
+    #[must_use]
+    pub fn for_session(mut self, id: &str) -> Self {
+        self.conversation = Arc::from(id);
+        self
+    }
+
+    /// Replace the decision APIs with the enabled plugins' registrations.
+    #[must_use]
+    pub fn with_decision_factories(
+        mut self,
+        factories: impl IntoIterator<Item = Arc<dyn DecisionFactory>>,
+    ) -> Self {
+        self.decision_factories = Arc::new(
+            factories
+                .into_iter()
+                .map(|factory| (factory.api().to_owned(), factory))
+                .collect(),
+        );
+        self
+    }
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Whether `model` answers questions and holds no conversation.
+    pub(crate) fn decides(&self, model: &crate::config::ResolvedModel) -> bool {
+        self.config
+            .providers
+            .get(&model.provider)
+            .is_some_and(|provider| {
+                self.decision_factories
+                    .contains_key(provider.api_for(&model.id))
+            })
+    }
+
+    /// Whether every model of `provider` does.
+    fn only_decides(&self, provider: &str) -> bool {
+        self.config.providers.get(provider).is_some_and(|provider| {
+            let mut apis = provider.possible_apis().into_iter();
+            apis.all(|api| self.decision_factories.contains_key(api))
+        })
+    }
+
+    /// The model `reviewer` names, ready to be asked. Its key is read here, so that one
+    /// that is missing is found before the first question.
+    ///
+    /// `cutoff` is one that was chosen elsewhere, and wins over the config's.
+    pub(crate) fn judge(&self, reviewer: &ReviewerModel, cutoff: Option<Cutoff>) -> Result<Judge> {
+        let model = &reviewer.model;
+        let mut endpoint = self
+            .config
+            .resolve_reviewer(reviewer, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let choice = ModelChoice {
+            provider: model.provider.clone(),
+            model: model.id.clone(),
+            api: endpoint.api.clone(),
+        };
+        let kind = if let Some(factory) = self.decision_factories.get(&endpoint.api) {
+            let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+            self.redaction.add_seeds([key.expose_secret()]);
+            let (configured, set) = self.config.flag_above(model);
+            JudgeKind::Decision {
+                model: factory.create(
+                    &wire_endpoint(&endpoint, &key, &self.conversation),
+                    &model.id,
+                )?,
+                cutoff: cutoff.unwrap_or(configured),
+                cutoff_set: set || cutoff.is_some(),
+                window: self.config.reasoning_profile(model).context_window,
+            }
+        } else {
+            for knob in ["tool_choice", "parallel_tool_calls"] {
+                endpoint.extra_body.remove(knob);
+            }
+            let factory = self.factory_for(model, &endpoint)?;
+            let mut profile = self.config.reasoning_profile(model);
+            profile.dialect.google_response_format =
+                takes_google_response_format(&endpoint.api, &endpoint.base_url);
+            let target = LazyTarget {
+                model: model.id.clone(),
+                endpoint,
+                factory,
+            };
+            JudgeKind::Ordinary {
+                provider: self.build_lazy_provider(&target)?,
+                profile: Box::new(profile),
+                structured: self.config.structured_output(model) == Some(true),
+            }
+        };
+        Ok(Judge {
+            choice,
+            kind,
+            retry: RetryPolicy::default(),
+        })
     }
 
     /// The registered factories keyed by api id.
@@ -755,6 +863,13 @@ impl ConfiguredProviders {
         model: &crate::config::ResolvedModel,
         endpoint: &Endpoint,
     ) -> Result<Arc<dyn ProviderFactory>> {
+        if endpoint.api == SYSTEMONE_API {
+            return Err(Error::Invalid(format!(
+                "{}/{} is a decision model, which answers questions and cannot hold a \
+                 conversation: use it for model.permissions or model.decision",
+                model.provider, model.id
+            )));
+        }
         let request = self
             .config
             .reasoning_profile_at(model, Some(endpoint))
@@ -819,7 +934,7 @@ impl ConfiguredProviders {
             .map_err(|error| {
                 Error::Other(format!("the task reading the key did not finish: {error}"))
             })??;
-        Ok(wire_endpoint(endpoint, &key))
+        Ok(wire_endpoint(endpoint, &key, &self.conversation))
     }
 
     /// Ask the provider named `provider` for its models, and keep the answer until
@@ -862,7 +977,7 @@ impl ConfiguredProviders {
         let key = self.read_key(&target.endpoint)?;
         create_provider(
             target.factory.as_ref(),
-            &wire_endpoint(&target.endpoint, &key),
+            &wire_endpoint(&target.endpoint, &key, &self.conversation),
             &target.model,
         )
     }
@@ -929,12 +1044,22 @@ impl ConfiguredProviders {
 }
 
 /// `endpoint` as a provider factory takes it.
-fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue) -> ProviderEndpoint {
+///
+/// One that wants to be told which conversation a request belongs to gets
+/// `conversation`, unless the config sends something else there.
+fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue, conversation: &str) -> ProviderEndpoint {
+    let mut headers = endpoint.headers.clone();
+    let preset = crate::config::Preset::at(&endpoint.base_url);
+    if let Some(name) = preset.and_then(|preset| preset.session_header) {
+        headers
+            .entry(name.to_owned())
+            .or_insert_with(|| conversation.to_owned());
+    }
     ProviderEndpoint::new(endpoint.api.clone())
         .with_base_url(Some(endpoint.base_url.clone()))
         .with_api_key(Some(key.expose_secret().to_owned()))
         .with_extra_body(endpoint.extra_body.clone())
-        .with_headers(endpoint.headers.clone())
+        .with_headers(headers)
 }
 
 #[derive(Clone)]
