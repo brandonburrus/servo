@@ -38,6 +38,7 @@ mod markdown;
 mod mention;
 mod menu;
 mod notice;
+mod notify;
 mod offers;
 mod opening;
 mod pager;

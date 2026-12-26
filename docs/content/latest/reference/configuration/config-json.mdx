@@ -1096,6 +1096,9 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
 | `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `notifications.method` | Yes | `auto` \| `bell` \| `off` | `"auto"` | How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing. | next session |
+| `notifications.on` | Yes | array of strings | `["needs_you", "error", "finished"]` | What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done. | next session |
+| `notifications.min_work_s` | Yes | integer | `30` | Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does. | next session |
 | `notifications.detached` | Yes | `system` \| `off` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none. | next session |
 | `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
 | `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
@@ -1112,29 +1115,65 @@ lists what `"editing_mode": "vim"` adds.
 
 ### Notifications
 
-`notifications.detached` is `system`, the default, or `off`, and is user-only. A session that
-no terminal shows then tells you through a notification of the system: with `osascript` on
-macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
-desktop.
+`notifications` says how Servo tells you that a session wants you while you look elsewhere. It
+is user-only.
 
 ```jsonc title="~/.servo/config.json"
-{ "tui": { "notifications": { "detached": "off" } } }
+{
+  "tui": {
+    "notifications": {
+      "method": "auto",
+      "on": ["needs_you", "error", "finished"],
+      "min_work_s": 30,
+      "detached": "system"
+    }
+  }
+}
 ```
 
 The title is that of the session, or `Servo` when it has none. The text is one of these lines,
 and never quotes the conversation:
 
-| Line | When |
-|---|---|
-| `Needs you: permission` | A command waits for your permission. |
-| `Needs you: question` | The model asks you something. |
-| `Needs you: keychain` | The OS keychain waits to be unlocked. |
-| `Stopped: error` | A turn failed, or a limit or a failed hook stopped it. |
-| `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
+| Line | In `on` | When |
+|---|---|---|
+| `Needs you: permission` | `needs_you` | A command of the session or of an agent waits for your permission. |
+| `Needs you: question` | `needs_you` | The model asks you something. |
+| `Needs you: keychain` | `needs_you` | The OS keychain waits to be unlocked. |
+| `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
+| `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
+
+A session is finished once no turn, agent, or `job wake` is left, so agents that work side by
+side give one notification at the end. An empty `on` turns every notification off, including the
+lines about other sessions.
 
 Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
-which names what needs you if anything does. Other open Servo terminals show a line about the
-session with either value.
+which names what needs you if anything does.
+
+#### While a terminal shows the session
+
+That terminal tells you, and only while it is not in front. With `"method": "auto"` it does what
+the terminal is known to support:
+
+| Terminal | What you get |
+|---|---|
+| Ghostty, kitty, WezTerm | A notification with the title and the text |
+| iTerm2 | A notification on one line |
+| tmux, or any other | The terminal bell |
+
+`"bell"` rings the bell in every terminal, and `"off"` does nothing. Servo recognizes a terminal
+by `TERM` and `TERM_PROGRAM`. Over SSH most systems pass on only `TERM`, which is enough for
+Ghostty and kitty.
+
+Servo asks the terminal to report when it comes to the front and when it leaves. Not every
+terminal does, so in any other than those four Servo takes you to be away after 30 seconds
+without a key, until a report arrives.
+
+#### While no terminal shows the session
+
+With `"detached": "system"`, the default, you get a notification of the system: with `osascript`
+on macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop. `"off"` shows none. Other open Servo terminals show a line about the session with either
+value.
 
 ## `theme`
 
@@ -1700,7 +1739,12 @@ left out below except where shown for the host-owned keys they still accept.
     "transcript_verbosity": "condensed",
     "submit_while_running": "steer",
     "editing_mode": "default",
-    "notifications": { "detached": "system" },
+    "notifications": {
+      "method": "auto",
+      "on": ["needs_you", "error", "finished"],
+      "min_work_s": 30,
+      "detached": "system"
+    },
     "disabled": false,
     "hook_timeout_s": 5
   },

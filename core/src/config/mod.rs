@@ -52,9 +52,10 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
-    FileRule, HostPort, NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource,
-    PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort,
-    ReviewContext, SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
+    FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
+    PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
+    ReasoningEffort, ReviewContext, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    redacted_url,
 };
 
 use crate::trust::{

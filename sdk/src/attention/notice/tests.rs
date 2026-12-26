@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{OwnerNotice, OwnerNotices};
+use super::{Notifications, NotifyMethod, OwnerNotice, OwnerNotices};
 use crate::attention::AttentionKind;
 use crate::protocol::{NoticeKind, TransientPayload};
 
@@ -127,4 +127,32 @@ fn what_the_owner_has_seen_is_not_told_any_more() {
     notices.take_in(permission(), start + SECOND);
     notices.seen();
     assert_eq!(notices.due(start + 6 * SECOND), None);
+}
+
+#[test]
+fn an_owner_is_told_of_the_kinds_they_chose() {
+    let all = Notifications::default();
+    let payload = |kind| attention(kind, Some(30_000), Some(0));
+    for (kind, without) in [
+        (AttentionKind::NeedsYou, all.with_needs_you(false)),
+        (AttentionKind::Error, all.with_error(false)),
+        (AttentionKind::Finished, all.with_finished(false)),
+        (AttentionKind::Finished, all.with_min_work_s(31)),
+    ] {
+        let payload = payload(kind.clone());
+        assert!(all.notice(&payload).is_some(), "{kind:?}");
+        assert_eq!(without.notice(&payload), None, "{kind:?}");
+    }
+    let unknown = payload(AttentionKind::new("coffee"));
+    assert_eq!(all.with_min_work_s(0).notice(&unknown), None);
+}
+
+#[test]
+fn a_method_is_read_by_the_name_it_is_written_with() {
+    for method in NotifyMethod::ALL {
+        assert_eq!(NotifyMethod::parse(method.as_str()), Some(method));
+        let written = serde_json::to_value(method).expect("it is written");
+        assert_eq!(written, method.as_str());
+    }
+    assert_eq!(NotifyMethod::parse("system"), None);
 }
