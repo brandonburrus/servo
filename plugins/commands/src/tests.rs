@@ -50,7 +50,12 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
     );
     for registered in contributions.slash_commands() {
         let entry = registered.item();
-        assert!(!entry.is_for_surface(), "/{}", entry.name());
+        assert_eq!(
+            entry.is_for_surface(),
+            entry.name() == "model",
+            "/{}",
+            entry.name()
+        );
         assert!(!entry.yields(), "/{}", entry.name());
         assert_eq!(entry.kind(), None, "/{}", entry.name());
     }

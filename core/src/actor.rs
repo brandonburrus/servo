@@ -49,7 +49,8 @@ use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
-    BlobStore, Ids, LastReply, Session, SessionSettings, check_attachments, keep_attachments,
+    BlobStore, Ids, LastReply, OffersAsked, Providers, Session, SessionSettings, check_attachments,
+    keep_attachments,
 };
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
@@ -84,6 +85,10 @@ enum Call {
     /// Rebuild config, plugins, and wiring; refused while a turn runs.
     Reload {
         reply: oneshot::Sender<Result<servo_agent_sdk::ReloadReport>>,
+    },
+    /// Say what the models it could switch to depend on.
+    Offers {
+        reply: oneshot::Sender<Result<(Arc<dyn Providers>, OffersAsked)>>,
     },
     /// Change the reasoning effort the next turns ask for.
     SetReasoning {
@@ -1155,6 +1160,17 @@ impl SessionDriver for Driven {
             return Err(gone(&"the session"));
         }
         answer.await.map_err(|_| gone(&"the session"))?
+    }
+
+    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+        reached_itself(&self.hosted.id())?;
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Offers { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        let (providers, asked) = answer.await.map_err(|_| gone(&"the session"))??;
+        // Asked here and not by the session, which can go on meanwhile.
+        providers.offers(OffersAsked { refresh, ..asked }).await
     }
 
     async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {
@@ -2643,9 +2659,10 @@ fn serve_while_running(
             cancel.cancel();
             Some(call)
         }
-        call @ (Call::SetModel { .. } | Call::SetReasoning { .. } | Call::Pause { .. }) => {
-            Some(call)
-        }
+        call @ (Call::SetModel { .. }
+        | Call::SetReasoning { .. }
+        | Call::Offers { .. }
+        | Call::Pause { .. }) => Some(call),
         Call::Shut { reply, .. } => {
             let _ = reply.send(false);
             None
@@ -3003,6 +3020,10 @@ async fn serve(
         }
         Call::Reload { reply } => {
             let _ = reply.send(session.reload().await);
+            Served::Continue
+        }
+        Call::Offers { reply } => {
+            let _ = reply.send(session.offers_asked());
             Served::Continue
         }
         Call::SetReasoning { effort, reply } => {

@@ -18,7 +18,7 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
-    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
+    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
     ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
     ToolAfterInput, ToolBeforeInput, TurnStartInput, UserMessageInput,
@@ -294,6 +294,15 @@ pub trait Providers: Send + Sync + fmt::Debug {
         Ok((provider, choice, reasoning, values))
     }
 
+    /// The models a session could switch to, as `asked` says it stands. A host that
+    /// has none to offer refuses.
+    fn offers(&self, asked: OffersAsked) -> futures::future::BoxFuture<'_, Result<ModelOffers>> {
+        let _ = asked;
+        Box::pin(std::future::ready(Err(Error::Invalid(
+            "this host has no models to offer".to_owned(),
+        ))))
+    }
+
     /// The provider the summarizer role asks: `model.summarizer`, which is the
     /// default model when none is set.
     ///
@@ -310,6 +319,19 @@ pub trait Providers: Send + Sync + fmt::Debug {
     fn summarizer_window(&self) -> Option<u64> {
         None
     }
+}
+
+/// What the models a session is offered depend on.
+#[derive(Clone, Debug, Default)]
+pub struct OffersAsked {
+    /// The model it asks now, as `provider/model`.
+    pub current: String,
+    /// The effort level last chosen for each model, by the same name.
+    pub efforts: BTreeMap<String, ReasoningEffort>,
+    /// About how many tokens its conversation holds.
+    pub conversation_tokens: u64,
+    /// Whether to ask every provider for its list again.
+    pub refresh: bool,
 }
 
 /// Everything a refresh rebuilt, ready for the session to install.
@@ -1510,6 +1532,44 @@ impl Session {
             effort_changed,
             withdrawn,
         }))
+    }
+
+    /// Who offers this session other models, and what that depends on.
+    pub(crate) fn offers_asked(&self) -> Result<(Arc<dyn Providers>, OffersAsked)> {
+        let providers = self.settings.providers.clone().ok_or_else(|| {
+            Error::Other("this session cannot change model: it was started without one".to_owned())
+        })?;
+        let current = format!("{}/{}", self.settings.provider, self.settings.model);
+        let mut efforts = self.reasoning.by_name();
+        if let Some(effort) = &self.settings.reasoning_effort {
+            efforts.insert(current.clone(), effort.clone());
+        }
+        let snapshot = self.context_snapshot();
+        // What a reply counted stands until an edit changes what is sent. After one, and
+        // before the first reply, the size is worked out from what would be sent.
+        let counted = self
+            .last_usage
+            .filter(|_| snapshot.edits.len() <= self.measured_edits);
+        let conversation_tokens = counted.map_or_else(
+            || {
+                let bytes: usize = self
+                    .context_policy
+                    .view(&snapshot)
+                    .iter()
+                    .filter_map(|message| serde_json::to_string(message).ok())
+                    .map(|message| message.len())
+                    .sum();
+                (estimate_tokens(bytes) + self.prompt.total_tokens()) as u64
+            },
+            |usage| usage.input_tokens,
+        );
+        let asked = OffersAsked {
+            current,
+            efforts,
+            conversation_tokens,
+            refresh: false,
+        };
+        Ok((providers, asked))
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the

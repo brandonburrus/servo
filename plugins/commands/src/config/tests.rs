@@ -13,17 +13,17 @@ use crate::testing::{Fake, Said, does_its_work, named};
 /// A manager over a user config: it lists `entries`, answers a `get` with
 /// `value`, answers every write with `change` under the key it was given, or
 /// refuses every config call with `refusal`; either way it remembers the call.
-struct ConfigManager {
+pub(crate) struct ConfigManager {
     entries: Vec<ConfigEntry>,
-    value: Option<serde_json::Value>,
+    pub(crate) value: Option<serde_json::Value>,
     change: ConfigChange,
-    refusal: Option<String>,
+    pub(crate) refusal: Option<String>,
     calls: Mutex<Vec<ConfigCall>>,
 }
 
 /// One config call a manager was asked to make, with what it was handed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum ConfigCall {
+pub(crate) enum ConfigCall {
     List,
     Get(String),
     /// A write made for the running session, which is what `/config` must make:
@@ -38,7 +38,7 @@ enum ConfigCall {
 impl ConfigManager {
     /// A user config that sets nothing, where a write changes the file and
     /// applies after `/reload`.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             entries: Vec::new(),
             value: None,
@@ -48,7 +48,7 @@ impl ConfigManager {
         }
     }
 
-    fn calls(&self) -> Vec<ConfigCall> {
+    pub(crate) fn calls(&self) -> Vec<ConfigCall> {
         self.calls
             .lock()
             .expect("the record is not poisoned")

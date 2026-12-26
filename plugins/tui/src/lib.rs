@@ -37,6 +37,7 @@ mod list;
 mod markdown;
 mod mention;
 mod menu;
+mod models;
 mod notice;
 mod offers;
 mod opening;

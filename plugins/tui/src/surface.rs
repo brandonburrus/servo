@@ -40,9 +40,9 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin,
-    StreamItem, Warning, WorktreeAdmin,
+    ModelOffers, ModelPick, NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result,
+    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -53,6 +53,7 @@ use crate::frontend::here;
 use crate::history;
 use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
+use crate::models::{self, Models};
 use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
@@ -918,6 +919,57 @@ impl FrontendServices for Shared {
         preview: &(dyn Fn(usize) + Send + Sync),
     ) -> Result<Option<usize>> {
         Ok(self.choose(title, items, start, Some(preview)).await)
+    }
+
+    /// Show the models, and ask the session for newer offers as often as the person does.
+    async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
+        seen::asked();
+        let session = seen::acts_on();
+        let (heard, mut keys) = mpsc::unbounded_channel();
+        let shown = {
+            let height = self.height();
+            let app = self.app();
+            Shown::Models {
+                screen: Box::new(Models::open(Arc::clone(&app.keymap), offers, height)),
+                typing: app.released,
+                heard,
+            }
+        };
+        let answer = async move {
+            let mut asking = OptionFuture::default();
+            loop {
+                tokio::select! {
+                    key = keys.recv() => match key {
+                        Some(models::Outcome::Refresh) => {
+                            let session = session.clone();
+                            asking = Some(Box::pin(async move {
+                                match session {
+                                    Some(session) => session.models(true).await,
+                                    None => Err(Error::Other("there is no session to ask".to_owned())),
+                                }
+                            }))
+                            .into();
+                        }
+                        Some(models::Outcome::Picked(pick)) => return Some(pick),
+                        Some(_) => {}
+                        None => return None,
+                    },
+                    Some(offers) = &mut asking => {
+                        asking = OptionFuture::default();
+                        let offers = offers.map_err(|error| {
+                            format!("The models could not be refreshed: {error}")
+                        });
+                        self.app().models_offered(offers);
+                        self.ask_for_frame();
+                    }
+                }
+            }
+        };
+        let picked = self.wait_at(shown, answer).await;
+        if picked.is_none() {
+            seen::refused();
+        }
+        Ok(picked)
     }
 
     fn theme(&self) -> Theme {

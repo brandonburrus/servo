@@ -25,7 +25,9 @@ mod turn;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result, SlashCommand};
+use servo_agent_sdk::{
+    Manifest, Plugin, PluginConfig, Registry, Result, SlashCommand, SlashCommandOptions,
+};
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "commands";
@@ -52,7 +54,13 @@ impl Plugin for Commands {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         for command in builtins() {
-            registry.slash_command(command);
+            let options = match command.name() {
+                // Its list is drawn by the terminal's own process, and it asks the session
+                // for what is in it.
+                model::NAME => SlashCommandOptions::new().for_surface(),
+                _ => SlashCommandOptions::new(),
+            };
+            registry.slash_command_with(command, options);
         }
         Ok(())
     }

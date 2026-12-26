@@ -11,17 +11,18 @@ mod http;
 mod interactions;
 mod list;
 mod messages;
+mod offers;
 mod probe;
 mod responses;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use servo_agent_sdk::{
-    ContentPart, Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
-    Result, SecretError, SecretStore, SecretValue,
+    ContentPart, Error, ListedModel, ModelListFormat, ModelOffers, Provider, ProviderEndpoint,
+    ProviderFactory, Result, SecretError, SecretStore, SecretValue,
 };
 
 use crate::config::{
@@ -29,7 +30,9 @@ use crate::config::{
     ModelListing, RESPONSES_API,
 };
 use crate::plugins::RedactionBoundary;
-use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
+use crate::session::{
+    ModelChoice, OffersAsked, Providers, ResolvedProvider, ResolvedProviderWithRedaction,
+};
 
 pub use chat_completions::ChatCompletions;
 pub use check::{KeyVerdict, ProviderCheck, check_provider, keep_listing, running_locally};
@@ -606,6 +609,8 @@ pub struct ConfiguredProviders {
     store: Option<Arc<dyn SecretStore>>,
     factories: Arc<BTreeMap<String, Arc<dyn ProviderFactory>>>,
     redaction: RedactionBoundary,
+    /// The stored keys that were read already, so reading one again surprises nobody.
+    read: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -668,6 +673,7 @@ impl ConfiguredProviders {
             store,
             factories: Arc::new(BTreeMap::new()),
             redaction,
+            read: Arc::default(),
         }
     }
 
@@ -791,18 +797,28 @@ impl ConfiguredProviders {
         })
     }
 
+    /// The key `endpoint` is asked with. Reading a stored one can open a prompt.
+    fn read_key(&self, endpoint: &Endpoint) -> Result<SecretValue> {
+        let key = resolve_key(endpoint, &self.env, self.store.as_deref())?;
+        self.redaction.add_seeds([key.expose_secret()]);
+        if let KeySource::Secret(name) = &endpoint.key {
+            self.read
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.clone());
+        }
+        Ok(key)
+    }
+
     /// `endpoint` with its key read, as a provider factory takes it.
     async fn keyed_endpoint(&self, endpoint: &Endpoint) -> Result<ProviderEndpoint> {
         let (providers, wanted) = (self.clone(), endpoint.clone());
         // A keychain can block on a prompt.
-        let key = tokio::task::spawn_blocking(move || {
-            resolve_key(&wanted, &providers.env, providers.store.as_deref())
-        })
-        .await
-        .map_err(|error| {
-            Error::Other(format!("the task reading the key did not finish: {error}"))
-        })??;
-        self.redaction.add_seeds([key.expose_secret()]);
+        let key = tokio::task::spawn_blocking(move || providers.read_key(&wanted))
+            .await
+            .map_err(|error| {
+                Error::Other(format!("the task reading the key did not finish: {error}"))
+            })??;
         Ok(wire_endpoint(endpoint, &key))
     }
 
@@ -843,8 +859,7 @@ impl ConfiguredProviders {
     }
 
     fn build_lazy_provider(&self, target: &LazyTarget) -> Result<Arc<dyn Provider>> {
-        let key = resolve_key(&target.endpoint, &self.env, self.store.as_deref())?;
-        self.redaction.add_seeds([key.expose_secret()]);
+        let key = self.read_key(&target.endpoint)?;
         create_provider(
             target.factory.as_ref(),
             &wire_endpoint(&target.endpoint, &key),
@@ -1084,6 +1099,10 @@ impl Providers for ConfiguredProviders {
 
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
         self.lazy_summarizer()
+    }
+
+    fn offers(&self, asked: OffersAsked) -> BoxFuture<'_, Result<ModelOffers>> {
+        Box::pin(self.offer(asked))
     }
 
     fn summarizer_window(&self) -> Option<u64> {

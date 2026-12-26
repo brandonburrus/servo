@@ -18,18 +18,19 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
-    Interrupt, Leave, Moved, Open, Phase, Place, ReadData, Reload, RunShell, SendInput, SendUnsent,
-    Set, Settled, State, SteerInput, Stop, TakeQueued,
+    Interrupt, Leave, Moved, Open, Phase, Place, ReadData, ReadModels, Reload, RunShell, SendInput,
+    SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChildHandle, ChildSpec, CommittedPayload, Completions, Delivery,
     Error, Event, EventPayload, EventSink as _, EventStream, HistoryPage, Input, ModelInfo,
-    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
-    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
-    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredSession, StreamItem, SwitchTo,
-    Switched, TurnId, TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
+    ModelOffers, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId,
+    ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps,
+    SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing, StatusContribution,
+    StoredSession, StreamItem, SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, WarnParams,
+    WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -952,6 +953,10 @@ impl SessionDriver for RemoteSession {
             now_model,
             api.unwrap_or_default(),
         ))
+    }
+
+    async fn models(&self, refresh: bool) -> Result<ModelOffers> {
+        self.call(ReadModels::new(refresh)).await
     }
 
     async fn reload(&self) -> Result<ReloadReport> {

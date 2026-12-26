@@ -163,6 +163,8 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/model` screen, when it is over the surface.
+    pub(crate) models: Option<&'a crate::models::Models>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
@@ -288,6 +290,14 @@ fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Ra
         .collect()
 }
 
+impl View<'_> {
+    /// Whether a screen a command opened has the band between the title and the status
+    /// row, and the caret with it.
+    fn on_a_screen(&self) -> bool {
+        self.keybinds.is_some() || self.models.is_some()
+    }
+}
+
 impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
@@ -358,6 +368,10 @@ impl<'a> From<&'a App> for View<'a> {
             keys: &app.keymap,
             keybinds: match up {
                 Some(Shown::Keybinds { editor, .. }) => Some(editor),
+                _ => None,
+            },
+            models: match up {
+                Some(Shown::Models { screen, .. }) => Some(screen),
                 _ => None,
             },
             // A question takes the keyboard from the screen, so it takes its place.
@@ -543,9 +557,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if asking {
         draw_startup(frame, layout[5], view, rows);
     } else if let Some(ask) = view.permission {
-        permission::draw(frame, layout[5], view, ask, rows, view.keybinds.is_none());
+        permission::draw(frame, layout[5], view, ask, rows, !view.on_a_screen());
     } else if questioning {
-        draw_question(frame, layout[5], view, rows, view.keybinds.is_none());
+        draw_question(frame, layout[5], view, rows, !view.on_a_screen());
     } else {
         draw_prompt(
             frame,
@@ -555,7 +569,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             // Under a list that came up in the middle of a line, that is still where
             // letters go.
             view.picker.is_none_or(|open| open.typing)
-                && view.keybinds.is_none()
+                && !view.on_a_screen()
                 && view.agents.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
@@ -580,6 +594,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     };
     if let Some(editor) = view.keybinds
         && let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(screen) = view.models
+        && let Some(caret) = crate::models::draw(frame, band, screen, view.palette)
     {
         frame.set_cursor_position(caret);
     }
@@ -978,6 +997,13 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 vec![piece(&["Enter"], "Move"), piece(&["Esc"], "Keep")]
             }
         };
+    }
+    if let Some(screen) = view.models {
+        let hints = screen.hints().into_iter().map(|(keys, verb)| Hint {
+            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+            verb,
+        });
+        return hints.collect();
     }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
@@ -1818,7 +1844,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // it is not something to report as busy.
     let surface = view
         .activity
-        .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+        .filter(|_| view.picker.is_none() && view.page.is_none() && !view.on_a_screen());
     let reason = view
         .status
         .reason()
@@ -1899,7 +1925,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let screen = view.on_a_screen() || view.agents.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),

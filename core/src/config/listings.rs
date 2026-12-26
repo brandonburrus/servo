@@ -44,6 +44,12 @@ impl ModelListing {
         }
     }
 
+    /// When it was asked, in seconds since 1970.
+    #[must_use]
+    pub fn listed_at(&self) -> u64 {
+        self.listed_at
+    }
+
     /// The models the endpoint lists, or `None` when it has no list.
     #[must_use]
     pub fn models(&self) -> Option<&[ListedModel]> {

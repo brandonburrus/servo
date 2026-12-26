@@ -1315,6 +1315,18 @@ pub trait FrontendServices: Send + Sync {
         self.pick(title, items).await
     }
 
+    /// Let the person choose a model and its effort from `offers`, or back out.
+    ///
+    /// The surface draws the list and searches it, and may ask the session it shows for
+    /// newer offers meanwhile. It changes nothing itself: what was chosen is the
+    /// command's to apply. The default refuses, for a surface that draws no list.
+    async fn pick_model(&self, offers: crate::ModelOffers) -> Result<Option<crate::ModelPick>> {
+        let _ = offers;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a list of models".to_owned(),
+        ))
+    }
+
     /// The theme the surface is drawn in now, which a command that offers a
     /// choice of themes needs to open on and to put back.
     ///

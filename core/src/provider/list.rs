@@ -19,7 +19,7 @@ use super::{generate_content, messages};
 use crate::config::source::published_level;
 
 /// How long the whole list may take, every page of it.
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most bytes read for one list, every page of it. A real one with every model
 /// of a large gateway is under 2 MiB.

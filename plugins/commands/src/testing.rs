@@ -7,11 +7,11 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
-    FrontendServices, Inspection, ListFilter, ModelInfo, NoticeKind, Page, PickItem, PluginAdmin,
-    PromptAdornment, PromptReport, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned, StatusContribution,
-    SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
+    FrontendServices, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind, Page,
+    PickItem, PluginAdmin, PromptAdornment, PromptReport, ReasoningInfo, ReloadReport, Result,
+    ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
+    StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -68,6 +68,8 @@ pub(crate) struct Fake {
     pub(crate) prompt: Option<PromptReport>,
     /// What the session says it has committed.
     pub(crate) inspection: Option<Inspection>,
+    /// The models it offers.
+    pub(crate) offers: Option<ModelOffers>,
 }
 
 impl Fake {
@@ -87,6 +89,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            offers: None,
         })
     }
 
@@ -108,6 +111,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            offers: None,
         })
     }
 
@@ -128,6 +132,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            offers: None,
         })
     }
 
@@ -158,6 +163,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            offers: None,
         })
     }
 
@@ -179,6 +185,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            offers: None,
         })
     }
 
@@ -216,6 +223,7 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            offers: None,
             reload_error: false,
         })
     }
@@ -409,6 +417,12 @@ impl SessionDriver for Fake {
             return Err(Error::Other("the log refused `model.changed`".into()));
         }
         Ok(ModelInfo::new("fake", spec.to_owned(), "fake"))
+    }
+
+    async fn models(&self, _refresh: bool) -> Result<ModelOffers> {
+        self.offers
+            .clone()
+            .ok_or_else(|| Error::Other("this session offers no models".into()))
     }
 
     async fn reload(&self) -> Result<ReloadReport> {
@@ -628,6 +642,8 @@ pub(crate) struct Said {
     pub(crate) pages: Mutex<Vec<Page>>,
     /// Whether the surface can show a page.
     pub(crate) paging: bool,
+    /// What the person chooses from a list of models, on a surface that has one.
+    pub(crate) picks: Option<Option<ModelPick>>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
 }
@@ -652,6 +668,7 @@ impl Said {
             surfaces: None,
             pages: Mutex::new(Vec::new()),
             paging: true,
+            picks: None,
             done: AtomicUsize::new(0),
         }
     }
@@ -784,6 +801,12 @@ impl FrontendServices for Said {
 
     async fn pick(&self, _title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
         Ok(None)
+    }
+
+    async fn pick_model(&self, _offers: ModelOffers) -> Result<Option<ModelPick>> {
+        self.picks
+            .clone()
+            .ok_or_else(|| Error::Invalid("this surface cannot show a list of models".into()))
     }
 
     async fn page(&self, page: Page) -> Result<()> {
