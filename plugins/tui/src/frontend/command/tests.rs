@@ -905,6 +905,58 @@ async fn keybinds_opened_by_a_queued_line_does_not_take_the_enter_of_the_next() 
     assert_eq!(desk.shared.app().input.text(), "paged in");
 }
 
+fn helping(desk: &Desk) -> bool {
+    let app = desk.shared.app();
+    matches!(app.shown(), Some(crate::app::modal::Shown::Help { .. }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn help_writes_the_chosen_command_in_the_prompt_and_runs_nothing() {
+    let desk = ready().await;
+    desk.shared
+        .replace_slash_commands(vec![entry(Quiet("help"))]);
+    desk.sends("/help");
+    desk.until("the screen", helping).await;
+    stood().await;
+    for ch in "/help".chars() {
+        desk.press(KeyCode::Char(ch), KeyModifiers::NONE);
+    }
+    desk.shows("Help › Other › /help").await;
+    // Its help first, where there is no room for that beside the list.
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("closed", |desk| !helping(desk)).await;
+    desk.draft_is("/help").await;
+    desk.until("over", |desk| !desk.shared.app().running).await;
+    // Nothing has opened it again.
+    milliseconds(100).await;
+    assert!(!helping(&desk));
+}
+
+#[tokio::test(start_paused = true)]
+async fn help_opened_by_a_queued_line_leaves_what_is_written_alone() {
+    let (desk, go) = doing(&[Step::Print], false).await;
+    desk.sends("/help");
+    desk.until("queued", |desk| desk.waiting() == 1).await;
+    go.notify_one();
+    desk.until("the screen", helping).await;
+    stood().await;
+    desk.sends("page");
+    desk.draft_is("page").await;
+    desk.shared.app().paste("d in");
+    milliseconds(100).await;
+    assert!(helping(&desk), "{}", desk.screen());
+    assert_eq!(desk.shared.app().input.text(), "paged in");
+    // An arrow turns to it, and the sign it writes joins the line.
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Char('/'), KeyModifiers::NONE);
+    desk.press(KeyCode::Char('!'), KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("closed", |desk| !helping(desk)).await;
+    assert_eq!(desk.shared.app().input.text(), "!paged in");
+}
+
 /// Enter goes by its name there, whatever is held beside it, and Ctrl+R writes a file.
 #[tokio::test(start_paused = true)]
 async fn keybinds_changes_no_row_before_it_has_stood() {

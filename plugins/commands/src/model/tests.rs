@@ -5,6 +5,7 @@ use servo_agent_sdk::{ModelOffers, ModelPick, ReasoningInfo, SessionRef as _};
 use crate::builtins;
 use crate::config::tests::{ConfigCall, ConfigManager};
 use crate::testing::{Fake, Said, does_its_work, named};
+use servo_agent_sdk::PriceTable;
 
 /// Switching the model is asked of the session, and asked of it only when it
 /// has nothing in flight: `set_model` between turns is the one that does not
@@ -14,7 +15,7 @@ use crate::testing::{Fake, Said, does_its_work, named};
 async fn asking_for_a_model_waits_for_the_turn_to_end() {
     let busy = Fake::mid_turn();
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "model").expect("`/model` is a command");
     command
         .run("gpt-5", &surface, busy.clone())
@@ -43,7 +44,7 @@ async fn asking_for_a_model_waits_for_the_turn_to_end() {
 async fn a_bare_model_command_says_which_model_is_set() {
     let idle = Fake::showing("anthropic", "claude-sonnet-5");
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "model").expect("`/model` is a command");
     command
         .run("", &surface, idle.clone())
@@ -66,7 +67,7 @@ async fn a_bare_model_command_says_which_model_is_set() {
 #[tokio::test]
 async fn a_bare_model_command_with_nothing_to_name_says_so() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "model").expect("`/model` is a command");
     command
         .run("", &surface, Fake::ready())
@@ -85,7 +86,7 @@ async fn a_bare_model_command_with_nothing_to_name_says_so() {
 async fn an_idle_session_is_switched_to_the_model_it_was_told() {
     let idle = Fake::ready();
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "model").expect("`/model` is a command");
     command
         .run("gpt-5", &surface, idle.clone())
@@ -108,7 +109,7 @@ async fn an_idle_session_is_switched_to_the_model_it_was_told() {
 async fn a_model_that_was_not_taken_is_said_rather_than_claimed() {
     let refusing = Fake::refusing();
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "model").expect("`/model` is a command");
     command
         .run("a/one", &surface, refusing.clone())

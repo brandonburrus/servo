@@ -129,7 +129,9 @@ fn a_provider_is_added_switched_to_and_removed_in_a_session() {
     at_step(&mut surface, "second/alpha", &[ENTER]);
     // Kept for later, so that the picker is what switches to it.
     at_step(&mut surface, "When should Servo use", &[END, ENTER]);
-    surface.wait_until_ready();
+    // The setup takes the keys until the provider is written down, and the row that
+    // says a session is ready is under it all along.
+    surface.wait_for("second was added");
     assert_eq!(world.config()["model"]["default"], "first/one");
     assert!(world.keychain().contains(KEY));
 

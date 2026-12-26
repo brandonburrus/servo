@@ -494,7 +494,7 @@ impl ListFilter {
 /// A resumed session runs where it was stored, so its surface reads the
 /// presentation settings of that workspace rather than those of the directory the
 /// resume was typed in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Presentation {
@@ -506,10 +506,31 @@ pub struct Presentation {
     pub submit_while_running: SubmitWhileRunning,
     /// How keys edit the line in the prompt field.
     pub editing_mode: EditingMode,
+    /// Whether changed lines are filled with a color where they are shown.
+    #[serde(default = "tinted")]
+    pub diff_tint: bool,
     /// What the person is told while they look elsewhere, and how. A host from before it
     /// had this says nothing of it.
     #[serde(default)]
     pub notifications: Notifications,
+}
+
+/// What a peer that does not know the setting draws.
+fn tinted() -> bool {
+    true
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            commands: CommandLevel::default(),
+            transcript: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            notifications: Notifications::default(),
+        }
+    }
 }
 
 impl Presentation {
@@ -518,6 +539,7 @@ impl Presentation {
         with_transcript => transcript: TranscriptVerbosity,
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
         with_editing_mode => editing_mode: EditingMode,
+        with_diff_tint => diff_tint: bool,
         with_notifications => notifications: Notifications,
     );
 }

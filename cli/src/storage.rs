@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use async_trait::async_trait;
 use servo_agent_core::storage::{
-    self, Daily as Pass, Kinds, Survey, Trim, TrimRefusal, Trimmed, Unit,
+    self, Daily as Pass, Kinds, Survey, Temporary, Trim, TrimRefusal, Trimmed, Unit,
 };
 use servo_agent_core::{
     ConfigOverride, LoadedConfig, OverLimit, ProjectConfigPolicy, SessionStore, Sources,
@@ -17,8 +17,8 @@ use servo_agent_core::{
 };
 pub(crate) use servo_agent_sdk::readable_size as size;
 use servo_agent_sdk::{
-    Error, LOGS_DIR, SessionId, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport,
-    TrimRequest, TrimmedSession,
+    Error, LOGS_DIR, SessionHandle, SessionId, StorageAdmin, StoragePart, StorageReport,
+    StoredSize, TrimReport, TrimRequest, TrimmedSession,
 };
 
 use crate::args::{Fail, StorageArgs, StorageTrimArgs};
@@ -244,6 +244,11 @@ impl Shown {
         units.map(|unit| unit.sizes.conversation).sum()
     }
 
+    fn temporary(&self) -> u64 {
+        let units = self.survey.units.iter();
+        units.map(|unit| unit.sizes.temporary).sum()
+    }
+
     fn other(&self) -> u64 {
         let units = self.survey.units.iter();
         units.map(|unit| unit.sizes.other).sum()
@@ -271,6 +276,7 @@ impl Shown {
             stored.push_str(&format!(", {} kept", self.kept()));
         }
         parts.push(StoragePart::new("conversations", Some(self.conversations())).with_note(stored));
+        parts.push(StoragePart::new("temporary", Some(self.temporary())));
         parts.push(StoragePart::new("other", Some(self.other())));
         if self.survey.unreadable > 0 {
             let note = "sessions that cannot be read".to_owned();
@@ -282,10 +288,10 @@ impl Shown {
             count => counted(count, "checkout"),
         };
         let largest = self.largest().into_iter().map(|unit| {
-            let trim = context.config.trim.iter();
+            let kinds = context.config.trim.iter().map(|kind| unit.sizes.kind(kind));
             StoredSize::new(unit.top.id.clone(), unit.sizes.total(), &unit.last_used)
                 .with_title(unit.top.title.clone())
-                .with_removable(trim.map(|kind| unit.sizes.kind(kind)).sum())
+                .with_removable(unit.sizes.temporary + kinds.sum::<u64>())
                 .with_kept(unit.kept)
         });
         StorageReport::new()
@@ -318,16 +324,22 @@ impl Shown {
         if config.over_limit == OverLimit::Warn {
             let over = if over { "Over the limit. " } else { "" };
             return format!(
-                "{over}Nothing is removed by itself: session.storage.over_limit is warn."
+                "{over}Nothing is removed by itself but temporary files: \
+                 session.storage.over_limit is warn."
             );
         }
         let due = self.survey.due(&Trim::by(config));
+        let temporary = match due.temporary {
+            0 => None,
+            bytes => Some(format!("about {} of temporary files", size(bytes))),
+        };
         if due.sessions == 0 {
-            return match over {
-                true => "Over the limit, and nothing that may be removed is left. \
+            return match (over, temporary) {
+                (_, Some(temporary)) => format!("Next trim: {temporary}"),
+                (true, None) => "Over the limit, and nothing that may be removed is left. \
                          servo session keep --off lets go of a kept session."
                     .to_owned(),
-                false => "Next trim: nothing to remove".to_owned(),
+                (false, None) => "Next trim: nothing to remove".to_owned(),
             };
         }
         // Which of the two rules took each is not worth a second number.
@@ -335,8 +347,9 @@ impl Shown {
         let age = by_age.map_or_else(String::new, |days| {
             format!(" unused for {}", counted(days as usize, "day"))
         });
+        let temporary = temporary.map_or_else(String::new, |files| format!(", and {files}"));
         format!(
-            "Next trim: {}{age}, about {}",
+            "Next trim: {}{age}, about {}{temporary}",
             counted(due.sessions, "session"),
             size(due.bytes)
         )
@@ -365,7 +378,7 @@ impl Shown {
             .collect();
         let due = match context.config.over_limit {
             OverLimit::Trim => self.survey.due(&Trim::by(&context.config)),
-            OverLimit::Warn => storage::Due::default(),
+            OverLimit::Warn => self.survey.due(&Trim::temporary()),
         };
         serde_json::json!({
             "schema_version": 1,
@@ -375,6 +388,7 @@ impl Shown {
             "kept_sessions": self.kept(),
             "kinds": kinds,
             "conversations_bytes": self.conversations(),
+            "temporary_bytes": self.temporary(),
             "other_bytes": self.other(),
             "unreadable_bytes": self.survey.unreadable,
             "largest": largest,
@@ -384,7 +398,11 @@ impl Shown {
                 "voice_model_bytes": self.outside.voice,
                 "logs_bytes": self.outside.logs,
             },
-            "next_trim": { "sessions": due.sessions, "bytes": due.bytes },
+            "next_trim": {
+                "sessions": due.sessions,
+                "bytes": due.bytes,
+                "temporary_bytes": due.temporary,
+            },
         })
     }
 }
@@ -441,6 +459,7 @@ pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
         ..Trim::by(&context.config)
     };
     let total = survey.total();
+    let due = survey.due(&everything);
     // Before the first session there is only the folder that Servo's home will be in.
     let free = context
         .home
@@ -451,7 +470,7 @@ pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
         total,
         limit: context.config.limit,
         free,
-        least: total.saturating_sub(survey.due(&everything).bytes),
+        least: total.saturating_sub(due.bytes + due.temporary),
         unknown: unknown.map(|(name, hint)| (name.to_owned(), hint)),
     })
 }
@@ -459,37 +478,38 @@ pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
 /// Ask the person a yes-or-no question and answer what they typed.
 type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<String>;
 
-/// The pass a person asks for: `kinds`, of the session `only` or of those the settings or
-/// `older_than` choose.
+/// The pass a person asks for: `kinds`, or all that goes by itself when they named none,
+/// of the session `only` or of those the settings or `older_than` choose.
 fn asked(
     context: &Context,
     kinds: Vec<String>,
     older_than: Option<u64>,
     only: Option<SessionId>,
-) -> Trim {
+) -> Result<Trim, Fail> {
     let mut wanted = Trim {
-        kinds,
         only,
         ..Trim::by(&context.config)
     };
+    if !kinds.is_empty() {
+        wanted.kinds = kinds;
+        wanted.temporary = Temporary::Leave;
+    } else if older_than.is_some() {
+        wanted.temporary = Temporary::Chosen;
+    }
+    context.known(&wanted.kinds)?;
     if let Some(days) = older_than {
         wanted.after_days = Some(days);
         wanted.limit = None;
     }
-    wanted
+    Ok(wanted)
 }
 
 fn trim(context: &Context, args: StorageTrimArgs, ask: Option<Ask<'_>>) -> Result<u8, Fail> {
-    let kinds = match args.kinds.is_empty() {
-        true => context.config.trim.clone(),
-        false => args.kinds,
-    };
-    context.known(&kinds)?;
     let only = args
         .session
         .map(|id| context.store.resolve(&id).map_err(sessions::fail))
         .transpose()?;
-    let mut wanted = asked(context, kinds, args.older_than, only);
+    let mut wanted = asked(context, args.kinds, args.older_than, only)?;
     wanted.dry_run = true;
     let run = |wanted: &Trim| storage::trim(&context.store, &context.kinds, wanted);
     let would = match run(&wanted) {
@@ -634,12 +654,9 @@ impl StorageAdmin for Admin {
 
     async fn trim(&self, request: TrimRequest) -> servo_agent_sdk::Result<TrimReport> {
         self.beside(move |context| {
-            let kinds = match request.kinds.is_empty() {
-                true => context.config.trim.clone(),
-                false => request.kinds,
-            };
-            context.known(&kinds).map_err(failed)?;
-            let mut wanted = asked(context, kinds, request.older_than_days, request.session);
+            let days = request.older_than_days;
+            let mut wanted =
+                asked(context, request.kinds, days, request.session).map_err(failed)?;
             wanted.dry_run = request.preview;
             let done = storage::trim(&context.store, &context.kinds, &wanted).map_err(refused)?;
             let freed = done.freed.into_iter().map(|freed| {
@@ -669,6 +686,16 @@ pub(crate) fn refused(refusal: TrimRefusal) -> Error {
         TrimRefusal::Store(error) => failed(sessions::fail(error)),
         refusal => Error::Invalid(refusal.to_string()),
     }
+}
+
+/// Empty the temporary folder of `session`, which has ended, and of its agents. What cannot
+/// be removed now is there for the daily cleanup.
+pub(crate) async fn ended(session: &dyn SessionHandle) {
+    let (id, dir) = (session.id(), session.dir());
+    let Some(store) = dir.as_deref().and_then(Path::parent).map(SessionStore::at) else {
+        return;
+    };
+    let _ = tokio::task::spawn_blocking(move || storage::ended(&store, &id)).await;
 }
 
 /// The cleanup that a start runs beside its own work.

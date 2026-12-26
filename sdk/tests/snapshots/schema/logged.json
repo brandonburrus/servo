@@ -1043,6 +1043,17 @@
     {
       "type": "object",
       "properties": {
+        "allowed": {
+          "description": "Why it was let run. Absent when a plugin answered the question about it, and in\na log that was written before this was recorded.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Allowance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
@@ -2626,6 +2637,83 @@
         "source",
         "branch",
         "start"
+      ]
+    },
+    "Allowance": {
+      "description": "Why a line was let run.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AllowedBy"
+        },
+        "entry": {
+          "description": "The glob that covers it, for an entry or an answer for the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "The mode the line was held against.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "description": "The file that holds the entry or sets the mode, or `-c`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "by"
+      ]
+    },
+    "AllowedBy": {
+      "description": "What let a line run.\n\nA line can hold commands that ran for different reasons. The last of these that holds for\none of them is what let the line run, since the ones before it would not have been enough.",
+      "oneOf": [
+        {
+          "description": "It only reads, or changes nothing but the session.",
+          "type": "string",
+          "const": "read_only"
+        },
+        {
+          "description": "An `allow` entry in config covers it.",
+          "type": "string",
+          "const": "entry"
+        },
+        {
+          "description": "The owner allowed it for the session.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "No entry decides it, and the mode lets it run.",
+          "type": "string",
+          "const": "mode"
+        },
+        {
+          "description": "It only edits the project's own files, and the edit can be undone.",
+          "type": "string",
+          "const": "project_edit"
+        },
+        {
+          "description": "The reviewer of the mode `auto` let it run.",
+          "type": "string",
+          "const": "reviewer"
+        },
+        {
+          "description": "The owner was asked, and said yes.",
+          "type": "string",
+          "const": "owner"
+        }
       ]
     },
     "AnswerError": {

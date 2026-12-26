@@ -151,6 +151,7 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
     app.edit_as(start.presentation.editing_mode);
+    app.diff_tint = start.presentation.diff_tint;
     // Then a task that was named goes first.
     app.waiting.bar(match start.task {
         Some(_) => Ahead::Work(held::Work::Turn),
@@ -892,6 +893,7 @@ async fn read(
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
     app.edit_as(start.presentation.editing_mode);
+    app.diff_tint = start.presentation.diff_tint;
     app.notifications = start.presentation.notifications;
     Beside::of(&*session).show(&mut app);
     Ok(Ready {

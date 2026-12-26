@@ -19,6 +19,7 @@ mod attached_env;
 mod attachment;
 mod attention;
 mod background;
+mod changes;
 mod child;
 mod clock;
 mod config;
@@ -77,6 +78,7 @@ pub use agents::{AgentTable, AgentWork};
 pub use attached_env::AttachedEnv;
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
+pub use changes::ChangeSources;
 pub use child::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
     Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,

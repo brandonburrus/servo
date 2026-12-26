@@ -127,6 +127,34 @@ async fn reading_a_row_of_a_page_does_not_hold_the_surface() {
     desk.stays_up("a page that was closed").await;
 }
 
+/// So can what is behind a row beside the list, and the rows that a search finds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_through_a_page_does_not_hold_the_surface() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Detail);
+    desk.sends("/look");
+    desk.shows(ROW).await;
+    desk.until_stuck(Call::Detail).await;
+    desk.until("a page that takes keys", |desk| {
+        desk.shared.app().modal_takes_keys()
+    })
+    .await;
+    desk.press(KeyCode::Enter);
+    desk.shows("Esc Back").await;
+    desk.gates.let_go(Call::Detail);
+    desk.shows(DETAIL).await;
+    desk.press(KeyCode::Esc);
+    desk.shows("Esc Close").await;
+
+    // It closes with a search still out.
+    desk.gates.hold(Call::Detail);
+    desk.press(KeyCode::Char('/'));
+    desk.press(KeyCode::Char('x'));
+    desk.until_stuck(Call::Detail).await;
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.stays_up("a page that was closed").await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_skill_steered_into_a_turn_does_not_hold_the_surface() {
     let desk = Desk::in_a_turn().await;

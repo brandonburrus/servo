@@ -1186,7 +1186,7 @@ body.has-no-chrome {
 
 .landing-intro {
   max-width: 58ch;
-  margin: 18px 0 0;
+  margin: 26px 0 0;
   font-size: clamp(0.98rem, 1.6vw, 1.08rem);
   line-height: 1.6;
   text-wrap: pretty;
@@ -4961,11 +4961,11 @@ main:has(> .not-found-page) {
 }
 
 .has-landing-entrance .landing-actions {
-  animation: reveal-fade 520ms var(--ease-entrance) 240ms backwards;
+  animation: reveal-fade 520ms var(--ease-entrance) 140ms backwards;
 }
 
 .has-landing-entrance .landing-intro {
-  animation: reveal-fade 560ms var(--ease-entrance) 140ms backwards;
+  animation: reveal-fade 560ms var(--ease-entrance) 240ms backwards;
 }
 
 .has-landing-entrance .landing-demo {
