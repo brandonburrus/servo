@@ -111,8 +111,9 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # a resume records them
     reaped                        # what a resume found running in run/, until it
                                   # records it (ADR-0009)
-    storage.json                  # what was trimmed, and whether the session is kept
-                                  # (storage.md)
+    storage.json                  # what was trimmed, whether the session is kept
+                                  # (storage.md), and when it was archived
+                                  # (session-library.md)
     unsaved                       # only in a run that is not saved: the id of its top
                                   # session (visibility.md)
     blobs/<sha256>                # system prompts, persisted parsed replies, and the

@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, search, resume, stop, message, wait for, fork, move, rename, keep, and inspect sessions with servo session."
+description: "List, search, resume, stop, message, wait for, fork, move, rename, archive, export, keep, and inspect sessions with servo session."
 order: 11
 ---
 
@@ -16,7 +16,7 @@ its own and goes on without the terminal.
 ## Synopsis
 
 ```text
-servo session [ls|search|resume|stop|send|wait|fork|move|rename|keep|inspect]
+servo session [ls|search|resume|stop|send|wait|fork|move|export|archive|unarchive|keep|rename|inspect]
 ```
 
 Without a subcommand it opens the
@@ -24,10 +24,10 @@ Without a subcommand it opens the
 script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
-A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`, and
-`move`.
+A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`,
+`move`, `export`, `archive`, `unarchive`, and `keep`.
 
-## `servo session ls [--all] [--running] [--limit N] [--json]`
+## `servo session ls [--all] [--running] [--archived] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
 [here](#which-sessions-are-here), including the ones a plugin spawned.
@@ -36,6 +36,7 @@ Aliases: `list`. By default only sessions started
 |---|---|
 | `--all` | List sessions from every directory. |
 | `--running` | List only the sessions that are running, from every directory. |
+| `--archived` | List only the [archived](#servo-session-archive-id) sessions of the ones the other flags choose. The listing leaves them out otherwise. |
 | `--json` | Print one JSON object per session. |
 
 The table's `STATUS` column says what a session is doing, or how it ended:
@@ -86,6 +87,7 @@ branch switched since the session ran shows the new branch, and a session in a
 | `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
 | `status` | The state in the session's index: `active`, `idle`, `interrupted`, or `error`. `running` says whether it is running now. |
 | `running` | Present while the session runs in a process of its own; see below. |
+| `archived` | `true` for an archived session, which only `--archived` lists. Absent otherwise. |
 | `branch` | The branch the session's directory is on now, read when you list. Absent when it is on none, such as a detached HEAD or a directory outside git. |
 
 A running session has an object `running`:
@@ -146,6 +148,7 @@ marks a command. What the model replied has no mark.
   `servo session search '"token bucket" refill'`. To look for a quote mark, write `\"`.
 - Sessions of this repository and its worktrees come first, then the last used.
 - What an agent said is found in the session that started it.
+- An archived session is found too, and says that it is archived.
 - A fork does not repeat the messages it copied, unless its source is gone or is not searched.
 - Secrets that Servo knows are removed from what is shown.
 
@@ -162,7 +165,7 @@ others are still searched.
 `--json` prints:
 
 ```json
-{"session_id":"01K3TA...","title":"Rate limiter for the API","cwd":"/home/ada/api","state":"working","kind":"reply","seq":214,"at":"2026-12-26T07:44:00.000Z","line":"I used a token bucket for each key, so short bursts still get through."}
+{"session_id":"01K3TA...","title":"Rate limiter for the API","cwd":"/home/ada/api","state":"working","archived":false,"kind":"reply","seq":214,"at":"2026-12-26T07:44:00.000Z","line":"I used a token bucket for each key, so short bursts still get through."}
 ```
 
 | Field | Notes |
@@ -170,6 +173,7 @@ others are still searched.
 | `session_id`, `title`, `cwd` | The session. `title` is absent when it has none. |
 | `agent_id` | The session of the agent that said it. Absent when it was the session itself. |
 | `state` | `working`, `needs_you`, or `idle` while it runs, else `saved`, `interrupted`, or `error`. |
+| `archived` | Whether the session is [archived](#servo-session-archive-id). |
 | `kind` | `title`, `prompt`, `reply`, or `command`. |
 | `seq`, `at` | The number and the time of the event. A title has no `seq`, and its time is when the session was last used. |
 | `line` | The words around the match, at most about 160 characters. |
@@ -188,7 +192,8 @@ servo -r "login test"    # by words from its title
 Without `<session>`, it takes the session that is running
 [here](#which-sessions-are-here). When none is, it opens the most recent one a person
 started here. A session a plugin spawned (one with a `parent_id`) is never chosen, and
-resumes by its id while the session that started it is still stored.
+resumes by its id while the session that started it is still stored. An
+[archived](#servo-session-archive-id) one is passed over too.
 
 When several are running here, it lists them and asks:
 
@@ -555,6 +560,69 @@ Renamed 01J8Q2... to parser rewrite.
 
 `<name>` follows the same rules as above. Outside a session it is refused with
 exit 2 (`no session is running this command`).
+
+## `servo session export <id> [options]`
+
+Writes a session down for reading or sharing, as Markdown on standard output:
+
+```text
+$ servo session export 01K3 > flaky-test.md
+It can still hold secrets Servo doesn't know.
+```
+
+| Option | Meaning |
+|---|---|
+| `--out <file>` | Write a new file that only you can read, instead of standard output. |
+| `--json` | Write the session's log instead, one event on each line. |
+| `--thinking` | Include what the model thought. `--json` always has it. |
+
+A file that exists is never overwritten. When a file cannot be written, the command exits 2 and
+leaves none behind. A running session is written as far as it has come, and the session itself
+is never changed.
+
+The Markdown has the title, the folder, the models, the dates, and the number of turns, then
+the conversation in order:
+
+- What you typed, with the names of files, skills, and references that came with it. Their
+  contents are left out.
+- The replies, and each command with its description and the output as the model saw it.
+- What agents answered. An agent's own conversation is exported by the id of its session.
+- Notes where a command was refused, a reply was interrupted, or the conversation was
+  compacted or forked.
+
+Your home folder is written as `~`. A heading inside a message is escaped, and command output
+is in a fence that it cannot close, so neither can look like another message.
+
+With `--json`, each line is an event in the [servo-events schema](/reference/servo-events/). That
+includes the text of files and skills that came with a message. Attached files, saved output, and
+the logs of agents are not in it.
+
+Secrets that Servo knows are removed from both, including those you added to your config or
+environment after the session ran. Read an export before you share it, because others can
+still be in it.
+
+## `servo session archive <id>...`
+
+Hides sessions, each with its agents, from the listing and from `/sessions`:
+
+```text
+$ servo session archive 01K1
+Archived 01K1QM.... Going on in it brings it back.
+```
+
+Nothing is deleted. `servo session ls --archived` lists the archived sessions, and a
+[search](#servo-session-search-text-options) finds them. A resume without an id passes over them.
+The daily cleanup treats one like any other session.
+
+To bring a session back, go on in it, or use `unarchive`:
+
+```sh
+servo session unarchive 01K1
+```
+
+A running session cannot be archived, and the id of an agent's own session is refused with the
+name of the session it goes with. Both exit 1. An id that names no session exits 2. The other
+sessions you name are still archived.
 
 ## `servo session keep <id> [--off]`
 
