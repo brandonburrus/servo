@@ -632,9 +632,9 @@ struct Driven {
     /// Changed here for the same reason: a mode chosen while a turn runs applies
     /// from its next command.
     permissions: Arc<Permissions>,
-    /// Reads what config says about them again, for the same reason. The session owns it:
-    /// it holds the session's lock and its stores, which a handle that somebody still has
-    /// must not keep open once the session is closed.
+    /// Reads what config says about them again, for the same reason. The session's own:
+    /// it holds the session's files, which are to be let go when the session ends, not
+    /// when the last handle on it does.
     refresher: Option<Weak<dyn SessionRefresher>>,
     /// What a copy of the session is built from, read here for the same reason.
     aside: AsideSeed,

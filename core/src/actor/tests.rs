@@ -2527,10 +2527,10 @@ mod through_a_driver {
         assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 2);
     }
 
-    /// What refreshes a session holds its lock and its stores. A surface may keep its handle
-    /// for as long as it likes, and the session's files are free again all the same.
+    /// What reads the config again holds the session's files, and whoever still has a
+    /// handle on a session that ended keeps none of them.
     #[tokio::test]
-    async fn a_handle_that_is_kept_does_not_hold_what_a_closed_session_had_open() {
+    async fn a_session_that_ended_lets_go_of_what_reads_its_config() {
         let refresher = Arc::new(Unbuildable::default());
         let driven = driven_with_providers(
             Scripted::new([]),
@@ -2542,20 +2542,10 @@ mod through_a_driver {
             None,
             Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
         );
-        let handle = driven.session.clone();
-        driven
-            .closer
-            .close(EndReason::Completed)
-            .await
-            .expect("it closes");
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while Arc::strong_count(&refresher) > 1 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("only the test still has it");
-        assert!(handle.apply_config().await.is_err());
+        let still_there = Arc::clone(&driven.session);
+        assert!(driven.closer.close(EndReason::Completed).await.is_ok());
+        assert_eq!(Arc::strong_count(&refresher), 1);
+        assert!(still_there.apply_config().await.is_err());
     }
 
     /// A provider that unwinds ends the session through the driver: the turn
