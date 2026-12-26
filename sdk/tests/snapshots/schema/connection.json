@@ -1147,6 +1147,13 @@
           },
           "type": "array"
         },
+        "root": {
+          "description": "The folder that the paths of the files start from, where the newer side of each can\nbe opened. Absent when there is none, as for an agent whose worktree is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "view": {
           "$ref": "#/$defs/ChangeView"
         }

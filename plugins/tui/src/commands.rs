@@ -1074,6 +1074,9 @@ impl SlashCommand for Diff {
          - `/diff branch` shows what changed since this branch left the default one\n\
          - Tab goes to the next view, Enter opens a file, and Esc goes back\n\
          - Ctrl+R shows the files as they are now, when they changed since\n\
+         - In an open file, `c` comments on a line, and Space selects several lines first\n\
+         - `s` puts the comments in the prompt, with the lines they are about\n\
+         - `e` opens the file in your editor, and `i` shows the command that changed it\n\
          - An agent that works in its own copy of the project has a row of its own"
     }
 

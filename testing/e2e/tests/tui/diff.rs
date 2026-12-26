@@ -260,3 +260,164 @@ fn it_opens_on_two_hundred_files_at_once() {
     surface.type_at(DOWN);
     surface.wait_for("Diff \u{203a} Uncommitted \u{203a} src/d0/f10.txt");
 }
+
+/// What is commented on goes to the model with the lines, as text that names no file and
+/// runs nothing, and the command that changed a file opens in `/inspect` over the screen.
+#[test]
+fn comments_go_to_the_prompt_and_a_command_opens_in_inspect() {
+    let workspace = shop();
+    let mock = Mock::start(vec![
+        runs(
+            "sed -i.old 's/round(sum(lines), 2)/to_cents(sum(lines))/' shop/totals.py; \
+             rm shop/totals.py.old",
+        ),
+        says("the turn is done"),
+        saying("I will look at it"),
+    ]);
+    let mut surface = wide(&workspace, &mock);
+    surface.type_at("round once\r");
+    surface.wait_for("the turn is done");
+    surface.wait_until_idle();
+
+    surface.type_at("/diff\r");
+    surface.wait_for("Changed by  work with an agent");
+    surface.type_at("i");
+    surface.wait_for("Inspect");
+    surface.wait_for("Session \u{203a}");
+    surface.wait_for("sed -i.old");
+    // The keys on the last row are drawn last.
+    surface.wait_for("r Records");
+    surface.type_at(ESC);
+    surface.wait_until_gone("r Records");
+    // The screen is as it was, and the conversation has no line of it.
+    surface.wait_for("i Why it changed");
+
+    surface.type_at("\r");
+    surface.wait_for("c Comment");
+    surface.type_at(DOWN);
+    surface.type_at("c");
+    surface.wait_for("Your comment");
+    surface.type_at("See @README first");
+    surface.type_at("\r");
+    surface.wait_for("You  See @README first");
+    surface.wait_for("1 comment not sent");
+
+    // It is there again after the screen closed.
+    surface.type_at(ESC);
+    surface.wait_until_gone("Back to files");
+    surface.type_at(ESC);
+    surface.wait_for(SETTLED);
+    assert!(!surface.screen.text().contains("/inspect"));
+    surface.type_at("/diff\r");
+    surface.wait_for_row("M totals.py", &["1 comment"]);
+
+    surface.type_at("s");
+    surface.wait_for("shop/totals.py:2");
+    surface.wait_until_gone("not sent");
+    assert_eq!(mock.received(), 2, "nothing is sent yet");
+    surface.type_at("And say why\r");
+    surface.wait_for("I will look at it");
+    surface.wait_until_idle();
+    assert_eq!(
+        last_message(&mock.requests()[2]),
+        (
+            "user".to_owned(),
+            "shop/totals.py:2\n> +    return to_cents(sum(lines))\nSee @README first\nAnd say why"
+                .to_owned()
+        )
+    );
+    leave_from(&mut surface, 0);
+}
+
+/// A comment stays with the session it was written in while another one is on screen.
+#[test]
+fn a_comment_waits_for_its_session_to_be_shown_again() {
+    let workspace = shop();
+    let mock = Mock::start(vec![says("the turn is done")]);
+    let mut surface = wide(&workspace, &mock);
+    surface.type_at("work\r");
+    surface.wait_for("the turn is done");
+    surface.wait_until_idle();
+    workspace.write("notes.txt", "one\n");
+    surface.type_at("/diff uncommitted\r");
+    surface.wait_for_row("A notes.txt", &["+1"]);
+    surface.type_at("\r");
+    surface.wait_for("c Comment");
+    surface.type_at("cWhat for?\r");
+    surface.wait_for("1 comment not sent");
+    surface.type_at(ESC);
+    surface.wait_until_gone("Back to files");
+    surface.type_at(ESC);
+    surface.wait_for(SETTLED);
+    let sessions = std::fs::read_dir(workspace.home.join("sessions")).expect("the store");
+    let [first] = &sessions
+        .map(|session| session.expect("an entry").file_name())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("there is one session");
+    };
+    let first = first.to_string_lossy();
+
+    surface.type_at("/new\r");
+    surface.wait_until_gone("the turn is done");
+    surface.wait_for(SETTLED);
+    surface.type_at("/diff uncommitted\r");
+    surface.wait_for_row("A notes.txt", &["+1"]);
+    assert!(!surface.screen.text().contains("not sent"));
+    surface.type_at(ESC);
+    surface.wait_for(SETTLED);
+
+    surface.type_at(&format!("/resume {first}\r"));
+    surface.wait_for("the turn is done");
+    surface.wait_for(SETTLED);
+    surface.type_at("/diff uncommitted\r");
+    surface.wait_for("1 comment not sent");
+    surface.type_at("s");
+    surface.wait_for("What for?");
+    leave_from(&mut surface, 0);
+}
+
+/// The editor gets the terminal, the whole path, and the line, and the screen is there again
+/// after it.
+#[test]
+fn a_file_opens_in_the_editor_at_its_line() {
+    let workspace = shop();
+    let bin = workspace.home.join("bin");
+    std::fs::create_dir_all(&bin).expect("a folder for the editor");
+    let (editor, told) = (bin.join("nvim"), workspace.home.join("told"));
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho '# read' >> \"$2\"\n",
+        told.display()
+    );
+    std::fs::write(&editor, script).expect("an editor");
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&editor)
+        .status()
+        .expect("it can be run");
+    workspace.write("shop/totals.py", "def total(lines):\n    return 0\n");
+    let mock = Mock::start(Vec::new());
+    workspace.succeeds(&mock, &["trust", "grant"]);
+    let (project, home) = (&workspace.project, &workspace.home);
+    let mut surface = Surface::start_env("servo", project, home, &[], &mock, |command| {
+        command.env("SERVO_HOME", home);
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        command.env("VISUAL", &editor);
+    });
+    surface.wait_until_ready();
+    surface.type_at("/diff uncommitted\r");
+    surface.wait_for_row("M totals.py", &["+1", "-1"]);
+    surface.type_at("\r");
+    surface.wait_for("+     return 0");
+    surface.type_at("e");
+    // What the editor wrote is there without being asked for.
+    surface.wait_for("# read");
+    let said = std::fs::read_to_string(&told).expect("it ran");
+    let path = project.canonicalize().unwrap().join("shop/totals.py");
+    assert_eq!(said, format!("+2\n{}\n", path.display()));
+    surface.type_at(ESC);
+    surface.wait_until_gone("Back to files");
+    surface.type_at(ESC);
+    surface.wait_for(SETTLED);
+    leave_from(&mut surface, 0);
+}

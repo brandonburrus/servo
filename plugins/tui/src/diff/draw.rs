@@ -1,5 +1,7 @@
 //! Drawing the `/diff` screen.
 
+use std::ops::RangeInclusive;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ratatui::Frame;
@@ -10,6 +12,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{ChangeCause, ChangeStatus, ChangeView, ChangedFile, LineSide};
 
+use super::comments::{Comment, Writing};
 use super::text::{self, Body, Lines, Row, Run, Shown, spelled};
 use super::{Copy, Place, Screen, file_name, folder, tab};
 use crate::app::plain;
@@ -234,7 +237,20 @@ fn title(width: usize, screen: &Screen, around: &Around<'_>, palette: &Palette) 
         spans.truncate(2);
         spans.push(Span::raw(" "));
     }
-    picker::seam('╭', '╮', spans, Vec::new(), width, palette)
+    let unsent = match screen.comments.len() {
+        0 => Vec::new(),
+        count => {
+            let said = counted(count, "comment", "comments");
+            let said = format!(" {said} not sent ");
+            vec![Span::styled(said, palette.style(Role::Steer))]
+        }
+    };
+    let held: usize = spans.iter().chain(&unsent).map(Span::width).sum();
+    let unsent = match held + 4 > width {
+        true => Vec::new(),
+        false => unsent,
+    };
+    picker::seam('╭', '╮', spans, unsent, width, palette)
 }
 
 /// Where the person is, from the session down to the change under the cursor.
@@ -445,7 +461,8 @@ fn listed(
         if on {
             at = rows.len();
         }
-        rows.push(file_row(file, on, width, palette));
+        let comments = screen.comments.on(screen.agent(), &file.path).count();
+        rows.push(file_row(file, comments, on, width, palette));
     }
     let copies = screen.copies();
     if !copies.is_empty() {
@@ -538,18 +555,28 @@ fn counts(added: u64, removed: u64, palette: &Palette) -> Spans {
     ]
 }
 
-fn file_row(file: &ChangedFile, on: bool, width: usize, palette: &Palette) -> Drawn {
+fn file_row(
+    file: &ChangedFile,
+    comments: usize,
+    on: bool,
+    width: usize,
+    palette: &Palette,
+) -> Drawn {
     let (letter, role) = match file.status {
         ChangeStatus::Added => ("A", Role::User),
         ChangeStatus::Deleted => ("D", Role::Alert),
         ChangeStatus::Renamed => ("R", Role::Dim),
         _ => ("M", Role::Dim),
     };
-    let right = match file.counts {
+    let mut right = match file.counts {
         Some(counted) => counts(counted.added, counted.removed, palette),
         None if file.filtered => vec![Span::styled("filtered", palette.style(Role::Faint))],
         None => vec![Span::styled("binary", palette.style(Role::Faint))],
     };
+    if comments > 0 {
+        let said = format!(" {}", counted(comments, "comment", "comments"));
+        right.insert(0, Span::styled(said, palette.style(Role::Steer)));
+    }
     row_of(
         Span::styled(letter, palette.style(role)),
         &spelled(file_name(&file.path)),
@@ -595,7 +622,9 @@ fn beside(screen: &Screen, width: usize, room: usize, palette: &Palette) -> Vec<
     match body(screen, index, file, inner, palette) {
         Ok(lines) => {
             let cells = lines.room(inner);
-            let total = lines.starts(cells, |starts| starts.last().copied().unwrap_or(0));
+            let notes = notes(screen, file, lines, inner, palette);
+            let below: usize = notes.iter().map(|note| note.rows.len()).sum();
+            let total = below + lines.starts(cells, |starts| starts.last().copied().unwrap_or(0));
             let from = screen.level.beside.get().min(total.saturating_sub(left));
             screen.level.beside.set(from);
             let window = Window {
@@ -603,7 +632,14 @@ fn beside(screen: &Screen, width: usize, room: usize, palette: &Palette) -> Vec<
                 room: left,
                 width: inner,
             };
-            rows.extend(drawn_lines(lines, &window, None, screen.tint, palette));
+            rows.extend(drawn_lines(
+                lines,
+                notes,
+                &window,
+                None,
+                screen.tint,
+                palette,
+            ));
         }
         Err(said) => rows.extend(said),
     }
@@ -818,9 +854,18 @@ fn opened(
             screen.room.set(left);
             let line = lines.line_near(line);
             let cells = lines.room(inner);
+            let notes = notes(screen, file, lines, inner, palette);
+            let height = |most: usize| -> usize {
+                let above = notes.iter().take_while(|note| note.row < most);
+                above.map(|note| note.rows.len()).sum()
+            };
             let (from, total) = lines.starts(cells, |starts| {
-                let total = starts[starts.len() - 1];
-                let (at, end) = (starts[line], starts[line + 1]);
+                let total = starts[starts.len() - 1] + height(usize::MAX);
+                // What is written under the line is part of it.
+                let (at, end) = (
+                    starts[line] + height(line),
+                    starts[line + 1] + height(line + 1),
+                );
                 // Some of what is around the cursor stays in view with it.
                 let margin = (left / 4).min(3);
                 let mut from = screen.top.get();
@@ -836,8 +881,9 @@ fn opened(
             };
             rows.extend(drawn_lines(
                 lines,
+                notes,
                 &window,
-                Some(line),
+                screen.selected(),
                 screen.tint,
                 palette,
             ));
@@ -863,34 +909,143 @@ struct Window {
     width: usize,
 }
 
-/// The rows of `lines` in `window`, with the cursor on the row `on`.
+/// What is written under a line, in as many rows as that takes.
+struct Note {
+    row: usize,
+    rows: Vec<Drawn>,
+}
+
+/// The comments on `file` in the order of its lines, with the one that is being written.
+fn notes(
+    screen: &Screen,
+    file: &ChangedFile,
+    lines: &Lines,
+    width: usize,
+    palette: &Palette,
+) -> Vec<Note> {
+    let indent = lines.digits + 3;
+    let cells = lines.room(width);
+    let writing = screen.writing.as_ref();
+    let mut notes: Vec<Note> = screen
+        .comments
+        .placed(screen.agent(), &file.path, lines)
+        .into_iter()
+        .filter(|(_, _, comment)| !writing.is_some_and(|writing| writing.replaces(comment)))
+        .map(|(row, exact, comment)| Note {
+            row,
+            rows: comment_rows(comment, exact, indent, cells, palette),
+        })
+        .collect();
+    if let (Some(writing), Some(row)) = (writing, screen.open) {
+        let at = notes.partition_point(|note| note.row <= row);
+        let rows = writing_rows(writing, indent, cells, palette);
+        notes.insert(at, Note { row, rows });
+    }
+    notes
+}
+
+fn comment_rows(
+    comment: &Comment,
+    exact: bool,
+    indent: usize,
+    cells: usize,
+    palette: &Palette,
+) -> Vec<Drawn> {
+    let mut about = String::new();
+    if !exact {
+        about = format!(" on line {}", comment.number());
+    } else if comment.count() > 1 {
+        about = format!(" on {} lines", comment.count());
+    }
+    let pad = "You".len() + about.len() + 2;
+    let mut rows: Vec<Drawn> =
+        crate::pager::wrap(&spelled(comment.text()), cells.saturating_sub(pad))
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let mut spans = vec![Span::raw(" ".repeat(indent))];
+                match index {
+                    0 => spans.extend([
+                        Span::styled("You", palette.style(Role::Steer)),
+                        Span::styled(format!("{about}  "), palette.style(Role::Faint)),
+                    ]),
+                    _ => spans.push(Span::raw(" ".repeat(pad))),
+                }
+                spans.push(Span::styled(text, palette.style(Role::Prose)));
+                Drawn::plain(spans)
+            })
+            .collect();
+    if comment.outdated() {
+        let said = "The file changed here since, so this may be out of date";
+        rows.push(Drawn::plain(vec![
+            Span::raw(" ".repeat(indent)),
+            Span::styled(fit(said, cells), palette.style(Role::Warn)),
+        ]));
+    }
+    rows
+}
+
+fn writing_rows(writing: &Writing, indent: usize, cells: usize, palette: &Palette) -> Vec<Drawn> {
+    let field = &writing.field;
+    let (before, after) = field.text().split_at(field.cursor());
+    let (text, role) = match field.is_empty() {
+        true => ("▏Your comment".to_owned(), Role::Faint),
+        false => (format!("{before}▏{after}"), Role::Prose),
+    };
+    crate::pager::wrap(&text, cells)
+        .into_iter()
+        .map(|text| {
+            Drawn::plain(vec![
+                Span::raw(" ".repeat(indent)),
+                Span::styled(text, palette.style(role)),
+            ])
+        })
+        .collect()
+}
+
+/// The rows of `lines` in `window`, with each of `notes` under its line and with the
+/// lines `on` selected.
 fn drawn_lines(
     lines: &Lines,
+    notes: Vec<Note>,
     window: &Window,
-    on: Option<usize>,
+    on: Option<RangeInclusive<usize>>,
     tint: bool,
     palette: &Palette,
 ) -> Vec<Drawn> {
     let &Window { from, room, width } = window;
     let cells = lines.room(width);
+    let mut notes = notes.into_iter().peekable();
     let (mut row, mut skipped) = lines.starts(cells, |starts| {
+        // The rows of the notes that end above what is in view.
+        let mut above = 0;
+        while let Some(note) =
+            notes.next_if(|note| starts[note.row + 1] + above + note.rows.len() <= from)
+        {
+            above += note.rows.len();
+        }
+        let from = from - above;
         let row = starts
             .partition_point(|start| *start <= from)
             .saturating_sub(1);
-        (row, from - starts.get(row).copied().unwrap_or(0))
+        let row = notes.peek().map_or(row, |note| row.min(note.row));
+        (row, from - starts[row])
     });
     let mut drawn = Vec::with_capacity(room);
     while drawn.len() < room
         && let Some(each) = lines.rows.get(row)
     {
-        match each {
-            Row::Gap(under) => drawn.push(gap(under, lines.digits, width, palette)),
-            Row::Line(line) => drawn.extend(
-                line_rows(line, lines.digits, cells, on == Some(row), tint, palette)
-                    .into_iter()
-                    .skip(skipped),
-            ),
+        let mut rows = match each {
+            Row::Gap(under) => vec![gap(under, lines.digits, width, palette)],
+            Row::Line(line) => {
+                let on = on.as_ref().is_some_and(|on| on.contains(&row));
+                line_rows(line, lines.digits, cells, on, tint, palette)
+            }
+        };
+        while let Some(note) = notes.next_if(|note| note.row == row) {
+            rows.extend(note.rows);
         }
+        drawn.extend(rows.into_iter().skip(skipped));
         skipped = 0;
         row += 1;
     }

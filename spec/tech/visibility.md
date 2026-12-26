@@ -67,12 +67,12 @@ Breadcrumbs on the first line name the view, the agent, the file, and the change
 | `[`, `]` | Previous and next change |
 | `/` | Find text in file names and changed lines |
 | `Ctrl+R` | Take the view again |
-| `Space` | *Planned (`S551`)*: start or end a selection of lines |
-| `c` | *Planned (`S551`)*: comment on the line or selection |
-| `s` | *Planned (`S551`)*: send the comments to the prompt field |
-| `e` | *Planned (`S551`)*: open the file at this line in the editor |
-| `i` | *Planned*: open the command that last changed the file in `/inspect` |
-| `Esc` | Back, then close |
+| `Space` | Start or end a selection of lines |
+| `c` | Comment on the line or selection |
+| `s` | Send the comments to the prompt field |
+| `e` | Open the file at this line in the editor, or from the list at its first change |
+| `i` | Open the command that last changed the file in `/inspect`, over the screen |
+| `Esc` | End a selection, back, then close |
 
 - **What changed a file** is named above its lines: the description of the last command of the
   session that did, and when. A file that no command changed says that the owner or another
@@ -96,8 +96,10 @@ Breadcrumbs on the first line name the view, the agent, the file, and the change
 
 ### Comments
 
-*Planned (`S551`).* A comment is a note on one or more lines. Comments stay with the session until they are sent
-or deleted, in memory only, and the file list shows how many each file has.
+A comment is a note on one or more lines. Comments stay with the session until they are sent
+or deleted, in memory only, and the file list shows how many each file has. One is written under
+its last line, `c` on that line edits it, and saving it empty deletes it. The files are not
+compared again while one is written.
 
 `s` closes the screen and puts them in the prompt field as pasted text. Pasted text is never
 read for `@` mentions, `#` references, `!`, or `/`, so a line of code or a file name cannot
@@ -109,12 +111,16 @@ src/parser.rs:90
 Return the error instead of panicking.
 ```
 
-Each quotes at most 20 lines. If a commented line has changed since, the comment keeps the
-text it was written about and says it may be out of date.
+Each quotes at most 20 lines, and one on an agent's own copy starts with the agent's name. If a
+commented line has changed since, the comment keeps the text it was written about and says it may
+be out of date. That is read from the file itself, when the view is taken and again when `s` is
+pressed. Lines that only moved, and are in the file once, give the comment their new number. A line
+that was removed is in no file, so nothing is said of it. In a view that does not show the line, the
+comment is under the closest line before it and names its own.
 
 ### The editor
 
-*Planned (`S551`).* `e` runs `$VISUAL`, else `$EDITOR`, as `Ctrl+E` does today, with the same rule that it opens
+`e` runs `$VISUAL`, else `$EDITOR`, as `Ctrl+E` does today, with the same rule that it opens
 between turns. The line is passed in the form the editor takes:
 
 | Editor | Arguments |
@@ -125,7 +131,9 @@ between turns. The line is passed in the form the editor takes:
 | Any other | `<file>` |
 
 The file is always an absolute path in an argument of its own, so a name such as `+q` is not
-read as an option. A deleted file cannot be opened.
+read as an option. A deleted file cannot be opened, and neither can one of an agent whose worktree
+is gone. The source of the view says which folder its files are in (`ChangeSet::root`). The view is
+taken again once the editor closes.
 
 ### Where changes come from
 

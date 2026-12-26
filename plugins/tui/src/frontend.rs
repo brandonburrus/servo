@@ -952,7 +952,12 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::Shell(command) => self.send_placed(Outgoing::Shell(command)),
+            Action::Open(at) => {
+                open_file(&self.shared, &at).await;
+                self.dirty = true;
+            }
             Action::Slash(line) => self.run_slash(line),
+            Action::Inspect(call) => self.run_inspect(&call),
             Action::InlineSkills { line, steer } => {
                 let input = self.shared.app().wire(&line);
                 self.shared.app().echoed(&input);
@@ -1666,6 +1671,21 @@ pub(crate) async fn edit_line(shared: &Shared) {
             "check $VISUAL/$EDITOR exits 0 and can save the draft, then try again",
         ),
         Err((problem, hint)) => shared.app().report(problem, hint),
+    }
+}
+
+/// Open a changed file in the editor, and say on the `/diff` screen when that fails.
+async fn open_file(shared: &Shared, at: &crate::diff::At) {
+    let opened = match at.file.is_file() {
+        true => match shared.edit_file(&at.file, at.line).await {
+            Ok(Edited::Saved(_)) => Ok(()),
+            Ok(Edited::Failed(why)) => Err(why),
+            Err((problem, hint)) => Err(format!("{problem}: {hint}")),
+        },
+        false => Err("There is no such file any more".to_owned()),
+    };
+    if let Some(screen) = &mut shared.app().diff {
+        screen.edited(opened);
     }
 }
 

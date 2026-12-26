@@ -115,7 +115,8 @@ impl ChangeSource for Turns {
             Since::Turn => asked(prompt.as_deref()),
             Since::Session => "Since before this session's first turn.".to_owned(),
         };
-        let set = ChangeSet::new(view.clone(), format!("{start} {EVERYONE}"), files);
+        let set = ChangeSet::new(view.clone(), format!("{start} {EVERYONE}"), files)
+            .with_root(place(session).map(|(_, root)| root));
         // Only a crash leaves a turn without its end.
         Ok(if since == Since::Turn && !ended && !busy {
             set.with_note("Servo did not see this turn end, so this compares with the files now")

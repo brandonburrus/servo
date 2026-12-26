@@ -1119,6 +1119,34 @@ async fn inspect_opens_a_page_to_look_through() {
     assert!(said.said().is_empty(), "the conversation is left alone");
 }
 
+/// After it comes the id of a call, and the page is on the command that it ran.
+#[tokio::test]
+async fn inspect_opens_on_the_command_that_is_named() {
+    let said = Said::new();
+    let steps = vec![
+        command(1, "First", "ls", vec![(3, started("one", "ls"))]),
+        command(4, "Second", "pwd", vec![(6, started("two", "pwd"))]),
+        reply(7, "large", "Done"),
+    ];
+    let mut session = inspection();
+    session.steps = steps;
+    session.agents.clear();
+    let run = async |args| {
+        Inspect { prices: prices() }
+            .run(args, &said, Fake::inspecting(session.clone()))
+            .await
+            .expect("the session is inspected");
+    };
+    run(" two ").await;
+    run("three").await;
+    let [shown] = said.pages().try_into().expect("one page");
+    let PageContent::Browser { browser, .. } = shown.content else {
+        panic!("it is a page to look through");
+    };
+    assert_eq!(browser.start, 1);
+    assert_eq!(said.said(), ["This session has no command with that id"]);
+}
+
 /// A session with nothing committed has nothing to look through: the person is told
 /// so in the conversation and no empty page is opened over it.
 #[tokio::test]

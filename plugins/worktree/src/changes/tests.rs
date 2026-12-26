@@ -92,6 +92,8 @@ async fn each_view_says_what_it_compares() {
 
     let set = source.files(&session, &ChangeView::Uncommitted).await;
     let set = set.expect("a set");
+    let root = set.root.as_ref().expect("the files are there");
+    assert!(root.join(&set.files[0].path).is_file());
     assert!(matches!(
         source.hunks(&session, &set, 0).await,
         Ok(FileDiff::Hunks { hunks }) if hunks[0].lines.len() == 2

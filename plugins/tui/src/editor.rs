@@ -4,7 +4,10 @@
 //! would run it so an editor with arguments works, and what the file holds when the
 //! editor exits cleanly is the new draft. The terminal is the editor's while it
 //! runs; handing it over and taking it back is the surface's, not this module's.
+//!
+//! A file of the project is opened in the same editor, at a line.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -38,22 +41,54 @@ pub(crate) async fn run(editor: &str, draft: &str) -> Result<Edited, String> {
     outcome
 }
 
-async fn edit(editor: &str, file: &Path) -> Result<Edited, String> {
-    // The path is an argument and never part of the command text, and an editor
-    // with arguments of its own (`code --wait`) is still one command to the shell.
+/// Run `editor` on `file`, an absolute path, at `line` where the editor is one that is known
+/// to take it. [`Edited::Saved`] has no text then: the file is the person's own.
+pub(crate) async fn open(editor: &str, file: &Path, line: Option<u64>) -> Result<Edited, String> {
+    let failed = ended(editor, &at_line(editor, file, line)).await?;
+    Ok(failed.map_or_else(|| Edited::Saved(String::new()), Edited::Failed))
+}
+
+/// The arguments that make `editor` open `file` at `line`.
+fn at_line(editor: &str, file: &Path, line: Option<u64>) -> Vec<OsString> {
+    let program = editor.split_whitespace().next().unwrap_or_default();
+    let program = program.rsplit('/').next().unwrap_or_default();
+    let Some(line) = line else {
+        return vec![file.into()];
+    };
+    let joined = || {
+        let mut joined = OsString::from(file);
+        joined.push(format!(":{line}"));
+        joined
+    };
+    match program {
+        "vi" | "vim" | "nvim" | "nano" | "emacs" => vec![format!("+{line}").into(), file.into()],
+        "hx" | "zed" => vec![joined()],
+        "code" | "cursor" => vec!["--goto".into(), joined()],
+        _ => vec![file.into()],
+    }
+}
+
+/// Run `editor` with `args` until it ends. Answers why it failed, if it did.
+async fn ended(editor: &str, args: &[OsString]) -> Result<Option<String>, String> {
+    // The arguments are never part of the command text, and an editor with arguments of its
+    // own (`code --wait`) is still one command to the shell.
     let status = tokio::process::Command::new("sh")
         .arg("-c")
-        .arg(format!("{editor} \"$1\""))
+        .arg(format!("{editor} \"$@\""))
         .arg("sh")
-        .arg(file)
+        .args(args)
         .status()
         .await
         .map_err(|error| format!("{editor} could not start: {error}"))?;
-    if !status.success() {
-        return Ok(Edited::Failed(match status.code() {
-            Some(code) => format!("{editor} exited with status {code}"),
-            None => format!("{editor} was stopped by a signal"),
-        }));
+    Ok((!status.success()).then(|| match status.code() {
+        Some(code) => format!("{editor} exited with status {code}"),
+        None => format!("{editor} was stopped by a signal"),
+    }))
+}
+
+async fn edit(editor: &str, file: &Path) -> Result<Edited, String> {
+    if let Some(failed) = ended(editor, &[file.into()]).await? {
+        return Ok(Edited::Failed(failed));
     }
     let text = std::fs::read_to_string(file)
         .map_err(|error| format!("what {editor} wrote could not be read: {error}"))?;

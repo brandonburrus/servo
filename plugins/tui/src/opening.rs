@@ -515,6 +515,8 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         | Action::Send(_)
                         | Action::Steer(_)
                         | Action::Slash(_)
+                        | Action::Open(_)
+                        | Action::Inspect(_)
                         | Action::InlineSkills { .. }
                         | Action::Shell(_)
                         | Action::Interrupt

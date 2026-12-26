@@ -34,8 +34,9 @@ for the home directory; when unset or empty, Servo uses the account's home
 directory).
 
 `VISUAL`, then `EDITOR`, names the editor
-[`servo config edit`](/reference/commands/config/#servo-config-edit) opens and
-the editor `Ctrl+E` writes a prompt in; an empty value counts as unset, and the
+[`servo config edit`](/reference/commands/config/#servo-config-edit) opens,
+the editor `Ctrl+E` writes a prompt in, and the editor `e` opens a file of
+[`/diff`](/reference/slash-commands/diff/#opening-a-file-in-your-editor) in; an empty value counts as unset, and the
 value runs through `sh` so it may carry arguments (`code --wait`). `TMPDIR`
 names the directory the `Ctrl+E` draft file is written in (`/tmp` when unset);
 a `bash` command always receives the session's private `tmp/` instead.

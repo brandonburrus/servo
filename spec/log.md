@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [`/diff`](tech/visibility.md#comments) takes comments on lines and puts them in the prompt, opens a file at a line in the
+  editor, and shows the command that changed a file in `/inspect` (`S551`). `ChangeSet` has the folder its files are in, and
+  `/inspect` takes the id of a call.
 - The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
   and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
   (part of `S568`).

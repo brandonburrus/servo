@@ -260,6 +260,11 @@ actions! {
     DiffPreviousChange, Diff, "previous_change", "Previous change", ["["], false;
     DiffNextChange, Diff, "next_change", "Next change", ["]"], false;
     DiffFind, Diff, "find", "Find", ["/"], false;
+    DiffSelect, Diff, "select", "Start or end a selection of lines", ["space"], false;
+    DiffComment, Diff, "comment", "Comment on the line or selection", ["c"], false;
+    DiffSend, Diff, "send", "Put the comments in the prompt", ["s"], false;
+    DiffEdit, Diff, "edit", "Open the file in your editor", ["e"], false;
+    DiffInspect, Diff, "inspect", "Show the command that changed the file", ["i"], false;
     DiffRefresh, Diff, "refresh", "Show the files as they are now", ["ctrl+r"], false;
     DiffClose, Diff, "close", "Close", ["esc", "ctrl+c"], true;
     SessionsPrevious, Sessions, "previous", "Previous session", ["up", "k"], false;

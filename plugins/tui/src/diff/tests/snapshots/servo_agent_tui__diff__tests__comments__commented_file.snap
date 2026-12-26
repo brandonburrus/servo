@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/diff/tests/comments.rs
+expression: surface.wide()
+---
+~/src/shop ⤷ fix/invoice-cents
+╭ Diff · 3 files · +8 -1 ───────────────────────────────────────────────────────────────────────── 2 comments not sent ╮
+│ Diff › Last turn › shop/totals.py › change 2 of 2                                                                    │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ shop/totals.py  +4 -1                                                                                                │
+│ Changed by  Round discounts once, at the end  14:02                                                                  │
+│                                                                                                                      │
+│    ⋯   def line_total(price, quantity, country):                                                                     │
+│   16   def invoice_total(lines, country):                                                                            │
+│   17       total = sum(lines)                                                                                        │
+│   18 -     return total.quantize(CENT, ROUND_HALF_UP)                                                                │
+│        You  Why `s` & q!?                                                                                            │
+│   18 +     return total.quantize(CENT, ROUND_HALF_EVEN)                                                              │
+│   19                                                                                                                 │
+│    ⋯                                                                                                                 │
+│   40   def discount(total, percent):                                                                                 │
+│   41 +     """Take a percentage off."""                                                                              │
+│   42 +     off = total * percent / 100                                                                               │
+│   43 +     return total - off                                                                                        │
+│        You on 3 lines  Say what it is a percentage of, and refuse one over 100.                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                        [ ] Change  ← → File  e Editor  Space Select  c Edit comment  s Send 2  Esc Back to files

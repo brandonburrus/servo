@@ -14,6 +14,16 @@ use super::figures::{self, Figures, Span, count, covered, many, summarizing, tim
 use super::message::plus;
 use super::words::{Outcome, Told, asked_reviewer, ended, first, line, said, told};
 
+/// Whether `step` is the command that the call `id` ran.
+pub(super) fn ran(step: &InspectedStep, id: &str) -> bool {
+    step.kind == StepKind::Command
+        && step.events.iter().any(|event| match &event.payload {
+            EventPayload::ToolStarted { call_id, .. }
+            | EventPayload::ToolVetoed { call_id, .. } => call_id.as_str() == id,
+            _ => false,
+        })
+}
+
 /// The views, in the order the page has them.
 pub(super) const EVERYTHING: usize = 0;
 const COMMANDS: usize = 1;
@@ -303,6 +313,15 @@ impl Book {
         let session = &self.logs[0];
         let start = session.from + session.steps.len().saturating_sub(1);
         Browser::new(views, columns, rows).with_start(start)
+    }
+
+    /// The row of the command that the call `id` ran, in this session or in an agent. The
+    /// last one, for a provider that uses its ids again.
+    pub(super) fn command_of(&self, id: &str) -> Option<usize> {
+        self.places.iter().rposition(|(log, step)| {
+            let step = &self.logs[*log].steps[*step];
+            ran(step, id)
+        })
     }
 
     pub(super) fn row(&self, row: usize) -> BrowserRow {

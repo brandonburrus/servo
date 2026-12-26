@@ -1265,8 +1265,16 @@ the line already ran once and was stopped at a guarded file.
   `ALERT`. Prose on it still reads at 7:1 in every built-in theme. It is drawn only with exact tones,
   and not with `tui.diff_tint: false`. The line under the cursor of an open file has the selected fill
   in place of it.
-- **The status row teaches** `Enter Open`, `Tab View`, `/ Find`, `Esc Close` in the list, and
-  `[ ] Change`, `← → File`, `Esc Back to files` in a file.
+- **A comment is under its last line**, from where the code starts: `You` in `STEER`, `on 3 lines` in
+  `FAINT` when it is about several, and its words in `PROSE`. A row in `WARN` says when it may be out of
+  date. While it is written its row is the field, with `Your comment` in `FAINT` when empty.
+  Selected lines all have the selected fill.
+- **Comments not sent are counted** in `STEER`: `2 comments` before a file's counts, and
+  `2 comments not sent` at the right end of the top edge.
+- **The status row teaches** `Enter Open`, `Tab View`, `/ Find`, `i Why it changed`, `Esc Close` in the
+  list, and `[ ] Change`, `← → File`, `e Editor`, `Space Select`, `c Comment`, `Esc Back to files` in a
+  file. `s Send 2` is before the last while there are comments. While one is written it is
+  `Enter Save`, `Esc Cancel`.
 - **It steps aside for nothing but the question before leaving.** A question that waits behind it is one row
   in `WARN` under the breadcrumbs, `? Servo asks: <what>  Close this screen to answer`.
 

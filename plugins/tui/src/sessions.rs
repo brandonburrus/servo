@@ -745,7 +745,7 @@ pub(crate) fn why(error: &Error) -> String {
 }
 
 /// Edit a field of one line with a key of the prompt.
-fn edit(field: &mut Input, keymap: &Keymap, key: &KeyEvent) {
+pub(crate) fn edit(field: &mut Input, keymap: &Keymap, key: &KeyEvent) {
     match keymap.focus(key) {
         Some(KeyAction::CursorLeft) => drop(field.left()),
         Some(KeyAction::CursorRight) => drop(field.right()),

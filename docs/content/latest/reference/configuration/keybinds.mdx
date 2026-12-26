@@ -461,8 +461,13 @@ The screen that [`/diff`](/reference/slash-commands/diff/) opens has its own key
 | `Left` / `Right` | Show the previous or next file, in the list and in an open file. |
 | `[` / `]` | Go to the previous or next change in the file. |
 | `/` | Look for text in file names and changed lines. `Enter` keeps what is found, and `Esc` clears it. |
+| `Space` | Start or end a selection of lines in an open file. |
+| `c` | Comment on the line or the selected lines. `Enter` saves the comment, and `Esc` cancels. |
+| `s` | Put the comments in the prompt. |
+| `e` | Open the file in your editor (`$VISUAL`, else `$EDITOR`), between turns. |
+| `i` | Show the command that last changed the file in `/inspect`. |
 | `Ctrl+R` | Show the files as they are now. |
-| `Esc` / `Ctrl+C` | Go back one step, then close the screen. |
+| `Esc` / `Ctrl+C` | End a selection, go back one step, then close the screen. |
 | [Scrolling keys](#scrolling-everywhere) | Move by a row, half a page, or a page, or to either end. |
 
 ## Sessions
@@ -829,6 +834,11 @@ The screen `/diff` opens.
 | `previous_change` | `[` | | Go to the previous change in the file. |
 | `next_change` | `]` | | Go to the next change in the file. |
 | `find` | `/` | | Look for text in the names and the changed lines. |
+| `select` | `space` | | Start or end a selection of lines in an open file. |
+| `comment` | `c` | | Comment on the line or the selected lines. |
+| `send` | `s` | | Put the comments in the prompt. |
+| `edit` | `e` | | Open the file in your editor. |
+| `inspect` | `i` | | Show the command that last changed the file. |
 | `refresh` | `ctrl+r` | | Show the files as they are now. |
 | `close` | `esc`, `ctrl+c` | Fixed | Go back one step, or close the screen. |
 
