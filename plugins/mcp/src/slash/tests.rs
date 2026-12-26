@@ -169,7 +169,11 @@ impl PluginAdmin for Edits {
 }
 
 /// The surface a command prints into, with the manager it reaches.
-struct Said {
+pub(crate) struct Said {
+    /// The turns a command asked to send.
+    pub(crate) submitted: Mutex<Vec<String>>,
+    /// What a command left in the prompt, for a surface that has one.
+    pub(crate) filled: Option<Mutex<String>>,
     printed: Mutex<Vec<String>>,
     /// Whether the command said that it did its work.
     done: AtomicBool,
@@ -177,19 +181,21 @@ struct Said {
 }
 
 impl Said {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with(Edits::default())
     }
 
     fn with(manager: Edits) -> Self {
         Self {
             printed: Mutex::new(Vec::new()),
+            submitted: Mutex::default(),
+            filled: Some(Mutex::default()),
             done: AtomicBool::new(false),
             manager: Arc::new(manager),
         }
     }
 
-    fn printed(&self) -> String {
+    pub(crate) fn printed(&self) -> String {
         self.printed.lock().expect("not poisoned").join("\n---\n")
     }
 }
@@ -205,6 +211,19 @@ impl FrontendServices for Said {
 
     fn done(&self) {
         self.done.store(true, Ordering::SeqCst);
+    }
+
+    fn submit(&self, text: String) -> Result<()> {
+        self.submitted.lock().expect("not poisoned").push(text);
+        Ok(())
+    }
+
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        let Some(filled) = &self.filled else {
+            return Err(Error::Invalid("this surface has no prompt".to_owned()));
+        };
+        text.clone_into(&mut filled.lock().expect("not poisoned"));
+        Ok(())
     }
 
     async fn ask(&self, _: &str) -> Result<String> {
@@ -235,7 +254,7 @@ impl FrontendServices for Said {
 }
 
 /// A session that does nothing, because `/mcp` never asks it anything.
-struct Idle;
+pub(crate) struct Idle;
 
 #[async_trait]
 impl SessionRef for Idle {

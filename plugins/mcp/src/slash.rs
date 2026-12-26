@@ -653,4 +653,4 @@ fn unclosed(quote: char) -> McpError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

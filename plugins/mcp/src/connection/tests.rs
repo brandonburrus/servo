@@ -806,12 +806,13 @@ async fn a_stale_failure_does_not_tear_down_a_fresh_connection() {
         generation: 2,
         client: {
             let (client, _) = fake
-                .serve("fixture", Arc::new(AtomicBool::new(false)), Arc::default())
+                .serve("fixture", Arc::<Stale>::default(), Arc::default())
                 .await
                 .expect("serves");
             client
         },
-        stale: Arc::new(AtomicBool::new(false)),
+        stale: Arc::<Stale>::default(),
+        following: JoinSet::new(),
         stderr: None,
     });
     state.tools = Some(Arc::new(Vec::new()));

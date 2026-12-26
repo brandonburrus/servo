@@ -11,6 +11,8 @@ use servo_agent_sdk::{
 use crate::command::McpCommand;
 use crate::config;
 use crate::connection::{Connections, Starter, Transports};
+use crate::prompts::PromptCommands;
+use crate::resources::Resources;
 use crate::slash::McpSlash;
 
 /// The plugin handle for the composition root.
@@ -64,6 +66,8 @@ impl Plugin for Mcp {
                 Arc::clone(&connections),
             )));
         }
+        registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
+        registry.reference_source(Arc::new(Resources::new(Arc::clone(&connections))));
         registry.slash_command(Arc::new(McpSlash::new(
             Arc::clone(&connections),
             resolved,

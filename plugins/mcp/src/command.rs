@@ -14,6 +14,7 @@ use crate::args;
 use crate::connection::{Connections, Server};
 use crate::error::{Kind, McpError};
 use crate::render;
+use crate::resources;
 
 /// What a run printed and how it ended.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -46,6 +47,10 @@ impl Outcome {
 enum Request<'a> {
     /// The tools, or those the listing is narrowed to.
     List(render::Narrow<'a>),
+    /// The resources, or those the listing is narrowed to.
+    Resources(render::Narrow<'a>),
+    /// What the resource at an address holds.
+    Read(&'a str),
     /// A tool by name: its help when there are no `arguments`, a call otherwise.
     Tool {
         name: &'a str,
@@ -192,15 +197,45 @@ impl McpCommand {
         with_usage: bool,
         narrow: render::Narrow<'_>,
     ) -> Outcome {
-        match self.tools(cwd, hold.is_some()).await {
-            Ok((tools, _)) => Outcome::ok(render::tool_list_matching(
+        let (tools, _) = match self.tools(cwd, hold.is_some()).await {
+            Ok(tools) => tools,
+            Err(error) => return Outcome::failed(&error),
+        };
+        // The first time it is not known yet, and the tools are no less for it.
+        if self.server.unknown() {
+            let _ = self.server.current_offers(cwd).await;
+        }
+        Outcome::ok(render::tool_list_matching(
+            self.server.name(),
+            self.server.entry().def.transport.kind(),
+            &tools,
+            self.server.offers().resources.len(),
+            &|tool| hold.is_some_and(|hold| hold.marks(tool)),
+            with_usage,
+            narrow,
+        ))
+    }
+
+    async fn resources(&self, cwd: &Path, narrow: render::Narrow<'_>) -> Outcome {
+        match self.server.current_offers(cwd).await {
+            Ok(offers) => Outcome::ok(render::resource_list(
                 self.server.name(),
-                self.server.entry().def.transport.kind(),
-                &tools,
-                &|tool| hold.is_some_and(|hold| hold.marks(tool)),
-                with_usage,
+                &offers.resources,
                 narrow,
             )),
+            Err(error) => Outcome::failed(&error),
+        }
+    }
+
+    async fn read_resource(&self, cwd: &Path, address: &str) -> Outcome {
+        match self.server.read(cwd, address).await {
+            Ok(answer) => {
+                let mut text = resources::text(&answer.contents);
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                Outcome::ok(text)
+            }
             Err(error) => Outcome::failed(&error),
         }
     }
@@ -243,6 +278,18 @@ impl McpCommand {
         if name == "--grep" || name == "--all" {
             return self.narrowing(argv).map(Request::List);
         }
+        if name == "--resources" {
+            return self.narrowing(rest).map(Request::Resources);
+        }
+        if name == "--read" {
+            let [address] = rest else {
+                return Err(McpError::usage(
+                    "--read takes one address",
+                    format!("run mcp-{} --resources to see them", self.server.name()),
+                ));
+            };
+            return Ok(Request::Read(address));
+        }
         if name.starts_with('-') {
             return Err(McpError::usage(
                 format!("{name} is not a tool name"),
@@ -265,6 +312,8 @@ impl McpCommand {
     ) -> Outcome {
         let (name, arguments) = match self.read(argv) {
             Ok(Request::List(narrow)) => return self.listing(cwd, hold, false, narrow).await,
+            Ok(Request::Resources(narrow)) => return self.resources(cwd, narrow).await,
+            Ok(Request::Read(address)) => return self.read_resource(cwd, address).await,
             Ok(Request::Tool { name, arguments }) => (name, arguments),
             Err(error) => return Outcome::failed(&error),
         };
@@ -324,6 +373,8 @@ impl Command for McpCommand {
              {name}                            list the server's tools\n  \
              {name} --all                      list every tool\n  \
              {name} --grep <pattern>           list tools whose name or description matches\n  \
+             {name} --resources                list what can be read, with --grep and --all too\n  \
+             {name} --read <address>           read one resource\n  \
              {name} <tool> --help              show a tool's description and input schema\n  \
              {name} <tool> --json '<object>'   call a tool with a JSON object\n  \
              {name} <tool> --json -            call a tool with a JSON object from stdin\n  \
@@ -333,7 +384,7 @@ impl Command for McpCommand {
         CommandSpec::new(name, def.summary(), help)
     }
 
-    /// Listing changes nothing, and a tool is what its tags say it is now, because a
+    /// Listing and reading a resource change nothing, and a tool is what its tags say it is now, because a
     /// server need not say that one changed. Reading them connects to the server as a
     /// call would, so what fails here is remembered for the call that follows.
     async fn effect(&self, argv: &[String]) -> CommandEffect {

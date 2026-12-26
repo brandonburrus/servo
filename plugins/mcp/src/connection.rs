@@ -1,26 +1,29 @@
 //! One connection per configured server: started on demand, kept for the session.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::RoleClient;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, DEFAULT_MRTR_MAX_ROUNDS, ErrorCode,
-    ErrorData, InputRequest, InputRequests, InputRequiredResult, InputResponses, Task, TaskStatus,
-    Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CompletionContext,
+    DEFAULT_MRTR_MAX_ROUNDS, ErrorCode, ErrorData, GetPromptRequestParams, GetPromptResult,
+    InputRequest, InputRequests, InputRequiredResult, InputResponses, ReadResourceRequestParams,
+    ReadResourceResult, Task, TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::client::{Client, ElicitationBridge, StartError};
+use crate::client::{Client, ElicitationBridge, Stale, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::error::{Kind, McpError};
+use crate::offers::{Offers, Shelf};
 use crate::pids;
 use crate::remote::{self, RemoteRequest};
 use crate::stdio::{self, StderrTail};
@@ -45,6 +48,12 @@ const FAILURE_CACHE: Duration = Duration::from_secs(5);
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a server may take to suggest what finishes an address.
+const SUGGESTING: Duration = Duration::from_secs(5);
+
+/// How many questions about addresses are remembered with their answers.
+const SUGGESTED: usize = 200;
+
 /// The message rmcp uses for a streamable HTTP response stream that ended
 /// before its final response. A request is not safe to repeat after that.
 const STREAM_CLOSED: &str = "streamable HTTP response stream closed before its final response";
@@ -65,10 +74,12 @@ struct Live {
     /// Identifies this connection so a late failure cannot tear down a newer one.
     generation: u64,
     client: Client,
-    /// Set by the handler when the server says its tool list changed.
-    stale: Arc<AtomicBool>,
+    /// Told by the handler when the server says that a list changed.
+    stale: Arc<Stale>,
     /// The program's last words, for stdio servers.
     stderr: Option<Arc<StderrTail>>,
+    /// Keeps the shelf as the server lists it, and ends with the connection.
+    following: JoinSet<()>,
 }
 
 /// Everything a start needs. `cwd` is where a stdio server runs.
@@ -79,7 +90,7 @@ pub(crate) struct StartContext<'a> {
     pub lock_dir: Option<&'a Path>,
     pub pid_dir: Option<&'a Path>,
     pub secrets: &'a SecretsHandle,
-    pub stale: Arc<AtomicBool>,
+    pub stale: Arc<Stale>,
     /// Where the client asks the session's owner for elicitation input.
     pub elicitation: Arc<ElicitationBridge>,
 }
@@ -288,6 +299,9 @@ pub(crate) struct Server {
     lock_dir: Option<PathBuf>,
     pid_dir: Option<PathBuf>,
     elicitation: Arc<ElicitationBridge>,
+    shelf: Arc<Shelf>,
+    /// What the server suggested for each place of an address that was asked about.
+    suggested: Mutex<BTreeMap<String, Vec<String>>>,
     delays: Vec<Duration>,
     failure_cache: Duration,
     state: AsyncMutex<State>,
@@ -383,6 +397,8 @@ fn incomplete_task_message(tool: &str, task: &Task) -> String {
 impl Server {
     pub(crate) fn new(entry: Entry, secrets: SecretsHandle, starter: Arc<dyn Starter>) -> Self {
         Self {
+            shelf: Arc::new(Shelf::new(None, &entry.def)),
+            suggested: Mutex::default(),
             entry,
             secrets,
             starter,
@@ -416,6 +432,11 @@ impl Server {
 
     fn with_pid_dir(mut self, pid_dir: Option<PathBuf>) -> Self {
         self.pid_dir = pid_dir;
+        self
+    }
+
+    fn with_cache_dir(mut self, cache_dir: Option<&Path>) -> Self {
+        self.shelf = Arc::new(Shelf::new(cache_dir, &self.entry.def));
         self
     }
 
@@ -513,6 +534,11 @@ impl Server {
             Ok(mut live) => {
                 live.generation = generation;
                 let peer = live.client.peer().clone();
+                live.following.spawn(Arc::clone(&self.shelf).follow(
+                    peer.clone(),
+                    Arc::clone(&live.stale),
+                    self.name().to_owned(),
+                ));
                 state.live = Some(live);
                 state.failure = None;
                 Ok((peer, generation))
@@ -549,7 +575,7 @@ impl Server {
         })?;
         let mut attempt = 0;
         loop {
-            let stale = Arc::new(AtomicBool::new(false));
+            let stale = Arc::<Stale>::default();
             match self
                 .starter
                 .start(StartContext {
@@ -570,6 +596,7 @@ impl Server {
                         client,
                         stale,
                         stderr,
+                        following: JoinSet::new(),
                     });
                 }
                 Err(failure) if failure.retry && attempt < self.delays.len() => {
@@ -627,7 +654,7 @@ impl Server {
             if state
                 .live
                 .as_ref()
-                .is_some_and(|live| live.stale.swap(false, Ordering::SeqCst))
+                .is_some_and(|live| live.stale.tools.swap(false, Ordering::SeqCst))
             {
                 state.tools = None;
             }
@@ -745,6 +772,140 @@ impl Server {
                 Err(self.request_error(detail, said))
             }
         }
+    }
+
+    /// What the server offers besides its tools, as far as is known without asking it.
+    pub(crate) fn offers(&self) -> Arc<Offers> {
+        self.shelf.offers()
+    }
+
+    /// Whether the server was never asked what it offers.
+    pub(crate) fn unknown(&self) -> bool {
+        self.shelf.unknown()
+    }
+
+    /// The same, as the server lists it now.
+    pub(crate) async fn current_offers(&self, cwd: &Path) -> Result<Arc<Offers>, McpError> {
+        let (peer, generation) = self.ready(cwd).await?;
+        if let Err(problem) = self.shelf.fill(&peer).await {
+            let said = stderr_for(&*self.state.lock().await, generation);
+            let detail = format!("could not list what it offers: {problem}");
+            return Err(self.request_error(detail, said));
+        }
+        Ok(self.shelf.offers())
+    }
+
+    /// The message that a prompt makes of `arguments`.
+    pub(crate) async fn prompt(
+        &self,
+        cwd: &Path,
+        name: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<GetPromptResult, McpError> {
+        let mut params = GetPromptRequestParams::new(name);
+        params.arguments = Some(arguments);
+        self.ask(
+            cwd,
+            &format!("getting the prompt {name}"),
+            |peer| async move { peer.get_prompt(params).await },
+        )
+        .await
+    }
+
+    /// What the resource at `uri` holds.
+    pub(crate) async fn read(&self, cwd: &Path, uri: &str) -> Result<ReadResourceResult, McpError> {
+        let params = ReadResourceRequestParams::new(uri);
+        self.ask(cwd, &format!("reading {uri}"), |peer| async move {
+            peer.read_resource(params).await
+        })
+        .await
+    }
+
+    /// Make one request that changes nothing, under the time a tool call has.
+    async fn ask<T, F>(
+        &self,
+        cwd: &Path,
+        doing: &str,
+        request: impl FnOnce(Peer<RoleClient>) -> F,
+    ) -> Result<T, McpError>
+    where
+        F: std::future::Future<Output = Result<T, ServiceError>>,
+    {
+        let (peer, generation) = self.ready(cwd).await?;
+        match self.within_budget(request(peer)).await {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(error)) => {
+                let mut state = self.state.lock().await;
+                Err(self.broken(&mut state, generation, error))
+            }
+            None => {
+                let mut state = self.state.lock().await;
+                let said = stderr_for(&state, generation);
+                drop_generation(&mut state, generation);
+                let detail = format!(
+                    "{doing} took longer than {} seconds; the connection was dropped; try again to reconnect",
+                    self.entry.def.call_timeout().as_secs()
+                );
+                Err(self.request_error(detail, said))
+            }
+        }
+    }
+
+    /// Start the server in the background, for a person who is typing its name.
+    pub(crate) fn wake(self: &Arc<Self>, cwd: PathBuf) {
+        let server = Arc::clone(self);
+        tokio::spawn(async move {
+            let _ = server.ready(&cwd).await;
+        });
+    }
+
+    /// What the server suggests for the place `argument` of the address `template`, of which
+    /// `value` is typed, or `None` while it is being asked.
+    pub(crate) fn suggestions(
+        self: &Arc<Self>,
+        cwd: PathBuf,
+        template: &str,
+        argument: &str,
+        value: &str,
+        before: HashMap<String, String>,
+    ) -> Option<Vec<String>> {
+        let key = format!("{template}\n{argument}\n{value}\n{before:?}");
+        let mut suggested = self
+            .suggested
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = suggested.get(&key) {
+            return Some(known.clone());
+        }
+        if suggested.len() >= SUGGESTED {
+            suggested.clear();
+        }
+        // An empty answer stands in, so that each is asked for once.
+        suggested.insert(key.clone(), Vec::new());
+        drop(suggested);
+        let server = Arc::clone(self);
+        let (template, argument, value) =
+            (template.to_owned(), argument.to_owned(), value.to_owned());
+        tokio::spawn(async move {
+            let context = CompletionContext::with_arguments(before);
+            let asked = async {
+                let (peer, _) = server.ready(&cwd).await.ok()?;
+                peer.peer_info()?.capabilities.completions.as_ref()?;
+                let asked =
+                    peer.complete_resource_argument(template, argument, value, Some(context));
+                tokio::time::timeout(SUGGESTING, asked).await.ok()?.ok()
+            };
+            let found = asked.await;
+            let mut suggested = server
+                .suggested
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match found {
+                Some(found) => drop(suggested.insert(key, found.values)),
+                None => drop(suggested.remove(&key)),
+            }
+        });
+        None
     }
 
     /// `request` under the server's call timeout, not counting the time the owner takes to
@@ -959,6 +1120,7 @@ impl Connections {
         let project_root = resolved.project_root;
         let lock_dir = resolved.lock_dir;
         let pid_dir = resolved.pid_dir;
+        let cache_dir = resolved.cache_dir;
         let elicitation = Arc::new(ElicitationBridge::default());
         // A disabled server has no connection, so nothing can start or probe it.
         let servers = resolved
@@ -970,6 +1132,7 @@ impl Connections {
                     .with_project_root(project_root.clone())
                     .with_lock_dir(lock_dir.clone())
                     .with_pid_dir(pid_dir.clone())
+                    .with_cache_dir(cache_dir.as_deref())
                     .with_elicitation(Arc::clone(&elicitation));
                 (name, Arc::new(server))
             })
@@ -1013,6 +1176,11 @@ impl Connections {
     /// Every server, by name.
     pub(crate) fn servers(&self) -> impl Iterator<Item = &Arc<Server>> {
         self.servers.values()
+    }
+
+    /// The servers a session may use, by name.
+    pub(crate) fn approved(&self) -> impl Iterator<Item = &Arc<Server>> {
+        self.servers().filter(|server| server.entry().approved)
     }
 
     /// Record the directory the session runs in, where stdio servers start.

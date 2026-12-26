@@ -9,7 +9,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer, Sha256Hex,
+    CACHE_DIR, CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer,
+    Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -995,6 +996,8 @@ pub struct Resolved {
     pub lock_dir: Option<PathBuf>,
     /// Where stdio-server process records are kept for reaping by a later start.
     pub pid_dir: Option<PathBuf>,
+    /// Where the names of what each server offers are kept between sessions.
+    pub cache_dir: Option<PathBuf>,
 }
 
 /// Read each file's `mcp` block on its own and apply the precedence: the file
@@ -1034,6 +1037,9 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             .servo_home()
             .map(|home| home.join(LOCKS_DIR).join("mcp")),
         pid_dir: host.servo_home().map(|home| home.join("mcp").join("pids")),
+        cache_dir: host
+            .servo_home()
+            .map(|home| home.join(CACHE_DIR).join("mcp")),
         ..Resolved::default()
     };
     for layer in layers {
