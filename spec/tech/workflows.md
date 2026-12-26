@@ -680,7 +680,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 - **While a run is current it is refused**, as `workflow start` is.
 - **It gives way** to a command of Servo or a plugin with that name, as a skill does. **A skill keeps its name before a workflow**, because typing it
   is the only way a person loads a skill, and a workflow has `/workflows start`. A warning at the start names each that gave way.
-- `/help` lists workflows in a table of their own.
+- `/help` lists workflows in a section of their own.
 
 **From the shell:**
 

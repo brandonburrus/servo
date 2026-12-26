@@ -1155,6 +1155,9 @@ impl OnAskDetached {
 pub struct StorageConfig {
     /// The most that all of them may take together, in bytes. `None` is no limit.
     pub limit: Option<u64>,
+    /// The most that the extras of one session and its agents may take while it is open.
+    /// `None` is no limit.
+    pub session_limit: Option<u64>,
     /// What a pass does over the limit.
     pub over_limit: OverLimit,
     /// The kinds that may be removed, in the order they go, each once. Which kinds there
@@ -1169,6 +1172,7 @@ impl Default for StorageConfig {
     fn default() -> Self {
         Self {
             limit: Some(16 * 1024 * 1024 * 1024),
+            session_limit: Some(1024 * 1024 * 1024),
             over_limit: OverLimit::Trim,
             trim: ["checkpoints", "outputs", "jobs"]
                 .map(str::to_owned)

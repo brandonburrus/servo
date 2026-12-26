@@ -22,7 +22,7 @@ use servo_agent_sdk::{
 
 use crate::git::testing::repository;
 use crate::hooks::{self, Shared};
-use crate::settings::{ID, Settings};
+use crate::settings::{DEFAULT_MAX_FILE_SIZE, ID, Settings};
 
 /// The credential the test host's redactor scrubs.
 pub(crate) const SECRET: &str = "sk-live-123";
@@ -192,6 +192,7 @@ pub(crate) struct Shape {
     /// Whether the host knows the session's directory.
     pub(crate) dir: bool,
     pub(crate) max_history: usize,
+    pub(crate) max_file_size: u64,
     pub(crate) exclude: &'static [&'static str],
 }
 
@@ -202,6 +203,7 @@ impl Default for Shape {
             handle: true,
             dir: true,
             max_history: 50,
+            max_file_size: DEFAULT_MAX_FILE_SIZE,
             exclude: &[],
         }
     }
@@ -264,6 +266,7 @@ impl Project {
         }));
         let shared = Arc::new(Shared::new(Settings {
             max_history: shape.max_history,
+            max_file_size: shape.max_file_size,
             exclude: shape.exclude.iter().map(|&p| p.to_owned()).collect(),
         }));
         let hooks = hooks::all(&shared);
@@ -327,6 +330,17 @@ impl Project {
             }
         }
         change(self);
+    }
+
+    /// The host answers `room` from here on when the plugin asks what it may store.
+    pub(crate) fn rooms(
+        &self,
+        room: impl Fn() -> servo_agent_sdk::StorageRoom + Send + Sync + 'static,
+    ) {
+        self.state.set_storage(Arc::new(move |plugin| {
+            assert_eq!(plugin, ID);
+            room()
+        }));
     }
 
     /// Write a file under the checkout.

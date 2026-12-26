@@ -1688,8 +1688,9 @@ impl Sessions for Manager {
             }
             Ok((registered, _held)) => {
                 let ended = registered.closer.close(reason).await;
-                if registered.moved {
-                    forget(&session).await;
+                match registered.moved {
+                    true => forget(&session).await,
+                    false => crate::storage::ended(&*session).await,
                 }
                 ended
             }

@@ -22,8 +22,8 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::{
     AskResult, BrowserSource, CommandDoc, CommandSpec, Completion, EmptyResult, Error,
-    FrontendServices, Page, PagePart, PageRow, PickResult, Result, SessionHandle, Sheet,
-    SlashCommand, SlashCommandEntry, SlashCommandOptions, Warning,
+    FrontendServices, HelpSection, Page, PagePart, PageRow, PickResult, Result, SessionHandle,
+    Sheet, SlashCommand, SlashCommandEntry, SlashCommandOptions, Warning,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
@@ -178,6 +178,9 @@ fn stand_in(session: &Weak<RemoteSession>, slash: SlashState) -> Arc<SlashComman
     if let Some(kind) = &slash.doc.kind {
         options = options.with_kind(kind);
     }
+    if let Some(topic) = slash.doc.topic {
+        options = options.topic(topic);
+    }
     let session = Weak::clone(session);
     let command = Arc::new(StandIn { session, slash });
     Arc::new(SlashCommandEntry::new(command, options))
@@ -210,6 +213,10 @@ impl SlashCommand for StandIn {
 
     fn subcommands(&self) -> Vec<CommandDoc> {
         self.slash.doc.subcommands.clone()
+    }
+
+    fn help_section(&self) -> Option<HelpSection> {
+        self.slash.doc.section.clone()
     }
 
     fn cancellable(&self) -> bool {
