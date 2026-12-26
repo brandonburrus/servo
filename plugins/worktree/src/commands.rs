@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, HookOutcome, HookPayload, HookPoint, HostContext,
-    ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, Sessions,
+    CommandDoc, Completion, Error, FrontendServices, HookOutcome, HookPayload, HookPoint,
+    HostContext, ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, Sessions,
     SlashCommand, WorktreeRemoved,
 };
 
@@ -28,6 +28,9 @@ use screen::{Tree, Trees};
 
 /// How many files or commits a refusal names before it says how many more.
 const LISTED: usize = 20;
+
+/// The most branches the prompt offers.
+const OFFERED: usize = 100;
 
 /// How many lines of what a removal takes can be read around the list that
 /// asks about it.
@@ -1034,7 +1037,23 @@ impl SlashCommand for BranchCommand {
          name it switches this checkout to that branch: the local one, else \
          `origin/<name>` with tracking, else a new branch from HEAD. It refuses while a \
          turn runs, while tracked files have uncommitted changes, and for a branch \
-         another worktree has checked out. The conversation is not changed."
+         another worktree has checked out. After a space, the prompt lists the branches it \
+         can switch to, newest commit first. The conversation is not changed."
+    }
+
+    async fn completions(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let Ok(dir) = directory(&*session, self.cwd.as_deref()).await else {
+            return Vec::new();
+        };
+        match blocking(move || git::branches(&dir)).await {
+            Ok(Ok(branches)) => offered(branches, args),
+            _ => Vec::new(),
+        }
     }
 
     async fn run(
@@ -1113,6 +1132,22 @@ impl SlashCommand for BranchCommand {
         }
         Ok(())
     }
+}
+
+/// The branches whose name has `typed` in it, those that start with it first.
+fn offered(mut branches: Vec<git::Branch>, typed: &str) -> Vec<Completion> {
+    let typed = typed.trim().to_lowercase();
+    branches.retain(|branch| branch.name.to_lowercase().contains(&typed));
+    branches.sort_by_key(|branch| !branch.name.to_lowercase().starts_with(&typed));
+    branches.truncate(OFFERED);
+    let row = |branch: git::Branch| {
+        let detail = match branch.remote {
+            true => format!("on origin, {}", branch.age),
+            false => branch.age,
+        };
+        Completion::new(branch.name, detail)
+    };
+    branches.into_iter().map(row).collect()
 }
 
 impl BranchCommand {

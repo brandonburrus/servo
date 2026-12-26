@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+    CommandDoc, Error, FrontendServices, HelpSection, NoticeKind, Result, SessionHandle,
+    SlashCommand,
 };
 
 use crate::command::{listed, parse_ids, send, stop};
@@ -131,6 +132,10 @@ impl SlashCommand for AgentsSlash {
                 .with_usage("<id>")
                 .with_details("Takes several ids too. An agent that has ended is left as it is."),
         ]
+    }
+
+    fn help_section(&self) -> Option<HelpSection> {
+        crate::help::section(&self.agents)
     }
 
     async fn run(

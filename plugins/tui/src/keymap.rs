@@ -80,6 +80,23 @@ impl Context {
         }
     }
 
+    /// The heading `/keybinds` lists its actions under.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Prompt => "Prompt",
+            Self::Transcript => "Transcript",
+            Self::Completion => "Completion list",
+            Self::Picker => "Picker",
+            Self::Approval => "Approval question",
+            Self::Aside => "Answer box",
+            Self::Question => "Owner question",
+            Self::ForceStop => "Force-stop question",
+            Self::Agents => "Agents",
+            Self::Diff => "Diff",
+            Self::Sessions => "Sessions",
+        }
+    }
+
     pub(crate) fn from_id(id: &str) -> Option<Self> {
         [
             Self::Prompt,
@@ -183,6 +200,7 @@ actions! {
     DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
+    AttachClipboard, Prompt, "attach_clipboard", "Attach clipboard image", ["ctrl+v"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
     Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
     Sessions, Prompt, "sessions", "Sessions", ["ctrl+g"], false;

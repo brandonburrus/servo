@@ -23,7 +23,10 @@ mod undo;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Extra, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    Extra, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
+};
 
 use hooks::Shared;
 pub use settings::ID;
@@ -50,7 +53,10 @@ use undo::Undo;
 const HOOK_TIMEOUT_S: u64 = 30;
 
 /// How much can be taken back is the owner's to say, not a repository's.
-const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("max_history")];
+const NARROW_RULES: &[NarrowRule] = &[
+    NarrowRule::user_only("max_history"),
+    NarrowRule::user_only("max_file_size"),
+];
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -82,7 +88,10 @@ impl Plugin for Checkpoints {
             registry.register(hook);
         }
         registry.undo_check(Arc::new(hooks::Undoable));
-        registry.slash_command(Arc::new(Undo));
+        registry.slash_command_with(
+            Arc::new(Undo),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
         registry.change_source(Arc::new(changes::Turns));
         Ok(())
     }
