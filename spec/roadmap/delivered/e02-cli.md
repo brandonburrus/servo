@@ -105,3 +105,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#shell-completions), [answers](../../../cli/src/completions.rs), [verb table](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/tests/completions.rs))
   - [x] **S780** — Print a completion script for zsh, bash, or fish with `servo completions <shell>`, covering every command, alias, and flag, made from the table of verbs so that it cannot fall behind.
   - [x] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret.
+- [x] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))
+  - [x] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
+  - [x] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
+  - [x] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
+  - [x] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
+  - [x] **S798** — Give each built-in provider a preferred API, `messages` for Anthropic, and a default prompt caching strategy, chosen automatically and replaced by what the config says ([spec](../../tech/provider-setup.md#defaults-by-provider)).
+  - [x] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
+  - [x] **S361** — List providers and add, remove, and test one with `/provider`, applying a change to the open session at once.
+  - [x] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
+  - [x] **S363** — Refuse a scripted `servo provider add` whose API no enabled plugin implements or whose name is already configured, and offer `<name>-2` in the guided setup.
+  - [x] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.

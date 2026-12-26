@@ -22,6 +22,8 @@ use servo_agent_e2e::common::screen::Screen;
 
 #[path = "tui/permissions.rs"]
 mod permissions;
+#[path = "tui/providers.rs"]
+mod providers;
 #[cfg(target_os = "linux")]
 #[path = "tui/voice.rs"]
 mod voice;

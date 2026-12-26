@@ -77,6 +77,23 @@ impl fmt::Debug for LoadedConfig {
     }
 }
 
+/// The error of a config that names no default model, in which `nothing` says that no
+/// provider is set up either.
+pub(super) fn no_model(nothing: bool) -> ConfigError {
+    ConfigError::global(
+        "model is not set",
+        match nothing {
+            true => {
+                "run servo to set a provider up, or use servo provider add with --model and --default"
+            }
+            false => {
+                "set model.default in ~/.servo/config.json or a .servo.json, set $SERVO_MODEL, \
+                 or pass -m <provider>/<model-id>"
+            }
+        },
+    )
+}
+
 impl LoadedConfig {
     /// Read and validate every layer `sources` names, without resolving a model.
     pub fn read(sources: &Sources) -> Result<Self, ConfigError> {
@@ -167,11 +184,7 @@ impl LoadedConfig {
                 .and_then(|model| model.get("default"))
                 .and_then(Value::as_str)
             else {
-                return Err(ConfigError::global(
-                    "model is not set",
-                    "set model.default in ~/.servo/config.json or a .servo.json, set $SERVO_MODEL, \
-                 or pass -m <provider>/<model-id>",
-                ));
+                return Err(no_model(providers.is_empty()));
             };
             resolve_file_role("default", value, origins, &providers, env_provides, None)?
         };

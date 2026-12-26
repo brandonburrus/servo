@@ -103,6 +103,7 @@ fn a_new_provider_is_asked_where_its_preset_or_its_url_says() {
         api_key_env: None,
         model: None,
         default: false,
+        effort: None,
     };
     let endpoint = own.endpoint().expect("whole");
     assert_eq!(endpoint.base_url, "https://llm.test/v1");
@@ -138,4 +139,35 @@ fn a_model_with_no_provider_named_counts_for_its_family() {
     let settings = json!({"model": {"default": "claude-opus-5-6"}});
     assert_eq!(roles_on(&settings, "anthropic"), ["model.default"]);
     assert!(roles_on(&settings, "openai").is_empty());
+}
+
+#[test]
+fn an_effort_that_was_chosen_is_written_with_the_default_model() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sources = sources(&dir, "{}");
+    let provider = NewProvider {
+        model: Some("m".to_owned()),
+        default: true,
+        effort: Some("high".to_owned()),
+        ..anthropic()
+    };
+    add_provider(&sources, &provider, accept).expect("adds");
+    let user = read_user_config(&sources).expect("reads");
+    let models = ["providers", "anthropic", "models"].map(str::to_owned);
+    assert_eq!(
+        user.get(&models),
+        Some(&json!({"m": {"default_reasoning_effort": "high"}}))
+    );
+    let default = ["model", "default"].map(str::to_owned);
+    assert_eq!(user.get(&default), Some(&json!("anthropic/m")));
+}
+
+/// A provider that is only being looked at is read as it would be once it is added.
+#[test]
+fn a_new_provider_can_be_read_before_it_is_written() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sources = sources(&dir, "{}").with_overrides(&[anthropic().as_override()]);
+    let config = crate::config::load(&sources, Some("anthropic/any")).expect("loads");
+    assert!(config.providers.contains_key("anthropic"));
+    assert_eq!(text(&sources), "{}");
 }

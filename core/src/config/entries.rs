@@ -23,6 +23,8 @@ pub struct NewProvider {
     pub model: Option<String>,
     /// Whether `model` is also the one new sessions start on.
     pub default: bool,
+    /// The effort `model` is asked for when a session starts on it.
+    pub effort: Option<String>,
 }
 
 impl NewProvider {
@@ -37,6 +39,7 @@ impl NewProvider {
             api_key_env: None,
             model: None,
             default: false,
+            effort: None,
         }
     }
 
@@ -52,10 +55,27 @@ impl NewProvider {
         set("api", self.api.as_deref());
         set("base_url", self.base_url.as_deref());
         set("api_key_env", self.api_key_env.as_deref());
-        if let Some(model) = self.model.as_deref().filter(|_| !self.default) {
-            entry.insert("models".to_owned(), json!({ model: {} }));
+        let effort = self.effort.as_deref();
+        if let Some(model) = &self.model
+            && (!self.default || effort.is_some())
+        {
+            let profile = match effort {
+                Some(effort) => json!({ "default_reasoning_effort": effort }),
+                None => json!({}),
+            };
+            entry.insert("models".to_owned(), json!({ model: profile }));
         }
         Value::Object(entry)
+    }
+
+    /// The entry as an override of the config that is loaded, for what is known of its
+    /// models before it is written.
+    #[must_use]
+    pub fn as_override(&self) -> Override {
+        Override {
+            key: vec!["providers".to_owned(), self.name.clone()],
+            value: self.entry(),
+        }
     }
 
     /// Where it will be asked for its models once it is added.

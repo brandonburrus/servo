@@ -251,7 +251,7 @@ host you did not configure.
   can find the cache again. A `prompt_cache_key` in `extra_body` replaces it, and
   `null` sends none.
 - **The last three run on your machine** and are sent no key unless the entry names
-  one.
+  one. If you stored one with `servo secret set`, name it with `api_key_secret`.
 - **An entry with no `preset` and no `api` gets the same defaults** when its
   `base_url` is exactly one in this table. Set `"api": "chat_completions"` to use that
   API instead, for example because you need `seed`, which `responses` does not take.

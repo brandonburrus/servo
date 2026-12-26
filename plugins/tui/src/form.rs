@@ -1,0 +1,488 @@
+//! One step of something the surface leads a person through: what is asked, a field to
+//! type the answer in, and rows to choose it from.
+//!
+//! Each step is a screen of its own, over the band the `/model` screen takes, and its top
+//! edge says which step of what it is. Whoever leads puts up the next one when this one
+//! is answered. Its keys are fixed, as the other screens' that can be typed into.
+
+use std::sync::Arc;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::text::Span;
+use ratatui::widgets::{Clear, Paragraph};
+use servo_agent_sdk::palette::{Palette, Role};
+
+use crate::keybinds::{fit_spans, tail_fit};
+use crate::keymap::{Context, Keymap, Scroll};
+use crate::list;
+use crate::palette_style::PaletteStyle;
+use crate::picker;
+
+/// How a step was answered.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// One of the rows was taken.
+    Row(usize),
+    /// Something was typed.
+    Typed(String),
+    /// Go to the step before.
+    Back,
+    /// Leave all of it.
+    Leave,
+}
+
+/// What was typed can be a key, so it is never printed.
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Row(row) => f.debug_tuple("Row").field(row).finish(),
+            Self::Typed(_) => f.write_str("Typed(..)"),
+            Self::Back => f.write_str("Back"),
+            Self::Leave => f.write_str("Leave"),
+        }
+    }
+}
+
+/// What the field of a step takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Field {
+    #[default]
+    None,
+    /// It narrows the rows.
+    Search,
+    /// It is an answer, which this names.
+    Text(&'static str),
+    /// It is one that nobody may read off the screen: only its length is shown.
+    Secret(&'static str),
+}
+
+/// A row that answers a step.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Choice {
+    pub(crate) label: String,
+    /// What is said of it at the right.
+    pub(crate) note: String,
+    /// Whether `note` is a reason to choose it.
+    pub(crate) good: bool,
+    /// Whether it is only there when it is searched for.
+    pub(crate) searched: bool,
+}
+
+impl Choice {
+    pub(crate) fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = note.into();
+        self
+    }
+
+    pub(crate) fn good(mut self) -> Self {
+        self.good = true;
+        self
+    }
+
+    pub(crate) fn searched(mut self) -> Self {
+        self.searched = true;
+        self
+    }
+}
+
+pub(crate) struct Form {
+    keymap: Arc<Keymap>,
+    /// What is being done, and the way to this step of it.
+    path: Vec<String>,
+    /// What is asked, a paragraph each.
+    said: Vec<(String, Role)>,
+    field: Field,
+    text: String,
+    rows: Vec<Choice>,
+    /// Where the cursor is and what the list starts at, both among the rows shown.
+    window: list::Window,
+    room: usize,
+    /// What `Enter` does, for the status row.
+    verb: &'static str,
+    /// Whether something is being waited for, so that `Enter` answers nothing.
+    busy: bool,
+}
+
+/// The rows of the box that hold neither text nor a row: its two edges.
+const EDGES: usize = 2;
+
+impl Form {
+    pub(crate) fn new(keymap: Arc<Keymap>, path: &[&str]) -> Self {
+        Self {
+            keymap,
+            path: path.iter().map(|&part| part.to_owned()).collect(),
+            said: Vec::new(),
+            field: Field::None,
+            text: String::new(),
+            rows: Vec::new(),
+            window: list::Window::default(),
+            room: usize::MAX,
+            verb: "Next",
+            busy: false,
+        }
+    }
+
+    pub(crate) fn say(mut self, text: impl Into<String>) -> Self {
+        self.said.push((text.into(), Role::Prose));
+        self
+    }
+
+    pub(crate) fn hint(mut self, text: impl Into<String>) -> Self {
+        self.said.push((text.into(), Role::Dim));
+        self
+    }
+
+    pub(crate) fn alert(mut self, text: impl Into<String>) -> Self {
+        self.said.push((text.into(), Role::Alert));
+        self
+    }
+
+    pub(crate) fn field(mut self, field: Field, text: impl Into<String>) -> Self {
+        self.field = field;
+        self.text = text.into();
+        self
+    }
+
+    pub(crate) fn rows(mut self, rows: Vec<Choice>) -> Self {
+        self.rows = rows;
+        self
+    }
+
+    /// The same step with the cursor on `row`, when it is one that shows.
+    pub(crate) fn at(mut self, row: usize) -> Self {
+        let shown = self.shown();
+        self.window.picked = shown.iter().position(|&shown| shown == row).unwrap_or(0);
+        self
+    }
+
+    pub(crate) fn verb(mut self, verb: &'static str) -> Self {
+        self.verb = verb;
+        self
+    }
+
+    pub(crate) fn busy(mut self) -> Self {
+        self.busy = true;
+        self
+    }
+
+    /// The rows on offer, by where they are among all of them.
+    fn shown(&self) -> Vec<usize> {
+        let words: Vec<String> = match self.field {
+            Field::Search => self
+                .text
+                .to_lowercase()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let found = |choice: &Choice| {
+            let label = choice.label.to_lowercase();
+            words.iter().all(|word| label.contains(word))
+        };
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, choice)| match words.is_empty() {
+                true => !choice.searched,
+                false => found(choice),
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Text typed or pasted into the field.
+    pub(crate) fn write(&mut self, text: &str) {
+        if self.busy || self.field == Field::None {
+            return;
+        }
+        self.text
+            .extend(text.chars().filter(|character| !character.is_control()));
+        self.written();
+    }
+
+    fn written(&mut self) {
+        if self.field == Field::Search {
+            self.window = list::Window::default();
+        }
+    }
+
+    pub(crate) fn wheel(&mut self, down: bool) {
+        let last = self.shown().len().saturating_sub(1);
+        self.window.picked = match down {
+            true => (self.window.picked + 1).min(last),
+            false => self.window.picked.saturating_sub(1),
+        };
+    }
+
+    fn scroll(&mut self, scroll: Scroll) {
+        let (len, room) = (self.shown().len(), self.room.min(10));
+        self.window.scroll(len, room, scroll);
+    }
+
+    /// Whether it comes after another step. What was typed before it was on screen was typed
+    /// at that one, and may be a key, so it must not land in the line being written.
+    ///
+    /// The first one there is only says what is being looked at.
+    pub(crate) fn follows(&self) -> bool {
+        !self.busy || self.path.len() > 1
+    }
+
+    /// Whether `key` answers, which one typed before the step was there must not.
+    pub(crate) fn answers(key: &KeyEvent) -> bool {
+        key.code == KeyCode::Enter
+    }
+
+    pub(crate) fn key(&mut self, event: &KeyEvent) -> Option<Answer> {
+        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = event.modifiers.contains(KeyModifiers::ALT);
+        match event.code {
+            KeyCode::Char('c') if ctrl => return Some(Answer::Leave),
+            KeyCode::Esc if self.field == Field::Search && !self.text.is_empty() => {
+                self.text.clear();
+                self.written();
+                return None;
+            }
+            KeyCode::Esc => return Some(Answer::Back),
+            _ if self.busy => return None,
+            KeyCode::Enter => return self.answer(),
+            KeyCode::Char('u') if ctrl => {
+                self.text.clear();
+                self.written();
+                return None;
+            }
+            _ => {}
+        }
+        if let Some(scroll) = self.keymap.scroll(event, Context::Transcript) {
+            self.scroll(scroll);
+            return None;
+        }
+        let len = self.shown().len();
+        match event.code {
+            KeyCode::Up | KeyCode::Down => {
+                self.window.step(len, len, event.code == KeyCode::Down);
+            }
+            KeyCode::Home => self.window.picked = 0,
+            KeyCode::End => self.window.picked = len.saturating_sub(1),
+            KeyCode::Backspace => {
+                self.text.pop();
+                self.written();
+            }
+            KeyCode::Char(character) if !ctrl && !alt => {
+                self.write(character.encode_utf8(&mut [0; 4]));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn answer(&mut self) -> Option<Answer> {
+        let typed = self.text.trim();
+        if matches!(self.field, Field::Text(_) | Field::Secret(_)) && !typed.is_empty() {
+            return Some(Answer::Typed(typed.to_owned()));
+        }
+        let shown = self.shown();
+        shown.get(self.window.picked).map(|&row| Answer::Row(row))
+    }
+
+    /// The keys that do something here, and what.
+    pub(crate) fn hints(&self) -> Vec<(&'static [&'static str], &'static str)> {
+        let mut hints: Vec<(&'static [&'static str], &'static str)> = Vec::new();
+        if !self.busy {
+            hints.push((&["Enter"], self.verb));
+        }
+        let clears = self.field == Field::Search && !self.text.is_empty();
+        hints.push((
+            &["Esc"],
+            match (clears, self.path.len()) {
+                (true, _) => "Clear",
+                (false, 0 | 1) => "Leave",
+                (false, _) => "Back",
+            },
+        ));
+        hints
+    }
+}
+
+/// `text` in lines of at most `width` cells, broken between words where that is possible.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = lines.last_mut().expect("there is always one");
+        if line.is_empty() {
+            line.push_str(word);
+        } else if list::cells(line) + 1 + list::cells(word) <= width {
+            line.push(' ');
+            line.push_str(word);
+        } else {
+            lines.push(word.to_owned());
+        }
+    }
+    let mut out = Vec::new();
+    for line in lines {
+        // A word longer than the box, such as an address.
+        let mut rest = line;
+        while list::cells(&rest) > width.max(1) {
+            let mut cut = String::new();
+            while let Some(character) = rest.chars().next() {
+                let mut wider = cut.clone();
+                wider.push(character);
+                if !cut.is_empty() && list::cells(&wider) > width {
+                    break;
+                }
+                cut = wider;
+                rest.drain(..character.len_utf8());
+            }
+            out.push(cut);
+        }
+        out.push(rest);
+    }
+    out
+}
+
+/// Draw the step over `area`: the band between the title and the status row.
+///
+/// Returns where the field's caret goes, when it has one.
+pub(crate) fn draw(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    form: &Form,
+    palette: &Palette,
+) -> Option<(u16, u16)> {
+    let height = area.height as usize;
+    if area.width < 12 || height < EDGES + 1 {
+        return None;
+    }
+    frame.render_widget(Clear, area);
+    frame.buffer_mut().set_style(area, palette.page_style());
+    let width = area.width as usize;
+    let inner = width.saturating_sub(4);
+    let dim = palette.style(Role::Dim);
+    let faint = palette.style(Role::Faint);
+    let prose = palette.style(Role::Prose);
+    let blank = || list::row(width, Vec::new(), Vec::new(), false, palette);
+
+    let mut title = vec![Span::raw(" ")];
+    for (index, part) in form.path.iter().enumerate() {
+        if index > 0 {
+            title.push(Span::styled(" › ", faint));
+        }
+        let last = index + 1 == form.path.len();
+        title.push(Span::styled(part.clone(), if last { prose } else { dim }));
+    }
+    let mut title = fit_spans(title, width.saturating_sub(5), dim);
+    title.push(Span::raw(" "));
+    let mut lines = vec![picker::seam('╭', '╮', title, Vec::new(), width, palette)];
+
+    for (text, role) in &form.said {
+        lines.extend(wrap(text, inner).into_iter().map(|line| {
+            let said = vec![Span::styled(line, palette.style(*role))];
+            list::row(width, said, Vec::new(), false, palette)
+        }));
+    }
+    if !form.said.is_empty() && (form.field != Field::None || !form.rows.is_empty()) {
+        lines.push(blank());
+    }
+    // The field and one row are worth more than all that is said over them.
+    let needed =
+        EDGES + usize::from(form.field != Field::None) + usize::from(!form.rows.is_empty());
+    lines.truncate(
+        (height - 1)
+            .saturating_sub(needed.saturating_sub(EDGES))
+            .max(1),
+    );
+
+    let mut caret = None;
+    if form.field != Field::None {
+        let label = match form.field {
+            Field::Text(label) | Field::Secret(label) => format!("{label}  "),
+            Field::Search | Field::None => String::new(),
+        };
+        let start = list::cells(&label);
+        let room = inner.saturating_sub(start + 1);
+        let (typed, empty) = match form.field {
+            Field::Secret(_) => {
+                let count = form.text.trim().chars().count();
+                let noun = if count == 1 {
+                    "character"
+                } else {
+                    "characters"
+                };
+                (list::fit(&format!("{count} {noun}"), room), "Paste it here")
+            }
+            Field::Search => (tail_fit(&form.text, room), "Type to search"),
+            _ => (tail_fit(&form.text, room), "Type it here"),
+        };
+        let shown = match form.text.is_empty() {
+            true => Span::styled(list::fit(empty, room), faint),
+            false => Span::styled(typed.clone(), prose),
+        };
+        let at = match form.text.is_empty() {
+            true => 0,
+            false => list::cells(&typed),
+        };
+        caret = Some((
+            area.x + 2 + (start + at) as u16,
+            area.y + lines.len() as u16,
+        ));
+        lines.push(list::row(
+            width,
+            vec![Span::styled(label, dim), shown],
+            Vec::new(),
+            false,
+            palette,
+        ));
+        if form.field != Field::Search && !form.rows.is_empty() && lines.len() + EDGES < height {
+            lines.push(blank());
+        }
+    }
+
+    let shown = form.shown();
+    let room = (height - 1).saturating_sub(lines.len());
+    let mut window = form.window;
+    window.follow(|_| 1, room.max(1));
+    // A field that has text answers with that, so no row is marked beside it.
+    let typing =
+        matches!(form.field, Field::Text(_) | Field::Secret(_)) && !form.text.trim().is_empty();
+    for (index, &row) in shown.iter().enumerate().skip(window.first).take(room) {
+        let choice = &form.rows[row];
+        let note = list::fit(&choice.note, inner / 2);
+        let label_room = inner.saturating_sub(list::cells(&note) + list::GAP);
+        let tone = if choice.good { Role::User } else { Role::Dim };
+        lines.push(list::row(
+            width,
+            vec![Span::styled(list::fit(&choice.label, label_room), prose)],
+            vec![Span::styled(note, palette.style(tone))],
+            index == window.picked && !typing,
+            palette,
+        ));
+    }
+    if shown.is_empty() && !form.rows.is_empty() && room > 0 {
+        let none = Span::styled(list::fit("Nothing matches that", inner), dim);
+        lines.push(list::row(width, vec![none], Vec::new(), false, palette));
+    }
+    while lines.len() < height - 1 {
+        lines.push(blank());
+    }
+    let last = (window.first + room).min(shown.len());
+    let range =
+        (shown.len() > room).then(|| format!("{}–{last} of {}", window.first + 1, shown.len()));
+    let behind = range.map_or_else(Vec::new, |range| {
+        vec![Span::styled(format!(" {range} "), faint)]
+    });
+    lines.push(picker::seam('╰', '╯', Vec::new(), behind, width, palette));
+    frame.render_widget(Paragraph::new(lines), area);
+    caret.filter(|_| !form.busy)
+}
+
+#[cfg(test)]
+mod tests;

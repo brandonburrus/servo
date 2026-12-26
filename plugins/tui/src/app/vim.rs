@@ -153,7 +153,7 @@ impl App {
             Front::Permission | Front::Question => true,
             Front::Modal => matches!(
                 self.shown(),
-                Some(Shown::Keybinds { .. } | Shown::Models { .. })
+                Some(Shown::Keybinds { .. } | Shown::Models { .. } | Shown::Form { .. })
             ),
             _ => false,
         };

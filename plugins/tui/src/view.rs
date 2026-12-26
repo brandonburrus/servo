@@ -165,6 +165,8 @@ pub(crate) struct View<'a> {
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
     /// The `/model` screen, when it is over the surface.
     pub(crate) models: Option<&'a crate::models::Models>,
+    /// A step a command leads the person through, which takes the same band.
+    pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
@@ -294,7 +296,7 @@ impl View<'_> {
     /// Whether a screen a command opened has the band between the title and the status
     /// row, and the caret with it.
     fn on_a_screen(&self) -> bool {
-        self.keybinds.is_some() || self.models.is_some()
+        self.keybinds.is_some() || self.models.is_some() || self.form.is_some()
     }
 }
 
@@ -372,6 +374,10 @@ impl<'a> From<&'a App> for View<'a> {
             },
             models: match up {
                 Some(Shown::Models { screen, .. }) => Some(screen),
+                _ => None,
+            },
+            form: match up {
+                Some(Shown::Form { form, .. }) => Some(form),
                 _ => None,
             },
             // A question takes the keyboard from the screen, so it takes its place.
@@ -599,6 +605,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.models
         && let Some(caret) = crate::models::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(form) = view.form
+        && let Some(caret) = crate::form::draw(frame, band, form, view.palette)
     {
         frame.set_cursor_position(caret);
     }
@@ -998,8 +1009,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
         };
     }
-    if let Some(screen) = view.models {
-        let hints = screen.hints().into_iter().map(|(keys, verb)| Hint {
+    let screen = view.models.map(crate::models::Models::hints);
+    if let Some(hints) = screen.or_else(|| view.form.map(crate::form::Form::hints)) {
+        let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
             verb,
         });

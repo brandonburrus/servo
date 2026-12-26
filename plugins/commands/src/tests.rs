@@ -40,6 +40,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
             "system-prompt",
             "inspect",
             "effort",
+            "provider",
             "plugin",
             "permissions",
             "sandbox",
@@ -52,7 +53,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
         let entry = registered.item();
         assert_eq!(
             entry.is_for_surface(),
-            entry.name() == "model",
+            matches!(entry.name(), "model" | "provider"),
             "/{}",
             entry.name()
         );

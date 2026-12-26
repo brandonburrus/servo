@@ -227,6 +227,11 @@ impl Desk {
     }
 
     fn with(start: FrontendStart) -> Self {
+        Self::over(start, None)
+    }
+
+    /// The same on a host that can set providers up.
+    pub(crate) fn over(start: FrontendStart, providers: Option<Arc<dyn ProviderAdmin>>) -> Self {
         let host = Arc::new(Host::default());
         let (typed, mut keys) = mpsc::unbounded_channel();
         let mut app = blank(&start, Keymap::default(), History::at(None));
@@ -234,10 +239,14 @@ impl Desk {
             app.cwd = "~/project".to_owned();
         }
         let signals = Arc::new(Signals::none());
+        let frontend = FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
+            .with_config(Arc::new(ThemeManager::new()));
         let shared = Arc::new(Shared::detached_with(
             app,
-            FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
-                .with_config(Arc::new(ThemeManager::new())),
+            match &providers {
+                Some(providers) => frontend.with_providers(Arc::clone(providers)),
+                None => frontend,
+            },
         ));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
         shared.read_with(Keyboard::reading(Some(keys)));
@@ -246,6 +255,7 @@ impl Desk {
             sessions: Arc::clone(&host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(&host) as Arc<dyn SessionControl>),
             surfaces: Some(Arc::clone(&host) as Arc<dyn SessionSurfaces>),
+            providers,
         };
         let running = tokio::spawn(crate::frontend::show(
             Arc::clone(&shared),
@@ -1956,6 +1966,7 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
             sessions: Arc::clone(host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(host) as Arc<dyn SessionControl>),
             surfaces: None,
+            providers: None,
         };
         let nowhere = nowhere.clone();
         async move {

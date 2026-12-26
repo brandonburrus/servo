@@ -88,6 +88,8 @@ mod prompt;
 #[cfg(feature = "plugin")]
 mod provider;
 #[cfg(feature = "plugin")]
+mod providers;
+#[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
 pub mod resume;
@@ -252,6 +254,11 @@ pub use protocol::*;
 pub use provider::{
     EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
     redacted_url,
+};
+#[cfg(feature = "plugin")]
+pub use providers::{
+    ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{

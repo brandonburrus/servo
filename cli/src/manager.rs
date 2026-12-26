@@ -393,7 +393,7 @@ impl Manager {
 
     /// The directory the surface reads its settings from, unless that was a
     /// worktree since removed.
-    fn surface_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn surface_dir(&self) -> Option<PathBuf> {
         self.inner.cwd.get().cloned().filter(|dir| dir.is_dir())
     }
 
@@ -539,7 +539,7 @@ impl Manager {
     }
 
     /// What startup loaded, once: whatever asks after reads the files.
-    fn take_startup(&self) -> Option<app::Startup> {
+    pub(crate) fn take_startup(&self) -> Option<app::Startup> {
         self.inner
             .startup_load
             .lock()
@@ -963,7 +963,7 @@ impl Manager {
 
     /// The sources a config command reads and writes: the user file this process
     /// resolved, whatever workspace the surface is in.
-    fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
+    pub(crate) fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
         Ok(servo_agent_core::Sources::from_process()?
             .with_overrides(&self.inner.overrides.overrides)
             .with_overrides(&self.inner.overrides.entries.now()))
@@ -2245,7 +2245,7 @@ fn refusal(fail: Fail) -> Error {
 }
 
 /// What `work` came to on the blocking pool, once it has.
-async fn finished<T>(what: &str, work: JoinHandle<Result<T>>) -> Result<T> {
+pub(crate) async fn finished<T>(what: &str, work: JoinHandle<Result<T>>) -> Result<T> {
     work.await
         .map_err(|error| Error::Other(format!("{what} did not finish: {error}")))?
 }

@@ -1,160 +1,118 @@
 ---
 title: Set Up a Model Provider
-description: "Connect Servo to a model provider: add an endpoint, store its API key, and pick a default model."
+description: "Connect Servo to a model provider: pick one, give its API key, and choose a default model."
 order: 20
 ---
 
 Servo does not include a model. Connect it to a provider you already have
-access to, then choose the model Servo uses by default. You should have finished
+access to, then choose the model new sessions start on. You should have finished
 [Installing Servo](/docs/install/) first.
 
-This page sets up an OpenAI-compatible Chat Completions endpoint first, then
-[OpenAI's Responses API](#use-openais-responses-api),
-[Anthropic](#connect-to-anthropic), and [Google](#connect-to-google). For every
-provider option, see the
-[config.json reference](/reference/configuration/config-json/).
+## 1. Start Servo
 
-## 1. Add a provider
-
-Create `~/.servo/config.json` if it does not exist, then add one provider and a
-default model:
-
-```jsonc title="~/.servo/config.json"
-{
-  // The model Servo uses unless a command or setting chooses another.
-  "model": {
-    "default": "openai/gpt-6.2-sol"
-  },
-  "providers": {
-    // "openai" is a name you choose for this provider.
-    "openai": {
-      "base_url": "https://api.openai.com/v1",
-      "api_key_env": "OPENAI_API_KEY"
-    }
-  }
-}
-```
-
-The file accepts JSONC, so comments and trailing commas are allowed.
-
-`model.default` and every other model reference are written as
-`<provider>/<model>`. The provider part matches the key under `"providers"`.
-
-The provider key is a label you choose. Point `base_url` at the API root for
-your endpoint, and set `api_key_env` to the name of the environment variable
-that holds your API key.
-
-## 2. Store the API key
-
-Set the environment variable named by `api_key_env`:
+Open a terminal in a project folder and run:
 
 ```sh
-export OPENAI_API_KEY="your-key-here"
+servo
 ```
 
-Add the export to your shell profile to keep it in new terminals. Servo reads
-the variable when it first uses the provider and never writes the key into your
-config.
+With no model configured, Servo leads you through setting one up:
 
-If you prefer not to keep the key in an environment variable, store it in the OS
-keychain with `servo secret set provider/openai`. Then remove the `api_key_env`
-line, because Servo ignores the stored key while that line is there. See
-[Secrets](/docs/customize/secrets/) for more.
+1. **Pick a provider.** A provider whose key is already in your environment is marked, and
+   so is a model server running on this machine. Type to search the list.
+2. **Give its key.** Use the environment variable that Servo found, or paste a key. A
+   pasted key goes to your operating system's keychain and never into a file. A server on
+   your machine needs none.
+3. **Wait for the check.** Servo asks the provider for its list of models, which costs
+   nothing and shows whether the key works.
+4. **Choose a model.** New sessions start on it from now on.
 
-## 3. Check that it works
+Servo writes your choices to `~/.servo/config.json`, and your session opens on the new
+model. Nothing is written before the last step. `Esc` goes back one step.
 
-Run one prompt in a project folder:
+## 2. Check that it works
+
+Send a short message in the session, such as `Reply with the single word ready.` You can
+also ask without opening one:
 
 ```sh
 servo run "Reply with the single word ready."
 ```
 
-Servo prints the model's reply and exits. A reply of `ready` confirms the
-provider, endpoint, and key all work. If Servo reports a missing key or an
-unknown provider, check that the environment variable is set in this terminal
-and that `model.default` uses the same provider key as your config.
+A reply confirms that the provider, the key, and the model all work.
 
-To check the endpoint and key without sending a prompt, run `servo provider test openai`
-with your provider's name. It asks for the provider's list of models, which costs nothing,
-and shows what Servo knows about the ones you configured.
+## Add another provider
 
-If it still fails, run `servo doctor`. It checks your install, config, plugins,
-key source, and project trust, and changes nothing. It never reads a stored
-secret, so it cannot tell you whether a key in the keychain is correct.
+Run `/provider add` in a session. It opens the same steps, then asks whether to use the new
+model now, for new sessions too, or not yet.
 
-## Use OpenAI's Responses API
+<Prompt>
+  /provider add
+</Prompt>
 
-OpenAI's reasoning models keep their thinking from one step to the next only on its
-Responses API. Add `"api": "responses"` to the provider to use it:
+`/provider` lists the ones you have. `/model` shows the models of all of them, and
+[Choosing a Model](/docs/use/models/) covers switching.
 
-```jsonc title="~/.servo/config.json"
-{
-  "model": {
-    "default": "openai/gpt-6.2-sol"
-  },
-  "providers": {
-    "openai": {
-      "api": "responses",
-      "base_url": "https://api.openai.com/v1",
-      "api_key_env": "OPENAI_API_KEY"
-    }
-  }
-}
+## Use a provider that is not listed
+
+Choose **Another address** in the setup and give the address of its API. Servo then asks
+which API it speaks. Most providers speak OpenAI's Chat Completions.
+
+Once Servo has downloaded the public [models.dev](https://models.dev) catalog, searching in
+the setup also finds the providers listed there, marked as untested. Servo shows the
+address your key would go to and waits for your yes, so check that it is the right one.
+
+## Set up from a script
+
+`servo provider add` does the same without asking anything:
+
+```sh
+export ANTHROPIC_API_KEY="your-key-here"
+servo provider add anthropic --model claude-opus-5-6 --default
 ```
 
-Run the same check as above. If OpenAI answers that your organization must be verified
-to see reasoning summaries, verify it, or go without them by adding
-`"extra_body": { "reasoning": { "summary": null } }` to the provider.
+[`servo provider`](/reference/commands/provider/) lists its options.
 
-## Connect to Anthropic
+## Write the config yourself
 
-Anthropic has its own API, so its provider entry names it with `"api": "messages"`:
+A provider is an entry in `~/.servo/config.json`. For a
+[built-in provider](/reference/configuration/config-json/#built-in-providers), name its
+preset and where its key is:
 
 ```jsonc title="~/.servo/config.json"
 {
+  // The model Servo uses unless a command or setting chooses another.
   "model": {
     "default": "anthropic/claude-opus-5-6"
   },
   "providers": {
+    // The part before the / in "anthropic/claude-opus-5-6".
     "anthropic": {
-      "api": "messages",
-      "base_url": "https://api.anthropic.com/v1",
+      "preset": "anthropic",
       "api_key_env": "ANTHROPIC_API_KEY"
     }
   }
 }
 ```
 
-Set `ANTHROPIC_API_KEY`, then run the same check as above. Claude's thinking and
-prompt caching are on without further settings.
-
-## Connect to Google
-
-Google has its own API for Gemini models, so its provider entry names it with
-`"api": "interactions"`:
+The preset brings the address, the API the provider works best with, and prompt caching.
+For any other provider, give `base_url` in its place, and `api` when it speaks something
+other than Chat Completions:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "model": {
-    "default": "google/gemini-4-neon"
-  },
   "providers": {
-    "google": {
-      "api": "interactions",
-      "base_url": "https://generativelanguage.googleapis.com/v1",
-      "api_key_env": "GEMINI_API_KEY"
+    "work": {
+      "base_url": "https://llm.example.com/v1",
+      "api": "messages",
+      "api_key_env": "WORK_LLM_KEY"
     }
   }
 }
 ```
 
-Set `GEMINI_API_KEY`, then run the same check as above. Servo asks Google not to store
-your conversation. Gemini's thinking and prompt caching are on without further
-settings.
-
-A gateway may serve Gemini through Google's Generate Content API instead. For one, set
-`"api": "generate_content"` and make `base_url` the gateway's address up to the part
-before `/models`.
+Without `api_key_env`, Servo looks for the key in the keychain. Store it there with
+`servo secret set provider/work`. See [Secrets](/docs/customize/secrets/) for more.
 
 ## Set up with environment variables only
 
@@ -173,6 +131,18 @@ If your provider is a gateway with its own routing headers or body fields, add
 `headers` and `extra_body` to the provider entry. The
 [config.json reference](/reference/configuration/config-json/) lists the
 accepted fields and the headers Servo manages itself.
+
+## If it does not work
+
+- **The key is refused.** Check that the key belongs to this provider and has not expired.
+  To check it again later, run `servo provider test <name>`, which costs nothing.
+- **Servo has no keychain to store a key in.** Put the key in an environment variable, add
+  the export to your shell profile, and start Servo again.
+- **OpenAI says your organization must be verified** to see reasoning summaries. Verify it,
+  or go without them by adding `"extra_body": { "reasoning": { "summary": null } }` to the
+  provider.
+- **Anything else.** Run `servo doctor`. It checks your install, config, plugins, key
+  source, and project trust, and changes nothing.
 
 ## Next
 

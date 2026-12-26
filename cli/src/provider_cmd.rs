@@ -301,7 +301,7 @@ fn rm(name: &str, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail>
     Ok(0)
 }
 
-fn unknown<'n>(name: &str, known: impl Iterator<Item = &'n str>) -> Fail {
+pub(crate) fn unknown<'n>(name: &str, known: impl Iterator<Item = &'n str>) -> Fail {
     let known: Vec<&str> = known.collect();
     Fail::new(
         format!("provider {name} is not configured"),
@@ -351,7 +351,7 @@ fn failed(name: &str, key: &KeySource, error: Error) -> Result<u8, Fail> {
     Ok(1)
 }
 
-fn said_of_list(name: &str, base_url: &str, listing: &ModelListing) -> String {
+pub(crate) fn said_of_list(name: &str, base_url: &str, listing: &ModelListing) -> String {
     let shown = redacted_url(base_url);
     let Some(models) = listing.models() else {
         return format!(
@@ -373,7 +373,7 @@ fn said_of_list(name: &str, base_url: &str, listing: &ModelListing) -> String {
 
 /// The models the config names for `provider`: the default one first when it is
 /// served there, then the others.
-fn named_models(config: &Config, provider: &str) -> Vec<ResolvedModel> {
+pub(crate) fn named_models(config: &Config, provider: &str) -> Vec<ResolvedModel> {
     let configured = config
         .providers
         .get(provider)
@@ -417,7 +417,7 @@ fn probed_model(config: &Config, provider: &str) -> Result<ResolvedModel, Fail> 
 }
 
 /// What is known about `model`, one value to a line, each with who says so.
-fn facts(config: &Config, model: &ResolvedModel, listing: &ModelListing) -> String {
+pub(crate) fn facts(config: &Config, model: &ResolvedModel, listing: &ModelListing) -> String {
     let profile = config.reasoning_profile(model);
     let from = |source: Option<FactSource>| {
         source.map_or_else(String::new, |source| format!(", from {source}"))

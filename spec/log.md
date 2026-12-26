@@ -1,5 +1,14 @@
 # Log
 
+## 2026-12-26
+
+- Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
+  start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
+  configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in
+  provider's URL and no `api` gets that provider's [defaults](tech/provider-setup.md#defaults-by-provider), which settles
+  the open questions of `S798`.
+- xAI's URL in the approved presets was wrong, and is `https://api.x.ai/v1`. Z.ai's two plans are two choices.
+
 ## 2026-12-25
 
 - Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model

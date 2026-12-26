@@ -1559,7 +1559,7 @@ impl Session {
                     .filter_map(|message| serde_json::to_string(message).ok())
                     .map(|message| message.len())
                     .sum();
-                (estimate_tokens(bytes) + self.prompt.total_tokens()) as u64
+                estimate_tokens(bytes) + self.prompt.total_tokens()
             },
             |usage| usage.input_tokens,
         );

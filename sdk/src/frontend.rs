@@ -23,6 +23,7 @@ use crate::manager::{
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
+use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::storage::StorageAdmin;
@@ -518,6 +519,7 @@ pub struct FrontendHost {
     plugins: Option<Arc<dyn PluginAdmin>>,
     worktrees: Option<Arc<dyn WorktreeAdmin>>,
     storage: Option<Arc<dyn StorageAdmin>>,
+    providers: Option<Arc<dyn ProviderAdmin>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -529,6 +531,7 @@ impl fmt::Debug for FrontendHost {
             .field("plugins", &self.plugins.is_some())
             .field("worktrees", &self.worktrees.is_some())
             .field("storage", &self.storage.is_some())
+            .field("providers", &self.providers.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -545,6 +548,7 @@ impl FrontendHost {
             plugins: None,
             worktrees: None,
             storage: None,
+            providers: None,
         }
     }
 
@@ -567,6 +571,19 @@ impl FrontendHost {
     pub fn with_config(mut self, config: Arc<dyn ConfigAdmin>) -> Self {
         self.config = Some(config);
         self
+    }
+
+    /// Add what sets providers up.
+    #[must_use]
+    pub fn with_providers(mut self, providers: Arc<dyn ProviderAdmin>) -> Self {
+        self.providers = Some(providers);
+        self
+    }
+
+    /// What sets providers up, when the host can.
+    #[must_use]
+    pub fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.providers.clone()
     }
 
     /// Add plugin administration.
@@ -1325,6 +1342,21 @@ pub trait FrontendServices: Send + Sync {
         Err(crate::Error::Invalid(
             "this surface cannot show a list of models".to_owned(),
         ))
+    }
+
+    /// What sets providers up, when this surface's host can. The default is a host that
+    /// cannot.
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        None
+    }
+
+    /// Lead the person through setting a provider up: which one, its key, and a model of
+    /// it. Nothing is written when they back out, which is `None`.
+    ///
+    /// The session that is open knows the provider once it has reloaded. The default
+    /// refuses, for a surface that has nowhere to type a key unseen.
+    async fn set_up_provider(&self) -> Result<Option<crate::ProviderSetUp>> {
+        Err(crate::providers::no_setup())
     }
 
     /// The theme the surface is drawn in now, which a command that offers a

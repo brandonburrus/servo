@@ -1,0 +1,13 @@
+---
+source: plugins/tui/src/form/tests.rs
+expression: screen
+---
+"╭ Add a provider ──────────────────────────────────────────╮"
+"│ Which one do you use?                                    │"
+"│                                                          │"
+"│ Type to search                                           │"
+"│ Anthropic                       ANTHROPIC_API_KEY is set │"
+"│ OpenAI                                                   │"
+"│ Another address                                          │"
+"│                                                          │"
+"╰──────────────────────────────────────────────────────────╯"

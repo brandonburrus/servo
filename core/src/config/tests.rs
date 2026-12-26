@@ -3691,7 +3691,12 @@ fn a_model_named_later_is_resolved_against_the_same_config() {
 fn no_user_layer_and_no_environment_is_an_error_not_a_default() {
     let dir = tree(&[]);
     let sources = Sources::new(dir.path());
-    assert_eq!(error(&sources, None).problem(), "model is not set");
+    let nothing = error(&sources, None);
+    assert_eq!(nothing.problem(), "model is not set");
+    assert!(
+        nothing.to_string().contains("servo provider add"),
+        "{nothing}"
+    );
     assert!(load(&sources, Some("openai/gpt-5")).is_err());
 }
 

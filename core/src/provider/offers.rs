@@ -50,7 +50,7 @@ impl ConfiguredProviders {
                 .iter()
                 .zip(listed)
                 .map(|(name, (state, listing))| {
-                    this.offers_of(name, state, listing.as_deref(), &asked, &default, &prices)
+                    this.offers_of(name, (state, listing.as_deref()), &asked, &default, &prices)
                 })
                 .collect();
             ModelOffers::new(asked.current, providers)
@@ -59,6 +59,19 @@ impl ConfiguredProviders {
         })
         .await
         .map_err(|error| Error::Other(format!("listing the models did not finish: {error}")))
+    }
+
+    /// The models of `provider` when it listed `listing`, for a session that has not begun.
+    /// The list has to be the one that is kept.
+    #[must_use]
+    pub fn offered_by(&self, provider: &str, listing: &ModelListing) -> ProviderOffers {
+        self.offers_of(
+            provider,
+            (state_of(Some(listing)), Some(listing)),
+            &OffersAsked::default(),
+            "",
+            &self.config.price_table(),
+        )
     }
 
     /// What `provider` lists, and whether it can be used now.
@@ -139,8 +152,7 @@ impl ConfiguredProviders {
     fn offers_of(
         &self,
         provider: &str,
-        state: OffersState,
-        listing: Option<&ModelListing>,
+        (state, listing): (OffersState, Option<&ModelListing>),
         asked: &OffersAsked,
         default: &str,
         prices: &PriceTable,

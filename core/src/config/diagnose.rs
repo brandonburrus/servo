@@ -308,11 +308,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     {
         super::resolve_file_role("default", value, &origins, &providers, env_provides, None)
     } else {
-        Err(ConfigError::global(
-            "model is not set",
-            "set model.default in ~/.servo/config.json or a .servo.json, set $SERVO_MODEL, \
-             or pass -m <provider>/<model-id>",
-        ))
+        Err(super::loaded::no_model(providers.is_empty()))
     };
 
     let default = match default {

@@ -81,8 +81,8 @@ pub use child::{
 };
 pub use clock::rfc3339_millis;
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
-    Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CatalogProvider,
+    CommandRule, Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
     FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig,
     MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,

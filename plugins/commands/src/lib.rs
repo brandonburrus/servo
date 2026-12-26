@@ -13,6 +13,7 @@ mod inspect;
 mod model;
 mod permissions;
 mod plugin;
+mod provider;
 mod reload;
 mod rename;
 mod sandbox;
@@ -55,9 +56,9 @@ impl Plugin for Commands {
         config.expect_no_settings()?;
         for command in builtins() {
             let options = match command.name() {
-                // Its list is drawn by the terminal's own process, and it asks the session
-                // for what is in it.
-                model::NAME => SlashCommandOptions::new().for_surface(),
+                // What they put up is drawn by the terminal's own process, and what they need
+                // of the session they ask it.
+                model::NAME | provider::NAME => SlashCommandOptions::new().for_surface(),
                 _ => SlashCommandOptions::new(),
             };
             registry.slash_command_with(command, options);
@@ -80,6 +81,7 @@ fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(system_prompt::SystemPrompt),
         Arc::new(inspect::Inspect),
         Arc::new(effort::Effort),
+        Arc::new(provider::Provider),
         Arc::new(plugin::Plugin),
         Arc::new(permissions::Permissions),
         Arc::new(sandbox::Sandbox),

@@ -13,6 +13,9 @@ use servo_agent_core::{
 use servo_agent_sdk::{Error, ErrorKind, ProviderFactory, SecretStore, SecretValue};
 
 use crate::args::Fail;
+
+pub(crate) mod admin;
+
 use crate::{config, secrets};
 
 /// A provider about to be added, with a key to keep when one was handed over.
@@ -68,6 +71,7 @@ pub(crate) fn identify(named: &str) -> Result<NewProvider, Fail> {
         api_key_env: None,
         model: None,
         default: false,
+        effort: None,
     })
 }
 
@@ -316,7 +320,7 @@ pub(crate) fn unanswered(
                      providers.{name}.api_key_env"
                 ),
                 KeySource::Env(variable) => format!("check the key in ${variable}"),
-                KeySource::Secret(_) if !configured => "check the key and pass it again".to_owned(),
+                KeySource::Secret(_) if !configured => "check the key and give it again".to_owned(),
                 KeySource::Secret(secret) => {
                     format!("store a new key with servo secret set {secret}")
                 }

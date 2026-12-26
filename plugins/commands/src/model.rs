@@ -102,11 +102,22 @@ async fn choose(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
     let Some(pick) = picked else {
         return Ok(());
     };
+    switch(services, session, &pick, default.as_deref()).await;
+    Ok(())
+}
+
+/// Have the session ask what was picked, with its effort, and say how that went.
+pub(super) async fn switch(
+    services: &dyn FrontendServices,
+    session: &Arc<dyn SessionHandle>,
+    pick: &ModelPick,
+    default: Option<&str>,
+) {
     // Asked now and not before the list, which can stand open for a while.
     let same = session.model() == pick.model;
     if !same && let Err(error) = session.set_model(&pick.model).await {
         not_switched(services, &pick.model, &error);
-        return Ok(());
+        return;
     }
     let mut problems = Vec::new();
     if session.reasoning().effort != pick.effort
@@ -125,7 +136,7 @@ async fn choose(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
         said.push_str(&format!(", with {effort} effort"));
     }
     if pick.save_default {
-        match save_default(services, session, &pick, default.as_deref()).await {
+        match save_default(services, session, pick, default).await {
             Ok(()) => said.push_str(". New sessions start on it too"),
             Err(error) => problems.push(format!("it could not be saved as the default: {error}")),
         }
@@ -135,7 +146,6 @@ async fn choose(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
     }
     services.done();
     services.notice(NoticeKind::Feedback, &said);
-    Ok(())
 }
 
 fn say_the_model(services: &dyn FrontendServices, session: &dyn SessionHandle) {

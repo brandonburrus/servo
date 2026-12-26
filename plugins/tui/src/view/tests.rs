@@ -194,6 +194,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         keys: Keymap::standard(),
         keybinds: None,
         models: None,
+        form: None,
         agents: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),

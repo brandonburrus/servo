@@ -827,6 +827,7 @@ fn frontend_host(
         .with_plugins(plugins)
         .with_worktrees(worktrees)
         .with_storage(Arc::new(storage))
+        .with_providers(Arc::new(providers::admin::Admin::of(manager)))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

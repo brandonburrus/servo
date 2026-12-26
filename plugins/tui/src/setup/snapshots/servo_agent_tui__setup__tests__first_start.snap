@@ -1,0 +1,27 @@
+---
+source: plugins/tui/src/setup/tests.rs
+expression: band(&desk)
+---
+╭ Add a provider ──────────────────────────────────────────────────────────────╮
+│ Servo needs a provider to get its answers from. Which one do you use?        │
+│                                                                              │
+│ Type to search                                                               │
+│ Anthropic                                           ANTHROPIC_API_KEY is set │
+│ Another address                       Any server that speaks one of the APIs │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+                                                         Enter Choose  Esc Leave

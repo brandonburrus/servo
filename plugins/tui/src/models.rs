@@ -123,6 +123,11 @@ pub(crate) struct Models {
     problem: Option<String>,
     /// Whether the host can set a provider up, which adds the last row.
     adds: bool,
+    /// What a setup calls this step of it, when the screen is one. Its models are of the
+    /// one provider that is being set up, so there is nobody to ask again and none in use.
+    step: Option<String>,
+    /// What that setup has to say of the provider.
+    said: Option<String>,
 }
 
 /// The rows of the list a terminal `height` rows tall has room for.
@@ -152,6 +157,8 @@ impl Models {
             asking: Asking::Nobody,
             problem: None,
             adds: false,
+            step: None,
+            said: None,
         };
         screen.settle();
         screen
@@ -160,6 +167,32 @@ impl Models {
     /// The same screen with a last row that sets up another provider.
     pub(crate) fn with_adding(mut self, adds: bool) -> Self {
         self.adds = adds;
+        self
+    }
+
+    /// The same screen as the step of a setup that `step` names.
+    pub(crate) fn for_setup(mut self, step: String, said: Option<String>) -> Self {
+        self.step = Some(step);
+        self.said = said;
+        self
+    }
+
+    /// Whether it is a step of a setup, and so comes after another one.
+    pub(crate) fn follows(&self) -> bool {
+        self.step.is_some()
+    }
+
+    /// The same screen on the first model of `provider`, when it has one to choose.
+    pub(crate) fn on(mut self, provider: &str) -> Self {
+        let first = self.rows().iter().find_map(|row| match row {
+            Row::Model(of, model) if of.name == provider && model.unusable.is_none() => row.at(),
+            Row::Problem(of, _) if of.name == provider => row.at(),
+            _ => None,
+        });
+        if let Some(first) = first {
+            self.at = first;
+            self.settle();
+        }
         self
     }
 
@@ -388,6 +421,7 @@ impl Models {
             KeyCode::Esc if self.query.is_empty() => return Outcome::Close,
             KeyCode::Esc => self.clear(),
             KeyCode::Char('u') if ctrl => self.clear(),
+            KeyCode::Char('s' | 'r') if ctrl && self.step.is_some() => {}
             KeyCode::Char('s') if ctrl => return self.take(true),
             KeyCode::Char('r') if ctrl => return self.ask(Asking::Every),
             KeyCode::Enter => return self.take(false),
@@ -497,9 +531,14 @@ impl Models {
         let chosen = self
             .selected()
             .filter(|(_, model)| model.unusable.is_none());
-        hints.push((&["Ctrl", "R"], "Refresh"));
+        let listed = self.step.is_none();
+        if listed {
+            hints.push((&["Ctrl", "R"], "Refresh"));
+        }
         if let Some((provider, model)) = chosen {
-            hints.push((&["Ctrl", "S"], "Use as default"));
+            if listed {
+                hints.push((&["Ctrl", "S"], "Use as default"));
+            }
             if !levels(model).is_empty() {
                 hints.push((&["←→"], "Effort"));
             }
@@ -634,7 +673,7 @@ impl Models {
             };
             lines.push(field("Reads", vec![Span::styled(reads, prose)]));
         }
-        if !in_use {
+        if !in_use && self.offers.conversation_tokens > 0 {
             let cost = model.price.map(cost_of_reading).unwrap_or_default();
             lines.push(field(
                 "Switching",
@@ -842,16 +881,21 @@ pub(crate) fn draw(
     let prose = palette.style(Role::Prose);
 
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(height);
-    let title = "Models";
-    let in_use = list::fit(
-        &format!("In use: {}", screen.offers.current),
-        width.saturating_sub(title.len() + 7),
-    );
+    let (title, right) = match &screen.step {
+        Some(step) => (step.as_str(), screen.said.clone().unwrap_or_default()),
+        None => ("Models", format!("In use: {}", screen.offers.current)),
+    };
+    let title = list::fit(title, width.saturating_sub(5));
+    let right = list::fit(&right, width.saturating_sub(list::cells(&title) + 7));
+    let right = match right.is_empty() {
+        true => Vec::new(),
+        false => vec![Span::styled(format!(" {right} "), dim)],
+    };
     lines.push(picker::seam(
         '╭',
         '╮',
         vec![Span::styled(format!(" {title} "), prose)],
-        vec![Span::styled(format!(" {in_use} "), dim)],
+        right,
         width,
         palette,
     ));

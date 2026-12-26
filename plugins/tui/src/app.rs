@@ -2261,6 +2261,7 @@ impl App {
     pub(crate) fn paste(&mut self, text: &str) {
         match self.modal_seen() {
             Some(true) => return self.modal_paste(text),
+            Some(false) if self.modal_follows() => return,
             Some(false) => return self.beneath_modal(|app| app.paste(text)),
             None => {}
         }
@@ -3017,6 +3018,7 @@ impl App {
                 self.modal_key(&keymap, &key);
                 return Action::None;
             }
+            Some(false) if self.modal_follows() => return Action::None,
             // It was typed at what was there before.
             Some(false) => return self.beneath_modal(|app| app.handle(key)),
             None => {}

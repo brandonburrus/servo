@@ -8,10 +8,11 @@ use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
     FrontendServices, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind, Page,
-    PickItem, PluginAdmin, PromptAdornment, PromptReport, ReasoningInfo, ReloadReport, Result,
-    ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
-    StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
+    PickItem, PluginAdmin, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
+    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
+    TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -644,6 +645,13 @@ pub(crate) struct Said {
     pub(crate) paging: bool,
     /// What the person chooses from a list of models, on a surface that has one.
     pub(crate) picks: Option<Option<ModelPick>>,
+    /// What sets providers up, on a surface that can.
+    pub(crate) providers: Option<Arc<dyn ProviderAdmin>>,
+    /// What the person sets up, when they are led through it.
+    pub(crate) set_up: Option<ProviderSetUp>,
+    /// The row the person takes of a list, and what the lists were called.
+    pub(crate) takes: Option<usize>,
+    pub(crate) offered: Mutex<Vec<String>>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
 }
@@ -669,6 +677,10 @@ impl Said {
             pages: Mutex::new(Vec::new()),
             paging: true,
             picks: None,
+            providers: None,
+            set_up: None,
+            takes: None,
+            offered: Mutex::new(Vec::new()),
             done: AtomicUsize::new(0),
         }
     }
@@ -799,8 +811,20 @@ impl FrontendServices for Said {
         Ok(String::new())
     }
 
-    async fn pick(&self, _title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
-        Ok(None)
+    async fn pick(&self, title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+        self.offered
+            .lock()
+            .expect("the record is not poisoned")
+            .push(title.to_owned());
+        Ok(self.takes)
+    }
+
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.providers.clone()
+    }
+
+    async fn set_up_provider(&self) -> Result<Option<ProviderSetUp>> {
+        Ok(self.set_up.clone())
     }
 
     async fn pick_model(&self, _offers: ModelOffers) -> Result<Option<ModelPick>> {

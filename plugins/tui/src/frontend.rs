@@ -27,8 +27,8 @@ use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
-    FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, Result, ResumeOpts,
-    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, ProviderAdmin, Result,
+    ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
     StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
@@ -216,6 +216,7 @@ pub(crate) struct Capabilities {
     pub(crate) sessions: Arc<dyn Sessions>,
     pub(crate) control: Option<Arc<dyn SessionControl>>,
     pub(crate) surfaces: Option<Arc<dyn SessionSurfaces>>,
+    pub(crate) providers: Option<Arc<dyn ProviderAdmin>>,
 }
 
 impl Capabilities {
@@ -224,6 +225,7 @@ impl Capabilities {
             sessions: host.sessions(),
             control: host.control(),
             surfaces: host.surfaces(),
+            providers: host.providers(),
         }
     }
 }
