@@ -689,6 +689,11 @@ impl Shell {
         self.executor.posture()
     }
 
+    /// What this shell's commands run in, and the environment they have.
+    pub(crate) fn confinement(&self) -> (Arc<dyn Executor>, Vec<(String, String)>) {
+        (Arc::clone(&self.executor), self.env.clone())
+    }
+
     /// Keep the variables `names` out of every command from here on.
     pub(crate) fn withhold(&mut self, names: Vec<String>) {
         // The environment is already built, so it is what has to lose them.

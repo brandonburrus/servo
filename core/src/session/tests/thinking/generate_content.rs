@@ -136,8 +136,11 @@ async fn a_context_drop_in_the_middle_of_a_turn_keeps_the_signatures_that_are_le
         servo_agent_sdk::HookPoint::ToolBefore,
         drops,
     )];
-    run.session.hooks =
-        crate::session::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.session.hooks = crate::session::chain_for(
+        &run.session.settings,
+        &run.session.shell,
+        run.session.emitter.clone(),
+    );
     run.say("two").await;
     assert_eq!(
         carried(&run),
