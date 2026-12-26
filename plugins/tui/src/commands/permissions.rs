@@ -331,7 +331,12 @@ fn reviewer_markdown(reviewer: &ReviewerReport) -> String {
                 .unwrap_or_default();
             let said = answers(&review.answers);
             if !said.is_empty() {
-                let gap = if why.is_empty() { "" } else { ". " };
+                // A model often ends its reason as a sentence already.
+                let gap = match why.chars().last() {
+                    None => "",
+                    Some('.' | '!' | '?') => " ",
+                    Some(_) => ". ",
+                };
                 let _ = write!(why, "{gap}{said}");
             }
             let _ = writeln!(text, "| `{line}` | {result} | {why} |");

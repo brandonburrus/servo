@@ -491,6 +491,12 @@ fn reviewer() -> ReviewerReport {
             ],
         ),
         ReviewedLine::new(
+            "rm local.db",
+            ReviewResult::Flag,
+            Some("It cannot be undone.".to_owned()),
+            vec![ReviewAnswer::new("harm.destroys_data", true, None)],
+        ),
+        ReviewedLine::new(
             "make",
             ReviewResult::Failed,
             Some("there was no answer within 30 s".to_owned()),
@@ -517,6 +523,7 @@ async fn it_shows_who_reviews_commands_and_what_came_of_it() {
         "| Careful | Migrations | /work/.servo.json |",
         "| `npm ci` | ran | `b` 0.20, `c` 0.10, `d` 0.05 |",
         "| `git push -f` | flagged | it rewrites history. Yes to `harm.rewrites_history` |",
+        "| `rm local.db` | flagged | It cannot be undone. Yes to `harm.destroys_data` |",
         "| `make` | no answer | there was no answer within 30 s |",
     ] {
         assert!(said.contains(line), "{line}:\n{said}");
