@@ -13,7 +13,6 @@
 
 mod comments;
 mod draw;
-mod text;
 mod watch;
 
 use std::cell::Cell;
@@ -27,10 +26,10 @@ use jiff::tz::TimeZone;
 use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeStatus, ChangeView, ChangedFile, Error, Result};
 
 use crate::app::{App, notch, plain};
+use crate::changed::{Body, Lines, Row};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
 use comments::Writing;
-use text::{Body, Lines};
 use watch::Want;
 
 pub(crate) use comments::Comments;
@@ -872,7 +871,7 @@ impl Screen {
                 false => line.saturating_sub(rows),
             };
             // A gap is no line to stand on, so the cursor goes past it.
-            let is_line = |row: &usize| matches!(lines.rows[*row], text::Row::Line(_));
+            let is_line = |row: &usize| matches!(lines.rows[*row], Row::Line(_));
             let to = match down {
                 true => (wanted..lines.rows.len()).find(is_line),
                 false => (0..=wanted).rev().find(is_line),
@@ -1101,8 +1100,8 @@ impl Screen {
     /// The number of the line at `row` of the open file.
     fn number(&self, row: usize) -> Option<u64> {
         match self.lines()?.rows.get(row)? {
-            text::Row::Line(line) => Some(line.number),
-            text::Row::Gap(_) => None,
+            Row::Line(line) => Some(line.number),
+            Row::Gap(_) => None,
         }
     }
 
@@ -1118,7 +1117,7 @@ impl Screen {
             lines
                 .rows
                 .iter()
-                .position(|row| matches!(row, text::Row::Line(line) if line.number >= number))
+                .position(|row| matches!(row, Row::Line(line) if line.number >= number))
         });
         self.open = Some(row.unwrap_or_else(|| self.first_change()));
     }

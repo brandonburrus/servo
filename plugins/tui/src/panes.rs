@@ -1,10 +1,11 @@
 //! The parts that a screen with a list and the details of its row beside it is drawn from,
 //! as `/diff` and `/cost` are.
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::Span;
 use servo_agent_sdk::palette::{Palette, Role};
 
+pub(crate) use crate::changed::draw::{Drawn, Spans, bold, wrapped};
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 
@@ -31,42 +32,6 @@ pub(crate) struct Around<'a> {
     pub(crate) asks: Option<&'a str>,
 }
 
-pub(crate) type Spans = Vec<Span<'static>>;
-
-/// A row between the edges: what it says and what fills it.
-pub(crate) struct Drawn {
-    pub(crate) spans: Spans,
-    pub(crate) fill: Style,
-    /// Whether the cursor is on it.
-    pub(crate) picked: bool,
-}
-
-impl Drawn {
-    pub(crate) fn plain(spans: Spans) -> Self {
-        Self {
-            spans,
-            fill: Style::new(),
-            picked: false,
-        }
-    }
-
-    pub(crate) fn blank() -> Self {
-        Self::plain(Vec::new())
-    }
-
-    /// The row at exactly `width` cells, a space on each side of what it says.
-    pub(crate) fn at(self, width: usize) -> Spans {
-        let used: usize = self.spans.iter().map(Span::width).sum();
-        let mut spans = vec![Span::raw(" ")];
-        spans.extend(self.spans);
-        spans.push(Span::raw(" ".repeat(width.saturating_sub(used + 1))));
-        for span in &mut spans {
-            span.style = span.style.patch(self.fill);
-        }
-        spans
-    }
-}
-
 pub(crate) fn left_edge(picked: bool, palette: &Palette) -> Span<'static> {
     let style = match picked {
         true => palette
@@ -77,33 +42,12 @@ pub(crate) fn left_edge(picked: bool, palette: &Palette) -> Span<'static> {
     Span::styled("│", style)
 }
 
-pub(crate) fn bold(style: Style) -> Style {
-    style.add_modifier(Modifier::BOLD)
-}
-
 /// `one` for one of them, and `many` for any other number, with the number in front.
 pub(crate) fn counted(count: usize, one: &str, many: &str) -> String {
     match count {
         1 => format!("1 {one}"),
         _ => format!("{count} {many}"),
     }
-}
-
-/// `text` in rows of `room` cells, broken between words.
-pub(crate) fn wrapped(text: &str, room: usize) -> Vec<String> {
-    let mut rows = vec![String::new()];
-    for word in text.split(' ') {
-        let row = rows.last_mut().expect("there is always one");
-        if row.is_empty() {
-            *row = fit(word, room);
-        } else if cells(row) + 1 + cells(word) <= room {
-            row.push(' ');
-            row.push_str(word);
-        } else {
-            rows.push(fit(word, room));
-        }
-    }
-    rows
 }
 
 /// `left` against the edge and `right` against the other end of `width` cells.
