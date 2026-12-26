@@ -183,10 +183,16 @@ pub(super) fn an_answer_for_the_session_outlives_the_process_until_it_is_forgott
     surface.wait_for("fifth done");
     surface.wait_until_idle();
     surface.type_at("/permissions\r");
-    surface.wait_for("│ Answer");
-    surface.wait_for("│ touch");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at(DOWN);
+    surface.wait_for("Permissions › Rules");
+    surface.type_at("\r");
+    surface.wait_for("Allowed for this session");
+    surface.wait_for("✓ touch");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("Allowed for this session");
     surface.type_at("/permissions forget --all\r");
-    surface.wait_until_gone("│ Answer");
+    surface.wait_for("Forgot 1 answer");
     surface.type_at("six\r");
     surface.wait_for(ASKED);
     surface.type_at(ESC);
@@ -577,4 +583,85 @@ fn an_agent_that_is_stopped_takes_its_question_with_it() {
     assert!(!world.has("swept"));
     world.done();
     drop(surface);
+}
+
+/// A rule that the owner adds on the page is in their config and holds from the next
+/// command, and so do a mode and a change to that rule. Nothing takes a reload.
+#[test]
+fn what_is_changed_on_the_page_holds_from_the_next_command() {
+    let world = World::new(
+        "{\"sandbox\": {\"mode\": \"none\"}}",
+        vec![
+            runs("touch refused"),
+            after("denies touch refused", "first done"),
+            runs("touch made"),
+            after("^exit=0", "second done"),
+        ],
+    );
+    let config = || {
+        let text = std::fs::read_to_string(world.path().join(".servo/config.json"));
+        serde_json::from_str::<serde_json::Value>(&text.expect("the config")).expect("JSON")
+    };
+    let mut surface = world.open(&[]);
+    surface.type_at("/permissions\r");
+    surface.wait_for("a Add rule");
+    surface.type_at("a");
+    surface.wait_for("What is the rule about?");
+    surface.type_at("\r");
+    surface.wait_for("Which command?");
+    surface.type_at("touch\r");
+    surface.wait_for("What should happen to touch?");
+    surface.type_at("\u{1b}[A");
+    surface.press_until_gone("\r", "What should happen to touch?");
+    surface.wait_for("Saved in ~/.servo/config.json. It applies from the next command");
+    surface.wait_for("Permissions › Rules");
+    surface.wait_for("✗ touch");
+    assert_eq!(
+        config()["permissions"]["commands"],
+        json!({"touch": "deny"})
+    );
+
+    // What the session would do with a command is said while it is typed.
+    surface.type_at("c");
+    surface.wait_for("What would happen to this command?");
+    surface.type_at("ls && touch x");
+    surface.wait_for("It would be refused.");
+    surface.wait_for("One refused part refuses the whole line.");
+    surface.type_at(ESC);
+    surface.wait_until_gone("What would happen to this command?");
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+    assert!(!world.has("x"), "nothing of it was run");
+
+    surface.type_at("go\r");
+    surface.wait_for("first done");
+    surface.wait_until_idle();
+    assert!(!world.has("refused"));
+
+    surface.type_at("/permissions\r");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at(DOWN);
+    surface.wait_for("Permissions › Rules");
+    surface.type_at("\r");
+    surface.wait_for("Permissions › Rules › touch");
+    surface.type_at("\r");
+    surface.wait_for("Enter Change");
+    surface.type_at("\r");
+    surface.wait_for("Remove the rule");
+    surface.type_at(DOWN);
+    surface.type_at(DOWN);
+    surface.press_until_gone("\r", "Remove the rule");
+    surface.wait_for("Saved in ~/.servo/config.json. It applies from the next command");
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+    assert_eq!(
+        config()["permissions"]["commands"],
+        json!({"touch": "allow"})
+    );
+    surface.type_at("again\r");
+    surface.wait_for("second done");
+    surface.wait_until_idle();
+    assert!(world.has("made"));
+    world.done();
+    leave(surface);
 }

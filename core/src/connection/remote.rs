@@ -17,15 +17,15 @@ use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Apply, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
-    Interrupt, Leave, Moved, Open, Phase, Place, ReadData, ReadModels, Reload, RunShell, SendInput,
-    SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
+    DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadData, ReadModels, Reload,
+    RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChildHandle, ChildSpec, CommittedPayload, Completions,
     ConfigApplied, Delivery, Error, Event, EventPayload, EventSink as _, EventStream, HistoryPage,
-    Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionId, PermissionMode,
+    Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
     QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing,
@@ -823,6 +823,10 @@ impl SessionDriver for RemoteSession {
     async fn permissions(&self) -> Result<PermissionReport> {
         self.told(|state| state.permissions.clone())
             .ok_or_else(|| cannot("report its permissions"))
+    }
+
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck> {
+        self.call(CheckPermissions::new(line)).await
     }
 
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {

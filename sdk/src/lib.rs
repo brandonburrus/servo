@@ -255,8 +255,8 @@ pub use paths::{
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
-    ProjectMode, ReviewedLine, ReviewerReport,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{

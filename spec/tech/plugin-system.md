@@ -1061,11 +1061,11 @@ pub trait SessionDriver: SessionOps {
     async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
     async fn reload(&self) -> Result<ReloadReport>;
-    /// An in-memory copy of the session as it has committed, for a question that must
-    /// leave nothing behind (`/btw`). Defaults to an error.
     /// Have a config that was just changed apply, when the running work ends at the latest;
     /// its permissions from the next command. Defaults to an error.
     async fn apply_config(&self) -> Result<ConfigApplied>;
+    /// An in-memory copy of the session as it has committed, for a question that must
+    /// leave nothing behind (`/btw`). Defaults to an error.
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>>;
     /// Run `command` for the person, outside any turn; returns its `shell_<n>` id once it
     /// has started. Refused while a turn runs. Defaults to an error.
@@ -1082,6 +1082,8 @@ pub trait SessionDriver: SessionOps {
 
     // Command permissions: what decides them, and the answer to one pending question.
     async fn permissions(&self) -> Result<PermissionReport>;         // default: Invalid
+    /// What would become of a line here, without running it. Defaults to an error.
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck>;
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
     async fn resolve_permission(&self, permission_id: &PermissionId,

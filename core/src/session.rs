@@ -1758,6 +1758,15 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+        self.publish_surroundings();
+    }
+
+    /// Publish where a line of the session runs. Called when the cell is shared and
+    /// whenever what decides about a line is put in place anew.
+    fn publish_surroundings(&self) {
+        if let Some(shared) = &self.context_share {
+            shared.set_surroundings(self.surroundings(None, None));
+        }
     }
 
     /// Publish the prompt the next request carries and what it costs, for a surface
@@ -2141,6 +2150,7 @@ impl Session {
     /// Hold what a script invokes, and what a job is given, to the same
     /// permissions as a line. Again on a reload, because all of it can change.
     fn install_checkpoint(&self) {
+        self.publish_surroundings();
         let Some(dispatcher) = &self.settings.dispatcher else {
             return;
         };

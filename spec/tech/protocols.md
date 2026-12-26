@@ -318,6 +318,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `set` | `{"model": …}`, `{"effort": …}` (null clears it), `{"name": …}`, or `{"mode": …}` (a [permission mode](permissions.md#modes)) | `{}` |
 | `reload` | none | the `ReloadReport` |
 | `apply` | none | `when`: `now` with the `ReloadReport`, or `after_turn`. What a change to config needs to [apply at once](plugin-system.md#session-api) |
+| `permissions.check` | `line` | `verdict`, `reviewed?`, `unreadable?`, `parts?` [`{text, access?, verdict, cause?}`]. What would become of the line, [without running it](permissions.md#checking-a-command) |
 | `answer` | `approval_id` and `decision`, or `question_id` and `reply` | `{}`. Refused when that request is not pending |
 | `answer` | `permission_id`, and `answer`: `"once"`, `{"session": [glob]}`, `{"always": [glob]}`, or `{"deny": {"reason"?}}`. A glob is `kind` (`command`\|`file`), `pattern`, and for a file its `access` | `{}`. The first answer counts: see "Permission answers" below |
 | `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended, and `done?` when it said with `FrontendServices::done` that it did its work. One at a time for each client |

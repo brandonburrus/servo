@@ -31,7 +31,8 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 use servo_agent_sdk::{
-    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+    PermissionAnswer, PermissionCheck, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport,
 };
 
 use crate::agents::{Doorbell, Stop};
@@ -45,7 +46,7 @@ use crate::connection::Attendance;
 use crate::events::{Fanout, SinkError};
 use crate::names;
 use crate::outside::check_outside_name;
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, check_permissions};
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
@@ -1022,6 +1023,13 @@ impl SessionDriver for Driven {
         // Whoever tells a connected surface about the session takes the answer at once or
         // not at all, so nothing here may wait.
         Ok(self.permissions.report(sandboxed))
+    }
+
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck> {
+        let around = self.published.surroundings();
+        let around = around.ok_or_else(|| gone(&self.hosted.id()))?;
+        let policy = self.permissions.policy();
+        Ok(check_permissions(line, policy, around).await)
     }
 
     // These three are the owner's to make, so a command the model started that

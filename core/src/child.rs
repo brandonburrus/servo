@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
@@ -438,6 +438,8 @@ struct Published {
     /// The prompt the next request carries and what it costs, set when the session
     /// starts and each time a reload rebuilds it. `None` until the session has one.
     prompt: Mutex<Option<PromptReport>>,
+    /// Where a line of the session runs, for whoever asks what would come of one.
+    surroundings: Mutex<Option<Surroundings>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<TranscriptEntry>>,
@@ -469,6 +471,23 @@ impl SharedContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Where a line of the session would run now, or `None` before it has started.
+    pub(crate) fn surroundings(&self) -> Option<Surroundings> {
+        self.0
+            .surroundings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn set_surroundings(&self, around: Surroundings) {
+        *self
+            .0
+            .surroundings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(around);
     }
 
     /// Publish the prompt as the next request carries it.

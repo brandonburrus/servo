@@ -586,6 +586,7 @@ pub trait SessionDriver: SessionOps {
         decision: ApprovalDecision,
     ) -> Result<()>;
     async fn permissions(&self) -> Result<PermissionReport>;
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck>;
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
     async fn resolve_permission(
@@ -982,14 +983,15 @@ cannot approve its own rerun.
 
 #### Permissions
 
-Five `SessionDriver` methods let a frontend show and settle
+Six `SessionDriver` methods let a frontend show and settle
 [command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
 All of them work while a turn runs. The defaults return an error, and all but
-`permissions` refuse a caller running inside the session.
+`permissions` and `check_permissions` refuse a caller running inside the session.
 
 | Method | Purpose |
 |---|---|
 | `permissions` | The `PermissionReport`: what decides the session's commands now. |
+| `check_permissions` | What would happen to a line now, as a `PermissionCheck` with the verdict and cause of each part. Nothing is run and no model is asked. |
 | `set_permission_mode` | Choose `PermissionMode::All`, `Auto`, or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |

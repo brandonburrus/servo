@@ -28,7 +28,7 @@ use crate::frontend::{
 use crate::manager::Presentation;
 use crate::offers::ModelOffers;
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
-use crate::permissions::{PermissionAnswer, PermissionReport};
+use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
     PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
@@ -155,6 +155,7 @@ methods! {
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
         Apply => "apply" -> ConfigApplied,
+        CheckPermissions => "permissions.check" -> PermissionCheck,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -830,6 +831,21 @@ pub struct Reload {}
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Apply {}
+
+/// Ask what would happen to a line if the model ran it now. Nothing of it is run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckPermissions {
+    pub line: String,
+}
+
+impl CheckPermissions {
+    #[must_use]
+    pub fn new(line: impl Into<String>) -> Self {
+        Self { line: line.into() }
+    }
+}
 
 /// Answer the one request it names. A request that is not pending is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

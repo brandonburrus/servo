@@ -3034,7 +3034,7 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
     // first has finished replacing the session.
     surface.type_at("/new\r");
     surface.type_at("/permissions\r");
-    surface.wait_for("A refused command asks");
+    surface.wait_for("Permissions › Mode");
     assert!(
         !surface.screen.text().contains("share a name"),
         "the new session said it again:\n{}",
@@ -3156,7 +3156,8 @@ fn list_is_ls_on_the_slash_commands_that_list() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/permissions list\r");
-    surface.wait_for("A refused command asks");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin lst\r");
@@ -6138,7 +6139,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
 }
 
 /// The whole approval journey under the real sandbox: the box appears, each of
-/// its three answers does what it says, `/permissions` reports the grants, and a
+/// its three answers does what it says, `/sandbox` reports the grants, and a
 /// resume does not ask again.
 #[cfg(target_os = "macos")]
 #[test]
@@ -6236,9 +6237,15 @@ fn a_refused_command_is_answered_at_the_surface() {
     std::fs::remove_file(target).expect("removed");
     surface.wait_until_idle();
 
-    surface.type_at("/permissions\r");
-    surface.wait_for("Granted by you, one run");
-    surface.wait_for("no sandbox");
+    surface.type_at("/sandbox\r");
+    surface.wait_for("Permissions › Sandbox");
+    surface.type_at("\r");
+    surface.wait_for("Given this session");
+    surface.type_at("\u{1b}[F");
+    surface.type_at("\u{1b}[A");
+    surface.wait_for("› Given this session");
+    surface.type_at("\r");
+    surface.wait_for("run without the sandbox, allowed by you");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

@@ -15,6 +15,8 @@ mod permissions;
 mod sheets;
 mod words;
 
+pub(crate) use permissions::asks;
+
 use book::Book;
 
 /// `/inspect`: everything the session did, and what the log holds of it.

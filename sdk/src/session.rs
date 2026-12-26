@@ -32,7 +32,7 @@ use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionPattern, PermissionReport, Result};
+use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -615,6 +615,13 @@ pub trait SessionDriver: SessionOps {
     async fn permissions(&self) -> Result<PermissionReport> {
         Err(crate::Error::Invalid(
             "this session handle cannot report its permissions".to_owned(),
+        ))
+    }
+    /// Say what would happen to `line` if the model ran it now, with the mode the session
+    /// is in and what the owner allowed for it. Nothing of it is run.
+    async fn check_permissions(&self, _line: &str) -> Result<PermissionCheck> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot check a command".to_owned(),
         ))
     }
     /// Choose the permission mode for this session and the sessions it started,

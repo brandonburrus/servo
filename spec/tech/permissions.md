@@ -383,9 +383,35 @@ are written to its log and are in force again whenever it is resumed.
 - `Ctrl+P` skips `auto`, with the reason, when its [reviewer](auto-permissions.md#failures) could not
   start.
 
-`/permissions` with no argument shows the mode and where it came from, every entry with its
-source, this session's answers, the read-only list, and what it shows today about sandbox
-reruns.
+`/permissions` with no argument opens [a page that can be acted on](plugin-system.md#a-page-that-can-be-acted-on),
+in the owner's words rather than the config's: an entry is a rule, `deny` is `Refused`.
+
+| Part | Holds |
+|---|---|
+| Mode | The three modes, the one in force with where it came from and what the project asks for, and the [reviewer](auto-permissions.md#seeing-what-it-does) |
+| Rules | Every entry by what it does, this session's answers, and the read-only list |
+| Reviews | The last 20 reviews, newest first |
+| Sandbox | What commands can touch, who answers for a refused one, and each rerun the log records as allowed. `/sandbox` opens here |
+
+- **Only the owner's own file is written there.** An entry of a project's file or of `-c` names its source and
+  has no actions, since a change to it would have to go somewhere else than it came from.
+- **A change is a config write and then [`apply_config`](plugin-system.md#session-api),** so it holds from the next
+  command. The page says so when the file was written and the session could not take it.
+- **A file entry says something for reading and for writing.** Changing one keeps the other.
+- **An answer kept for good is written first and forgotten after,** so that a failed write takes nothing away.
+- **A bare name is a file anywhere in the project,** so `.env` is written as `**/.env`.
+
+### Checking a command
+
+`c` on the page says what would become of a command as it is typed, through `SessionDriver::check_permissions(line)`.
+Nothing is run and no model is asked.
+
+- The answer is a `PermissionCheck`: the strictest verdict, `reviewed` when the reviewer would decide, why the line is
+  `unreadable`, and its parts with the verdict and cause of each.
+- It is the check of [`servo permissions check`](surfaces.md#commands), with what this session adds: the mode it is in, its
+  answers, the commands it hosts, and the folder it works in. An answer is an entry without a source.
+- The folder and the hosted commands are published by the session's loop when it starts and when it reloads, so
+  asking does not wait for a turn.
 
 ## Headless runs
 
