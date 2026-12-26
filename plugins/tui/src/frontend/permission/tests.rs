@@ -155,6 +155,7 @@ async fn attended<'a>(
         stopped: false,
         enter_again: false,
         listening: Listening::default(),
+        telling: Telling::default(),
         dirty: false,
         arrived: false,
         resized: false,

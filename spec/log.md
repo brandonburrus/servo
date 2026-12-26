@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-26
+
+- [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
+  that the session needs them, failed, or is done, with its own notification or the bell. The
+  [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
+
 ## 2026-12-25
 
 - The owner kept `agent run`, and the [`agent` command's](tech/subagents.md#the-agent-command) summary and help now prefer

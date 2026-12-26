@@ -17,7 +17,7 @@
 //!
 //! `keys`, then `app`, `screen`, `terminal`, `adornments`, `frames`: whoever holds one
 //! takes only the ones after it. The rest (`commands`, `statuses`, `level`, `switched`,
-//! `submitted`, `parked`) are let go before anything else is taken.
+//! `submitted`, `parked`, `presence`) are let go before anything else is taken.
 //!
 //! None is held across an `await`. What a plugin's own code runs under one, to draw an
 //! adornment or to say a status, has no way back here to want another.
@@ -40,9 +40,9 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
-    Warning, WorktreeAdmin,
+    NoticeKind, NotifyMethod, OwnerNotice, Page, PickItem, PluginAdmin, PromptAdornment, Result,
+    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    StatusContribution, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -53,6 +53,7 @@ use crate::frontend::here;
 use crate::history;
 use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
+use crate::notify::{Known, Presence};
 use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
@@ -258,6 +259,11 @@ pub(crate) struct Shared {
     /// Told when something beside the loop changed what is to be shown.
     changed: Notify,
     frames: Mutex<Frames>,
+    /// Whether the person is at the terminal, by all that it has reported.
+    presence: Mutex<Presence>,
+    /// What the terminal was sent to tell the person something.
+    #[cfg(test)]
+    told: Mutex<Vec<String>>,
     /// Every frame drawn, as the text it showed, and a blank one for the terminal given
     /// back.
     #[cfg(test)]
@@ -297,6 +303,9 @@ impl Shared {
             parked: Mutex::new(None),
             changed: Notify::new(),
             frames: Mutex::new(Frames::new()),
+            presence: Mutex::new(Presence::new(Instant::now())),
+            #[cfg(test)]
+            told: Mutex::new(Vec::new()),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
         }
@@ -328,6 +337,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .resume();
+        self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
         // Both buffers are emptied by swapping twice: `Terminal::clear` asks the
@@ -393,6 +403,51 @@ impl Shared {
         self.keys
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub(crate) fn presence(&self) -> MutexGuard<'_, Presence> {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Know which terminal this is.
+    pub(crate) fn is_in(&self, known: Known) {
+        self.presence().is_in(known);
+    }
+
+    /// Whether the person is looking elsewhere at `now`.
+    pub(crate) fn away(&self, now: Instant) -> bool {
+        self.presence().away(now)
+    }
+
+    /// Have the terminal say `notice` of the session called `title` by `method`.
+    pub(crate) fn tell(
+        &self,
+        method: NotifyMethod,
+        title: Option<&str>,
+        notice: &OwnerNotice,
+        id: &str,
+    ) {
+        let known = self.presence().known();
+        let Some(sequence) = known.says(method, title, notice, id) else {
+            return;
+        };
+        self.screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .tell(&sequence);
+        #[cfg(test)]
+        self.told
+            .lock()
+            .expect("the record is not poisoned")
+            .push(sequence);
+    }
+
+    /// What the terminal was sent to tell the person something, once each.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> Vec<String> {
+        std::mem::take(&mut *self.told.lock().expect("the record is not poisoned"))
     }
 
     /// Have the loop draw what changed, which it does at its next tick: a command that
@@ -553,7 +608,11 @@ impl Shared {
         // Only what was typed counts: a resize, a focus change, a mouse report and a key
         // going back up are the terminal talking to itself, and timing them would report a
         // keystroke nobody made.
-        if typed(&event) {
+        let typed = typed(&event);
+        // Here, where every reader passes: one that waits for the session to open drops the
+        // report, and a terminal says it once.
+        self.presence().heard(&event, typed, Instant::now());
+        if typed {
             self.frames().input();
         }
         Some(event)

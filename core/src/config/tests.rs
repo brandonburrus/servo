@@ -3593,6 +3593,51 @@ fn a_session_that_nobody_shows_notifies_through_the_system_unless_the_config_say
     assert!(error.hint().contains("system, off"), "{}", error.hint());
 }
 
+#[test]
+fn what_the_owner_is_told_of_and_how_is_read_from_the_config() {
+    let read = |block: &str| {
+        let config = format!(r#"{{"tui": {{"notifications": {block}}}}}"#);
+        let dir = tree(&[("home/config.json", &config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notifications)
+    };
+    let usual = Notifications::default();
+    assert_eq!(read("{}"), Ok(usual));
+    assert_eq!(
+        read(r#"{"method": "auto", "on": ["needs_you", "error", "finished"], "min_work_s": 30}"#),
+        Ok(usual)
+    );
+    assert_eq!(
+        read(r#"{"method": "bell", "on": ["error"], "min_work_s": 0}"#),
+        Ok(usual
+            .with_method(servo_agent_sdk::NotifyMethod::Bell)
+            .with_needs_you(false)
+            .with_finished(false)
+            .with_min_work_s(0))
+    );
+    let none = read(r#"{"on": []}"#).expect("nothing is a choice too");
+    assert!(!none.needs_you && !none.error && !none.finished);
+
+    for (block, problem, hint) in [
+        (
+            r#"{"method": "system"}"#,
+            "tui.notifications.method is system, which is not a way to be told",
+            "auto, bell, off",
+        ),
+        (
+            r#"{"on": ["error", "coffee"]}"#,
+            "tui.notifications.on has coffee, which is not something to be told of",
+            "needs_you, error, finished",
+        ),
+    ] {
+        let error = read(block).expect_err("no such value");
+        assert!(error.problem().contains(problem), "{}", error.problem());
+        assert!(error.hint().contains(hint), "{}", error.hint());
+    }
+    read(r#"{"min_work_s": -1}"#).expect_err("no such time");
+}
+
 /// The setting decides what a typed line does to a running turn, so a
 /// repository cannot choose it: only the user's own config is read for it.
 #[test]

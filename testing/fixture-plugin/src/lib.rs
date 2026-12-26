@@ -316,6 +316,7 @@ impl SlashCommand for Thing {
     ) -> Result<()> {
         let said = match args {
             "" => SLASH_MARKER.to_owned(),
+            "panic" => panic!("{SLASH_MARKER}"),
             args => format!("{SLASH_MARKER}: {args}"),
         };
         services.print(&said);

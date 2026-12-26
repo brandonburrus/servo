@@ -597,6 +597,7 @@ async fn read(
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
     app.edit_as(start.presentation.editing_mode);
+    app.notifications = start.presentation.notifications;
     Beside::of(&*session).show(&mut app);
     Ok(Ready {
         session,
