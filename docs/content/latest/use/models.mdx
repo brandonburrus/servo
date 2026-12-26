@@ -125,11 +125,13 @@ task. Name a backup model on another provider, and Servo goes on with that one:
 ```
 
 Servo first retries as usual. If the provider still fails, the same turn continues on
-the backup, and the conversation says why:
+the backup, and the conversation says so:
 
 ```text
-Switched to openai/gpt-6.2-sol: anthropic is overloaded
+anthropic/claude-opus-5-6 is not answering, using openai/gpt-6.2-sol as your backup for now
 ```
+
+[`/inspect`](/reference/slash-commands/inspect/) shows what was wrong with the provider.
 
 `Backup` stays beside the model's name for as long as the session uses it. To go back,
 choose a model with `/model`. The one you choose is your main model from then on, even

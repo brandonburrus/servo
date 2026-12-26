@@ -46,7 +46,7 @@ fn a_run_goes_on_with_the_backup_and_a_resume_starts_on_the_main_model() {
     let ran = work.succeeds(&main, &["run", "do it"]);
     let told = format!("{}{}", String::from_utf8_lossy(&ran.stdout), stderr(&ran));
     assert!(told.contains("carried on"), "{told}");
-    let line = "Switched to spare/steady: mock is limiting how fast it can be asked";
+    let line = "mock/scenario is not answering, using spare/steady as your backup for now";
     assert!(told.contains(line), "{told}");
     let asked = &spare.requests()[0];
     assert_eq!(asked["model"], "steady");

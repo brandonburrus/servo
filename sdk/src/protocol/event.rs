@@ -1021,20 +1021,26 @@ macro_rules! event_payload {
         impl EventPayload {
     /// The line that tells a person about a backup model: that the session goes on with
     /// one, or that one was passed over. `None` for every other event.
+    ///
+    /// `main` is the session's main model as `provider/model`, when the reader knows it:
+    /// going back to it is not told as going on with a backup.
     #[must_use]
-    pub fn backup_note(&self) -> Option<String> {
+    pub fn backup_note(&self, main: Option<&str>) -> Option<String> {
         match self {
             Self::ModelChanged {
                 provider,
                 model,
                 reason: ModelChangeReason::Backup,
                 from: Some(from),
-                error_kind,
                 ..
             } => {
-                let outage = error_kind.as_ref().map_or("failed", ErrorKind::outage);
-                let left = &from.provider;
-                Some(format!("Switched to {provider}/{model}: {left} {outage}"))
+                let left = format!("{}/{} is not answering", from.provider, from.model);
+                let now = format!("{provider}/{model}");
+                Some(if main == Some(now.as_str()) {
+                    format!("{left}, back on {now}")
+                } else {
+                    format!("{left}, using {now} as your backup for now")
+                })
             }
             Self::ModelBackupSkipped {
                 provider,

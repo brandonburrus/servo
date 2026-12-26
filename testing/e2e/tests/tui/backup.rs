@@ -41,7 +41,7 @@ fn the_owner_chooses_to_switch_and_sees_that_a_backup_answers() {
     surface.type_at("do it\r");
     surface.wait_for("Go on with a backup model?");
     surface.wait_for("Keep trying mock/scenario");
-    surface.take_the_row("Switched to spare/steady");
+    surface.take_the_row("mock/scenario is not answering, using spare/steady");
     surface.wait_for("carried on");
     surface.wait_for_row("Backup", &["spare/steady"]);
 

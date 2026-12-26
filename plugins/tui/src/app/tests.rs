@@ -9861,8 +9861,11 @@ fn a_backup_model_is_told_and_marked_until_the_main_one_is_back() {
         _ => panic!("a note comes last"),
     };
     let line = told(&app);
-    assert!(line.starts_with("Switched to beta/first"), "{line:?}");
-    assert!(line.ends_with(": alpha is overloaded"), "{line:?}");
+    assert!(
+        line.starts_with("alpha/main is not answering, using beta/first"),
+        "{line:?}"
+    );
+    assert!(line.ends_with(" as your backup for now"), "{line:?}");
     assert!(!line.contains('\u{1b}'), "{line:?}");
 
     app.apply(event(CommittedPayload::ModelBackupSkipped {
@@ -9874,6 +9877,11 @@ fn a_backup_model_is_told_and_marked_until_the_main_one_is_back() {
 
     app.apply(event(backup_switch(main, backup, ErrorKind::CONNECT)));
     assert!(!app.on_backup(), "it is the main model again");
+    let line = told(&app);
+    assert!(
+        line.ends_with("is not answering, back on alpha/main"),
+        "{line:?}"
+    );
 }
 
 /// Choosing the backup makes it the main model, so the mark goes.

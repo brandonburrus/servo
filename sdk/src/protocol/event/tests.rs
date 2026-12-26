@@ -1456,7 +1456,7 @@ fn a_model_change_says_why_only_when_it_was_not_the_owner() {
     };
     assert!(reason.is_owner());
     assert_eq!(serde_json::to_value(&read).expect("json"), owners);
-    assert_eq!(EventPayload::from(read).backup_note(), None);
+    assert_eq!(EventPayload::from(read).backup_note(None), None);
 
     let backup = serde_json::json!({
         "type": "model.changed", "provider": "b", "model": "n", "api": "messages",
@@ -1464,8 +1464,13 @@ fn a_model_change_says_why_only_when_it_was_not_the_owner() {
     });
     let read: CommittedPayload = serde_json::from_value(backup.clone()).expect("it reads");
     assert_eq!(serde_json::to_value(&read).expect("json"), backup);
+    let read = EventPayload::from(read);
     assert_eq!(
-        EventPayload::from(read).backup_note().as_deref(),
-        Some("Switched to b/n: a is overloaded")
+        read.backup_note(Some("a/m")).as_deref(),
+        Some("a/m is not answering, using b/n as your backup for now")
+    );
+    assert_eq!(
+        read.backup_note(Some("b/n")).as_deref(),
+        Some("a/m is not answering, back on b/n")
     );
 }

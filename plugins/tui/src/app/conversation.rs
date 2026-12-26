@@ -814,7 +814,7 @@ impl Conversation {
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         self.reviews.saw(&payload, self.replaying);
-        let backup_note = payload.backup_note();
+        let backup_note = payload.backup_note(self.main_model.as_deref());
         match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a

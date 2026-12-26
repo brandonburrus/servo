@@ -795,7 +795,7 @@ fn other_records_are_told_in_words() {
             json!({"type": "model.changed", "provider": "spare", "model": "small", "api": "x",
                 "reason": "backup", "from": {"provider": "acme", "model": "big"},
                 "error_kind": "overloaded"}),
-            "Switched to spare/small: acme is overloaded",
+            "Model changed to spare/small: acme is overloaded",
             true,
         ),
         (
