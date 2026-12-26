@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{StoredSession, SwitchTo};
+use servo_agent_sdk::{FrontendServices, NoticeKind, StoredSession, SwitchTo};
 
 use super::command::{Job, Ran};
 use super::{Attended, here};
@@ -112,6 +112,12 @@ async fn go_to(shared: &Arc<Shared>, chosen: Chosen) {
         }
         Err(error) => Err(error),
     };
+    if opened.is_ok() && chosen.archived {
+        shared.notice(
+            NoticeKind::Feedback,
+            "This session is not archived any more",
+        );
+    }
     if let Err(error) = opened {
         shared.places().set(&chosen.id, None);
         let app: &mut App = &mut shared.app();

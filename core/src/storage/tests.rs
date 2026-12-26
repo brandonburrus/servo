@@ -737,6 +737,96 @@ fn the_disk_says_what_is_free() {
     assert!(free_space(Path::new("/nowhere")).is_err());
 }
 
+/// The sessions of `home` that are archived now.
+fn archived(home: &Home) -> Vec<SessionId> {
+    let listed = home.store.list(None).expect("a listing").entries;
+    marks(&home.store, &listed).archived.into_iter().collect()
+}
+
+/// Add an event to the log of `id`, as going on in it does.
+fn goes_on(home: &Home, id: &SessionId, at: SystemTime) {
+    let path = home.dir(id).join(EVENTS_FILE);
+    let mut log = fs::read_to_string(&path).expect("the log");
+    let event = json!({"type": "user.message", "msg_id": "msg_2", "seq": 6,
+        "ts": rfc3339_millis(at), "content": [{"type": "text", "text": "go on"}]});
+    log.push_str(&format!("{event}\n"));
+    fs::write(path, log).expect("the log");
+}
+
+#[test]
+fn an_archived_session_is_out_of_sight_with_its_agents_until_it_is_used() {
+    let home = Home::new();
+    let top = home.session(3);
+    let agent = home.agent(2, &top);
+    let other = home.session(1);
+    let latest = || home.store.latest_in("/work").map(|(id, _)| id);
+
+    assert_eq!(latest().expect("a session"), other);
+    assert!(archive(&home.store, &other, true).expect("archived"));
+    assert_eq!(latest().expect("the one before it"), top);
+    assert!(archive(&home.store, &top, true).expect("archived"));
+    assert!(!archive(&home.store, &top, true).expect("archived already"));
+    let mut both = [top.clone(), agent.clone(), other.clone()];
+    both.sort();
+    assert_eq!(archived(&home), both);
+    assert!(matches!(
+        latest(),
+        Err(StoreError::NothingToResume { only_children, .. }) if !only_children
+    ));
+
+    // A name is not use, and going on is, whoever writes that.
+    home.store.rename(&top, "another name").expect("a name");
+    assert_eq!(archived(&home), both);
+    goes_on(&home, &top, SystemTime::now() + DAY);
+    assert_eq!(archived(&home), std::slice::from_ref(&other));
+    assert_eq!(latest().expect("it is back"), top);
+    assert!(!archive(&home.store, &top, false).expect("it is back already"));
+
+    assert!(archive(&home.store, &other, false).expect("brought back"));
+    assert_eq!(archived(&home), []);
+    // Its last event is later than the clock says it is now.
+    assert!(archive(&home.store, &top, true).expect("archived again"));
+    assert_eq!(archived(&home).len(), 2);
+}
+
+#[test]
+fn an_agent_that_is_gone_on_with_by_itself_is_in_sight_again() {
+    let home = Home::new();
+    let top = home.session(3);
+    let agent = home.agent(2, &top);
+    archive(&home.store, &top, true).expect("archived");
+    goes_on(&home, &agent, SystemTime::now() + DAY);
+    assert_eq!(archived(&home), std::slice::from_ref(&top));
+    // An agent can be listed without its session, when that is of another folder.
+    let listed = home.store.list(None).expect("a listing").entries;
+    let agents: Vec<_> = listed.into_iter().filter(|meta| meta.id == agent).collect();
+    assert_eq!(marks(&home.store, &agents).archived.len(), 0);
+}
+
+#[test]
+fn a_session_that_is_open_and_an_agent_by_itself_are_not_archived() {
+    let home = Home::new();
+    let top = home.session(1);
+    let agent = home.agent(1, &top);
+    let refused = archive(&home.store, &agent, true).expect_err("an agent");
+    assert!(matches!(&refused, TrimRefusal::Agent { top: of, .. } if *of == top));
+    for id in [&top, &agent] {
+        let open = home.store.lock_only(id).expect("open");
+        let refused = archive(&home.store, &top, true).expect_err("it is open");
+        assert!(matches!(&refused, TrimRefusal::Open(of) if *of == top));
+        drop(open);
+    }
+    assert_eq!(archived(&home), []);
+    keep(&home.store, &top, true).expect("kept");
+    archive(&home.store, &top, true).expect("archived");
+    let listed = home.store.list(None).expect("a listing").entries;
+    assert_eq!(
+        marks(&home.store, &listed).kept.len(),
+        2,
+        "both are said of it"
+    );
+}
+
 const KIB: u64 = 1024;
 
 impl Home {

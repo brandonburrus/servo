@@ -227,8 +227,9 @@ pub use inspection::{
 };
 #[cfg(feature = "plugin")]
 pub use library::{
-    Ended, FoundKind, FoundLine, FoundSession, Preview, RunningSession, RunningState, SearchItem,
-    SearchStream, SessionLibrary, SessionQuery, Skipped, StoredList,
+    Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession, Preview,
+    RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary, SessionQuery, Skipped,
+    StoredList,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{

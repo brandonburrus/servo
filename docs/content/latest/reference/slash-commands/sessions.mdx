@@ -1,6 +1,6 @@
 ---
 title: /sessions
-description: "See what your sessions are doing in every project, search what was said in them, go to one or answer it from the list, and keep the current session's files."
+description: "See what your sessions are doing in every project, search what was said in them, go to one or answer it from the list, and export, archive, or keep sessions."
 order: 11
 ---
 
@@ -11,6 +11,9 @@ project. Pick one to go to it. `Ctrl+G` opens the same screen from the prompt, a
 ```text
 /sessions [<title> | <id>]
 /sessions search <text>
+/sessions export [--json] [--thinking] [file]
+/sessions archive [<title> | <id>]
+/sessions unarchive [<title> | <id>]
 /sessions keep [off]
 ```
 
@@ -39,7 +42,7 @@ Press `/` to [search](#search-your-sessions).
 | `/` | Search. What you type goes to the search until you press `Esc`. |
 | `Tab` | List the saved sessions of every project, or only of this one. In a search, look in every project or only in this one. |
 | `Ctrl+X` | Stop a running session, after a confirmation. |
-| `Ctrl+K` | List the other actions: stop, mark as seen, rename, and show all projects. |
+| `Ctrl+K` | List the other actions: stop, mark as seen, rename, keep its files, export, archive, and show all projects. |
 | `Esc` / `Ctrl+C` | End the search. Without one, go back to the session you came from. |
 
 The [keybinds reference](/reference/configuration/keybinds/#sessions) says how to change
@@ -72,7 +75,8 @@ says which it is.
 that agent's page opens. `Right` shows the part of the conversation around the match first.
 
 Every word has to be in the same message, in any order. Quotes keep words together, as in
-`"token bucket"`. The search covers what you typed, the replies, and the commands.
+`"token bucket"`. The search covers what you typed, the replies, and the commands. It finds
+[archived](#archive-a-session) sessions too, marked `Archived`.
 [`servo session search`](/reference/commands/session/#servo-session-search-text-options) lists
 what it leaves out, and searches from the shell.
 
@@ -119,6 +123,43 @@ A session runs in the folder where it was started. One that another terminal sho
 as well, and both show the same conversation. One that `servo run` works in is refused, and
 Servo says which process has it.
 
+## Export a session
+
+`/sessions export` writes the session you are in as Markdown, and says where the file is:
+
+```text
+Exported to ~/.servo/exports/fix-flaky-login-test.md. It can still hold secrets Servo doesn't know
+```
+
+The file is in `exports` in [Servo's home](/reference/configuration/environment-variables/), outside
+your project, so no commit picks it up. Only you can read it. Its name comes from the title, with a
+number added when a file has that name already.
+
+| Argument | Meaning |
+|---|---|
+| `file` | The name to write to in `exports`, or a path that starts with `/` or `~/`. A file that exists is not overwritten. |
+| `--json` | Write the session's log, one event on each line. |
+| `--thinking` | Include what the model thought. |
+
+For another session, select it in the list, press `Ctrl+K`, and choose `Export as Markdown`.
+[`servo session export`](/reference/commands/session/#servo-session-export-id-options) lists what is
+in the file.
+
+## Archive a session
+
+Archive a session that you are done with and do not want in the list. Select it, press `Ctrl+K`, and
+choose `Archive`, or name it from the prompt:
+
+<Prompt>
+  /sessions archive docs search
+</Prompt>
+
+Its agents go with it, and nothing is deleted. A search still finds it. Going on in it brings it back,
+and so do `Unarchive` in the same menu and `/sessions unarchive`. Without a title, both commands show
+the sessions to pick from.
+
+A running session cannot be archived, and neither can the one you are in.
+
 ## Keep a session's files
 
 `/sessions keep` protects the session you are in. Neither the
@@ -131,7 +172,7 @@ have not used it for a while. Both work while a turn is running.
 
 From the shell,
 [`servo session keep`](/reference/commands/session/#servo-session-keep-id---off)
-does the same for any session, and
+does the same for any session, `Keep its files` in the `Ctrl+K` menu for the selected one, and
 [`/storage sessions`](/reference/slash-commands/storage/#storage-sessions) does it
 for the largest ones.
 

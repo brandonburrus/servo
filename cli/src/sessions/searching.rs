@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 use servo_agent_core::host::HostState;
 use servo_agent_core::search::{Found, Kind, Line, Query, search};
-use servo_agent_core::{LoadedConfig, SessionStore, Skipped, Sources};
+use servo_agent_core::{LoadedConfig, SessionStore, Skipped, Sources, storage};
 use servo_agent_sdk::{
     FoundKind, FoundLine, FoundSession, Result as Answer, SearchItem, SessionId, SessionMeta,
     SessionQuery, SessionStatus,
@@ -55,14 +55,19 @@ pub(crate) fn run(args: &SearchArgs) -> Result<u8, Fail> {
 }
 
 /// `query` with the secrets taken out that `sources` name.
-///
-/// A config that does not read is no reason to find nothing: the variables that are named
-/// like secrets and the patterns are taken out all the same.
 fn without_secrets(query: Query, sources: &Sources) -> Query {
-    match LoadedConfig::read(sources).and_then(|loaded| loaded.config(None)) {
-        Ok(config) => query.with_secrets(config.credential_values_from_env(&sources.env)),
-        Err(_) => query,
-    }
+    query.with_secrets(secrets(sources))
+}
+
+/// The secrets that the config in `sources` names.
+///
+/// A config that does not read is no reason to do nothing: the variables that are named like
+/// secrets and the patterns are taken out all the same.
+pub(super) fn secrets(sources: &Sources) -> Vec<String> {
+    LoadedConfig::read(sources)
+        .and_then(|loaded| loaded.config(None))
+        .map(|config| config.credential_values_from_env(&sources.env))
+        .unwrap_or_default()
 }
 
 /// Look in `store` for what a surface asks for, and hand each thing over until `stop` is
@@ -96,7 +101,8 @@ pub(crate) fn stream(
     };
     let only_here = asked.project.is_some();
     let done = search(store, &query, here, only_here, stop, |found| {
-        took(Ok(SearchItem::Found(told(found))));
+        let archived = is_archived(store, &found.meta);
+        took(Ok(SearchItem::Found(told(found).with_archived(archived))));
     });
     match done {
         Ok(skipped) => {
@@ -107,6 +113,12 @@ pub(crate) fn stream(
         }
         Err(error) => took(Err(failed(fail(error)))),
     }
+}
+
+/// Whether a session that was found is archived.
+fn is_archived(store: &SessionStore, meta: &SessionMeta) -> bool {
+    let marks = storage::marks(store, std::slice::from_ref(meta));
+    !marks.archived.is_empty()
 }
 
 /// `found` as a surface has it.
@@ -141,9 +153,10 @@ fn show<W: std::io::Write>(
         if wrote.is_err() || out.is_closed() {
             return;
         }
+        let archived = is_archived(store, &found.meta);
         wrote = match args.json {
-            true => objects(&found, running, out),
-            false => out.text(text(&found, running, first)),
+            true => objects(&found, running, archived, out),
+            false => out.text(text(&found, running, archived, first)),
         };
         first = false;
         if wrote.is_err() || out.is_closed() {
@@ -159,7 +172,7 @@ fn show<W: std::io::Write>(
 }
 
 /// A found session as a person reads it.
-fn text(found: &Found, running: &Running, first: bool) -> String {
+fn text(found: &Found, running: &Running, archived: bool, first: bool) -> String {
     let meta = &found.meta;
     let title = meta.title.as_deref().unwrap_or("Untitled session");
     let mut head = vec![printable(title), stamp(&meta.updated_at)];
@@ -169,6 +182,9 @@ fn text(found: &Found, running: &Running, first: bool) -> String {
             .filter(|status| !status.is_empty())
             .map(str::to_owned),
     );
+    if archived {
+        head.push("archived".to_owned());
+    }
     head.push(meta.id.to_string());
     let mut text = match first {
         true => String::new(),
@@ -201,6 +217,7 @@ struct Match<'a> {
     title: Option<&'a str>,
     cwd: &'a str,
     state: &'static str,
+    archived: bool,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     seq: Option<u64>,
@@ -211,6 +228,7 @@ struct Match<'a> {
 fn objects<W: std::io::Write>(
     found: &Found,
     running: &Running,
+    archived: bool,
     out: &mut Out<W>,
 ) -> Result<(), Fail> {
     let meta = &found.meta;
@@ -222,6 +240,7 @@ fn objects<W: std::io::Write>(
             title: meta.title.as_deref(),
             cwd: &meta.cwd,
             state: state(meta, running),
+            archived,
             kind: match line.kind {
                 Kind::Title => "title",
                 Kind::Prompt => "prompt",

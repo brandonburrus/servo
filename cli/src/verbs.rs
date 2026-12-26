@@ -47,6 +47,8 @@ pub(crate) enum Denial {
     Provider,
     SessionMove,
     SessionKeep,
+    SessionArchive,
+    SessionExport,
     SessionSearch,
     StorageTrim,
     Config,
@@ -119,6 +121,17 @@ impl Denial {
             Self::SessionKeep => Fail::new(
                 "servo session keep is not available from a bash tool call",
                 "ask a person which sessions to keep",
+            ),
+            Self::SessionArchive => Fail::new(
+                format!(
+                    "servo session {} is not available from a bash tool call",
+                    self.verbs().collect::<Vec<_>>().join("|")
+                ),
+                "ask a person which sessions to archive or bring back",
+            ),
+            Self::SessionExport => Fail::new(
+                "servo session export is not available from a bash tool call",
+                "ask a person to export the session",
             ),
             Self::SessionSearch => Fail::new(
                 "servo session search is not available from a bash tool call",
@@ -990,6 +1003,49 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[Value::Session, Value::Dir], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "export",
+        aliases: &[],
+        topic: HelpTopic::SessionExport,
+        access: denied(Denial::SessionExport),
+        parse: args::session_export,
+        help: args::SESSION_EXPORT_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[Value::Session],
+            &[
+                always(&["--out"], Value::File),
+                JSON,
+                switch(&["--thinking"]),
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "archive",
+        aliases: &[],
+        topic: HelpTopic::SessionArchive,
+        access: denied(Denial::SessionArchive),
+        parse: args::session_archive,
+        help: args::SESSION_ARCHIVE_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Session], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "unarchive",
+        aliases: &[],
+        topic: HelpTopic::SessionUnarchive,
+        access: denied(Denial::SessionArchive),
+        parse: args::session_unarchive,
+        help: args::SESSION_UNARCHIVE_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Archived], &[]),
     },
     Verb {
         parent: HelpTopic::Session,

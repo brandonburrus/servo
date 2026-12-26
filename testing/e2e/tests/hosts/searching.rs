@@ -116,3 +116,26 @@ fn a_prompt_of_another_session_is_used_again() {
     drop(terminal);
     home.stop_all();
 }
+
+/// It is out of the list, a search still opens it, and that brings it back.
+#[test]
+fn an_archived_session_is_brought_back_by_opening_it() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says(FOUND), says("A new one.")]);
+    let id = saved(&home, &mock);
+    let mut terminal = Terminal::open(home.path(), &mock, &["-p", "something else"]);
+    terminal.wait_for("A new one.");
+    terminal.type_at(&format!("/sessions archive {id}\r"));
+    terminal.wait_for("Archived. A search still finds it");
+    terminal.type_at("/sessions\r");
+    terminal.wait_for("something else");
+    terminal.wait_for("Open in this terminal");
+    assert!(!terminal.text().contains("Saved in"), "{}", terminal.text());
+    terminal.type_at("/each address");
+    terminal.wait_for(FOUND);
+    terminal.wait_for("Archived");
+    terminal.type_at("\r");
+    terminal.wait_for("This session is not archived any more");
+    drop(terminal);
+    home.stop_all();
+}

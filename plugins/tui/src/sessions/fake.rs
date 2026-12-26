@@ -1,14 +1,16 @@
 //! A library of sessions that a test has written down.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ForkOpts, Forked, FoundKind,
-    FoundLine, FoundSession, HistoryPage, Input, ListFilter, Listing, Opened, Preview, Result,
-    ResumeOpts, RunningSession, RunningState, SearchItem, SearchStream, SessionHandle, SessionId,
-    SessionLibrary, SessionMeta, SessionQuery, SessionStatus, Sessions, StoredList, Warning,
+    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ExportFormat, ExportRequest,
+    ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input, ListFilter, Listing,
+    Opened, Preview, Result, ResumeOpts, RunningSession, RunningState, SearchItem, SearchStream,
+    SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery, SessionStatus, Sessions,
+    StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest, Warning,
 };
 
 use crate::agents::fake::FakeTree;
@@ -20,6 +22,8 @@ pub(crate) struct FakeLibrary {
     pub(crate) stored: Mutex<Vec<SessionMeta>>,
     pub(crate) ended: Mutex<Vec<(SessionId, Ended)>>,
     pub(crate) unread: Mutex<usize>,
+    pub(crate) archived: Mutex<Vec<SessionId>>,
+    pub(crate) kept: Mutex<Vec<SessionId>>,
     /// The ones that run and can be looked at, and the logs of the ones that do not.
     pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
@@ -79,7 +83,12 @@ impl SessionLibrary for FakeLibrary {
                 .push(Warning::new("a log could not be read", ""));
         }
         let ended = self.ended.lock().expect("not poisoned").clone();
-        Ok(StoredList::new(listing).with_ended(ended))
+        let archived = self.archived.lock().expect("not poisoned").clone();
+        let kept = self.kept.lock().expect("not poisoned").clone();
+        Ok(StoredList::new(listing)
+            .with_ended(ended)
+            .with_archived(archived)
+            .with_kept(kept))
     }
 
     async fn mark_seen(&self, id: &SessionId) -> Result<()> {
@@ -96,6 +105,22 @@ impl SessionLibrary for FakeLibrary {
             meta.title = Some(name.to_owned());
         }
         Ok(name.to_owned())
+    }
+
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
+        self.does(format!("archived {id} {archived}"))?;
+        Ok(marked(&self.archived, id, archived))
+    }
+
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
+        let kind = match request.format {
+            ExportFormat::Json => "log",
+            _ => "page",
+        };
+        let thinking = if request.thinking { " thinking" } else { "" };
+        self.does(format!("exported {id} {kind}{thinking}"))?;
+        let file = request.file.unwrap_or_else(|| "a-title.md".into());
+        Ok(PathBuf::from("/exports").join(file))
     }
 
     async fn stop(&self, id: &SessionId) -> Result<()> {
@@ -136,6 +161,31 @@ impl SessionLibrary for FakeLibrary {
     }
 }
 
+/// Put `id` among `marked`, or take it out. Whether that changed anything.
+fn marked(marked: &Mutex<Vec<SessionId>>, id: &SessionId, is: bool) -> bool {
+    let mut marked = marked.lock().expect("not poisoned");
+    let was = marked.contains(id);
+    marked.retain(|other| other != id);
+    marked.extend(is.then(|| id.clone()));
+    was != is
+}
+
+#[async_trait]
+impl StorageAdmin for FakeLibrary {
+    async fn storage(&self) -> Result<StorageReport> {
+        Err(Error::Invalid("nothing is measured here".to_owned()))
+    }
+
+    async fn trim(&self, _: TrimRequest) -> Result<TrimReport> {
+        Err(Error::Invalid("nothing is trimmed here".to_owned()))
+    }
+
+    async fn keep(&self, id: &SessionId, kept: bool) -> Result<bool> {
+        self.does(format!("kept {id} {kept}"))?;
+        Ok(marked(&self.kept, id, kept))
+    }
+}
+
 /// It opens nothing.
 #[async_trait]
 impl Sessions for FakeLibrary {
@@ -148,7 +198,9 @@ impl Sessions for FakeLibrary {
     }
 
     async fn list(&self, _: ListFilter) -> Result<Listing> {
-        Ok(Listing::default())
+        let mut listing = Listing::default();
+        listing.entries = self.stored.lock().expect("not poisoned").clone();
+        Ok(listing)
     }
 
     fn models(&self) -> Vec<String> {

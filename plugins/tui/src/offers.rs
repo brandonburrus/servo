@@ -13,6 +13,7 @@ use servo_agent_sdk::{
     SwitchTo, Switched, WorktreeAdmin,
 };
 
+use crate::commands::stored;
 use crate::menu::{Candidate, Kind, Offered};
 
 /// The one question out at a time, and the line it was about.
@@ -94,7 +95,16 @@ pub(crate) fn ask(
     session: Arc<dyn SessionHandle>,
 ) -> BoxFuture<'static, Vec<Completion>> {
     Box::pin(async move {
-        let answering = async { command.completions(&args, &services, session).await };
+        let answering = async {
+            let offered = command.completions(&args, &services, Arc::clone(&session));
+            let offered = offered.await;
+            match services.host.library() {
+                Some(library) if command.name() == crate::commands::SESSIONS[0] => {
+                    stored::offers(&args, &services, &*library, &session.id(), offered).await
+                }
+                _ => offered,
+            }
+        };
         // A plugin's panic costs its list and not the surface.
         AssertUnwindSafe(answering)
             .catch_unwind()

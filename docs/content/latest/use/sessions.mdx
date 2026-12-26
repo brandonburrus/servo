@@ -1,6 +1,6 @@
 ---
 title: Managing Sessions
-description: "Go back to a conversation, switch between several, and fork, rename, move, or inspect them."
+description: "Go back to a conversation, switch between several, and fork, rename, move, export, archive, or inspect them."
 order: 10
 ---
 
@@ -246,6 +246,41 @@ Nothing on disk is moved. See
 [`servo session move`](/reference/commands/session/#servo-session-move-id-dir)
 for what carries over.
 
+## Export a session
+
+To show someone how a session went, write it to a file:
+
+```sh
+servo session export <id> --out flaky-test.md
+```
+
+The file has your messages, the replies, and each command with its output, as Markdown. Files you
+attached are only named. Inside Servo, `/sessions export` does the same for the session you are in and
+says where the file is.
+
+Servo removes the secrets it knows, such as your API keys. It cannot know every secret that a command
+printed, so read the file before you share it. The
+[reference](/reference/commands/session/#servo-session-export-id-options) says what else is in it, and
+how to export every event as JSON.
+
+## Archive a session
+
+Archive a session when you are done with it but may want to look something up later:
+
+```sh
+servo session archive <id>
+```
+
+It leaves your lists, and `servo -r` without an ID no longer picks it. Nothing is deleted, and a search
+still finds it. When you go on in it, it is back in the lists. Inside Servo, press `Ctrl+K` on a session
+in the `/sessions` list and choose `Archive`.
+
+To see what you archived:
+
+```sh
+servo session ls --all --archived
+```
+
 ## Fork a session
 
 A fork is a new session that copies another up to a finished turn. Use it to try
@@ -355,6 +390,8 @@ and output field.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn.
 - `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
   are in. The session you leave goes on running.
+- `servo session export <id>` writes a session as Markdown, and `servo session archive <id>` hides one
+  from the lists.
 - `/model` and `/effort` change the model for the conversation that follows.
 - `servo storage` shows what sessions take on disk, and `servo session keep <id>`
   protects one from the cleanup.

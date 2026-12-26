@@ -1,7 +1,7 @@
 //! What the `/sessions` screen waits on, polled by the surface's loop. Nothing is awaited in
 //! place: stopping a session can take as long as its process takes to end.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,8 +10,8 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    ConfigAdmin, Error, FrontendServices, Result, RunningSession, SearchItem, SearchStream,
-    SessionHandle, SessionId, SessionLibrary, SessionQuery, Warning, resume,
+    ConfigAdmin, Error, ExportRequest, FrontendServices, Result, RunningSession, SearchItem,
+    SearchStream, SessionHandle, SessionId, SessionLibrary, SessionQuery, Warning, resume,
 };
 
 use super::looking::{Look, Looking};
@@ -33,6 +33,12 @@ pub(crate) enum Told {
     },
     Renamed(Result<String>),
     Seen(Result<()>),
+    /// Whether its files are to be kept, and what came of it.
+    Kept(bool, Result<bool>),
+    /// The file that a session was written to.
+    Exported(Result<PathBuf>),
+    /// Whether it is to be archived, and what came of it.
+    Archived(bool, Result<bool>),
     Sent {
         id: SessionId,
         title: String,
@@ -170,6 +176,29 @@ impl Watch {
                 Box::pin(async move { Told::Renamed(library.rename(&id, &name).await) })
             }
             Ask::Seen(id) => Box::pin(async move { Told::Seen(library.mark_seen(&id).await) }),
+            Ask::Keep { id, kept } => {
+                let storage = shared.storage();
+                Box::pin(async move {
+                    let none = "this surface cannot say what stored sessions take";
+                    Told::Kept(
+                        kept,
+                        match storage {
+                            Some(storage) => storage.keep(&id, kept).await,
+                            None => Err(Error::Invalid(none.to_owned())),
+                        },
+                    )
+                })
+            }
+            Ask::Export(id) => {
+                Box::pin(
+                    async move { Told::Exported(library.export(&id, ExportRequest::new()).await) },
+                )
+            }
+            Ask::Archive { id, archived } => {
+                Box::pin(
+                    async move { Told::Archived(archived, library.archive(&id, archived).await) },
+                )
+            }
             Ask::Send(send) => {
                 let session = self.looking.session(&send.id);
                 Box::pin(sends(*send, session, library, Arc::clone(shared)))
@@ -368,9 +397,13 @@ async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
     let list = library.stored().await?;
     let sorted = tokio::task::spawn_blocking(move || {
         let mut project = Project::of(&dir);
+        let archived: BTreeSet<SessionId> = list.archived.into_iter().collect();
+        let kept: BTreeSet<SessionId> = list.kept.into_iter().collect();
         let entries = list.listing.entries.into_iter();
         let sessions = entries.map(|meta| Saved {
             here: project.has(&meta.cwd),
+            archived: archived.contains(&meta.id),
+            kept: kept.contains(&meta.id),
             meta,
         });
         Stored {

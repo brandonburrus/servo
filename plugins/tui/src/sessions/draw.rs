@@ -27,9 +27,14 @@ const AIRY: u16 = 14;
 /// The cells of a row below which the line of a session is left out, and then its time.
 const WITH_LINE: usize = 56;
 const WITH_TIME: usize = 28;
+/// And what is said ahead of the time.
+const WITH_TAIL: usize = 40;
 
 /// The cells between two columns.
 const BETWEEN: usize = 3;
+
+/// The cells between what is said of a session at the end of its row and the time.
+const TAIL: usize = 2;
 
 /// The most lines a notice takes.
 const NOTICE: usize = 3;
@@ -376,6 +381,8 @@ struct Columns {
     title: usize,
     line: usize,
     time: usize,
+    /// Whether there is room for what a row says ahead of its time.
+    tail: bool,
     /// What is searched for, to mark in them.
     words: Words,
 }
@@ -383,16 +390,17 @@ struct Columns {
 impl Columns {
     /// The columns of the rows of `screen` in `room` cells.
     fn of(screen: &Screen, room: usize) -> Self {
-        let widest = |text: fn(&Row, u64) -> String| {
-            let rows = screen.rows.iter();
-            rows.map(|row| list::cells(&text(row, screen.now_ms)))
-                .max()
-                .unwrap_or(0)
-        };
-        let time = match room >= WITH_TIME {
-            true => widest(Row::time),
-            false => 0,
-        };
+        let tail = room >= WITH_TAIL;
+        let widest = |cells: &dyn Fn(&Row) -> usize| screen.rows.iter().map(cells).max();
+        let time = widest(&|row| {
+            let tail = match row.tail() {
+                "" => 0,
+                _ if !tail => 0,
+                said => said.len() + TAIL,
+            };
+            tail + list::cells(&row.time(screen.now_ms))
+        });
+        let time = time.filter(|_| room >= WITH_TIME).unwrap_or(0);
         // The mark and the space after it.
         let room = room.saturating_sub(2);
         let rest = room.saturating_sub(time + usize::from(time > 0) * BETWEEN);
@@ -401,14 +409,18 @@ impl Columns {
                 title: rest,
                 line: 0,
                 time,
+                tail,
                 words: screen.words(),
             };
         }
-        let title = widest(|row, _| row.title.clone()).clamp(16, rest * 2 / 5);
+        let title = widest(&|row| list::cells(&row.title))
+            .unwrap_or(0)
+            .clamp(16, rest * 2 / 5);
         Self {
             title,
             line: rest - title - BETWEEN,
             time,
+            tail,
             words: screen.words(),
         }
     }
@@ -444,13 +456,15 @@ impl Columns {
             let line = list::fit(&row.line, self.line);
             left.push(Span::styled(line, palette.style(Role::Dim)));
         }
-        let right = match self.time {
-            0 => Vec::new(),
-            _ => vec![Span::styled(
-                row.time(screen.now_ms),
-                palette.style(Role::Dim),
-            )],
-        };
+        let mut right = Vec::new();
+        if self.tail && !row.tail().is_empty() {
+            let said = format!("{}{}", row.tail(), " ".repeat(TAIL));
+            right.push(Span::styled(said, palette.style(Role::Faint)));
+        }
+        if self.time > 0 {
+            let time = row.time(screen.now_ms);
+            right.push(Span::styled(time, palette.style(Role::Dim)));
+        }
         list::row(width, left, right, picked, palette)
     }
 }

@@ -99,6 +99,16 @@ impl SessionStore {
         (meta.id == *id).then(|| PathBuf::from(meta.cwd))
     }
 
+    /// What the index of session `id` says, without a look at its log.
+    pub(crate) fn index(&self, id: &SessionId) -> Option<SessionMeta> {
+        read_meta(&self.dir(id).ok()?).ok()
+    }
+
+    /// What a listing says of session `id`, which reads its log when it has no index.
+    pub(crate) fn listed(&self, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
+        listed_meta(&self.dir(id)?, id)
+    }
+
     /// Make a session directory and take its lock.
     ///
     /// No index entry is written here. A session becomes discoverable when its
@@ -438,6 +448,8 @@ impl SessionStore {
     /// directory holds, [`StoreError::NothingToResume`] says so, because "nothing
     /// stored" would be false.
     ///
+    /// An archived session is passed over too, and is resumed by its id.
+    ///
     /// Newest is decided from the logs, which are also what the listing
     /// sorts by. The index is a cache: a `meta.json` write that did not
     /// land leaves the entry older than the log behind it, and choosing on that
@@ -466,9 +478,11 @@ impl SessionStore {
         let (children, started): (Vec<_>, Vec<_>) = entries
             .into_iter()
             .partition(|meta| meta.parent_id.is_some());
+        let archived = crate::storage::marks(self, &started).archived;
         // The listing is already ordered by activity, and partitioning keeps
         // the relative order of the sessions a person started.
-        if let Some(newest) = started.into_iter().next() {
+        let mut started = started.into_iter();
+        if let Some(newest) = started.find(|meta| !archived.contains(&meta.id)) {
             return Ok((newest.id, skipped));
         }
         match skipped.into_iter().next() {
@@ -476,7 +490,7 @@ impl SessionStore {
             None => Err(StoreError::NothingToResume {
                 cwd: resume::checkout(Path::new(cwd))
                     .map_or_else(|| cwd.to_owned(), |root| root.display().to_string()),
-                only_children: !children.is_empty(),
+                only_children: !children.is_empty() && archived.is_empty(),
             }),
         }
     }

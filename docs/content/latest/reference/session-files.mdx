@@ -23,7 +23,7 @@ sessions/<ulid>/
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
   unsaved                # only with `servo run --no-session`: the run's first session id
-  storage.json           # what was trimmed to free disk space, and whether you keep it
+  storage.json           # what was trimmed to free disk space, whether you keep it, and when it was archived
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
   reviews/<req_id>.json  # what the permission reviewer was asked, without secrets
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
@@ -120,6 +120,12 @@ number in `outputs/` and in `jobs/` is replaced by a line that says so, because
 new files are numbered after it. `storage.json` records what was removed and
 whether you keep the session. The log, `meta.json`, and `blobs/` are never
 trimmed.
+
+`storage.json` also holds the time the session was
+[archived](/reference/commands/session/#servo-session-archive-id). The session counts as archived only
+while its log has nothing later than that.
+
+`/sessions export` writes to `$SERVO_HOME/exports/`, which no cleanup touches.
 
 Sizes are cached in `$SERVO_HOME/cache/storage.json`, which can be deleted.
 

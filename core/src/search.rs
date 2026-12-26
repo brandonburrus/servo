@@ -332,36 +332,18 @@ impl Member {
             lines.extend(self.matching(&event, query, redactions));
             Ok(())
         });
-        let corrupt = |reason| {
-            Some(StoreError::Corrupt {
-                path: path.clone(),
-                reason,
-            })
-        };
         match read {
             Ok(()) => Ok(lines),
             Err(LogReadError::Visitor(Stopped::Cancelled)) => Err(None),
-            Err(LogReadError::Visitor(Stopped::Damaged(reason))) => Err(corrupt(reason)),
             Err(LogReadError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Err(None),
-            Err(LogReadError::Io(source)) => Err(Some(StoreError::Io {
-                path: path.clone(),
-                source,
-            })),
-            Err(LogReadError::NewerLog {
-                schema_version,
-                written_by,
-            }) => Err(Some(StoreError::NewerLog {
-                schema_version,
-                written_by,
-            })),
-            Err(LogReadError::Link(_)) => Err(corrupt("it is a link".to_owned())),
-            Err(LogReadError::UnsupportedSchema { schema_version }) => Err(corrupt(format!(
-                "unsupported event schema version {schema_version}"
+            Err(error) => Err(Some(StoreError::of_log(
+                &path,
+                error,
+                |stopped| match stopped {
+                    Stopped::Damaged(reason) => reason,
+                    Stopped::Cancelled => "it was not read to its end".to_owned(),
+                },
             ))),
-            Err(LogReadError::Corrupt { line, reason }) => {
-                Err(corrupt(format!("line {line}: {reason}")))
-            }
-            Err(_) => Err(corrupt("it cannot be read".to_owned())),
         }
     }
 
@@ -425,13 +407,13 @@ fn said(payload: &EventPayload) -> Option<(Kind, Vec<String>)> {
     }
 }
 
-fn joined<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn joined<'a>(texts: impl Iterator<Item = &'a str>) -> String {
     texts.collect::<Vec<_>>().join("\n")
 }
 
 /// What was typed of a message whose log does not say: `text` without the files and the
 /// skills that came with it, each skill as the `/name` it was asked for with.
-fn typed_in(text: &str) -> String {
+pub(crate) fn typed_in(text: &str) -> String {
     let text = split_mentions(text).map_or_else(|| text.to_owned(), |(typed, _)| typed.into());
     let mut typed = String::new();
     let mut rest = text.as_str();
