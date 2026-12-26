@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
+use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
 use crate::manager::{
@@ -736,7 +737,7 @@ pub trait Frontend: Send + Sync + 'static {
 /// it reaches the model.
 ///
 /// A frontend builds none of its own; a command builds one with [`Page::text`],
-/// [`Page::parts`], or [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// [`Page::parts`], [`Page::table`], or [`Page::browser`]. The struct is `#[non_exhaustive]` so that a field added later does
 /// not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -763,6 +764,18 @@ impl Page {
         Self {
             title: title.into(),
             content: PageContent::Parts(parts),
+        }
+    }
+
+    /// A page to look through `browser` in, whose rows `source` answers for.
+    #[must_use]
+    pub fn browser(title: impl Into<String>, browser: Browser, source: impl BrowserSource) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Browser {
+                browser,
+                sheets: BrowserSheets::new(source),
+            },
         }
     }
 
@@ -801,9 +814,17 @@ pub enum PageContent {
         /// One line each, in the order given.
         rows: Vec<PageRow>,
     },
+    /// Rows to look through in several views, with what is behind the chosen one beside
+    /// them.
+    Browser {
+        browser: Browser,
+        /// What is behind the rows.
+        sheets: BrowserSheets,
+    },
 }
 
-/// One part of a page of [`PageContent::Parts`].
+/// One part of a page of [`PageContent::Parts`], or of what is behind a row of a
+/// [`PageContent::Browser`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -821,6 +842,123 @@ pub enum PagePart {
     Note { text: String },
     /// A line across the page.
     Rule,
+    /// What the parts after it are about.
+    Heading {
+        text: String,
+        /// What is said beside it, dimmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// One thing and what it is, its name in a column of its own.
+    Field {
+        name: String,
+        value: String,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// A command line, drawn as one the agent runs.
+    Command { text: String },
+    /// What a command printed, dimmed so that it stands apart from what is said of it.
+    Output { text: String },
+    /// How much of a whole something is, or when it was.
+    Bar {
+        name: String,
+        /// The filled stretches, each where it begins and how long it is, in thousandths
+        /// of the width.
+        fill: Vec<(u16, u16)>,
+        value: String,
+        tone: Role,
+    },
+    /// Words that lead to another row of the browser, to another sheet of this one, or to
+    /// a sheet of another row.
+    Link {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sheet: Option<Sheet>,
+    },
+    /// One record of the log, for a surface to lay out or to show as it is stored.
+    Record {
+        seq: u64,
+        /// Its type, such as `tool.finished`.
+        kind: String,
+        /// When it was written, as a clock shows it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        clock: String,
+        /// The line the log holds for it, or nothing when it holds none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        json: Option<String>,
+    },
+    /// Parts under a line of their own, which the person opens and closes.
+    Fold {
+        name: String,
+        /// The start of what is inside, for while it is closed.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preview: String,
+        /// What is said at the right of the line, such as a size.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        size: String,
+        /// Whether it is new, which is said beside its size.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new: bool,
+        /// Whether it starts open.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        parts: Vec<PagePart>,
+    },
+}
+
+fn prose() -> Role {
+    Role::Prose
+}
+
+impl PagePart {
+    /// Text with no marker.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            marker: None,
+        }
+    }
+
+    #[must_use]
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note { text: text.into() }
+    }
+
+    /// A heading that says nothing by its tone. A surface draws it apart from the text under
+    /// it.
+    #[must_use]
+    pub fn heading(text: impl Into<String>) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: None,
+            tone: Role::Prose,
+        }
+    }
+
+    /// A heading that says `note` beside it, in `tone`.
+    #[must_use]
+    pub fn heading_with(text: impl Into<String>, note: impl Into<String>, tone: Role) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: Some(note.into()),
+            tone,
+        }
+    }
+
+    #[must_use]
+    pub fn field(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Field {
+            name: name.into(),
+            value: value.into(),
+            tone: Role::Prose,
+        }
+    }
 }
 
 /// What opening a [`PageRow`] shows, as text drawn exactly as given.
@@ -1040,6 +1178,16 @@ pub trait SlashCommand: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// What this command adds to `/help` besides itself: a named list of things that a
+    /// person set up and can use through it, such as the agents of their own.
+    ///
+    /// `None`, the default, when it adds nothing. A section with no entries still shows,
+    /// with what [`HelpSection::empty`] says. A frontend that prints `/help` may leave it
+    /// out.
+    fn help_section(&self) -> Option<HelpSection> {
+        None
+    }
+
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
     ///
     /// One command runs at a time, so what the person sends waits until one that is slow
@@ -1068,8 +1216,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     }
 
     /// The ways to finish `args`, what is typed after the command's name, for a
-    /// frontend that lists them. A command that offers none, the default, has
-    /// its arguments typed in full.
+    /// frontend that lists them. `args` is empty when nothing is typed after the name
+    /// yet. A command that offers none, the default, has its arguments typed in full.
     ///
     /// Asked while the person types, so it only reads: what `services` would
     /// print, ask, or switch is not shown or done.
@@ -1092,8 +1240,128 @@ pub trait SlashCommand: Send + Sync + 'static {
     ) -> Result<()>;
 }
 
+/// What a command is for, which is what `/help` groups it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HelpTopic {
+    /// Starting, finding, naming, and leaving sessions.
+    Sessions,
+    /// The conversation the person is in.
+    Conversation,
+    /// The model, its provider, and its settings.
+    Model,
+    /// The files of the checkout, and git.
+    Files,
+    /// Agents, jobs, and whatever else goes on while the person does something else.
+    Background,
+    /// What may run, and what it can reach.
+    Permissions,
+    /// Settings, colours, keys, plugins, and Servo itself.
+    Setup,
+    /// None of these, including a topic from a newer peer.
+    #[serde(other)]
+    Other,
+}
+
+/// A named list that a command adds to `/help`. See [`SlashCommand::help_section`].
+///
+/// Every text of it may come from a file, so a frontend makes it safe to show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HelpSection {
+    /// What the entries are, capitalised and plural: `Agents`.
+    pub name: String,
+    /// A sentence or two on what they are and how to use one.
+    pub about: String,
+    /// Markdown shown when there are no entries: how to set the first one up.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub empty: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<HelpEntry>,
+}
+
+impl HelpSection {
+    #[must_use]
+    pub fn new(name: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            about: about.into(),
+            empty: String::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// What is shown in place of the entries when there are none.
+    #[must_use]
+    pub fn with_empty(mut self, empty: impl Into<String>) -> Self {
+        self.empty = empty.into();
+        self
+    }
+
+    #[must_use]
+    pub fn with_entries(mut self, entries: Vec<HelpEntry>) -> Self {
+        self.entries = entries;
+        self
+    }
+}
+
+/// One thing in a [`HelpSection`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HelpEntry {
+    pub name: String,
+    /// One line on what it is for.
+    pub summary: String,
+    /// What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<(String, String)>,
+    /// The Markdown it consists of, such as the instructions of an agent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// What choosing it writes in the prompt, for the person to finish and send.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub insert: String,
+}
+
+impl HelpEntry {
+    #[must_use]
+    pub fn new(name: impl Into<String>, summary: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            summary: summary.into(),
+            facts: Vec::new(),
+            text: String::new(),
+            insert: String::new(),
+        }
+    }
+
+    /// Add a fact below the ones it has.
+    #[must_use]
+    pub fn with_fact(mut self, label: impl Into<String>, says: impl Into<String>) -> Self {
+        self.facts.push((label.into(), says.into()));
+        self
+    }
+
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    /// What choosing it writes in the prompt.
+    #[must_use]
+    pub fn with_insert(mut self, insert: impl Into<String>) -> Self {
+        self.insert = insert.into();
+        self
+    }
+}
+
 /// How a slash command is registered: whether its names are fixed, what a listing
-/// calls it, and which side it is for.
+/// calls it, what it is about, and which side it is for.
 ///
 /// These are properties of the registration rather than of the command itself:
 /// a command's code answers what it does, while the plugin that installs it
@@ -1103,6 +1371,7 @@ pub trait SlashCommand: Send + Sync + 'static {
 pub struct SlashCommandOptions {
     yields: bool,
     kind: Option<String>,
+    topic: Option<HelpTopic>,
     for_surface: bool,
 }
 
@@ -1136,6 +1405,14 @@ impl SlashCommandOptions {
         self
     }
 
+    /// Say what the command is for, which is where `/help` lists it. One that says
+    /// nothing is listed under a heading for the rest.
+    #[must_use]
+    pub fn topic(mut self, topic: HelpTopic) -> Self {
+        self.topic = Some(topic);
+        self
+    }
+
     /// Say that this command acts on the surface it is typed in, such as its colours,
     /// its keys, the clipboard, or which session it shows.
     ///
@@ -1157,6 +1434,12 @@ impl SlashCommandOptions {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.kind.as_deref()
+    }
+
+    /// What the command is for, when its registration says.
+    #[must_use]
+    pub fn help_topic(&self) -> Option<HelpTopic> {
+        self.topic
     }
 
     /// Whether this command acts on the surface rather than on the session.
@@ -1212,6 +1495,26 @@ impl SlashCommandEntry {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.options.kind.as_deref()
+    }
+
+    /// What the command is for, when its registration says.
+    #[must_use]
+    pub fn help_topic(&self) -> Option<HelpTopic> {
+        self.options.topic
+    }
+
+    /// Everything a frontend's help says of the command, asked of it now.
+    #[must_use]
+    pub fn doc(&self) -> CommandDoc {
+        let aliases = self.command.aliases();
+        CommandDoc::new(self.command.name(), self.command.summary())
+            .with_usage(self.command.usage())
+            .with_kind(self.options.kind.clone())
+            .with_topic(self.options.topic)
+            .with_details(self.command.details())
+            .with_aliases(aliases.into_iter().map(ToOwned::to_owned).collect())
+            .with_subcommands(self.command.subcommands())
+            .with_section(self.command.help_section())
     }
 
     /// Whether this command acts on the surface rather than on the session.
@@ -1526,6 +1829,9 @@ pub struct CommandDoc {
     /// What kind of command it is, when it is not an ordinary one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// What it is for, which is where `/help` lists it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<HelpTopic>,
     /// One line, for the listing.
     pub summary: String,
     /// What it does in full, for `/help <name>`.
@@ -1537,6 +1843,9 @@ pub struct CommandDoc {
     /// The subcommands it takes, each documented like a command of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subcommands: Vec<CommandDoc>,
+    /// What it adds to `/help` besides itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<HelpSection>,
 }
 
 impl CommandDoc {
@@ -1548,10 +1857,12 @@ impl CommandDoc {
             name: name.into(),
             usage: String::new(),
             kind: None,
+            topic: None,
             summary: summary.into(),
             details: String::new(),
             aliases: Vec::new(),
             subcommands: Vec::new(),
+            section: None,
         }
     }
 
@@ -1566,6 +1877,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_kind(mut self, kind: Option<String>) -> Self {
         self.kind = kind;
+        self
+    }
+
+    /// What it is for, as [`SlashCommandEntry::help_topic`] gives it.
+    #[must_use]
+    pub fn with_topic(mut self, topic: Option<HelpTopic>) -> Self {
+        self.topic = topic;
         self
     }
 
@@ -1587,6 +1905,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_subcommands(mut self, subcommands: Vec<CommandDoc>) -> Self {
         self.subcommands = subcommands;
+        self
+    }
+
+    /// What it adds to `/help`, as [`SlashCommand::help_section`] gives it.
+    #[must_use]
+    pub fn with_section(mut self, section: Option<HelpSection>) -> Self {
+        self.section = section;
         self
     }
 

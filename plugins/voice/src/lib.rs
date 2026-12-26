@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
 };
 
 use command::VoiceCommand;
@@ -103,7 +103,9 @@ impl Plugin for VoicePlugin {
         // a process of its own that has none of them.
         registry.slash_command_with(
             Arc::new(VoiceCommand(Arc::clone(&setup))),
-            SlashCommandOptions::new().for_surface(),
+            SlashCommandOptions::new()
+                .topic(HelpTopic::Conversation)
+                .for_surface(),
         );
         registry.status(Arc::new(ModelStatus(Arc::clone(&setup))));
         registry.dictation(Arc::new(Voice::new(setup, launch)));

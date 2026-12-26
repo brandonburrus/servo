@@ -20,7 +20,7 @@ the topic that owns the contract you are changing.
 * [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The planned github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it.
-* [Agent visibility](visibility.md) - The planned /diff and /cost screens and the cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
+* [Agent visibility](visibility.md) - The /diff screen, and the planned /cost screen and the cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
 * [Permissions](permissions.md) - The permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Fork worktrees](fork-worktrees.md) - The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.

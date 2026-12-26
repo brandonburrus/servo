@@ -331,6 +331,72 @@ impl ReviewContext {
     }
 }
 
+/// What let a line run.
+///
+/// A line can hold commands that ran for different reasons. The last of these that holds for
+/// one of them is what let the line run, since the ones before it would not have been enough.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AllowedBy {
+    /// It only reads, or changes nothing but the session.
+    ReadOnly,
+    /// An `allow` entry in config covers it.
+    Entry,
+    /// The owner allowed it for the session.
+    Session,
+    /// No entry decides it, and the mode lets it run.
+    Mode,
+    /// It only edits the project's own files, and the edit can be undone.
+    ProjectEdit,
+    /// The reviewer of the mode `auto` let it run.
+    Reviewer,
+    /// The owner was asked, and said yes.
+    Owner,
+}
+
+/// Why a line was let run.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Allowance {
+    pub by: AllowedBy,
+    /// The mode the line was held against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<PermissionMode>,
+    /// The glob that covers it, for an entry or an answer for the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// The file that holds the entry or sets the mode, or `-c`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl Allowance {
+    #[must_use]
+    pub fn new(by: AllowedBy, mode: PermissionMode) -> Self {
+        Self {
+            by,
+            mode: Some(mode),
+            entry: None,
+            source: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_entry(mut self, entry: impl Into<String>) -> Self {
+        self.entry = Some(entry.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_source(mut self, source: Option<String>) -> Self {
+        self.source = source;
+        self
+    }
+}
+
 /// One command in a line, or one file it names, and what was decided about it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

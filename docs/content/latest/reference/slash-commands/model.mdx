@@ -52,7 +52,8 @@ or your config names. One that cannot be used shows why, such as a missing key.
 
 A switch applies between turns. To change models while a turn is running, interrupt it with
 `Esc` first. A switch also clears a stored reasoning-effort override when the new model does
-not support that level.
+not support that level. If the new model cannot read earlier thinking, Servo leaves it out
+and says so once; switching back sends it again.
 
 ## See also
 

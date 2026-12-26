@@ -168,6 +168,14 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if name == commands::DIFF
+            && let Some(view) = crate::diff::view_named(args)
+        {
+            let mut app = self.shared.app();
+            app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
         let searched = match args.trim().split_once(char::is_whitespace) {
             Some(("search", text)) => Some(text.trim()),
             None if args.trim() == "search" => Some(""),
@@ -215,6 +223,21 @@ impl Attended<'_> {
             let shared = Arc::clone(&self.shared);
             self.call(Kind::Command, |_| async move {
                 let ((), saw) = seen::watch(shared.keybinds(&args)).await;
+                Came::Ran(Ran::Finished {
+                    failure: None,
+                    saw,
+                    warned: false,
+                })
+            });
+            return;
+        }
+        // So is the help, which reads every command and runs none.
+        if name == commands::HELP && args.is_empty() {
+            self.begins(Job::command(line, name, false), None);
+            let shared = Arc::clone(&self.shared);
+            self.call(Kind::Command, |session| async move {
+                let shown = shared.help(|text| session.redact_text(text));
+                let ((), saw) = seen::watch(shown).await;
                 Came::Ran(Ran::Finished {
                     failure: None,
                     saw,

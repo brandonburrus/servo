@@ -19,7 +19,7 @@ use servo_agent_sdk::{
 };
 
 use crate::redact::Redactions;
-use crate::storage::top_of;
+use crate::storage::Family;
 use crate::store::{EVENTS_FILE, SessionStore, Skipped, StoreError};
 use words::Words;
 
@@ -206,16 +206,11 @@ fn units(
     only_here: bool,
 ) -> Result<(Vec<Unit>, Vec<Skipped>), StoreError> {
     let listed = store.list(None)?;
-    let stored: HashSet<SessionId> = listed.entries.iter().map(|meta| meta.id.clone()).collect();
-    let parents: HashMap<SessionId, SessionId> = listed
-        .entries
-        .iter()
-        .filter_map(|meta| Some((meta.id.clone(), meta.parent_id.clone()?)))
-        .collect();
+    let family = Family::of(&listed.entries);
     let mut agents: HashMap<SessionId, Vec<SessionMeta>> = HashMap::new();
     let mut tops = Vec::new();
     for meta in listed.entries {
-        let top = top_of(&meta.id, &parents, &stored);
+        let top = family.top(&meta.id);
         match top == meta.id {
             true => tops.push(meta),
             false => agents.entry(top).or_default().push(meta),

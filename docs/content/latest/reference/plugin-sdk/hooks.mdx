@@ -39,6 +39,7 @@ answer.
 | `SessionStartHook` | `hook_session_start` | `Continue` |
 | `SessionEndHook` | `hook_session_end` | `Continue` |
 | `TurnStartHook` | `hook_turn_start` | `Continue` or `Stop` |
+| `TurnEndHook` | `hook_turn_end` | `Continue` |
 | `UserMessageHook` | `hook_user_message` | `Continue`, optionally with new input, or `Stop` |
 | `ModelRequestHook` | `hook_model_request` | `Continue`, optionally with a new request, or `Stop` |
 | `ModelResponseHook` | `hook_model_response` | `Continue` |
@@ -80,11 +81,15 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `McpElicitation` | `mcp_elicitation` | When an MCP server asks the session to elicit input. |
 | `McpElicitationResult` | `mcp_elicitation_result` | After an MCP elicitation resolves. |
 
+A turn's `UserMessage` comes before its `TurnStart`. `TurnEndHook` gets the turn's id and
+how it ended, also for a turn that was stopped before it started, and `TurnEnd` handlers from
+config run after it.
+
 `UserMessageInput` holds the `input` and, in `from`, where it came from when it is not the
 owner's own. Never take one with `from` as something the owner asked for. In a `HookPayload`
 the same message has the `source` `outside` and that name in `name`.
 
-The first eight points have a typed trait. Every other point reaches only a
+The first eight points and `TurnEnd` have a typed trait. Every other point reaches only a
 `ConfiguredHook`, as an owned serializable `HookPayload` whose
 `hook_event_name` names the point.
 
@@ -100,7 +105,7 @@ A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
 `SessionCtx` gives `session()`, the handle a command in the same session gets
 when the host has one. From a hook, `spawn`, `start_child`, `context`,
-`context_text`, `edit_context`, and `ask_summarizer` work. The handle is
+`context_text`, `edit_context`, `log_warning`, and `ask_summarizer` work. The handle is
 `Arc<dyn SessionOps>`, which has no `ask` or other driving call.
 
 It also gives `warn(message, hint)`, which commits a `session.warning` event whose
@@ -141,6 +146,7 @@ Hooks can also reach these:
 | `fire_hook(payload)` | Fire another hook point from inside this hook and return its `HookOutcome`. |
 | `elicit(request)` | Ask the session to resolve an MCP elicitation. It is declined when there is no owner. |
 | `rejected_for_length()` | Whether the endpoint's last answer refused the request for being longer than the model's window. |
+| `storage()` | What the plugin may do about the [files it stores](#storing-files) for this session. |
 | `session_ending()` | In `SessionEnd`, whether the session is closing for good rather than a reload removing the plugin. |
 
 The remaining helpers are `plugin()`, `plugin_dir()`, `redact(text)`, and
@@ -163,6 +169,20 @@ session directory, which holds the log and the host's own files.
 `SessionHandle::dir` and `plugin_dir` name the same paths for a
 [command or slash command](/reference/plugin-sdk/frontends/#session-lifecycle-and-handles)
 . `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
+
+### Storing files
+
+A plugin whose files can grow lists them with `Manifest::with_extras`, and asks `storage()` before it writes more of them:
+
+| Answer | What to do |
+|---|---|
+| `StorageRoom::Free` | Write. |
+| `StorageRoom::Trim(bytes)` | The session is over its limit. Remove about this many bytes, the oldest first, and ask again. Ask again even when there was nothing to remove. |
+| `StorageRoom::Stop(reason)` | Write nothing for now. `reason` completes a sentence that ends in "because". |
+
+`storage()` measures files on disk, so call it inside
+`tokio::task::spawn_blocking`. It always answers `Free` when the host sets no
+limit, as in a unit test.
 
 `redact(text)` returns `text` with what the session's redaction boundary removes
 taken out: the session's secrets, and anything its redactor recognises as one.

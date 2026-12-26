@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FrontendServices, NoticeKind, ReasoningInfo, Result, SessionHandle, SlashCommand,
+    Completion, FrontendServices, NoticeKind, ReasoningInfo, Result, SessionHandle, SlashCommand,
 };
 
 use crate::turn::running;
@@ -31,10 +31,29 @@ impl SlashCommand for Effort {
     fn details(&self) -> &str {
         "Shows or sets the reasoning effort.\n\n\
          - With no argument, the current level and the levels the model supports\n\
+         - After a space, the prompt lists the levels the model supports\n\
          - With a level, switches, and remembers it for this provider and model\n\
          - A level the model does not support, or any level on a model that has none, changes nothing\n\
          - When nothing lists the model's levels, any is sent, and a warning says so\n\
          - Only between turns, so interrupt a running turn first"
+    }
+
+    async fn completions(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let info = session.reasoning();
+        let typed = args.trim().to_lowercase();
+        info.supported
+            .iter()
+            .filter(|level| level.to_lowercase().starts_with(&typed))
+            .map(|level| {
+                let current = info.effort.as_ref() == Some(level);
+                Completion::new(level, if current { "Current" } else { "" })
+            })
+            .collect()
     }
 
     async fn run(
