@@ -6,7 +6,8 @@
   [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
   instead. `M19` is now packages and editors.
 - Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
-  owner: how they are installed, pinned, approved, updated after a delay, and run.
+  owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
+  each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
 - Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F182`), which such packages expect. The owner approved
   the contract: `context` for the model to read, a `pre_turn_end` event that can keep a turn going, and `tool_input` at `tool_after`.
 - The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
