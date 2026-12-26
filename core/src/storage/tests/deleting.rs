@@ -91,7 +91,7 @@ fn what_is_written_down_is_not_there_any_more() {
         Deleting::resume(&home.store).expect("read").is_none(),
         "one at a time"
     );
-    assert_eq!(deleting.unfinished().expect("read"), [going.clone()]);
+    assert_eq!(deleting.unfinished().expect("read"), std::slice::from_ref(&going));
     for id in &going.sessions {
         deleting.take_out(id).expect("gone");
         deleting.take_out(id).expect("gone already");
