@@ -1,5 +1,31 @@
 {
   "$defs": {
+    "ActOnPage": {
+      "description": "Do something on a page that is [`ShowPage::open`]. It is answered once the command has\ndone it, and the page takes no other act until then.",
+      "properties": {
+        "action": {
+          "description": "The [`PageAction::id`].",
+          "type": "string"
+        },
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "description": "The [`BrowserRow::id`](crate::BrowserRow::id) of each row it is done to. For an\naction of the page it is the row the person was on, if any.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_id",
+        "action"
+      ],
+      "type": "object"
+    },
     "ActivityState": {
       "description": "Whether the session is at work, since when, and how its last turn ended.",
       "properties": {
@@ -675,6 +701,28 @@
       ],
       "type": "object"
     },
+    "AskOnPage": {
+      "description": "Ask something on a page that is [`ShowPage::open`].",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "previews": {
+          "description": "Whether [`PreviewAnswer`] has something for what is typed.",
+          "type": "boolean"
+        },
+        "question": {
+          "$ref": "#/$defs/PageQuestion"
+        }
+      },
+      "required": [
+        "page_id",
+        "question"
+      ],
+      "type": "object"
+    },
     "AskParams": {
       "description": "The parameters of [`METHOD_UI_ASK`].",
       "properties": {
@@ -824,10 +872,24 @@
     "Browser": {
       "description": "What a [`PageContent::Browser`](crate::PageContent::Browser) lists.\n\nRows are named by their place in `rows` everywhere: in [`BrowserRow::under`], in\n[`BrowserRow::within`], in a link, and to [`BrowserSource`].",
       "properties": {
+        "actions": {
+          "description": "What can be done on the page whatever row the person is on.",
+          "items": {
+            "$ref": "#/$defs/PageAction"
+          },
+          "type": "array"
+        },
         "columns": {
           "description": "What the cells of a row are, in order.",
           "items": {
             "$ref": "#/$defs/BrowserColumn"
+          },
+          "type": "array"
+        },
+        "empty": {
+          "description": "What the page says while it has no rows.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
           },
           "type": "array"
         },
@@ -904,6 +966,13 @@
     "BrowserRow": {
       "description": "One row.",
       "properties": {
+        "actions": {
+          "description": "What can be done to it, the most likely first.",
+          "items": {
+            "$ref": "#/$defs/PageAction"
+          },
+          "type": "array"
+        },
         "at": {
           "description": "When it was, as text beside its title.",
           "type": "string"
@@ -925,6 +994,14 @@
         "faded": {
           "description": "Whether it is a thing of the past, such as a step the model is no longer sent. The\ntext is in the background, and a line beside it joins it to the others like it.",
           "type": "boolean"
+        },
+        "follow": {
+          "description": "Whether what is behind it grows, such as the output of what still runs. It opens at\nthe end, and stays there when it is shown anew.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "What stays the same when the page is shown anew and the row is somewhere else, and\nwhat [`PageAct::rows`](crate::PageAct::rows) calls it. No two rows share one, but\nany number can have none.",
+          "type": "string"
         },
         "kind": {
           "$ref": "#/$defs/BrowserRowKind",
@@ -971,7 +1048,7 @@
           ]
         },
         "under": {
-          "description": "The [`Head`](BrowserRowKind::Head) row it belongs to.",
+          "description": "The [`Head`](BrowserRowKind::Head) or [`Label`](BrowserRowKind::Label) row it\nbelongs to.",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1023,6 +1100,11 @@
         {
           "const": "head",
           "description": "The rows [`under`](BrowserRow::under) it belong to it. Not counted.",
+          "type": "string"
+        },
+        {
+          "const": "label",
+          "description": "The name of the group of rows [`under`](BrowserRow::under) it, which is there while\nany of them is. The person goes past it, and it is not counted.",
           "type": "string"
         }
       ]
@@ -1097,6 +1179,34 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "ChangePage": {
+      "description": "Show another page in place of one that is [`ShowPage::open`], or close that one.",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShownContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it holds now. The command is done with the page when there is nothing."
+        },
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id"
+      ],
       "type": "object"
     },
     "ChildKind": {
@@ -4921,6 +5031,40 @@
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
       "type": "object"
     },
+    "ModelOffers": {
+      "description": "The models of every provider the config names, as one session sees them.",
+      "properties": {
+        "conversation_tokens": {
+          "description": "About how many tokens the conversation holds, which another model reads again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "current": {
+          "description": "The model the session asks now, as `provider/model`.",
+          "type": "string"
+        },
+        "default": {
+          "description": "The model new sessions start on, when one is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderOffers"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "current",
+        "conversation_tokens",
+        "providers"
+      ],
+      "type": "object"
+    },
     "ModelRole": {
       "description": "Which of the configured model roles a child asks, when its spec names no model.\n\nA role is the config's own: `model.summarizer` is the model for summarizing,\nand falls back to the default role when the config does not set one.",
       "oneOf": [
@@ -5125,6 +5269,275 @@
       },
       "type": "object"
     },
+    "Notifications": {
+      "description": "What the owner wants to be told of while they look elsewhere, and how.",
+      "properties": {
+        "error": {
+          "default": true,
+          "description": "Whether to tell them that a turn failed or was stopped.",
+          "type": "boolean"
+        },
+        "finished": {
+          "default": true,
+          "description": "Whether to tell them that their work is over.",
+          "type": "boolean"
+        },
+        "method": {
+          "$ref": "#/$defs/NotifyMethod",
+          "default": "auto",
+          "description": "How the terminal that shows a session says it."
+        },
+        "min_work_s": {
+          "default": 30,
+          "description": "How many seconds work without agents takes before its end is worth telling.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needs_you": {
+          "default": true,
+          "description": "Whether to tell them that something waits for them.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyMethod": {
+      "description": "How a terminal tells its owner about the session it shows.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "By a notification of the terminal's own where it is known to have them, and\notherwise by its bell.",
+          "type": "string"
+        },
+        {
+          "const": "bell",
+          "description": "By its bell.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "By nothing.",
+          "type": "string"
+        }
+      ]
+    },
+    "OfferedModel": {
+      "description": "One model a session could ask.",
+      "properties": {
+        "context_window": {
+          "description": "The most tokens a conversation may hold.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "effort": {
+          "description": "The level it would be asked for: the one last used with it, or its default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "efforts": {
+          "description": "The effort levels it takes. An empty list is a model that has none.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "featured": {
+          "description": "Whether to show it before anything is searched for.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The id a request names it by, without the provider.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "What it reads beside text, `image` and `pdf` among them, when that is known.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OfferedPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unusable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unusable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why this session cannot use it."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "OfferedPrice": {
+      "description": "What a model costs, in millionths of a dollar.",
+      "properties": {
+        "conversation_micros": {
+          "description": "For reading the conversation as it stands once, with nothing of it cached.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input_micros": {
+          "description": "For a million tokens of input.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_micros": {
+          "description": "For a million tokens of output.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_micros",
+        "output_micros",
+        "conversation_micros"
+      ],
+      "type": "object"
+    },
+    "OffersState": {
+      "description": "Where a provider's models come from, or why it cannot be used now.",
+      "oneOf": [
+        {
+          "description": "The provider's own list.",
+          "properties": {
+            "is": {
+              "const": "listed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The public catalog, which can name a model this key cannot use.",
+          "properties": {
+            "is": {
+              "const": "from_catalog",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only what the config names.",
+          "properties": {
+            "is": {
+              "const": "from_config",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "There is no key where the config says it is.",
+          "properties": {
+            "is": {
+              "const": "key_missing",
+              "type": "string"
+            },
+            "key": {
+              "description": "Where, such as `$OPENAI_API_KEY`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The provider refused the key.",
+          "properties": {
+            "is": {
+              "const": "key_refused",
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing answers at its address on this machine.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "is": {
+              "const": "not_running",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It could not be asked for another reason.",
+          "properties": {
+            "is": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "why"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "OnAsk": {
       "description": "What becomes of a question when nobody is there to answer it.",
       "oneOf": [
@@ -5188,6 +5601,159 @@
         "data"
       ],
       "type": "object"
+    },
+    "PageAction": {
+      "description": "One thing that can be done to a row, or on a page.\n\nThose of a page are in [`Browser::actions`](crate::Browser::actions) and those of a row\nin [`BrowserRow::actions`](crate::BrowserRow::actions).",
+      "properties": {
+        "id": {
+          "description": "What [`PageAct::action`] calls it.",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key that does it. One without a key is only in the list of all of them."
+        },
+        "label": {
+          "description": "What it does, in a word or two, such as `Stop`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "PageAnswer": {
+      "description": "The answer to a [`PageQuestion`].",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The choice, by its place.",
+          "properties": {
+            "chosen": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "chosen"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the field held, as typed. It can be empty.",
+          "properties": {
+            "typed": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "typed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PageAnswered": {
+      "description": "The answer to an [`AskOnPage`].",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Nothing when the person went back."
+        }
+      },
+      "type": "object"
+    },
+    "PageChoice": {
+      "description": "One answer to choose.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "description": "What there is to know of it, beside it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "PageField": {
+      "description": "A line to type in.",
+      "properties": {
+        "hint": {
+          "description": "What it says while it is empty.",
+          "type": "string"
+        },
+        "secret": {
+          "description": "Whether what is typed is not to be shown.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What it holds to begin with.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PageKey": {
+      "description": "A key that does a [`PageAction`].\n\nA row's action comes before one of the page with the same key, and either comes before\nwhat the surface does with a letter. The surface keeps `j`, `k`, `g` and `/`, and\n`Ctrl` with `C` and `K`: an action that asks for one of those has no key.",
+      "oneOf": [
+        {
+          "const": "enter",
+          "description": "Where there is no room for a row's details beside it, the first press shows them\nand the next one does this. A row that others are within is gone into instead.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The letter itself, without `Ctrl`.",
+          "properties": {
+            "letter": {
+              "maxLength": 1,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "letter"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The letter with `Ctrl`.",
+          "properties": {
+            "ctrl": {
+              "maxLength": 1,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "ctrl"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PagePart": {
       "description": "One part of a page of [`PageContent::Parts`], or of what is behind a row of a\n[`PageContent::Browser`].",
@@ -5493,6 +6059,66 @@
           "type": "object"
         }
       ]
+    },
+    "PageQuestion": {
+      "description": "Something to ask on a page.\n\nWith no title it is a small list beside the row the person is on, with one it is a box\nover the page, and with a [`path`](Self::path) it has the whole page, as one step of\nseveral. It has a field to type in, choices, or both, which answer it either way.",
+      "properties": {
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/PageChoice"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Why the last answer was not taken. To refuse one is to ask again with this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "The way to this step, such as `Permissions`, `Rules`, `Add a rule`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "default": 0,
+          "description": "The choice it opens on.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "What there is to know before answering.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "verb": {
+          "description": "What answering does, in a word, such as `Save`. The surface has its own when there\nis none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "PermissionAccess": {
       "description": "What would be done to a file.",
@@ -6117,6 +6743,17 @@
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
         },
+        "notifications": {
+          "$ref": "#/$defs/Notifications",
+          "default": {
+            "error": true,
+            "finished": true,
+            "method": "auto",
+            "min_work_s": 30,
+            "needs_you": true
+          },
+          "description": "What the person is told while they look elsewhere, and how. A host from before it\nhad this says nothing of it."
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
@@ -6131,6 +6768,24 @@
         "transcript",
         "submit_while_running",
         "editing_mode"
+      ],
+      "type": "object"
+    },
+    "PreviewAnswer": {
+      "description": "Read what a text comes to that is being typed in answer to an [`AskOnPage`].",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "text"
       ],
       "type": "object"
     },
@@ -6389,6 +7044,40 @@
       },
       "type": "object"
     },
+    "ProviderOffers": {
+      "description": "One provider and what it offers.",
+      "properties": {
+        "listed_at": {
+          "description": "When it last listed its models, in seconds since 1970.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "models": {
+          "description": "Its models, newest first where that is known.",
+          "items": {
+            "$ref": "#/$defs/OfferedModel"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "What the config calls it.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/OffersState"
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "models"
+      ],
+      "type": "object"
+    },
     "ProviderOpaque": {
       "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
     },
@@ -6601,6 +7290,17 @@
         "page_id",
         "row"
       ],
+      "type": "object"
+    },
+    "ReadModels": {
+      "description": "Read the models the session could ask, as\n[`SessionDriver::models`](crate::SessionDriver::models) does.",
+      "properties": {
+        "refresh": {
+          "default": false,
+          "description": "Whether to ask every provider again.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "ReapOutcome": {
@@ -7196,6 +7896,24 @@
       ],
       "type": "object"
     },
+    "SayOnPage": {
+      "description": "Say something on a page that is [`ShowPage::open`].",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "text"
+      ],
+      "type": "object"
+    },
     "SendInput": {
       "description": "Send a message as a turn of its own.",
       "properties": {
@@ -7443,6 +8161,11 @@
           "const": "review_body",
           "description": "The same, exactly as it is kept.",
           "type": "string"
+        },
+        {
+          "const": "whole",
+          "description": "What has the whole page once the row is opened, when that is more than its details.",
+          "type": "string"
         }
       ]
     },
@@ -7463,6 +8186,10 @@
       "properties": {
         "content": {
           "$ref": "#/$defs/ShownContent"
+        },
+        "open": {
+          "description": "Whether the command goes on while the page is up, and takes an [`ActOnPage`].",
+          "type": "boolean"
         },
         "page_id": {
           "description": "What [`ReadDetail`] names it by while it is open.",
@@ -8440,6 +9167,21 @@
       ],
       "type": "object"
     },
+    "Unusable": {
+      "description": "Why a session cannot use a model.",
+      "oneOf": [
+        {
+          "const": "no_tools",
+          "description": "It cannot call tools, and Servo does everything through one.",
+          "type": "string"
+        },
+        {
+          "const": "window_too_small",
+          "description": "The conversation is longer than its window.",
+          "type": "string"
+        }
+      ]
+    },
     "Usage": {
       "description": "Token counts reported by the provider.\n\n`input_tokens` is the whole prompt, whether or not any of it came from or went\ninto the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say\nhow much of it did, and are part of it rather than added to it.",
       "properties": {
@@ -8738,6 +9480,14 @@
         "$ref": "#/$defs/Moment"
       }
     },
+    "page.act": {
+      "params": {
+        "$ref": "#/$defs/ActOnPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "page.detail": {
       "params": {
         "$ref": "#/$defs/ReadDetail"
@@ -8752,6 +9502,14 @@
       },
       "reply": {
         "$ref": "#/$defs/FoundRows"
+      }
+    },
+    "page.preview": {
+      "params": {
+        "$ref": "#/$defs/PreviewAnswer"
+      },
+      "reply": {
+        "$ref": "#/$defs/DetailText"
       }
     },
     "piece": {
@@ -8813,6 +9571,14 @@
       },
       "reply": {
         "$ref": "#/$defs/Sent"
+      }
+    },
+    "session.models": {
+      "params": {
+        "$ref": "#/$defs/ReadModels"
+      },
+      "reply": {
+        "$ref": "#/$defs/ModelOffers"
       }
     },
     "set": {
@@ -8895,6 +9661,24 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "ui.page.ask": {
+      "params": {
+        "$ref": "#/$defs/AskOnPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/PageAnswered"
+      }
+    },
+    "ui.page.say": {
+      "params": {
+        "$ref": "#/$defs/SayOnPage"
+      }
+    },
+    "ui.page.show": {
+      "params": {
+        "$ref": "#/$defs/ChangePage"
       }
     },
     "ui.pick": {

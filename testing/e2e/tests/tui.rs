@@ -24,6 +24,8 @@ use servo_agent_e2e::common::screen::Screen;
 mod auto;
 #[path = "tui/permissions.rs"]
 mod permissions;
+#[path = "tui/providers.rs"]
+mod providers;
 #[cfg(target_os = "linux")]
 #[path = "tui/voice.rs"]
 mod voice;
@@ -2518,6 +2520,10 @@ fn the_editor_has_the_terminals_own_cursor_and_the_mode_is_kept() {
     let own = surface.raw.find(OWN).expect("the shape is given back");
     let block = surface.raw.rfind(BLOCK).expect("and taken again");
     assert!(own < editor && editor < block, "{:?}", surface.raw);
+    // Nor is the editor sent reports of its focus.
+    let quiet = surface.raw.find(NO_FOCUS).expect("the reports are off");
+    let reports = surface.raw.rfind(FOCUS).expect("and on again");
+    assert!(quiet < editor && editor < reports, "{:?}", surface.raw);
     surface.type_at("u");
     surface.wait_for("a draft");
     surface.type_at("\u{3}");
@@ -3037,6 +3043,43 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Has the terminal report whether it is in front, and no longer.
+const FOCUS: &str = "\u{1b}[?1004h";
+const NO_FOCUS: &str = "\u{1b}[?1004l";
+
+/// The shell would print each report at its prompt.
+#[test]
+fn a_panic_and_the_end_turn_the_reports_of_focus_off() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let home = scratch.path();
+    // The command panics in this process, and not in the session's.
+    let mut surface = Surface::start_env("servo-fixture", home, home, &[], &mock, |command| {
+        command.env("FIXTURE_IN_PROCESS", "1");
+    });
+    surface.wait_until_ready();
+    surface.wait_for_paint(FOCUS);
+    assert!(!surface.raw.contains(NO_FOCUS));
+
+    // Caught, so the surface takes the terminal back.
+    surface.raw.clear();
+    surface.type_at("/fixture-thing panic\r");
+    surface.wait_for_paint(FOCUS);
+    let off = surface.raw.find(NO_FOCUS).expect("the panic turned it off");
+    let on = surface.raw.find(FOCUS).expect("it is on again");
+    assert!(off < on, "{:?}", surface.raw);
+    // It asks where the cursor is before it draws in full.
+    surface.wait_for_paint("\u{1b}[6n");
+    surface.type_at("\u{1b}[1;1R");
+    surface.wait_for("panicked");
+
+    surface.raw.clear();
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    surface.printed();
+    assert!(surface.raw.contains(NO_FOCUS), "{:?}", surface.raw);
 }
 
 /// A command that has a warning to give shows it as the surface shows every
@@ -4748,7 +4791,7 @@ fn held_lines_behind_session_commands_that_did_their_work_are_sent() {
     let lines = [
         "hello there",
         "/rename parser",
-        "/model",
+        "/model mock/scenario",
         "/effort",
         "say it",
     ];
@@ -5534,6 +5577,41 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
     let log = session_log(scratch.path());
     assert!(!log.contains("context.edit"));
     assert_eq!(log.matches("compaction failed").count(), 1, "{log}");
+}
+
+/// A turn that a refused request ended is one step of `/inspect` that says so, with what the
+/// provider said and what to do, and the warning of it is not a second one.
+#[test]
+fn inspect_says_why_a_turn_ended_early() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let refused = Reply {
+        status: Some(400),
+        text: None,
+        ..says("")
+    };
+    let mock = Mock::start(vec![refused]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("first question\r");
+    surface.wait_for("the model failed");
+    surface.type_at("/inspect\r");
+    surface.wait_for("✗ A failed request ended it here");
+    surface.type_at("\r");
+    surface.wait_for("How to go on");
+    let shown = surface.screen.text();
+    assert!(
+        shown.contains("Try 1") && shown.contains("gave up"),
+        "{shown}"
+    );
+    assert!(shown.contains("1 ended early"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_for("✗ A failed request ended it here");
+    assert!(!surface.screen.text().contains("▲"), "one row says it");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("ended it here");
+    surface.type_at("\u{3}");
+    // The last turn failed, and so does the program.
+    assert_eq!(surface.wait_for_exit(), 1);
 }
 
 /// A scripted reply that runs a command whose output is long enough to be worth

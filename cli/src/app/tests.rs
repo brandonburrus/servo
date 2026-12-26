@@ -1038,7 +1038,7 @@ fn a_model_switch_resolves_against_the_environment_startup_read() {
         .expect("the key came from the environment startup read");
     assert_eq!(choice.model, "gpt-5-mini");
     assert_eq!(choice.provider, "openai");
-    assert_eq!(choice.api, servo_agent_core::DEFAULT_API);
+    assert_eq!(choice.api, "responses");
 }
 
 /// A build with no encoder for the api the endpoint names says so and lists

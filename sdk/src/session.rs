@@ -753,6 +753,18 @@ pub trait SessionDriver: SessionOps {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    /// The models of every configured provider, for a person to choose from with
+    /// [`set_model`](Self::set_model).
+    ///
+    /// It answers from the lists that are kept, and only waits for a provider that was
+    /// never asked. With `refresh` every provider is asked again, which can unlock the
+    /// keychain. No provider that fails keeps the others from being offered.
+    async fn models(&self, refresh: bool) -> Result<crate::ModelOffers> {
+        let _ = refresh;
+        Err(crate::Error::Invalid(
+            "this session handle cannot list models".to_owned(),
+        ))
+    }
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///

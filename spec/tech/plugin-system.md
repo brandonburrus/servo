@@ -684,8 +684,8 @@ pub struct FrontendStart {
 ## Session API
 
 A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
-`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, and `StorageAdmin` are each
-optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`, and
+`ProviderAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
 slash command the same set, so a consumer depends on no capability it does not
 use.
 
@@ -836,6 +836,21 @@ pub trait StorageAdmin: Send + Sync + 'static {      // storage.md
     /// Keep a session and its agents from being trimmed, or stop; whether that changed anything.
     async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool>;
 }
+#[async_trait]
+pub trait ProviderAdmin: Send + Sync + 'static {     // provider-setup.md; no answer holds a key
+    async fn providers(&self) -> Result<Vec<ConfiguredProvider>>;
+    /// Whether no model is configured that a new session would ask.
+    async fn needs_setup(&self) -> Result<bool>;
+    /// The built-in providers, then those the public catalog knows.
+    async fn choices(&self) -> Result<ProviderChoices>;
+    /// Ask for the models, which also checks the key. Writes nothing.
+    async fn check(&self, setup: &ProviderSetup) -> Result<ProviderChecked>;
+    /// The config in one write, and the key to the keychain.
+    async fn add(&self, setup: &ProviderSetup) -> Result<ProviderAdded>;
+    async fn remove(&self, name: &str) -> Result<ProviderRemoved>;
+    async fn test(&self, name: &str) -> Result<String>;
+}
+
 pub struct TrimRequest {
     pub kinds: Vec<String>,                // empty: what the settings list
     pub older_than_days: Option<u64>,      // whatever the settings say about age and size
@@ -867,6 +882,7 @@ pub struct Presentation {
     pub transcript: TranscriptVerbosity,   // full or condensed working
     pub submit_while_running: SubmitWhileRunning, // what a line sent mid-turn does by default
     pub editing_mode: EditingMode,         // default or vim editing of the prompt field
+    pub notifications: Notifications,      // what the person is told while they look elsewhere, and how
 }
 
 pub struct Opened {
@@ -1048,6 +1064,9 @@ pub trait SessionDriver: SessionOps {
     /// The prompt the next request carries, with the size of each contribution and of
     /// the tool schema. Read from what the session published; defaults to an error.
     async fn system_prompt(&self) -> Result<PromptReport>;
+    /// The models of every configured provider, for `/model`. Answers from the kept lists;
+    /// `refresh` asks every provider again (provider-setup.md).
+    async fn models(&self, refresh: bool) -> Result<ModelOffers>;
     /// Every committed message with its size, its commands, and the records about it,
     /// each as the log's own line. Read from the committed events; defaults to an error.
     async fn inspect(&self) -> Result<Inspection>;

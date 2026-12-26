@@ -227,6 +227,11 @@ impl Desk {
     }
 
     fn with(start: FrontendStart) -> Self {
+        Self::over(start, None)
+    }
+
+    /// The same on a host that can set providers up.
+    pub(crate) fn over(start: FrontendStart, providers: Option<Arc<dyn ProviderAdmin>>) -> Self {
         let host = Arc::new(Host::default());
         let (typed, mut keys) = mpsc::unbounded_channel();
         let mut app = blank(&start, Keymap::default(), History::at(None));
@@ -234,10 +239,14 @@ impl Desk {
             app.cwd = "~/project".to_owned();
         }
         let signals = Arc::new(Signals::none());
+        let frontend = FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
+            .with_config(Arc::new(ThemeManager::new()));
         let shared = Arc::new(Shared::detached_with(
             app,
-            FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
-                .with_config(Arc::new(ThemeManager::new())),
+            match &providers {
+                Some(providers) => frontend.with_providers(Arc::clone(providers)),
+                None => frontend,
+            },
         ));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
         shared.read_with(Keyboard::reading(Some(keys)));
@@ -246,6 +255,7 @@ impl Desk {
             sessions: Arc::clone(&host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(&host) as Arc<dyn SessionControl>),
             surfaces: Some(Arc::clone(&host) as Arc<dyn SessionSurfaces>),
+            providers,
         };
         let running = tokio::spawn(crate::frontend::show(
             Arc::clone(&shared),
@@ -720,6 +730,48 @@ async fn lines_sent_before_a_start_that_fails_or_is_declined_are_kept_to_recall(
             "{name}"
         );
     }
+}
+
+/// The first throws the draft away, as it does in a session, and says what the next does.
+/// The host never answers here, so nothing else ends the start.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_a_start_that_does_not_end() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("hello");
+    desk.draft_is("hello").await;
+
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("Checking project trust, press Ctrl+C again to quit")
+        .await;
+    assert_eq!(desk.shared.app().input.text(), "");
+
+    // Somebody who goes on writing did not ask to leave.
+    desk.writes("more");
+    desk.until("said no longer", |desk| !desk.screen().contains("again"))
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.press(
+        KeyCode::Modifier(crossterm::event::ModifierKeyCode::LeftControl),
+        KeyModifiers::CONTROL,
+    );
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
+/// A draft that comes between, or anything else that takes the key, holds nobody.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_whatever_the_first_was_taken_for() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("one");
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.pastes("two");
+    desk.draft_is("two").await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
 }
 
 /// Somebody who leaves on purpose has let go of what they had sent.
@@ -1956,6 +2008,7 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
             sessions: Arc::clone(host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(host) as Arc<dyn SessionControl>),
             surfaces: None,
+            providers: None,
         };
         let nowhere = nowhere.clone();
         async move {

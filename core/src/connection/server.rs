@@ -17,9 +17,9 @@ use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind,
     CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage, ForAgent, Hello, History,
     INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL,
-    Phase, Place, PreviewAnswer, ReadData, ReadDetail, Reload, RunShell, RunSlash, Running,
-    SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State,
-    SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    Phase, Place, PreviewAnswer, ReadData, ReadDetail, ReadModels, Reload, RunShell, RunSlash,
+    Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile,
+    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
@@ -1065,6 +1065,9 @@ impl Served {
             }
             ReadData::METHOD => self.run(id, params, |asked: ReadData| async move {
                 read_data(session, asked).await
+            }),
+            ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
+                session.models(asked.refresh).await
             }),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             Leave::METHOD => {

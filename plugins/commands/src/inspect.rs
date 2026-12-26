@@ -5,9 +5,12 @@ use servo_agent_sdk::{
     FrontendServices, NoticeKind, Page, PriceTable, Result, SessionHandle, SlashCommand,
 };
 
+mod beside;
 mod book;
 mod compaction;
+mod ending;
 mod figures;
+mod message;
 mod permissions;
 mod sheets;
 mod words;
