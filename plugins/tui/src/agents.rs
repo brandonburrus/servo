@@ -292,7 +292,7 @@ impl Screen {
         while let Some(ask) = asks.pop() {
             let got = match ask {
                 browser::Ask::Sheet(row, sheet) => {
-                    browser::Got::Sheet(row, sheet, self.listed.read(row, sheet))
+                    browser::Got::Sheet(row, sheet, browser::Read::of(self.listed.read(row, sheet)))
                 }
                 browser::Ask::Find(text) => {
                     let rows = self.listed.find(&text);

@@ -230,6 +230,7 @@ one:
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
 - `diff.rs`: the `/diff` screen. `diff/watch.rs` asks the session, `diff/text.rs` makes the
   lines of a file, and `diff/draw.rs` draws.
+- `changed.rs`: changed lines as `/diff` and a page both draw them.
 - `agents.rs`: the `/agents` screen, which has a `Pager` for its list and answers its own
   question. `agents/rows.rs`: the rows and details. `agents/start.rs`: starting a
   definition through the agents plugin's command. `agents/fake.rs`: a session whose agents, jobs

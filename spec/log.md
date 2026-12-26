@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- `/undo` shows the files a restore changes and their lines before it asks
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)), and `/worktree` is a page of the worktrees
+  ([worktree commands](tech/surfaces.md#worktree-commands)) (`S836`). The owner approved both as mocks, and three
+  additions to a page's parts: line counts on a heading, a changed file, and changed lines ([design](DESIGN.md#a-page-to-look-through)).
 - `/agents` and `/jobs` are pages to look through (`S858`, `S838`, [subagents](tech/subagents.md#the-owners-side),
   [plugin system](tech/plugin-system.md)). The owner approved the mock: agents are only in `/agents`, one at work has a
   purple diamond, definitions can be started from the list, and stopping asks with keeping it first.
@@ -27,8 +31,6 @@
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
   [editing from /inspect](tech/inspect-editing.md) had planned.
-- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
-  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.

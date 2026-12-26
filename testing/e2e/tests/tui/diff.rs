@@ -11,7 +11,7 @@ const TAB: &str = "\t";
 const CTRL_R: &str = "\u{12}";
 
 /// A project with a file of code in it, on a branch of its own.
-fn shop() -> Workspace {
+pub(super) fn shop() -> Workspace {
     let workspace = Workspace::repo();
     workspace.configure(&json!({"sandbox": {"mode": "none"}}));
     workspace.write(
@@ -25,7 +25,7 @@ fn shop() -> Workspace {
 }
 
 /// A surface over `workspace` in a terminal wide enough for a file beside the list.
-fn wide(workspace: &Workspace, mock: &Mock) -> Surface {
+pub(super) fn wide(workspace: &Workspace, mock: &Mock) -> Surface {
     if workspace.project.join(".git").exists() {
         workspace.succeeds(mock, &["trust", "grant"]);
     }
