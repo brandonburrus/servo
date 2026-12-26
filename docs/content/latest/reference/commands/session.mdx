@@ -83,7 +83,7 @@ branch switched since the session ran shows the new branch, and a session in a
 | `created_at`, `updated_at` | RFC 3339 UTC with millisecond precision. |
 | `parent_id` | Present for a session a plugin spawned. |
 | `depth` | Spawn depth: `0` for a session a person started. |
-| `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
+| `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), the `seq` of the last record it copied, and `workspace`, which says [where it works](/reference/session-files/#forks). |
 | `status` | The state in the session's index: `active`, `idle`, `interrupted`, or `error`. `running` says whether it is running now. |
 | `running` | Present while the session runs in a process of its own; see below. |
 | `branch` | The branch the session's directory is on now, read when you list. Absent when it is on none, such as a detached HEAD or a directory outside git. |
@@ -200,7 +200,7 @@ These options also work with `servo -r`:
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
 | `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
-| `--fork` | Continue in a copy, up to the latest finished turn, and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
 | `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
 | `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
 | `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
@@ -369,14 +369,18 @@ It exits as `servo run` would have:
 The outcome is read from the log, so the command also works after the session has ended, and
 it starts none.
 
-## `servo session fork <id> [--at <turn>]`
+## `servo session fork <id> [--at <turn>] [--here]`
 
-Copies a session up to the end of a finished turn into a new session in the same
-directory, and prints the new id and the command that resumes it:
+Copies a session up to the end of a finished turn into a new session with a git
+worktree and branch of its own, and prints where it works and the command that
+resumes it:
 
 ```text
 $ servo session fork 01J8 --at 2
 Forked 01J8Q2... at turn 2 into 01K3TA....
+Worktree: /home/you/.servo/worktrees/app/agents/quiet-otter-3f1
+Branch: agents/quiet-otter-3f1
+Files: as they are now
 Resume with: servo session resume 01K3TA...
 ```
 
@@ -385,6 +389,7 @@ Resume with: servo session resume 01K3TA...
   Without it, the fork ends on the latest turn that finished. A turn that was
   interrupted, failed, or was stopped by a plugin is a branch point too, and the
   output says how it ended.
+- `--here` makes the fork work in the source's directory, with no worktree.
 - The fork keeps everything the session recorded through that turn, including a
   model, effort, or context change made after it and before the next message.
   The turns after it are not part of the fork.
@@ -394,11 +399,36 @@ Resume with: servo session resume 01K3TA...
   stored replies, and saved command output), so it keeps working if the source
   is deleted. It does not inherit the source's background jobs.
 
+### Where a fork works
+
+The worktree goes [where every other one does](/reference/built-in-plugins/worktree/#where-a-worktree-goes),
+and the fork opens in the same subfolder of it that the source was in.
+
+- Its files are the source's as they are now, whichever turn you fork at. Staged,
+  unstaged, and untracked changes become one commit on the new branch. The source's
+  files, index, and stash stay as they are.
+- Files that git ignores, such as `node_modules` or `.env`, are not copied, and
+  submodules are empty.
+- The model is told once, with your next message, that it works in another folder.
+- `worktree_create` hooks are not asked.
+
+The fork works in the source's directory, and the command says why, when that
+directory is not in a git checkout, has no commit yet, or is in the middle of a merge
+or rebase, or when the [worktree plugin](/reference/built-in-plugins/worktree/) is off.
+If the source is open at the time, a note adds that both sessions edit the same files.
+
+If git fails to make the worktree, there is no fork: the command prints git's reason
+and exits non-zero. `--here` forks without one.
+
+### What cannot be forked
+
 `servo session fork` refuses, with exit 2, a session with no finished turn, a
 turn the session does not have (naming how many it has), a turn that has not
 finished, a session another session started, a session missing a file its log
 cites (unless Servo [removed it to free disk space](/reference/commands/storage/)), and a session from before saved outputs were named through `$SESSION`,
 which can be resumed but not forked.
+
+A command the model runs cannot fork a session.
 
 ## `servo session move <id> <dir>`
 
@@ -455,7 +485,7 @@ The command exits 2 and changes nothing when:
 
 A command the model runs cannot move a session.
 
-A fork works in the folder its source is in now, also when you fork at a turn
+A fork starts from the folder its source is in now, also when you fork at a turn
 from before the move. Moving is not activity, so it does not change which session
 `servo -r` opens.
 

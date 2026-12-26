@@ -126,10 +126,24 @@ Sizes are cached in `$SERVO_HOME/cache/storage.json`, which can be deleted.
 ## Forks
 
 A fork made by `servo session fork` is an ordinary session directory beside its
-source's, in the same working directory. Its `events.jsonl` is the source's log
+source's. Its `events.jsonl` is the source's log
 up to the turn it was cut at, with the first record, `session.created`, carrying
 the fork's own id and `forked_from` (the source's id, the turn, and the `seq` of
 the last record copied).
+
+`forked_from.workspace` says where the fork works:
+
+| Field | Meaning |
+|---|---|
+| `source` | The folder the source worked in. |
+| `worktree` | The top of the fork's own worktree. Absent, with the next two, when it has none. |
+| `branch` | The branch of that worktree. |
+| `start` | The commit the branch started at, which holds what was uncommitted in the source. |
+| `files` | `now`: a copy of the source's files as they were when the fork was made. `here`: none of its own, because it works in `source`. |
+
+A fork with a worktree also has a `session.moved` record, whose `to` is its folder.
+The ref `refs/servo/forks/<session>/start` in the repository keeps the starting commit.
+Forks made by earlier versions of Servo have no `workspace`.
 
 Every other record keeps its `seq` and `ts`, except that
 `tool.finished.output_path` and `shell.finished.output_path` name the fork's own

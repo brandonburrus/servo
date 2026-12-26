@@ -1648,12 +1648,13 @@ impl Sessions for Manager {
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
         // A fork copies files, which may be large, so it runs where a blocking
         // copy cannot stall the surface that asked for it.
-        self.on_blocking_pool("the fork", move |_| {
+        self.on_blocking_pool("the fork", move |manager| {
             let (store, _) = sessions::store().map_err(failed)?;
-            store
+            let source = store
                 .resolve(&opts.source)
-                .and_then(|source| store.fork(&source, opts.turn))
-                .map_err(|error| failed(sessions::fail(error)))
+                .map_err(|error| failed(sessions::fail(error)))?;
+            crate::forks::fork(&store, &source, opts.turn, opts.here, manager.given())
+                .map_err(failed)
         })
         .await
     }

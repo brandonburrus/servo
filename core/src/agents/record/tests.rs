@@ -305,6 +305,7 @@ fn where_an_agent_works_is_read_through_its_parents_later_moves() {
         [("/a", "/b"), ("/b", "/c")].map(|(from, to)| CommittedPayload::SessionMoved {
             from: from.to_owned(),
             to: to.to_owned(),
+            fork: None,
         }),
     )
     .enumerate()

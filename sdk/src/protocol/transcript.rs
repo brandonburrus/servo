@@ -14,8 +14,8 @@ pub const FOLDER_MOVED_NOTE: &str = "This session's folder changed";
 
 use crate::protocol::{
     ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
-    EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, SessionInfo,
-    SessionSnapshot, ShellRecord, ToolCall, TurnRecord, display_safe,
+    EventPayload, ForkWorkspace, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord,
+    SessionInfo, SessionSnapshot, ShellRecord, ToolCall, TurnRecord, display_safe,
 };
 
 /// One entry in the conversation. Tool results have no message id of their own:
@@ -61,6 +61,23 @@ impl Change {
     );
 }
 
+/// What the model of a fork is told beside its new folder: whose files it has, what they
+/// are, and what is not among them.
+fn told_of_fork(fork: &ForkWorkspace) -> String {
+    let source = safe_string(fork.source.clone());
+    let branch = fork.branch.clone().map_or_else(String::new, |branch| {
+        format!(", on branch {}", safe_string(branch))
+    });
+    format!(
+        " This session is a fork: a copy of the conversation in another session, which goes on \
+         in {source}. This folder is a git worktree of its own{branch}. Its files started as \
+         those in {source} were when the fork was made, which may not be how the conversation \
+         above left them. Files that git ignores were not copied, so dependencies may have to be \
+         installed again. Work only in this folder: where the conversation names a path below \
+         {source}, use the same path here."
+    )
+}
+
 /// A conversation folded from committed events.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transcript {
@@ -85,6 +102,9 @@ pub struct Transcript {
     /// is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     moved: Option<(String, String)>,
+    /// Where the session was put when it was made as a fork, until the model is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forked: Option<ForkWorkspace>,
     /// Interrupted replies waiting for results that may still arrive, as
     /// `(entry index, original blocks)`.
     #[serde(skip)]
@@ -115,6 +135,7 @@ impl Default for Transcript {
             answered: HashSet::new(),
             steered: BTreeSet::new(),
             moved: None,
+            forked: None,
             cut_short: Vec::new(),
             identified: 0,
             ids_hash: MESSAGE_IDS_HASH_SEED,
@@ -189,7 +210,10 @@ impl Transcript {
         let Some((from, to)) = self.moved.take() else {
             return;
         };
-        let content = format!("{FOLDER_MOVED_NOTE} from {from} to {to}.");
+        let mut content = format!("{FOLDER_MOVED_NOTE} from {from} to {to}.");
+        if let Some(fork) = self.forked.take() {
+            content.push_str(&told_of_fork(&fork));
+        }
         self.push_entry(None, Message::Developer { content });
         change.appended += 1;
     }
@@ -353,7 +377,7 @@ impl Transcript {
                     change.session_changed = true;
                 }
             }
-            EventPayload::SessionMoved { from, to } => {
+            EventPayload::SessionMoved { from, to, fork } => {
                 if let Some(session) = self.session.as_mut() {
                     session.cwd = safe_string(to.clone());
                     change.session_changed = true;
@@ -365,6 +389,8 @@ impl Transcript {
                     .take()
                     .map_or_else(|| safe_string(from.clone()), |(known, _)| known);
                 let to = safe_string(to.clone());
+                // One that is moved on before its first message is a fork all the same.
+                self.forked = fork.clone().or(self.forked.take());
                 self.moved = (from != to).then_some((from, to));
             }
             EventPayload::UserMessage {

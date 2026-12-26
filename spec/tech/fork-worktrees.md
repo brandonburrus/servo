@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Fork worktrees
-description: "The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup."
+description: "The isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup."
 tags: [spec, tech, sessions, git]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,11 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. A fork gets its worktree and is told of it (`S21`); the files of an earlier turn, `take`, and cleanup are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
-`/fork` copies a conversation, but today the copy keeps editing the same files. This spec gives
-each fork files of its own, so two attempts at a problem can run side by side.
+`/fork` copies a conversation, and a copy that edited the same files would get in the way of its
+source. So each fork has files of its own, so two attempts at a problem can run side by side.
 [Sessions](sessions.md#forks) covers how the conversation is copied, which does not change.
 
 The owner approved the commands, flags, fields, and events below. A change to one goes back to the
@@ -38,8 +38,9 @@ servo session take <id> [--yes | --undo]
 - **`--here`** keeps the source's folder, as today. It cannot be combined with `--files turn`, which
   would rewrite files the source is using.
 - Both commands print the worktree, the branch, and which files it started with.
-- **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox. Today
-  `servo session fork` is allowed there, so this changes it.
+- **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox.
+- **`worktree_create` hooks are not asked**, as for the worktree of an agent. `servo session fork` has
+  no session to ask them in.
 
 **When a worktree cannot be made**, the fork works in place and says why: the folder is not a Git
 checkout, has no commit, is in the middle of a merge or rebase, or the `worktree` plugin is off.
@@ -176,8 +177,11 @@ first, and `take` says so when it names the branch.
 
 ## Records
 
-`forked_from`, on `session.created` and in `meta.json`, gains `workspace`: the source folder, the
-branch, the commit the fork started at, and `turn`, `now`, or `here`. `fork.taken`, in the fork's log,
+`forked_from`, on `session.created` and in `meta.json`, has `workspace`: `source`, the folder the source
+worked in; `worktree`, the root of the fork's own; `branch`; `start`, the commit the fork started at;
+and `files`, which is `turn` (planned), `now`, or `here`. A fork put in a worktree also logs
+`session.moved` with that record as `fork`, so its model is told in the same words after every resume, and
+a fork of it is told where that one works. Planned with `take`: `fork.taken`, in the fork's log,
 holds the snapshot that was taken, the target, and the files, and `fork.untaken` reverses it.
 
 ## Failure modes

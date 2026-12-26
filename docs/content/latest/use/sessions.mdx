@@ -46,8 +46,8 @@ servo -r "login test" -m openai/gpt-6.2-sol --effort high
 If the session is working, the permission mode changes at once. The model and the
 effort change when it is done.
 
-To try something else from where a session is, add `--fork`. Servo opens a copy and
-leaves the original as it was:
+To try something else from where a session is, add `--fork`. Servo opens a copy
+in a [worktree](/docs/use/worktrees/) of its own and leaves the original as it was:
 
 ```sh
 servo -r "login test" --fork
@@ -110,8 +110,8 @@ If several titles match, you pick from those. A session ID, or the start of one,
 list.
 
 `/fork` copies the session you are in up to its latest finished turn and
-switches to the copy. `/fork 2` keeps only the first two turns. Servo prints
-both IDs, so `/sessions` with the first one takes you back to the original.
+switches to the copy, which works in a worktree of its own. `/fork 2` keeps only the
+first two turns. Servo prints both IDs, so `/sessions` with the first one takes you back to the original.
 
 `/new` starts an empty session in the folder this one works in. Two sessions that
 work in one folder change the same files, so give the second one a
@@ -226,8 +226,26 @@ again. A pending question in the copy is marked cancelled. The original is
 untouched and can keep running.
 
 Checkpoints stay with the session that made them, so a fork starts without its
-source's checkpoints. A fork stays in the same directory, is marked as a fork,
-and resumes like any other session.
+source's checkpoints. A fork is marked as one in lists, and resumes like any other
+session.
+
+### The files a fork works on
+
+In a git repository, a fork gets a [worktree](/docs/use/worktrees/): a second checkout on
+a branch of its own. The original and the fork can then both change files without
+getting in each other's way. The fork starts with the files as they are now, with your
+uncommitted changes, and also when you fork at an earlier turn. The command prints the
+folder and the branch.
+
+Files that git ignores are not copied. If the project keeps its dependencies in such a
+folder, for example `node_modules`, install them again in the fork.
+
+To keep what the fork did, commit it there and merge its branch, as with any other
+branch. `servo worktree rm` removes a worktree you are done with.
+
+Add `--here` to work in the original's folder instead. Servo also does that when it
+cannot make a worktree, for example outside a git repository, and tells you why. Two
+sessions in one folder change the same files, so let only one of them work at a time.
 
 Only a session you started can be forked.
 
@@ -315,7 +333,8 @@ and output field.
   an ID or words from a title to choose one.
 - `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
-- `servo session fork <id> --at <turn>` branches from an earlier finished turn.
+- `servo session fork <id> --at <turn>` branches from an earlier finished turn, in a
+  worktree of its own.
 - `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
   are in. The session you leave goes on running.
 - `/model` and `/effort` change the model for the conversation that follows.

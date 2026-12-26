@@ -524,6 +524,8 @@ pub(crate) struct Manager {
     pub(crate) forked: Mutex<Vec<ForkOpts>>,
     /// What a fork answers with when it fails; `None` forks.
     pub(crate) fork_fails: Option<String>,
+    /// Where a fork says it works, and what else it says.
+    pub(crate) fork_place: Option<(servo_agent_sdk::protocol::ForkWorkspace, Vec<String>)>,
 }
 
 /// What a manager's next call hands back.
@@ -566,6 +568,7 @@ impl Manager {
             resumed: Mutex::new(Vec::new()),
             forked: Mutex::new(Vec::new()),
             fork_fails: None,
+            fork_place: None,
         }
     }
 
@@ -631,19 +634,22 @@ impl Sessions for Manager {
         if let Some(error) = &self.fork_fails {
             return Err(Error::Other(error.clone()));
         }
+        let (place, notes) = self.fork_place.clone().unzip();
         Ok(servo_agent_sdk::Forked::new(
             SessionId::new("forked"),
             servo_agent_sdk::ForkedFrom::new(
                 SessionId::new(opts.source),
                 opts.turn.unwrap_or(2),
                 9,
-            ),
+            )
+            .with_workspace(place),
             if opts.turn == Some(1) {
                 TurnReason::Interrupted
             } else {
                 TurnReason::Completed
             },
-        ))
+        )
+        .with_notes(notes.unwrap_or_default()))
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {

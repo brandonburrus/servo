@@ -351,6 +351,11 @@ and returns its id; it does not open it, so a frontend that wants to show the fo
 resumes it by that id. The source is read without its lock, so the session a
 frontend is showing can be forked.
 
+The new session gets a git worktree of its own, unless `ForkOpts::here` is set or none can
+be made. `Forked::from` holds a `ForkWorkspace` in its `workspace`, with the folder, the
+branch, and the commit it started at. `Forked::notes` holds what the person should read
+about it, such as why it shares its source's folder.
+
 `slash_commands` returns the commands of the plugins an open session loaded, which
 the terminal installs when it opens or switches sessions and after `/reload`. It
 defaults to `None`, which leaves the frontend's commands as they are.

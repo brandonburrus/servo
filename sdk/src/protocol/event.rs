@@ -10,8 +10,8 @@ use serde_json::{Map, Value};
 use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
-    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom,
-    HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkWorkspace,
+    ForkedFrom, HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
     PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
     QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
     ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
@@ -1258,6 +1258,9 @@ event_payload! {
         from: String,
         /// The folder it has now, absolute.
         to: String,
+        /// Where a fork went when it was made. Absent when the owner moved the session.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        fork: Option<ForkWorkspace>,
     },
     /// The session was started, or resumed, as one that may not write to its project, and a
     /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from

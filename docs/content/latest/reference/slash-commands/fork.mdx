@@ -1,13 +1,29 @@
 ---
 title: /fork
-description: "Copy the current session up to a finished turn into a new session and switch to it."
+description: "Copy the current session up to a finished turn into a new session with a git worktree of its own, and switch to it."
 order: 12
 ---
 
-`/fork` copies the session you are in up to the end of a finished turn, opens
-the copy, and switches to it. With no argument the copy ends on the latest turn
-that finished. Pass a number to end it on that turn instead, counting from 1 in
-the order the turns ran: `/fork 2` keeps the first two turns.
+`/fork [turn] [--here]` copies the session you are in up to the end of a finished
+turn, gives the copy a git worktree and branch of its own, and switches to it.
+
+| Argument | Meaning |
+|---|---|
+| `turn` | The turn the copy ends on, counted from 1 in the order the turns ran: `/fork 2` keeps the first two. Without it, the latest turn that finished. |
+| `--here` | Work in the same folder as this session, with no worktree. |
+
+## Where the copy works
+
+The new worktree has the files as they are now, whichever turn you name, with your
+uncommitted changes as one commit on its branch. Files that git ignores are not
+copied, so its dependencies may need installing again. Outside a git checkout, the copy works in this
+session's folder and says why. [Where a fork works](/reference/commands/session/#where-a-fork-works)
+has every case.
+
+To look at or remove the worktree later, use
+[`/worktree`](/reference/slash-commands/worktree/).
+
+## What the copy keeps
 
 After `/fork` and a space, the [completion list](/reference/configuration/keybinds/#completion)
 offers up to 100 finished turns, newest first, each with the start of its message. Type a
@@ -19,12 +35,16 @@ a model or effort switch or a compaction, and leaves out the turns after it.
 It starts with none of the source's [`/undo`](/reference/slash-commands/undo/)
 restore points, because those belong to the session they were made in. It keeps
 the source's permission mode and starts with none of the answers you gave for
-that session. The session you forked is not changed and keeps running. The line
-`/fork` prints names both sessions, and `/resume` with the original id switches back:
+that session.
+
+The session you forked is not changed and keeps running. The line `/fork` prints names
+both sessions, the worktree, and the branch, and `/resume` with the original id switches back:
 
 ```text
-Forked 01J8Q2... at turn 2 into 01K3TA...; /resume 01J8Q2... goes back to the source
+Forked 01J8Q2... at turn 2 into 01K3TA..., in /home/you/.servo/worktrees/app/agents/quiet-otter-3f1 on branch agents/quiet-otter-3f1; /resume 01J8Q2... goes back to the source
 ```
+
+## When it is refused
 
 `/fork` works while a turn is running. The copy ends on the latest turn that
 finished, and the running turn goes on in the original. It is refused for a session
@@ -35,4 +55,5 @@ switching.
 ## See also
 
 - [Slash commands](/reference/slash-commands/)
+- [`/worktree`](/reference/slash-commands/worktree/)
 - [Sessions](/docs/use/sessions/)

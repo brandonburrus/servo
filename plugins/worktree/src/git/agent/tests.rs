@@ -56,7 +56,7 @@ impl World {
         start(
             source,
             &self.root(),
-            label,
+            Owner::Agent(label),
             "ses_1",
             Scratch {
                 dir: scratch.path(),
@@ -794,7 +794,7 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
     let refusal = start(
         &world.repo,
         &world.root(),
-        Some("parser"),
+        Owner::Agent(Some("parser")),
         "ses_1",
         Scratch {
             dir: &world.base,
@@ -818,7 +818,7 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
     start(
         &world.repo,
         &world.root(),
-        Some("parser"),
+        Owner::Agent(Some("parser")),
         "not..a ref",
         Scratch {
             dir: scratch.path(),
@@ -848,7 +848,7 @@ fn a_link_among_the_refs_is_only_ever_followed_in_the_sandbox() {
     let refusal = start(
         &world.repo,
         &world.root(),
-        Some("parser"),
+        Owner::Agent(Some("parser")),
         "ses_1",
         Scratch {
             dir: scratch.path(),
@@ -1331,7 +1331,7 @@ fn an_unchanged_file_nobody_may_read_is_copied_as_git_has_it() {
         start(
             &world.repo,
             &world.root(),
-            Some("parser"),
+            Owner::Agent(Some("parser")),
             "ses_1",
             Scratch {
                 dir: scratch.path(),

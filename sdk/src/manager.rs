@@ -676,6 +676,8 @@ pub struct ForkOpts {
     /// The turn the fork ends on, counted from 1. `None` is the latest turn that
     /// finished.
     pub turn: Option<u32>,
+    /// Work in the source's folder, and make no worktree for the fork.
+    pub here: bool,
 }
 
 impl ForkOpts {
@@ -685,6 +687,7 @@ impl ForkOpts {
         Self {
             source: source.into(),
             turn: None,
+            here: false,
         }
     }
 
@@ -694,6 +697,8 @@ impl ForkOpts {
         self.turn = Some(turn);
         self
     }
+
+    with_fields!(with_here => here: bool);
 }
 
 /// A session copied from another one at a finished turn.
@@ -706,14 +711,23 @@ pub struct Forked {
     pub from: ForkedFrom,
     /// How the turn it ends on finished.
     pub reason: TurnReason,
+    /// What the person should know about its folder, such as why it has none of its own.
+    pub notes: Vec<String>,
 }
 
 impl Forked {
     /// The session `id` copied from `from`.
     #[must_use]
     pub fn new(id: SessionId, from: ForkedFrom, reason: TurnReason) -> Self {
-        Self { id, from, reason }
+        Self {
+            id,
+            from,
+            reason,
+            notes: Vec::new(),
+        }
     }
+
+    with_fields!(with_notes => notes: Vec<String>);
 }
 
 /// What a frontend opens sessions through.
@@ -748,14 +762,15 @@ pub trait Sessions: Send + Sync + 'static {
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
-    /// Copy a stored session up to a finished turn into a new one.
+    /// Copy a stored session up to a finished turn into a new one, with a git worktree of
+    /// its own unless [`ForkOpts::here`] is set or none can be made. Where it works is in
+    /// [`ForkedFrom::workspace`].
     ///
     /// The new session is stored, not opened: a frontend that wants to show it
     /// resumes it by the id it gets back. The source is read without its lock and
     /// never written, so a session that is running, this process's included, can
     /// be forked. A source another session started, a turn its log does not hold,
     /// and a turn that has not finished are refused.
-    ///
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     /// End a session and stop driving it.
     ///

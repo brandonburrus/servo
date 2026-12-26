@@ -324,16 +324,15 @@ reads both, so a surface in another process sends the same as one in the session
 
 ## Forks
 
-Today a fork shares its source's folder. [Fork worktrees](fork-worktrees.md) plans one of its own
-(`F8`).
-
-A fork is a new session copied from a stored one at a finished turn (`F7`). It is
-an ordinary session in its source's working directory, with its own directory,
+A fork is a new session copied from a stored one at a finished turn (`F7`). It works in a
+[git worktree of its own](fork-worktrees.md), or in its source's folder. It is
+an ordinary session with its own directory,
 log, and lock, and nothing about it is special-cased by a listing, a resume, or
 recovery, except that a resume reads as its children only the `child.spawned` records
-the fork wrote itself. `SessionStore::fork(source, turn)` makes one; `servo session fork` and
-`Sessions::fork` are that call, after the source prefix is resolved the way
-a resume resolves one.
+the fork wrote itself. `SessionStore::fork_placed(source, turn, place)` makes one, and asks
+`place` for its folder once nothing about the source can refuse it. `servo session fork`,
+`--fork`, and `Sessions::fork` all go through `forks::fork` in the CLI, which makes the
+worktree there, after the source prefix is resolved the way a resume resolves one.
 
 - **The cut.** Turns are counted from 1 by `turn.started`, because a turn id is
   minted from the counter message and request ids share and so is not a turn
@@ -349,7 +348,7 @@ a resume resolves one.
   running copies up to the question it is answering.
 - **A copy, not a reference.** The fork's log opens with the source's
   `session.created`, renamed to the fork's id and given `forked_from` {`session_id`,
-  `turn`, `seq`}; every other kept record is copied as it was, `seq` and `ts`
+  `turn`, `seq`, `workspace`}; every other kept record is copied as it was, `seq` and `ts`
   included, byte-for-byte from the source log, so key order, whitespace, and
   fields this build does not model all survive, the log stays gap-free and in
   time order, and `created_at` is when the conversation began. The only

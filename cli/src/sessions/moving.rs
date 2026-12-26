@@ -183,7 +183,7 @@ fn place_under(agent: &OpenSession, from: &str, to: &str) -> Option<String> {
         .iter()
         .rev()
         .find_map(|event| match &event.payload {
-            EventPayload::SessionMoved { from, to } => Some((from.clone(), to.clone())),
+            EventPayload::SessionMoved { from, to, .. } => Some((from.clone(), to.clone())),
             _ => None,
         });
     // The new folder can be inside the old one, where a moved agent still looks

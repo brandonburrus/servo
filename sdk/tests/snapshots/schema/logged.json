@@ -314,6 +314,17 @@
     {
       "type": "object",
       "properties": {
+        "fork": {
+          "description": "Where a fork went when it was made. Absent when the owner moved the session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from": {
           "description": "The folder it had, absolute.",
           "type": "string"
@@ -3354,6 +3365,60 @@
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
     },
+    "ForkWorkspace": {
+      "description": "Where a fork works, and what its files started as.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The branch of that worktree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "Which files it started with.",
+          "$ref": "#/$defs/ForkedFiles"
+        },
+        "source": {
+          "description": "The folder its source worked in, absolute.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The commit that branch started at.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "description": "The root of the git worktree that was made for it, absolute. The session itself\ncan work in a folder below it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "files"
+      ]
+    },
+    "ForkedFiles": {
+      "description": "Which files a fork started with.",
+      "oneOf": [
+        {
+          "description": "A copy of its source's as they were when the fork was made.",
+          "type": "string",
+          "const": "now"
+        },
+        {
+          "description": "None of its own: it works in its source's folder.",
+          "type": "string",
+          "const": "here"
+        }
+      ]
+    },
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "type": "object",
@@ -3373,6 +3438,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "workspace": {
+          "description": "Where the fork works and what its files started as. Absent for a fork made\nbefore Servo recorded it, and for an agent that began as a copy of its parent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
