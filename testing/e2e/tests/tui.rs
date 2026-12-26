@@ -4728,7 +4728,7 @@ fn held_lines_behind_session_commands_that_did_their_work_are_sent() {
     let lines = [
         "hello there",
         "/rename parser",
-        "/model",
+        "/model mock/scenario",
         "/effort",
         "say it",
     ];
