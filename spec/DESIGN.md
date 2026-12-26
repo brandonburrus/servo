@@ -203,7 +203,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
-| `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
+| `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt, and the name of an agent on the help screen |
 | `Shell` | `#ff9d2e` | `#9e4700` | the typed leading `!` of a shell line, its border and send control, and a `!` in inline code |
 | `Band` | `#231f29` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#2f293a` | `#efe5cd` | the fill under the completion cursor |
@@ -1300,81 +1300,74 @@ at the size of the band, so the two read as one kind of object.
   is still named and no text is ever covered.
 - **It never reaches the model or the log.** A page is looked at and left.
 
-### `/help` listing
+### Help screen
 
-- **A table with no header.** One row per command: the name in the first cell,
-  typed exactly as it is typed — arguments included, `` `/resume [title | session-id]` ``
-  — and its summary in the second. The name takes the accent and the arguments
-  after it take the dim tone, so the column still reads as one clean list of what
-  to type while what comes after the name stays visibly optional. The header row is empty on purpose — a command
-  and its summary need no captions, and a header would be a row of chrome above a
-  list that explains itself — and an all-empty row is not drawn at all, so the
-  table starts at its first command.
-- **Headings say what each list is.** Ordinary commands, the ones no kind
-  names, sit under **Slash Commands**. Commands that name a kind follow under
-  the kind's name in the plural, and a **Shortcuts** section sits between those
-  command tables and **Skills**. Each heading is a bold line above its list,
-  with one blank line after it.
-- **A kind of command is a table of its own.** Commands that name a kind, such
-  as skills, follow the ones a build ships in their own table under the kind's
-  name in the plural, and the rows do not repeat the kind. Skills are last: their
-  **Skills** table sits at the very bottom of the listing, after every other
-  table. The list that opens as a command is typed marks them `[Skill]` instead,
-  since its rows are not grouped.
-- **Shortcuts sit between commands and skills.** The **Shortcuts** section is
-  a borderless, compact multi-column list of the common prompt gestures and
-  default keys — `@` for file mentions, `!` for shell commands, `/` for
-  commands and skills, and the edit, newline, completion, alternate submit,
-  output toggle, interrupt, cancel, prompt recall, and follow keys. It is not a
-  table: entries flow into three columns when the width affords them, two or
-  one when it does not, and wrap inside their column. Each key stays inline
-  code, drawn by what it means: `@` in `STEER` blue, `!` in `SHELL` orange, `/`
-  in the accent cyan, and a key chord with its key caps in `KEY` green and `+` and
-  `/` in `PROSE`, with its action in the ordinary tone beside it. Keys are the keymap's defaults; `/keybinds` shows and changes them.
-- **One row is one line.** A description that does not fit the terminal gives up
-  its end, ending in `…`, before the row wraps; an alias note is kept until it
-  would leave the description less than a dozen cells, and dropped then (`/help
-  <name>` still names it). An argument hint over thirty cells is shown as `[cmd]`
-  in the listing; `/help <name>` still spells the command's full usage. A terminal
-  with nothing to cut to leaves the table to wrap, as it does for any table.
-- **`/help` takes a name or a path.** `/help resume` answers for that command
-  alone: the spelling it is typed by as a heading, its summary, then the sentences
-  a row has no room for — what the arguments do, what it refuses — and the other
-  spellings it answers to. Those sentences are written as one short lead and then
-  a bullet for each fact, never as a paragraph. A path reaches a subcommand directly, with or without
-  its slashes (`/help jobs list`, `/help /jobs list`), and each word resolves
-  through the command before it, aliases included under that parent. A command
-  with subcommands lists them under **Subcommands** after its own details: one
-  row per subcommand with the parent path in its spelling (`/jobs list`), alias
-  notes carrying that path (`/jobs list`), the same grid and width fallback as
-  the listing, and the same `[cmd]` cap on a hint over thirty cells. An unknown
-  subcommand is reported under its parent path and points at `/help <parent>`; a
-  name nothing answers to is reported as a name this build does not have, and
-  the table is one keystroke away.
+- **`/help` alone is a screen** in the `/keybinds` box over the same band, `╭─╮` with no
+  title. It lists and explains; it runs nothing.
+- **The first row says where the person is**: `Help › Files and git › /worktree`, with ` › `
+  in `FAINT`, the last part bold in `PROSE`, and the ones before it in `DIM`. A `FAINT` rule
+  runs under it.
+- **Topics beside their commands.** The topics have 24 cells on the left: Sessions,
+  Conversation, Model, Files and git, Background work, Permissions, Setup, and Other for a
+  command that names none. After a blank row come what the person set up: Agents, then any
+  other kind of command, then Skills. A topic whose commands are all missing is left out.
+  The commands of the chosen topic are to the right of ` │ ` in `FAINT`, each a name and its
+  summary on one line, cut with `…`.
+- **What a topic is about is at the foot of the pane**, a sentence or two in `DIM` under a
+  `FAINT` rule. Conversation adds `@` in `STEER`, `!` in `SHELL` and `/` in `ACCENT`, each
+  with what it does. It gives way when fewer than four rows of the list would be left.
+- **Enter goes into a topic**: its commands on the left, and all that is known of the chosen
+  one on the right. That is its name in bold and its arguments in `DIM`, its summary, its other
+  names, its details, and a table of its subcommands. An agent has its facts (model, access,
+  commands, limits, skills, file) and its instructions instead. The names of commands and
+  skills are `ACCENT` and those of agents `PASTE`. Headings are bold in `STEER` with a
+  `FAINT` rule to the edge. Prose stops at 78 cells.
+- **Enter on a command closes the screen and writes it in the field**, with a space after it
+  when it takes arguments. A line that was there already stays, after it. Nothing is
+  sent. An agent writes `/agents start --agent <name> `.
+- **`/` searches everything**: commands, subcommands, other names, agents, skills, and the three
+  signs. What is typed follows a `/` in `STEER` under the path. A name that starts with it comes
+  first, then a name or another name that has it, then a summary, then the rest of the help. What
+  matched is reversed in `WARN`, in the list and in the help beside it. The bottom edge counts
+  them (`4 found`) in `FAINT`.
+- **Below 110 columns one list has the whole width.** The topics have the names of their commands
+  beside them in `DIM`, and Enter on a command shows its help in place of the list; Enter
+  there writes it.
+- **The chosen row is the picker's**: the `Selected` fill, and a bright left edge. The bottom edge
+  names the rows on screen (`1–20 of 34`) when the help is longer than its pane.
+- **Keys** are written, not read from the keymap, as on the `/keybinds` screen. Up, Down, `j`,
+  `k`, Home and End move; PageUp, PageDown and the transcript's scrolling keys scroll the
+  help; Right and Left go in and back; Esc goes back one step and then closes; Ctrl+C closes. The
+  wheel scrolls the help when it is over it, and otherwise moves the cursor.
+
+### What a command prints of itself
+
+- **`/help` takes a name or a path** and then prints. `/help resume` answers for that command
+  alone: the spelling it is typed by as a heading, its summary, then what the arguments do
+  and what it refuses, and the other spellings it answers to. Those sentences are written as one
+  short lead and then a bullet for each fact, never as a paragraph. A path reaches a subcommand
+  directly, with or without its slashes (`/help jobs list`, `/help /jobs list`), and each word
+  resolves through the command before it, aliases included under that parent. An unknown
+  subcommand is reported under its parent path and points at `/help <parent>`; a name nothing
+  answers to is reported as a name this build does not have.
+- **Subcommands are a table with no header.** A command with subcommands lists them under
+  **Subcommands** after its own details: one row each, with the parent path in its
+  spelling (`/jobs list`). The name takes the accent and the arguments after it the dim tone, so
+  the column reads as one clean list of what to type.
+- **One row is one line.** A description that does not fit the terminal gives up its end, ending
+  in `…`, before the row wraps. An alias is named at the end of the summary, backticked, and is
+  kept until it would leave the description less than a dozen cells. A hint over
+  thirty cells is shown as `[cmd]`.
+- **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` / `│` /
+  `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide as the widest cell in
+  it, and any room left over goes to the last column. The widest give way when the table is too wide
+  for the surface, so a cell wraps rather than running past the edge, and the row goes on
+  under the cell it broke in.
 - **A skill's own help is its metadata and files.** `/help <skill>` heads with
   the skill's spelling and description once, then its scope, path, full argument
   hint, and who may invoke it, and then its reference files (`./…`, the files a
   load would name, bounded and sorted). It does not repeat the description as
   detail.
-- **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
-  `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
-  `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered
-  is none of these, so it keeps its registered place after them rather than being
-  sorted among names this file does not own; skills follow everything, in their
-  own final table.
-- **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
-  `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
-  as the widest cell in it, measured once the whole table has been read, and any
-  room left over goes to the last column so the table spans the surface's body
-  from its left margin to the matching right margin. The widest give way when
-  the table is too wide for the surface, so a cell wraps rather than running past
-  the edge, and the row goes on under the cell it broke in — a summary too long
-  for the row continues in the summary's column instead of running back under the
-  names.
-- **An alias is named at the end of the summary**: ``Leave the surface (alias:
-  `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
-  the left column stays one clean list of what you can type; backticked, so it
-  still reads as something to type rather than as prose.
 - **What a command says is a sentence.** Everything a slash command prints is
   capitalised and ends without a full stop — *Model is currently set to
   `provider/model`* — because it is a line of the conversation, not a log line.
@@ -1654,6 +1647,8 @@ at the size of the band, so the two read as one kind of object.
   while it waits for a key; `Enter Move` and `Esc Keep` while it asks about a
   conflict), which are written rather than read from the keymap because they are not
   bindings.
+  The help screen does the same: `↑/↓ Move`, `Enter Open`, `/ Search`, `Esc Close`, with
+  `Enter Write in prompt` where it does that.
 - **The model leads.** The left side starts with the model in `PROSE`, and no
   state word joins it — a status word like `ready` would be the row's loudest
   claim while saying the least, and the surface's state is said on the sticky

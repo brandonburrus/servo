@@ -151,7 +151,10 @@ impl App {
         let normal = self.field().normal()?;
         let elsewhere = match self.front() {
             Front::Permission | Front::Question => true,
-            Front::Modal => matches!(self.shown(), Some(Shown::Keybinds { .. })),
+            Front::Modal => matches!(
+                self.shown(),
+                Some(Shown::Keybinds { .. } | Shown::Help { .. })
+            ),
             _ => false,
         };
         Some(match (elsewhere, normal) {

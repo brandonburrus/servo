@@ -25,7 +25,9 @@ mod turn;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result, SlashCommand};
+use servo_agent_sdk::{
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommand, SlashCommandOptions,
+};
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "commands";
@@ -51,8 +53,8 @@ impl Plugin for Commands {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        for command in builtins() {
-            registry.slash_command(command);
+        for (topic, command) in by_topic() {
+            registry.slash_command_with(command, SlashCommandOptions::new().topic(topic));
         }
         Ok(())
     }
@@ -62,23 +64,29 @@ impl Plugin for Commands {
     }
 }
 
-/// The commands this plugin contributes, in the order it registers them.
-fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+/// The commands this plugin contributes, in the order it registers them, each with where
+/// `/help` lists it.
+fn by_topic() -> Vec<(HelpTopic, Arc<dyn SlashCommand>)> {
     vec![
-        Arc::new(fork::Fork),
-        Arc::new(rename::Rename),
-        Arc::new(storage::Sessions),
-        Arc::new(model::Model),
-        Arc::new(system_prompt::SystemPrompt),
-        Arc::new(inspect::Inspect),
-        Arc::new(effort::Effort),
-        Arc::new(plugin::Plugin),
-        Arc::new(permissions::Permissions),
-        Arc::new(sandbox::Sandbox),
-        Arc::new(storage::Storage),
-        Arc::new(config::Config),
-        Arc::new(reload::Reload),
+        (HelpTopic::Sessions, Arc::new(fork::Fork)),
+        (HelpTopic::Sessions, Arc::new(rename::Rename)),
+        (HelpTopic::Sessions, Arc::new(storage::Sessions)),
+        (HelpTopic::Model, Arc::new(model::Model)),
+        (HelpTopic::Model, Arc::new(system_prompt::SystemPrompt)),
+        (HelpTopic::Conversation, Arc::new(inspect::Inspect)),
+        (HelpTopic::Model, Arc::new(effort::Effort)),
+        (HelpTopic::Setup, Arc::new(plugin::Plugin)),
+        (HelpTopic::Permissions, Arc::new(permissions::Permissions)),
+        (HelpTopic::Permissions, Arc::new(sandbox::Sandbox)),
+        (HelpTopic::Setup, Arc::new(storage::Storage)),
+        (HelpTopic::Setup, Arc::new(config::Config)),
+        (HelpTopic::Setup, Arc::new(reload::Reload)),
     ]
+}
+
+#[cfg(test)]
+fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+    by_topic().into_iter().map(|(_, command)| command).collect()
 }
 
 #[cfg(test)]

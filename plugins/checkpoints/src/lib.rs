@@ -22,7 +22,10 @@ mod undo;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Extra, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    Extra, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
+};
 
 use hooks::Shared;
 pub use settings::ID;
@@ -81,7 +84,10 @@ impl Plugin for Checkpoints {
             registry.register(hook);
         }
         registry.undo_check(Arc::new(hooks::Undoable));
-        registry.slash_command(Arc::new(Undo));
+        registry.slash_command_with(
+            Arc::new(Undo),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
         Ok(())
     }
 

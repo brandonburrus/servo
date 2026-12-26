@@ -24,6 +24,7 @@ mod error_hint;
 mod files;
 mod frontend;
 mod held;
+mod help;
 mod highlight;
 mod history;
 mod input;

@@ -163,6 +163,8 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/help` screen, when it is over the surface.
+    pub(crate) help: Option<&'a crate::help::Screen>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
@@ -360,6 +362,10 @@ impl<'a> From<&'a App> for View<'a> {
                 Some(Shown::Keybinds { editor, .. }) => Some(editor),
                 _ => None,
             },
+            help: match up {
+                Some(Shown::Help { screen, .. }) => Some(screen),
+                _ => None,
+            },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
             turn_ms: app.turn_ms,
@@ -532,6 +538,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     ])
     .split(area);
 
+    let screened = screened(view);
     draw_title(frame, layout[0], view);
     let mut settled = draw_transcript(frame, layout[1], view);
     settled.answer_top = modal.then_some(layout[5].y);
@@ -543,9 +550,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if asking {
         draw_startup(frame, layout[5], view, rows);
     } else if let Some(ask) = view.permission {
-        permission::draw(frame, layout[5], view, ask, rows, view.keybinds.is_none());
+        permission::draw(frame, layout[5], view, ask, rows, !screened);
     } else if questioning {
-        draw_question(frame, layout[5], view, rows, view.keybinds.is_none());
+        draw_question(frame, layout[5], view, rows, !screened);
     } else {
         draw_prompt(
             frame,
@@ -555,7 +562,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             // Under a list that came up in the middle of a line, that is still where
             // letters go.
             view.picker.is_none_or(|open| open.typing)
-                && view.keybinds.is_none()
+                && !screened
                 && view.agents.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
@@ -583,6 +590,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     {
         frame.set_cursor_position(caret);
     }
+    if let Some(screen) = view.help
+        && let Some(caret) = crate::help::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
     }
@@ -605,6 +617,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         crate::pager::draw(frame, band, open, view.palette);
     }
     settled
+}
+
+/// Whether a screen that a command opened has the band, and with it the keyboard.
+fn screened(view: &View<'_>) -> bool {
+    view.keybinds.is_some() || view.help.is_some()
 }
 
 /// One piece of a chrome row: the spans that are drawn or dropped together.
@@ -961,12 +978,50 @@ struct Hint {
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let keys = view.keys;
-    // The screen that lists the keys has its own, which are not bindings.
-    if let Some(editor) = view.keybinds {
-        let piece = |keys: &[&str], verb: &'static str| Hint {
-            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+    // These two screens have keys of their own, which are not bindings.
+    let piece = |keys: &[&str], verb: &'static str| Hint {
+        keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+        verb,
+    };
+    if let Some(screen) = view.help {
+        use crate::help::Mode;
+        let opens = |reads| match reads {
+            true => "Open",
+            false => "Write in prompt",
         };
+        let moves = || Some(piece(&["\u{2191}/\u{2193}"], "Move"));
+        let search = || Some(piece(&["/"], "Search"));
+        return match screen.mode() {
+            Mode::Topics { opens } => [
+                moves(),
+                opens.then(|| piece(&["Enter"], "Open")),
+                search(),
+                Some(piece(&["Esc"], "Close")),
+            ],
+            Mode::Items { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                search(),
+                Some(piece(&["Esc"], "All topics")),
+            ],
+            Mode::Search { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                Some(piece(&["Esc"], "Clear")),
+                None,
+            ],
+            Mode::Reading => [
+                Some(piece(&["Enter"], opens(false))),
+                search(),
+                Some(piece(&["Esc"], "Back")),
+                None,
+            ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(editor) = view.keybinds {
         return match editor.mode() {
             crate::keybinds::Mode::Browse => vec![
                 piece(&["Enter"], "Rebind"),
@@ -1818,7 +1873,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // it is not something to report as busy.
     let surface = view
         .activity
-        .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+        .filter(|_| view.picker.is_none() && view.page.is_none() && !screened(view));
     let reason = view
         .status
         .reason()
@@ -1899,7 +1954,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let screen = screened(view) || view.agents.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -5011,7 +5066,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 /// `cells` as rows of at most `width` cells each, keeping what each character is
 /// drawn in and breaking at a space when one can end a row. Every cell stays in
 /// order, so the rows join back to the input.
-fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
+pub(crate) fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
     wrap_cells_guarded(cells, width, 0)
 }
 

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
+  skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
 - [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
   that the session needs them, failed, or is done, with its own notification or the bell. The
   [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.

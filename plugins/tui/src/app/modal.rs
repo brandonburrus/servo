@@ -1,5 +1,5 @@
 //! What a command puts in front of the surface and waits for the person at: a list, an
-//! ask, a page, or the keybindings screen.
+//! ask, a page, the keybindings screen, or the help.
 //!
 //! The command runs beside the loop and reads no key. The loop gives a key to what is up,
 //! here, and the command hears what that came to through the channel it left. A channel
@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
+use crate::help;
 use crate::history::Walk;
 use crate::input::{Draft, Input};
 use crate::keybinds::{Editor, Outcome};
@@ -42,6 +43,12 @@ pub(crate) enum Shown {
         editor: Box<Editor>,
         /// A queued line opened it, under whatever the person is writing by now. It takes
         /// their keys from the first arrow on.
+        typing: bool,
+        heard: oneshot::Sender<()>,
+    },
+    Help {
+        screen: Box<help::Screen>,
+        /// As for the keybindings screen.
         typing: bool,
         heard: oneshot::Sender<()>,
     },
@@ -84,7 +91,7 @@ impl Shown {
             Self::List { heard, .. } => heard.is_closed(),
             Self::Ask { heard, .. } => heard.is_closed(),
             Self::Page { heard, .. } => heard.is_closed(),
-            Self::Keybinds { heard, .. } => heard.is_closed(),
+            Self::Keybinds { heard, .. } | Self::Help { heard, .. } => heard.is_closed(),
         }
     }
 }
@@ -175,7 +182,7 @@ impl App {
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::List { picker, .. }) => picker.resize(height),
             Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
-            Some(Shown::Ask { .. } | Shown::Page { .. }) | None => {}
+            Some(Shown::Ask { .. } | Shown::Page { .. } | Shown::Help { .. }) | None => {}
         }
     }
 
@@ -248,6 +255,30 @@ impl App {
                     Outcome::Stay => {}
                 }
             }
+            Shown::Help { screen, typing, .. } => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None if *typing => return self.write_beneath(key),
+                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                        *typing = false;
+                    }
+                    Some(KeyAction::PickerCancel) => {}
+                    Some(_) if *typing => return,
+                    _ => {}
+                }
+                // The `Enter` of a line that was being written is no answer to the screen.
+                if !settled && key.code == KeyCode::Enter {
+                    return;
+                }
+                match screen.key(keymap, key) {
+                    help::Outcome::Stay => {}
+                    help::Outcome::Close => self.close_read(),
+                    help::Outcome::Write(text) => {
+                        self.close_read();
+                        self.write_in_prompt(&text);
+                    }
+                }
+            }
         }
     }
 
@@ -292,11 +323,20 @@ impl App {
             Some(Shown::Page { heard, .. }) => {
                 let _ = heard.send(Reading::Closed);
             }
-            Some(Shown::Keybinds { heard, .. }) => {
+            Some(Shown::Keybinds { heard, .. } | Shown::Help { heard, .. }) => {
                 let _ = heard.send(());
             }
             _ => {}
         }
+    }
+
+    /// Write what the person chose to use in the field, for them to finish and send.
+    ///
+    /// Ahead of a line that is there already: a command starts its line, and what they
+    /// wrote is not lost.
+    fn write_in_prompt(&mut self, text: &str) {
+        self.input.prepend(text);
+        self.input.start_over();
     }
 
     /// Give the page that is up the `text` behind its `row`.
@@ -338,7 +378,10 @@ impl App {
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::Ask { .. }) => self.input.paste(text),
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
-            Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
+            Some(Shown::Keybinds { typing: true, .. } | Shown::Help { typing: true, .. }) => {
+                self.input.paste(text);
+            }
+            Some(Shown::Help { screen, .. }) => screen.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
             Some(Shown::List { .. } | Shown::Page { .. }) | None => {}
         }
@@ -366,6 +409,10 @@ impl App {
             }
             Shown::Keybinds { editor, .. } => {
                 editor.wheel(down);
+                Some(true)
+            }
+            Shown::Help { screen, .. } => {
+                screen.wheel(down, WHEEL, event.column);
                 Some(true)
             }
         }

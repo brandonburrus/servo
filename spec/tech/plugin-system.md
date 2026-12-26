@@ -523,6 +523,7 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn usage(&self) -> &str { "" }         // arguments, as /help writes them
     fn details(&self) -> &str { "" }       // full text for /help <name>
     fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() } // nested /help targets
+    fn help_section(&self) -> Option<HelpSection> { None }  // a list it adds to /help
     fn cancellable(&self) -> bool { false } // a person may cancel it while it runs
     fn echoed(&self) -> bool { true }       // its line is shown in the conversation
     async fn completions(&self, args: &str, services: &dyn FrontendServices,
@@ -532,7 +533,16 @@ pub trait SlashCommand: Send + Sync + 'static {
 }
 
 // Registered with Registry::slash_command_with(command, options).
-pub struct SlashCommandOptions { /* yielding: bool, kind: Option<String>, for_surface: bool */ }
+pub struct SlashCommandOptions { /* yielding: bool, kind: Option<String>, for_surface: bool, topic: Option<HelpTopic> */ }
+
+/// What /help groups a command by. A topic this build does not know is read as `Other`.
+pub enum HelpTopic { Sessions, Conversation, Model, Files, Background, Permissions, Setup, Other }
+
+/// Things a person set up and can use through a command, such as their own agents.
+pub struct HelpSection { pub name: String, pub about: String, pub empty: String, pub entries: Vec<HelpEntry> }
+pub struct HelpEntry { pub name: String, pub summary: String, pub facts: Vec<(String, String)>,
+                       pub text: String,     // the Markdown it consists of
+                       pub insert: String }  // what choosing it writes in the prompt
 
 pub trait ContextPolicy: Send + Sync {
     fn id(&self) -> &str;
