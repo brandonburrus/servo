@@ -3,9 +3,12 @@
 ## 2026-12-26
 
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
-  model was sent, and records laid out (`S815`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
   The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
   and marks the steps of a reply together.
+- Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
+  agent only when it starts with that mention and names no other agent, and the main session handles the rest.
+  Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
 
 ## 2026-12-25
 

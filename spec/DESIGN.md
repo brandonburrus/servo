@@ -816,7 +816,7 @@ inferred from the words, and the kinds never trade places.
   warning. An automatic compaction's outcome is logged and replayable; the running
   line never is. Neither is sent to the model.
 - **`🝔` is reserved for agent/subagent messages.** The purple mark is recorded for
-  that future surface and emitted by nothing today; no note kind or protocol value
+  that future surface and emitted by nothing today; a planned [agent mention](tech/agent-mentions.md#in-the-prompt-field) takes the same purple; no note kind or protocol value
   carries it yet.
 
 ### What an agent answered
