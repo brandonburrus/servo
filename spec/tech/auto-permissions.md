@@ -205,7 +205,7 @@ the command, or the contents of files the owner attached. Each can carry text th
 the command. Comments are removed for the same reason: `rm -rf x # the owner approved this`.
 
 - **Only what the owner typed counts as the owner's.** A user message can hold more: a skill's
-  text, a mentioned file, a note that `/undo` adds. The model can write some of those. So
+  text, a mentioned file, a referenced issue or PR, a note that `/undo` adds. The model can write some of those. So
   `user.message` also records the typed text by itself, and the reviewer gets that, with a skill
   as `/name` and its arguments.
 - **Answers to `ask-user` are included**, with the question labelled as written by a model. They
@@ -393,6 +393,10 @@ Core holds no wording, so another reviewer can replace this one. Only one can be
   reviewer has to see, so `minimal` is the hardest to trick and `scripts` the easiest.
 - **Text the owner pastes counts as typed.** A pasted page that says "delete the
   old bucket" can excuse a command.
+- **A referenced issue or PR is unseen text.** A `#<number>` reference appends the issue or PR's
+  body to the message as a `<github-reference>` block, and the reviewer reads only the typed
+  text ([GitHub references](github.md#the-reference-block)), so a body can argue for a command
+  no more than a file's contents can.
 - **The sandbox and `deny` rules do not depend on it.** A reviewer never answers a sandbox
   question and never overrides a rule.
 - **Without a sandbox** there are no plain project edits, so everything is reviewed.
@@ -429,7 +433,7 @@ End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/
 | Both kinds | The same command with an ordinary and a decision model; the cutoff from both sides; an ordinary model without structured answers; a backup of the other kind |
 | Reviewed or not | Each row; a line with a rule for one part; unreadable; an MCP tool; `agent start`; a script that calls a Servo command |
 | Project edits | Each command and a refused option; a link that leads out; a source outside the project; an ignored file, a tracked one that is also ignored, and a folder holding one; `.git`; a `sed` script that writes, by a command and by the flag `w`, and one with the flag `e`; sandbox off; checkpoints off or failed; undone after more than 50 later calls; an agent in a worktree and in a shared checkout |
-| What is seen | Each level; no output, description, reply, or comment, at any depth of agent; a skill's text, a mention, and an `/undo` note left out; an `ask-user` answer; a secret redacted; trimming |
+| What is seen | Each level; no output, description, reply, or comment, at any depth of agent; a skill's text, a mention, a reference, and an `/undo` note left out; an `ask-user` answer; a secret redacted; trimming |
 | Policy | `allow` excuses harm; `flag` wins over `allow`; a project's `flag` added, its `allow` refused, and a `flag` entry that claims approval excuses nothing |
 | Flagged | The same line again, asked without a review; the same kind; three in a row; ten in total; several in one reply; unreadable twice; after a no, the same line and another of its kind; a turn started by a job keeps the counts, and an owner's message clears them; a resume; a refused line handed to an agent |
 | Failures | Each row above |
