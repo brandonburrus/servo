@@ -1099,6 +1099,268 @@
       },
       "type": "object"
     },
+    "ChangeCause": {
+      "description": "What a file was changed by, as far as the session recorded it.",
+      "properties": {
+        "at_ms": {
+          "description": "When it was recorded, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "call": {
+          "description": "The call that made it. Absent for a change that no command of the session made.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What the command was for, in the model's words. Empty for a change that no command\nof the session made.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "at_ms"
+      ],
+      "type": "object"
+    },
+    "ChangeSet": {
+      "description": "Every file that differs in one view, as it was when the source looked.",
+      "properties": {
+        "about": {
+          "description": "What is compared, in one sentence for the person.",
+          "type": "string"
+        },
+        "files": {
+          "description": "In the order of their paths.",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "What else the person has to know to read them, such as a turn whose end was not\nseen.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "view": {
+          "$ref": "#/$defs/ChangeView"
+        }
+      },
+      "required": [
+        "view",
+        "about",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ChangeStatus": {
+      "description": "How a file differs.",
+      "oneOf": [
+        {
+          "enum": [
+            "added",
+            "modified",
+            "deleted"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "renamed",
+          "description": "It has another name, and may have other lines too.",
+          "type": "string"
+        }
+      ]
+    },
+    "ChangeView": {
+      "description": "Two states of the files that can be compared.",
+      "oneOf": [
+        {
+          "description": "From when the last turn started until it ended, or until now while it runs.",
+          "properties": {
+            "kind": {
+              "const": "turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From before the session's first turn until now.",
+          "properties": {
+            "kind": {
+              "const": "session",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From the last commit until now, new files included.",
+          "properties": {
+            "kind": {
+              "const": "uncommitted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From where this branch left the default branch until now.",
+          "properties": {
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What an agent did in the worktree it has of its own.",
+          "properties": {
+            "id": {
+              "description": "As the session names it, which is [`AgentInfo::id`](crate::AgentInfo::id).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ChangeViews": {
+      "description": "The states of the files that can be compared, in the order to offer them.",
+      "properties": {
+        "views": {
+          "items": {
+            "$ref": "#/$defs/ChangeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    },
+    "ChangedFile": {
+      "description": "One file that differs.\n\nNames that are not valid text have a replacement character where they are not.",
+      "properties": {
+        "causes": {
+          "description": "What changed it during the session, oldest first. Empty when nothing did. Absent\nwhen nothing recorded it.",
+          "items": {
+            "$ref": "#/$defs/ChangeCause"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "content": {
+          "description": "What the source reads its content by, before and after. Only the source knows what\nthey mean.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "type": "array"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a file that has no lines to count: a binary one, or a filtered one."
+        },
+        "filtered": {
+          "description": "Whether a git filter stands between the file and what git keeps of it, as for a\nfile in Git LFS. The filter is a program and is not run, so the two sides do not\ncompare.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Where it is, from the top of the checkout, or where it was when it is deleted.",
+          "type": "string"
+        },
+        "renamed_from": {
+          "description": "Where it was, when it has another name now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sizes": {
+          "description": "Its size in bytes before and after, where there is such a file and its size is\nknown.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/ChangeStatus"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "sizes",
+        "content"
+      ],
+      "type": "object"
+    },
     "ChildKind": {
       "description": "How a child session came to exist.",
       "oneOf": [
@@ -1719,6 +1981,27 @@
           "default": "system"
         }
       },
+      "type": "object"
+    },
+    "DiffLine": {
+      "description": "One line of a comparison.",
+      "properties": {
+        "side": {
+          "$ref": "#/$defs/LineSide"
+        },
+        "text": {
+          "description": "Without its line break, and otherwise as it is in the file.",
+          "type": "string"
+        },
+        "unended": {
+          "description": "Whether the file ends here without a line break.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "side",
+        "text"
+      ],
       "type": "object"
     },
     "DropQueued": {
@@ -4346,6 +4629,70 @@
       },
       "type": "object"
     },
+    "FileDiff": {
+      "description": "How one file differs.",
+      "oneOf": [
+        {
+          "description": "By these lines. None when only its name or its permissions changed.",
+          "properties": {
+            "hunks": {
+              "items": {
+                "$ref": "#/$defs/Hunk"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "hunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "hunks"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It has no lines to compare.",
+          "properties": {
+            "kind": {
+              "const": "binary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its [filter](ChangedFile::filtered) is not run.",
+          "properties": {
+            "kind": {
+              "const": "filtered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is longer than [`MOST_BYTES`], or more than [`MOST_LINES`] of it changed.",
+          "properties": {
+            "kind": {
+              "const": "too_large",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FindInPage": {
       "description": "Look for text in everything behind the rows of a browser.",
       "properties": {
@@ -4902,6 +5249,39 @@
       ],
       "type": "object"
     },
+    "Hunk": {
+      "description": "Lines that changed close to each other, with a few that did not around them.",
+      "properties": {
+        "after": {
+          "description": "The number of its first line in the newer file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "before": {
+          "description": "The number of its first line in the older file, counted from one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          },
+          "type": "array"
+        },
+        "under": {
+          "description": "The line the change is under, such as the head of a function. Empty when there is\nnone.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "lines"
+      ],
+      "type": "object"
+    },
     "Interrupt": {
       "description": "Stop the turn or command that is running. An idle session is unchanged.",
       "properties": {
@@ -4920,6 +5300,46 @@
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
       "type": "object"
+    },
+    "LineCounts": {
+      "description": "How many lines a file gained and lost.",
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "LineSide": {
+      "description": "Which side of a comparison a line is on.",
+      "oneOf": [
+        {
+          "const": "both",
+          "description": "Both, as context.",
+          "type": "string"
+        },
+        {
+          "const": "before",
+          "description": "Only the older one: the line is gone.",
+          "type": "string"
+        },
+        {
+          "const": "after",
+          "description": "Only the newer one: the line is new.",
+          "type": "string"
+        }
+      ]
     },
     "ModelOffers": {
       "description": "The models of every provider the config names, as one session sees them.",
@@ -6416,6 +6836,11 @@
           "$ref": "#/$defs/CommandLevel",
           "description": "How much of a command the surface shows by default."
         },
+        "diff_tint": {
+          "default": true,
+          "description": "Whether changed lines are filled with a color where they are shown.",
+          "type": "boolean"
+        },
         "editing_mode": {
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
@@ -6881,6 +7306,22 @@
       ],
       "type": "object"
     },
+    "ReadChangeViews": {
+      "description": "Read which states of the files can be compared now.",
+      "type": "object"
+    },
+    "ReadChanges": {
+      "description": "Read which files differ in one view, as they are now.",
+      "properties": {
+        "view": {
+          "$ref": "#/$defs/ChangeView"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
     "ReadData": {
       "description": "Read what a screen shows about the session, by the source's name.",
       "oneOf": [
@@ -6948,6 +7389,19 @@
       "required": [
         "page_id",
         "row"
+      ],
+      "type": "object"
+    },
+    "ReadFileChanges": {
+      "description": "Read how one file differs, as it was when the set it is from was made.",
+      "properties": {
+        "set": {
+          "$ref": "#/$defs/ChangeSet",
+          "description": "What [`ReadChanges`] answered, with no other file in it."
+        }
+      },
+      "required": [
+        "set"
       ],
       "type": "object"
     },
@@ -9020,6 +9474,30 @@
       },
       "reply": {
         "$ref": "#/$defs/StagedFile"
+      }
+    },
+    "changes": {
+      "params": {
+        "$ref": "#/$defs/ReadChanges"
+      },
+      "reply": {
+        "$ref": "#/$defs/ChangeSet"
+      }
+    },
+    "changes.file": {
+      "params": {
+        "$ref": "#/$defs/ReadFileChanges"
+      },
+      "reply": {
+        "$ref": "#/$defs/FileDiff"
+      }
+    },
+    "changes.views": {
+      "params": {
+        "$ref": "#/$defs/ReadChangeViews"
+      },
+      "reply": {
+        "$ref": "#/$defs/ChangeViews"
       }
     },
     "complete": {

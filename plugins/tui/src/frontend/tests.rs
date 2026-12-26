@@ -2819,6 +2819,7 @@ pub(super) fn attended_on<'a>(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        diff: crate::diff::Watch::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),

@@ -113,7 +113,7 @@ line to submit as if the person had typed it), `attachments` (files for the prom
 field, which wait there with nothing sent), `notice` (a line to show for as long as
 the frontend is open, whichever session it shows), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`,
-`submit_while_running`, `editing_mode`, and `notifications`, as the user's own config sets them), and `theme`, the
+`submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -417,7 +417,7 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, `submit_while_running`, `editing_mode`, and `notifications`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.

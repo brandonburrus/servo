@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 };
 
 use crate::git::Refusal;
-use crate::hooks::{OUTSIDE_LABEL, checkout_root};
+use crate::hooks::{OUTSIDE_LABEL, checkout_root, ended};
 use crate::settings::ID;
 use crate::shadow::{Kind, Row, Shadow, history_was_removed};
 use crate::summary::{self, Notes};
@@ -132,6 +132,7 @@ impl SlashCommand for Undo {
             );
             return Ok(());
         };
+        ended(&dir).await;
         let root = checkout_root(&session.cwd().unwrap_or_default());
         // Read from the filesystem rather than asked of git, as the plugin does
         // everywhere it looks at the checkout: a hostile repository's own

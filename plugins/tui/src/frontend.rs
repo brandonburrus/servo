@@ -279,6 +279,7 @@ async fn attend(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        diff: crate::diff::Watch::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
@@ -334,6 +335,8 @@ struct Attended<'a> {
     reply: Reply,
     /// What the open `/agents` screen is waiting on.
     agents: crate::agents::Watch,
+    /// What the open `/diff` screen is waiting on.
+    diff: crate::diff::Watch,
     /// What the open `/sessions` screen is waiting on.
     choosing: crate::sessions::Watch,
     /// What the command on the line is being asked about its arguments.
@@ -408,6 +411,7 @@ impl Attended<'_> {
                 continue;
             }
             self.agents.follow(&self.shared.app(), self.session);
+            self.diff.follow(&mut self.shared.app(), self.session);
             let library = self.shared.library();
             self.arrived |= self
                 .choosing
@@ -493,6 +497,9 @@ impl Attended<'_> {
                 () = self.shared.frame_asked() => self.arrived = true,
                 news = self.agents.next() => {
                     self.arrived |= self.agents.heard(&mut self.shared.app(), news);
+                }
+                news = self.diff.next() => {
+                    self.arrived |= crate::diff::heard(&mut self.shared.app(), news);
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
@@ -1772,6 +1779,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
     app.transcript = presentation.transcript;
     app.submit_while_running = presentation.submit_while_running;
     app.edit_as(presentation.editing_mode);
+    app.diff_tint = presentation.diff_tint;
     app.notifications = presentation.notifications;
 }
 

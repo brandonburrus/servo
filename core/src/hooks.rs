@@ -27,8 +27,8 @@ use servo_agent_sdk::{
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TransientPayload, TurnStartAnswer,
-    TurnStartInput, UserMessageAnswer, UserMessageInput, Warning,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TransientPayload, TurnEndAnswer,
+    TurnEndInput, TurnStartAnswer, TurnStartInput, UserMessageAnswer, UserMessageInput, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -757,6 +757,27 @@ impl HookChain {
             |_, answer| match answer {
                 TurnStartAnswer::Continue => Step::Continue,
                 TurnStartAnswer::Stop { reason, kind, hint } => Step::Stop { reason, kind, hint },
+                _ => Step::Continue,
+            },
+        )
+        .await
+        .1
+    }
+
+    /// Tell every hook at [`HookPoint::TurnEnd`], in order.
+    pub async fn run_turn_end(&self, input: TurnEndInput) -> Verdict {
+        self.drive(
+            HookPoint::TurnEnd,
+            input,
+            None,
+            |hook, input, ctx| {
+                let hook = hook
+                    .turn_end_hook()
+                    .expect("a TurnEnd entry holds a TurnEnd hook");
+                Box::pin(async move { hook.call(input, &ctx).await })
+            },
+            |_, answer| match answer {
+                TurnEndAnswer::Continue => Step::Continue,
                 _ => Step::Continue,
             },
         )

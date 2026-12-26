@@ -276,7 +276,8 @@ slash command and the `/` shortcut, never a command's outcome. Orange is a queue
 send and shell mode. Purple is a held paste.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
-selected completion row. The page itself is the theme's, and optional: `dark`,
+selected completion row. Only `/diff` has another, the tint of a changed line, which
+[its section](#the-diff-screen) describes. The page itself is the theme's, and optional: `dark`,
 `light` and both high-contrast themes paint one, `ansi` never does, and a user
 theme may. It is painted only where the terminal takes an exact tone, which is
 24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
@@ -1236,6 +1237,32 @@ the line already ran once and was stopped at a guarded file.
 - **It steps aside** for an approval request, a permission question, or an owner question and comes
   back as it was.
   The session behind it goes on being read.
+
+### The diff screen
+
+- **The `/keybinds` box over the same band**, `╭ Diff · 3 files · +5 -2 ─╮`, with `still running` in
+  `ACCENT` after the totals while the last turn runs. What the screen has to say, such as
+  `Files changed since you opened this  Ctrl+R shows them`, is a row under the breadcrumbs.
+- **Breadcrumbs first**: `Diff › Last turn › shop/totals.py › change 1 of 1`, `DIM` with the last
+  part in `PROSE`, over a rule. An agent's own copy is one more part.
+- **The views on one row**, the open one in `PROSE` and the others `DIM`, and under them one `DIM`
+  sentence with what is compared.
+- **The files by folder**, each folder a `FAINT` heading with a blank row before it. A row is the
+  status letter (`A`, `M`, `D`, `R`), the name, and the counts at the right. `A` is `USER`, `D` is `ALERT`,
+  and the others `DIM`. The row under the cursor has the selected fill.
+- **The file beside the list** from 110 columns up, behind a `FAINT` rule. It begins with the path and
+  its counts, then `Changed by` in `FAINT` with the command's description in `ACCENT` and the time.
+- **A line** has its number in `FAINT`, its sign, and its code. A removed line has the old number,
+  and an added one the new. Added and kept lines have syntax colors, and removed ones are `DIM`, so
+  what is there now reads first.
+- **The tint** fills an added line with 15% of `USER` over the page and a removed one with 15% of
+  `ALERT`. Prose on it still reads at 7:1 in every built-in theme. It is drawn only with exact tones,
+  and not with `tui.diff_tint: false`. The line under the cursor of an open file has the selected fill
+  in place of it.
+- **The status row teaches** `Enter Open`, `Tab View`, `/ Find`, `Esc Close` in the list, and
+  `[ ] Change`, `← → File`, `Esc Back to files` in a file.
+- **It steps aside for nothing but the question before leaving.** A question that waits behind it is one row
+  in `WARN` under the breadcrumbs, `? Servo asks: <what>  Close this screen to answer`.
 
 ### Page
 
