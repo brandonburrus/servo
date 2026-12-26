@@ -1371,8 +1371,8 @@ its rules hold here, with these of its own:
   `There is nothing here`.
 
 - **A changed file on a page** is a row of its own: `+`, `~`, or `✗`, the path, what becomes of it in
-  `DIM`, and its counts at the right, added in `USER` and removed in `ALERT`. A path that does not
-  fit loses its start. The totals stand at the end of the heading over them.
+  `DIM`, and then its counts, added in `USER` and removed in `ALERT`, each in a column of its own. A
+  path that does not fit is cut in its middle. The totals stand beside the heading over them.
 - **Changed lines on a page are drawn as in [`/diff`](#the-diff-screen)**, with the same numbers, code
   colours, and tint. In `/undo`, `-` is what goes away and `+` is what comes back.
 
