@@ -11,7 +11,9 @@ question, the answer box, the force-stop question, or the list of agents. This
 page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
-fixed.
+fixed, apart from the ones that [scroll everywhere](#scrolling-everywhere).
+
+The prompt can also be edited with vim commands. See [Vim editing](#vim-editing).
 
 ## Prompt
 
@@ -27,18 +29,95 @@ fixed.
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
 | `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all` or `manual`. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
+| `Alt+Up` | Open the next message to be sent [in the prompt](/reference/built-in-plugins/tui/#messages-that-wait), to change or drop it. On macOS, `Option+Up`. Your draft returns when you are done. Does nothing when no message waits. |
+| `Alt+Down` | Open the newest waiting message the same way. On macOS, `Option+Down`. |
+| `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |
+| `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
 | Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
-| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
+| `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise put back a waiting message that is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
+| `Ctrl+C` | Put back a waiting message that is open. Otherwise interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
 
 A key held with more modifiers than a binding names does what the nearest
 binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
 scrolls like `Shift+Up`. `Enter` is the exception: a modified `Enter` that is
 not listed above, such as `Ctrl+Shift+Enter`, does nothing.
+
+## Vim editing
+
+Vim editing gives the prompt an INSERT and a NORMAL mode. Turn it on in
+`~/.servo/config.json`, and it applies from the next session:
+
+```json
+{ "tui": { "editing_mode": "vim" } }
+```
+
+It works in the prompt, in a one-line answer a command asks for, and in the
+message field of a conversation opened from `/agents`. The answer to an
+[owner question](#owner-question) is edited as without it.
+
+The prompt starts in INSERT, where every key does what the [Prompt](#prompt)
+table says. `Esc` goes to NORMAL. The status row shows `INSERT` or `NORMAL`, and
+the cursor is a bar in INSERT and a block in NORMAL, on terminals that support
+cursor shapes.
+
+`Enter` sends the prompt in both modes. The prompt goes back to INSERT each time
+it is sent, cleared, or put back.
+
+### NORMAL commands
+
+| Keys | Action |
+|---|---|
+| `i` / `a` | Type before or after the cursor. |
+| `I` / `A` | Type at the first non-blank character, or at the end of the line. |
+| `o` / `O` | Type on a new line below or above. |
+| `h` / `l` | Move one character left or right, within the line. |
+| `j` / `k` | Move one line down or up. On the last or first line, move through earlier prompts. |
+| `w` / `b` / `e` | Move to the next word, the previous word, or the end of the word. |
+| `0` / `^` / `$` | Move to the start of the line, its first non-blank character, or its last character. |
+| `gg` / `G` | Move to the first or last line, or with a count to that line. |
+| `f` / `t`, then a character | Move to the next such character on the line, or just before it. `;` repeats the move, and `,` repeats it backward. |
+| `x` | Delete the character under the cursor. |
+| `d` / `c` / `y`, then a motion or text object | Delete, change, or copy that text. |
+| `dd` / `cc` / `yy` | Delete, change, or copy whole lines. |
+| `D` / `C` | Delete or change to the end of the line. |
+| `p` / `P` | Put what was last deleted or copied after or before the cursor. |
+| `u` / `Ctrl+R` | Undo or redo. |
+| `.` | Repeat the last change. |
+| `iw` / `aw`, `i"` / `a"`, `i(` / `a(` | Text objects for after `d`, `c`, or `y`: a word, the text between quotes on the line, or the text inside parentheses. The `a` forms include the space after the word, or the marks. |
+
+A count goes before a command, a motion, or both, so `2d3w` deletes six words. A
+character that is not in the table does nothing. Visual mode, `/` search, `:`
+commands, and named registers are not supported.
+
+- [Dictation](/reference/slash-commands/voice/) started in NORMAL goes to INSERT
+  after the cursor, as `a` does.
+- A paste is always inserted as text, in NORMAL too. A `[Pasted N lines]`
+  placeholder counts as one character and one word.
+- Deleted and copied text stays in Servo until you exit and never replaces your
+  system clipboard. The prompt and agent conversations share it.
+- Undo keeps the last 100 changes to the prompt. One stay in INSERT is one
+  change. The history starts over when the prompt goes back to INSERT by itself.
+- The completion list opens only in INSERT.
+
+### `Esc` in vim mode
+
+`Esc` in INSERT only goes to NORMAL, so stopping a running turn from INSERT takes
+two presses. `Ctrl+C` still stops it with one. In NORMAL, `Esc` drops an
+unfinished command, such as a `d` that waits for its motion. With none
+unfinished, it does what the [Prompt](#prompt) table says.
+
+Many terminals send `Esc` followed quickly by a letter as `Alt` and that letter.
+In vim mode, an `Alt` character that no action is bound to counts as `Esc` and
+then the character. That `Esc` never stops a turn or closes anything. `Ctrl+[` is
+`Esc` unless you bind it.
+
+The vim commands are fixed, and `/keybinds` does not list them. Every key that is
+not a plain character keeps its binding in both modes. `Ctrl+R` is redo only
+while no action is bound to it.
 
 ## Transcript
 
@@ -52,6 +131,17 @@ not listed above, such as `Ctrl+Shift+Enter`, does nothing.
 | `Ctrl+Home` | Jump to the top of the transcript. |
 | `Ctrl+End` | Follow the newest output again. |
 | `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
+
+### Scrolling everywhere
+
+The keys in this table that scroll also work in everything else that scrolls:
+pickers, pages, answer boxes, the `/agents` list, and the `/keybinds` list. They
+move by a line, half a page, or a page of what is in front, or jump to either
+end. In a list they move the selection and stop at the ends.
+
+While a question is up, they scroll the transcript behind it. If you
+[rebind](#customize-keybinds) one, the new key works in all of these places. A
+key the box has a use of its own for keeps that use.
 
 The mouse wheel scrolls the transcript by two rows per notch. While a box is up,
 it moves the box instead:
@@ -95,6 +185,7 @@ ID, open a picker.
 | `Down` / `j` | Move the selection down one row. |
 | `Enter` / `Space` | Choose the selected row. Ignored for the first half second the picker is up. |
 | `Esc` / `Ctrl+C` | Cancel without choosing. |
+| [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a page, or a page, or to either end. |
 
 A picker opened by a line that [waited](/reference/built-in-plugins/tui/#lines-that-wait)
 starts with nothing selected and leaves what you type to the prompt. Mark a row with
@@ -114,6 +205,7 @@ Commands that show something to read or look through, such as `/system-prompt` a
 | `Down` / `j` | Move to the row below in a table, or scroll down one line. In a table this wraps from the last row to the first. |
 | `PageUp` / `Ctrl+B` | Move or scroll up one page, less one line of overlap. |
 | `PageDown` / `Ctrl+F` | Move or scroll down one page, less one line of overlap. |
+| `Shift+Up` / `Ctrl+U`, `Shift+Down` / `Ctrl+D` | Move or scroll up or down half a page. |
 | `Home` / `End` | Go to the first or last row or line. |
 | `Enter` / `Space` | In a table, open the selected row if it has something to show. |
 | `Esc` | Leave an opened row and go back to the table. Otherwise close the page. |
@@ -122,7 +214,8 @@ Commands that show something to read or look through, such as `/system-prompt` a
 Other keys do nothing while a page is up. The conversation goes on behind it, and a running turn that needs an approval waits for you there.
 
 These keys are fixed. `keybinds.json` has no context for them, and `/keybinds`
-does not list them.
+does not list them. The [scrolling keys](#scrolling-everywhere) work here too, on
+whatever keys you gave them.
 
 ## Approval question
 
@@ -165,8 +258,9 @@ the prompt's place. It uses the `approval` keys, and adds fields to type in.
 | `PageUp` / `PageDown` | Scroll the command and what raised the question. Until its end has been on screen, only `No` can be chosen. |
 | Characters, paste, `Backspace`, `Delete`, `Ctrl+W`, <Kbd>←</Kbd> / <Kbd>→</Kbd>, `Home` / `End` | Edit the reason or a glob. Each is one line. |
 
-While the answers have the keyboard, the transcript keys above still scroll it
-and every other key does nothing. Several questions wait in order, oldest first.
+The [scrolling keys](#scrolling-everywhere) scroll the transcript, also while you
+type a reason or a glob. While the answers have the keyboard, every other key
+does nothing. Several questions wait in order, oldest first.
 An approval question and the
 [question before leaving](#question-before-leaving) come ahead of them, and they
 come ahead of an owner question.
@@ -209,6 +303,7 @@ free-form context field for additional context.
 | `Esc` | Decline the question (fixed). |
 | `Ctrl+C` | Interrupt the running turn and cancel the question. |
 | Characters, `Backspace`, `Delete`, `Ctrl+W`, <Kbd>←</Kbd> / <Kbd>→</Kbd>, `Home` / `End` | Edit a free-form answer or the focused context field with the prompt's editing keys. Choice options ignore these keys. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll the transcript behind the box. |
 
 Optional context appears below the choices and alert, separated by a blank row,
 when the box has room, with no label. When it is empty and choices have focus,
@@ -245,6 +340,7 @@ keeps running. Nothing the box shows is added to the transcript.
 | `Down` / `j` | Scroll down one row. |
 | `PageUp` / `PageDown` | Scroll by a page. |
 | `Home` / `End` | Jump to the top or the bottom of the answer. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll the answer by a row, half a page, or a page, or to either end. |
 
 The box's top edge names the key that closes it and, once the answer is longer
 than the box, the keys that scroll it, so it reads `Esc close` and then
@@ -272,25 +368,34 @@ each action. The question closes on its own if the last running job settles.
 
 ## Question before leaving
 
-`/quit`, or `Ctrl+C` on an idle empty prompt, exits at once when nothing is
+`/quit`, or `Ctrl+C` on an idle empty prompt, ends the session at once when nothing is
 running. While a turn, a `!` command, an agent, or a background job is still
 going, Servo names them and asks first:
 
 ```text
 Still running: 1 turn, 2 agents, 1 job
 
-› Stop     end everything and quit
+› Detach   keep working, come back with servo session resume
+  Stop     end everything and quit
   Cancel
 ```
+
+`Detach` leaves the session running, as [`/detach`](/reference/slash-commands/detach/) does.
+`Stop` exits `3` when a turn was running, and prints the command that resumes the session.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between the choices. |
-| `Enter` | Take the choice. `Stop` needs a pause first: an `Enter` within half a second of the question opening, or of another `Enter`, does nothing. |
+| `Enter` | Take the choice. `Detach` and `Stop` need a pause first: an `Enter` within half a second of the question opening, or of another `Enter`, does nothing. |
 | `Esc` / `Ctrl+C` | Cancel. Nothing is stopped and Servo stays open. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll the transcript behind the question. |
 
 The moving keys are the [`picker`](#picker) context's. If everything finishes
-while the question is up, Servo exits. A termination signal never asks.
+while the question is up, Servo ends the session and exits. While another terminal shows the
+session, `/quit` closes only this one, does not ask, and says
+`Still open in another terminal, so nothing was ended.` A termination signal never asks:
+the session then goes on or ends as
+[`session.on_disconnect`](/reference/configuration/config-json/#session) says.
 
 ## Agents
 
@@ -303,6 +408,7 @@ plain letter can be a key there.
 | `Enter` | Open the agent's conversation. |
 | `x` | Stop the agent and everything it started. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it working. |
 | `Esc` / `Ctrl+C` | Close the list. |
+| [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a page, or a page, or to either end. |
 
 In a conversation, the [prompt](#prompt) and transcript keys work on that agent:
 `Enter` sends it your message, `Ctrl+O` expands, and the scrolling keys scroll.
@@ -357,10 +463,11 @@ step.
 | `Home` / `End` | Jump to the first or the last row. |
 | `Enter` | Change the keys of the selected action. |
 | `Ctrl+R` | Put the selected action back on its default keys. |
+| [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a box, or a box, or to either end. |
 | `Esc` / `Ctrl+C` | Close the screen. |
 
-These keys belong to the screen, so they are not in the tables above and cannot
-be changed.
+Apart from the scrolling keys, these keys belong to the screen, so they are not in the tables above
+and cannot be changed.
 
 #### Rebind an action
 
@@ -529,7 +636,11 @@ changed: naming it in the file is a warning.
 | `delete_word` | `ctrl+w` | | Delete the word before the cursor. |
 | `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
+| `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
+| `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |
+| `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |
+| `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
 | `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
 | `cancel` | `esc` | Fixed | Interrupt a running turn, or collapse expanded output when idle. |
 

@@ -62,9 +62,10 @@ back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
 `~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
 `credentials.json`, `trust.json`, `run`, `sessions`, `deleted`,
-`history`, and `logs`; and
+`history`, `logs`, `locks`, and every `*.lock` file directly in it; and
 the resolved user config file (`SERVO_CONFIG`, otherwise
-`<servo_home>/config.json`) is protected wherever it points.
+`<servo_home>/config.json`) is protected wherever it points, with the `.lock`
+file beside it.
 
 `sandbox.read_deny` adds read-denied credential and history paths, defaulting to
 `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
@@ -92,7 +93,7 @@ session directory is readable after the protected denies, except its host-owned
 state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
 `dropped.tmp`, `reaped`, `reaped.tmp`, and `unsaved`), which stays
-write-denied.
+write-denied. Its `lock` cannot be read either.
 
 The whole Servo home is write-denied except that private session scratch and the
 session's own worktree, so `cache` (the models.dev prices a cost limit is

@@ -159,6 +159,7 @@ pub fn check_user_settings(
         origins,
         sources: only.to_vec(),
         skipped: Vec::new(),
+        waiting: Vec::new(),
     };
     Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
 }
@@ -278,7 +279,10 @@ pub fn edit_plugin_setting(
                 }
                 None => root_file,
             };
-            let lock_dir = store.path().parent().map(|home| home.join("locks"));
+            let lock_dir = store
+                .path()
+                .parent()
+                .map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
             files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
         }
         _ => {

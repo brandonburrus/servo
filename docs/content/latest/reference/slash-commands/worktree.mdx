@@ -40,8 +40,8 @@ A directory that is not a git checkout is reported as one.
 
 Creates a worktree at `<worktree.root>/<repo>/<branch>` on a new branch
 `<prefix>/<name>`, branched from the session's HEAD, then opens a fresh session in
-it and switches to it. The session you leave closes once the switch finishes.
-The new worktree is [trusted](/reference/commands/trust/#worktrees) when its
+it and switches to it. The session you leave keeps running, as after
+[`/new`](/reference/slash-commands/new/). The new worktree is [trusted](/reference/commands/trust/#worktrees) when its
 project files match a trusted checkout's, and Servo warns you when they do
 not.
 
@@ -81,7 +81,8 @@ It refuses, and removes nothing, when the worktree is:
 
 - the main checkout;
 - one Servo did not create, because it is not under `worktree.root`;
-- held by another live session;
+- held by another live session, whose id and process it names with
+  `Hint: servo session stop <id> ends it`;
 - locked (`git worktree unlock` it first).
 
 Before asking, it prints what removing the worktree would take or leave behind:
@@ -110,7 +111,7 @@ is kept and you are told to run the command again. On **Remove** it:
 ### Removing the worktree you are in
 
 A session's directory cannot change, so Servo opens a session in the main
-checkout, switches you to it, closes the one you left, and then removes the
+checkout, switches you to it, ends the one you left, and then removes the
 worktree. It is refused while a turn is running, and nothing is removed if the
 new session cannot be opened. The worktree is also kept if the session you left
 does not close cleanly, such as when a background job does not stop.
@@ -134,9 +135,13 @@ config, so this command cannot override it.
 
 ## Who holds a worktree
 
-A session holds a checkout while any Servo process has it open, and a closed
-session holds nothing. `/worktree` checks this without waiting on the other
-process, so the answer is true of the moment it was asked.
+A session holds a checkout while it is running, with or without a terminal, and a
+saved session holds nothing. One that is done runs on for 10 minutes after its last terminal
+left, so the worktree of a session you left a moment ago is still held.
+[`servo session stop`](/reference/commands/session/#servo-session-stop-id) ends it at once.
+
+`/worktree` checks this without waiting on the other process, so the answer is true of the
+moment it was asked.
 
 ## Related
 

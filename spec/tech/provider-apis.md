@@ -107,8 +107,9 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **System prompt**: top-level `system`. **Developer messages** are user text that opens by
   saying it comes from Servo and not from the owner. Claude's own `role: "system"` messages do
   not fit: they must follow a user message and come before a reply, and Servo's usually open a
-  turn, right after a reply. What agents answered (`agent.report`) is plain user text, here and on
-  the other three APIs, because it is not Servo speaking.
+  turn, right after a reply. What agents answered (`agent.report`) and text from
+  somewhere else (`outside.message`) are plain user text, here and on the other three APIs, because
+  neither is Servo speaking.
 - **User text next to tool results** goes in the same user message, after the results.
 - **Thinking**: `thinking: { type: "adaptive", display: "summarized" }`, since newer models hide
   the text otherwise. Models that take only a token budget (Claude 4.5 and older, told by the model

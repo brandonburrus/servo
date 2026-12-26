@@ -21,7 +21,8 @@ pub(crate) fn run(
     verb: &Verb,
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
-    let prepared = app::prepare_with_policy(None, None, None, verb.needs.policy()?, overrides)?;
+    let prepared =
+        app::prepare_with_policy(None, None, None, verb.needs.policy()?, &overrides.into())?;
     let config = &prepared.config;
     let name = args.name.as_str();
     if !config.providers.contains_key(name) {

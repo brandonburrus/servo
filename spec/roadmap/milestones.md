@@ -72,12 +72,12 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Answer a child's question at the parent's surface. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both` and `an_agent_that_is_stopped_takes_its_question_with_it`)
   - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
-  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`), which are built, and notifications (`F154`) come first, because a detached run takes those flags and tells the owner through those notifications ([agent visibility](../tech/visibility.md)). It comes before the screens for visibility and providers, so they are built once, over the session connection.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`) and detached sessions (`F136`) are built. The sessions screen (`F139`) and the notifications of a terminal (`F154`) are left, in either order. This milestone comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
-  - [ ] Close the terminal in the middle of a turn, and attach again to find it finished.
-  - [ ] Use one session from two terminals.
-  - [ ] Start a run with `servo run --detach`, answer its question later, and read its result.
-  - [ ] Send a message to a session from a script.
+  - [x] Close the terminal in the middle of a turn, and attach again to find it finished. ([E2E](../../testing/e2e/tests/hosts/surviving.rs), `a_reply_goes_on_without_a_window_that_was_closed`)
+  - [x] Use one session from two terminals. ([E2E](../../testing/e2e/tests/hosts/opening.rs), `two_terminals_show_the_same_messages_waiting`)
+  - [x] Start a run with `servo run --detach`, answer its question later, and read its result. ([E2E](../../testing/e2e/tests/hosts/asking.rs), `a_detached_run_asks_whoever_comes_as_long_as_it_was_told_to`)
+  - [x] Send a message to a session from a script. ([E2E](../../testing/e2e/tests/hosts/sending.rs), `a_session_that_asks_reads_a_message_after_its_turn_or_in_it`)
   - [ ] See which of several running sessions needs an answer, and answer it from the list.
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
   - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.
@@ -105,9 +105,9 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Dictate a prompt and edit it before sending.
   - [ ] Fork an earlier turn into its own worktree with that turn's files, and bring its changes back.
   - [ ] Stay under a storage limit with no conversation lost, and see what takes the space.
-  - [ ] Activate a virtual environment once in a named shell and use it in later commands.
+  - [x] Activate a virtual environment once in a named shell and use it in later commands. ([E2E](../../testing/e2e/tests/named_shells.rs))
 - [ ] **M13 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
-  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`) and `servo uninstall` (`F173`) are assigned here and do not gate the milestone.
+  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`), `servo uninstall` (`F173`), and trust that covers whole skills (`F177`) are assigned here and do not gate the milestone.
   **Exit gate:**
   - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
   - [x] Publish the versioned documentation site at getservo.dev.
@@ -159,7 +159,8 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Publish the TypeScript SDK under the version-compatibility policy.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
-  Workflows, auto-merge, and web search each need a design before they are built.
+  Auto-merge and web search each need a design before they are built.
+  Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
   - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.

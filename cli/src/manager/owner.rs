@@ -7,13 +7,16 @@
 
 use std::sync::{Arc, PoisonError};
 
-use servo_agent_core::{Background, LastReply, SinkError, TuiConfig};
+use servo_agent_core::{
+    AttachedEnv, Background, Closer, LastReply, OnAskDetached, OnDisconnect, ProjectConfigPolicy,
+    SessionConfig, SinkError, TuiConfig, load_session_config,
+};
 use servo_agent_sdk::{
-    AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, Warning,
+    AnswerResult, BackgroundWakeEvent, EndReason, Error, Opened, SessionHandle, SessionId, Warning,
 };
 use tokio::task::JoinHandle;
 
-use super::{Manager, Registered, failed, refusal};
+use super::{Manager, Registered, failed, holds, refusal};
 use crate::args::Fail;
 use crate::assemble::{self, OpenError};
 use crate::hint;
@@ -113,6 +116,63 @@ impl Manager {
             .unwrap_or_default()
     }
 
+    /// Have `act` run when `session` has ended and is about to be free for others.
+    pub(crate) fn before_release(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        act: impl FnOnce() + Send + 'static,
+    ) {
+        self.registered(session, |registered| registered.closer.before_release(act));
+    }
+
+    /// What the commands of `session` have of the terminals that are attached to it.
+    pub(crate) fn attached_env(&self, session: &Arc<dyn SessionHandle>) -> AttachedEnv {
+        self.registered(session, |registered| registered.closer.attached_env())
+            .unwrap_or_default()
+    }
+
+    /// What ends `session` from outside its driver, until it is being closed.
+    pub(crate) fn closer(&self, session: &Arc<dyn SessionHandle>) -> Option<Closer> {
+        self.registered(session, |registered| registered.closer.clone())
+    }
+
+    /// Whether `session` is being closed or was. Its hooks can take minutes, and it says that
+    /// it has ended only after them.
+    pub(crate) fn is_closing(&self, session: &Arc<dyn SessionHandle>) -> bool {
+        self.closed()
+            .iter()
+            .any(|(handle, _)| holds(handle, session))
+    }
+
+    /// What this process does with a session whose terminal is lost, as the user's config has
+    /// it now. One that cannot be read says nothing, and then the session goes on.
+    pub(crate) fn on_disconnect(&self) -> OnDisconnect {
+        self.own_session_config().on_disconnect
+    }
+
+    /// What this process does with a question while no terminal is there, as the user's config
+    /// has it now. One that cannot be read says nothing, and then the question waits.
+    pub(crate) fn on_ask_detached(&self) -> OnAskDetached {
+        self.own_session_config().on_ask_detached
+    }
+
+    fn own_session_config(&self) -> SessionConfig {
+        let sources = self.user_sources();
+        load_session_config(&sources.with_project_config(ProjectConfigPolicy::UserOnly))
+            .unwrap_or_default()
+    }
+
+    /// Write to the diagnostic log where a thread of this process panics, and nothing to
+    /// standard error. `session` is the one this process is for.
+    pub(crate) fn log_panics(&self, session: SessionId) {
+        let logging = self.inner.logging.clone();
+        std::panic::set_hook(Box::new(move |panic| {
+            if let Some(at) = panic.location() {
+                logging.panicked(&session, &at.to_string());
+            }
+        }));
+    }
+
     /// Run the turn of `session` that reads what its agents answered.
     pub(crate) fn read_answers(&self, session: &Arc<dyn SessionHandle>) {
         self.registered(session, |registered| registered.closer.read_answers());
@@ -171,7 +231,7 @@ impl Manager {
     }
 
     /// Read what the registry holds for exactly this instance of a session.
-    fn registered<T>(
+    pub(super) fn registered<T>(
         &self,
         session: &Arc<dyn SessionHandle>,
         read: impl FnOnce(&Registered) -> T,

@@ -1,12 +1,14 @@
 //! Run one scenario against the real binary: start the mock, spawn `servo`,
 //! deliver signals, and check what was left behind.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use servo_agent_core::host::{HostFiles, ProgramCopies};
 
 use super::mock::Mock;
 use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
@@ -208,7 +210,7 @@ pub fn command(cwd: &Path, base_url: &str) -> Command {
 pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     let bin = binary(name);
     let existing = std::env::var_os("PATH").unwrap_or_default();
-    let mut entries = Vec::new();
+    let mut entries = vec![notifiers()];
     if let Some(parent) = bin.parent() {
         entries.push(parent.to_path_buf());
     }
@@ -227,6 +229,110 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
         .env("SERVO_MODELS_DEV_URL", "")
         .env(API_KEY, "scenario-key");
     command
+}
+
+/// A folder with the programs that show a notification of the system, which only write it
+/// down in [`notified`]. It comes first on the `PATH` of everything a test starts, or a
+/// session that nobody shows would put something on the screen of whoever runs the tests.
+pub fn notifiers() -> PathBuf {
+    let this = std::env::current_exe().expect("this program");
+    let folder = this.with_file_name("notifiers");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    #[cfg(unix)]
+    for name in ["osascript", "notify-send"] {
+        use std::os::unix::fs::PermissionsExt;
+        const RECORD: &str = "#!/bin/sh\nfor argument; do title=$line; line=$argument; done\n\
+                              printf '%s: %s\\n' \"$title\" \"$line\" >> \"$HOME/.notified\"\n";
+        let program = folder.join(name);
+        if std::fs::read_to_string(&program).is_ok_and(|content| content == RECORD) {
+            continue;
+        }
+        // Another test may be about to run it, so it is there whole or not at all.
+        let new = folder.join(format!("{name}.{}", std::process::id()));
+        std::fs::write(&new, RECORD).expect("write");
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+        std::fs::rename(&new, &program).expect("rename");
+    }
+    folder
+}
+
+/// The notifications that were shown to the owner of `home`, each as `title: line`.
+pub fn notified(home: &Path) -> Vec<String> {
+    let shown = std::fs::read_to_string(home.join(".notified")).unwrap_or_default();
+    shown.lines().map(str::to_owned).collect()
+}
+
+/// Make `servo_home` one that `program` was used in before, with a host.
+///
+/// macOS checks a program that it has not run yet for some seconds, one at a time, when the
+/// program is as large as a debug build. The copy that a host runs from is new in each home,
+/// and so is a program that a test installs, so tests that start together would wait for each
+/// other's.
+pub fn used_before(servo_home: &Path, program: &Path) {
+    let copies = ProgramCopies::new(servo_home);
+    let copy = copies.prepare(program, env!("CARGO_PKG_VERSION"));
+    let copy = copy.expect("a copy");
+    for program in [program, copy.path()] {
+        let ran = Command::new(program).arg("--version").output();
+        assert!(ran.expect("it runs").status.success());
+    }
+}
+
+/// The program to start in a terminal where a test asks for the build `name`, and a variable
+/// to set for it. It is always the test build, told to leave its plugin out where the test
+/// asks for the one that ships.
+///
+/// Each session of a terminal has a process of its own, and the shipped build starts that
+/// from a copy of itself in the Servo home. Every test has a new home, so on macOS each would
+/// wait for the check that [`used_before`] is about. The suite `hosts` has the flows with a
+/// copy, and one of the shipped build.
+///
+/// # Panics
+///
+/// If it is no build of `servo`.
+#[must_use]
+pub fn in_a_terminal(name: &str) -> (PathBuf, (&'static str, &'static str)) {
+    let plain = match name {
+        "servo" => "1",
+        "servo-fixture" => "",
+        other => panic!("{other} has no terminal"),
+    };
+    (binary("servo-fixture"), ("FIXTURE_PLAIN", plain))
+}
+
+/// The processes of the sessions in one Servo home. Dropping this kills those that are left,
+/// since a session goes on without the terminal that a test is done with.
+#[derive(Debug)]
+pub struct Hosts(PathBuf);
+
+impl Hosts {
+    /// Those of a program that has `variable` as its environment.
+    ///
+    /// # Panics
+    ///
+    /// If it has no home.
+    pub fn of(variable: impl Fn(&str) -> Option<OsString>) -> Self {
+        Self(match variable("SERVO_HOME") {
+            Some(home) => PathBuf::from(home),
+            None => Path::new(&variable("HOME").expect("a home")).join(".servo"),
+        })
+    }
+
+    /// Kill each of them, as a crash would.
+    pub fn kill(&self) {
+        for host in HostFiles::new(&self.0).list().unwrap_or_default().hosts {
+            let _ = Command::new("kill")
+                .args(["-KILL", &host.pid.to_string()])
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+impl Drop for Hosts {
+    fn drop(&mut self) {
+        self.kill();
+    }
 }
 
 /// The MCP stdio fixture server, an example of the plugin crate rather than a

@@ -5,7 +5,8 @@
 //! There is no second total to fall out of step.
 //!
 //! What this process spent is kept apart from what a log says was used before, because
-//! a limit on one run covers only the first. Which of the two something is was known
+//! a limit on one run covers only the first, and with it what the log has of a run that
+//! was cut off and goes on here. Which of the two something is was known
 //! when it was counted: a session's log is counted once, at the latest as the session is
 //! opened here and so before it can spend anything here. A total noted when the run
 //! began would not tell them apart, since the logs of old agents are read later than
@@ -31,6 +32,9 @@ struct Account {
     parent: Option<SessionId>,
     /// What this process may spend on it.
     run: SpendCap,
+    /// When the run under that cap began, if that was in another process. What the logs
+    /// have since then counts as spent live.
+    run_since: Option<u64>,
     /// What it was started with.
     given: SpendCap,
     /// What its config sets.
@@ -89,6 +93,14 @@ pub(crate) struct Bill {
 /// What a session's log says it used.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct History {
+    pub(crate) before: Spent,
+    /// Since the run began that goes on now, when there is one.
+    pub(crate) in_run: Spent,
+}
+
+/// What some requests in a log used.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Spent {
     pub(crate) requests: u64,
     pub(crate) bills: Vec<Bill>,
 }
@@ -151,8 +163,15 @@ impl Accounts {
     }
 
     /// Limit what is spent live on `session` and everything below it.
-    pub(super) fn limit_run(&mut self, session: &SessionId, cap: SpendCap) {
-        self.account(session).run = cap;
+    pub(super) fn limit_run(&mut self, session: &SessionId, cap: SpendCap, since: Option<u64>) {
+        let account = self.account(session);
+        account.run = cap;
+        account.run_since = since;
+    }
+
+    /// When the run began that `session` is part of, if another process began it.
+    pub(super) fn run_since(&self, session: &SessionId) -> Option<u64> {
+        self.up(session).find_map(|(_, account)| account.run_since)
     }
 
     /// Set what `session`'s config limits it to and what it says models charge.
@@ -185,9 +204,15 @@ impl Accounts {
         if std::mem::replace(&mut account.counted, true) {
             return;
         }
-        account.stored.spent += Spend::new(history.requests, 0, 0);
-        for bill in history.bills {
-            self.charge(session, bill, Origin::Stored);
+        let shares = [
+            (Origin::Stored, history.before),
+            (Origin::Live, history.in_run),
+        ];
+        for (origin, spent) in shares {
+            self.account(session).share(origin).spent += Spend::new(spent.requests, 0, 0);
+            for bill in spent.bills {
+                self.charge(session, bill, origin);
+            }
         }
     }
 

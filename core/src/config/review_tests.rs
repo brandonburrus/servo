@@ -330,3 +330,119 @@ fn a_directory_that_does_not_exist_holds_nothing() {
 
     assert!(!sources.review().expect("a review").is_trusted());
 }
+
+/// The walk of `cwd`'s project as another process gets it, which is as JSON.
+fn handed(checkouts: &Checkouts, cwd: &Path) -> ProjectWalk {
+    let walk = checkouts.sources(cwd).reviewed().walk();
+    let json = serde_json::to_string(&walk).expect("JSON");
+    serde_json::from_str(&json).expect("a walk")
+}
+
+/// Have what `walk` found decide a start in `cwd` as it is now: how often each checkout is
+/// walked for that, and the review.
+fn started(
+    checkouts: &Checkouts,
+    cwd: &Path,
+    walk: ProjectWalk,
+) -> ((usize, usize), Arc<TrustReview>) {
+    let sources = checkouts
+        .sources(cwd)
+        .with_project_config(ProjectConfigPolicy::SkipUntrusted)
+        .with_walk(walk);
+    checkouts.walks(|| {
+        let loaded = LoadedConfig::read(&sources).expect("a config");
+        loaded.sources().review().expect("a review")
+    })
+}
+
+#[test]
+fn a_start_that_is_handed_a_walk_makes_none() {
+    let checkouts = Checkouts::trusted();
+    for cwd in [checkouts.main(), checkouts.worktree()] {
+        let own = checkouts.sources(&cwd).review().expect("a review");
+        let (walks, review) = started(&checkouts, &cwd, handed(&checkouts, &cwd));
+        assert_eq!(walks, (0, 0), "{}", cwd.display());
+        assert!(review.is_trusted());
+        assert_eq!(review, own);
+    }
+}
+
+/// A walk says where the files are and not what is in them.
+#[test]
+fn a_file_that_changed_since_the_walk_is_read_as_it_is() {
+    let checkouts = Checkouts::trusted();
+    let (main, worktree) = (checkouts.main(), checkouts.worktree());
+    let (ours, theirs) = (handed(&checkouts, &main), handed(&checkouts, &worktree));
+
+    checkouts.rewrite_config();
+
+    let (walks, review) = started(&checkouts, &main, ours);
+    assert_eq!(review.standing(), &Standing::Untrusted(None));
+    assert_eq!(walks, (0, 0));
+    // What the worktree takes its trust from is the main checkout as it is now too.
+    let (walks, review) = started(&checkouts, &worktree, theirs);
+    let Standing::Untrusted(Some(why)) = review.standing() else {
+        panic!("it has nothing to inherit: {:?}", review.standing());
+    };
+    assert!(why.contains("has changed since it was trusted"), "{why}");
+    assert_eq!(walks, (0, 0));
+}
+
+#[test]
+fn a_file_that_is_gone_since_the_walk_has_the_project_walked_again() {
+    let checkouts = Checkouts::trusted();
+    let main = checkouts.main();
+    let walk = handed(&checkouts, &main);
+    fs::remove_file(main.join("SKILL.md")).expect("removed");
+
+    let (walks, review) = started(&checkouts, &main, walk);
+
+    assert_eq!(review.content().files(), [".servo.json"]);
+    assert!(!review.is_trusted());
+    assert_eq!(walks, (1, 0));
+}
+
+/// A session opens skills and agents wherever they are kept, and config down to the folder
+/// it works in, so a new one there was never seen by whoever trusted the project.
+#[test]
+fn a_file_that_is_new_since_the_walk_has_the_project_walked_again() {
+    for new in [
+        ".servo/skills/new/SKILL.md",
+        ".agents/skills/new/SKILL.md",
+        ".CLAUDE/Skills/new/SKILL.md",
+        ".github/agents/new.md",
+        "deep/down/.servo.json",
+        "deep/down/here/.servo.json",
+    ] {
+        let checkouts = Checkouts::trusted();
+        let main = checkouts.main();
+        let cwd = main.join("deep/down/here");
+        fs::create_dir_all(&cwd).expect("a folder to work in");
+        let walk = handed(&checkouts, &cwd);
+        let (walks, review) = started(&checkouts, &cwd, walk.clone());
+        assert_eq!((walks, review.is_trusted()), ((0, 0), true));
+
+        let path = main.join(new);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        fs::write(path, "{}").expect("a new file");
+
+        let (walks, review) = started(&checkouts, &cwd, walk);
+        assert!(!review.is_trusted(), "{new}");
+        assert_eq!(walks, (1, 0), "{new}");
+    }
+}
+
+#[test]
+fn a_walk_says_nothing_of_another_project_or_where_there_was_none() {
+    let checkouts = Checkouts::trusted();
+    let (main, worktree) = (checkouts.main(), checkouts.worktree());
+    let (walks, review) = started(&checkouts, &worktree, handed(&checkouts, &main));
+    assert!(review.is_trusted());
+    assert_eq!(walks, (0, 1), "the main checkout's is of use to it");
+
+    // Sources that hold no review walked nothing, and one that failed found nothing.
+    assert_eq!(checkouts.sources(&main).walk(), ProjectWalk::default());
+    fs::write(checkouts.store().path(), "{nope").expect("a damaged store");
+    let failed = checkouts.sources(&main).reviewed();
+    assert_eq!(failed.walk(), ProjectWalk::default());
+}

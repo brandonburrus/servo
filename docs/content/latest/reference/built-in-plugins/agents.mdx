@@ -18,7 +18,8 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 
 - The model-facing `agent` command: `start`, `run`, `list`, `send`, `wake`, `stop`,
   and `transcript`. Its help, and its line in the model's command index, say to
-  prefer `agent wake` over `sleep`.
+  prefer `agent wake` over `sleep`, and `start` over `run` unless the answer is
+  piped into another command.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
 - A prompt block, `agents.definitions`, that lists each definition's name and
   description, cut to 60 words. It is left out when there are no definitions or
@@ -201,7 +202,8 @@ starts is read-only too.
 
 The sandbox enforces this, which the `macos` executor can and `none` cannot. Where it
 cannot be enforced the start is refused, unless `agents.allow_unenforced_read_only`
-is `true`. The agent is then only told not to write, and lists mark it
+is `true` or the session that starts the agent is
+[read-only itself](/reference/commands/run/#keep-a-run-from-writing). The agent is then only told not to write, and lists mark it
 `read-only (not enforced)`.
 
 Servo's own commands run outside the sandbox, so a read-only agent is offered only
@@ -246,8 +248,8 @@ of the session that started it, and so does every agent below it.
   [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
   agent's number and name. The agent waits, and gives up its place among the
   `agents.max_running` that work at once until you answer.
-- Stopping an agent withdraws its question. Under `servo run` nobody can answer,
-  so the command is refused and the agent is told why.
+- Stopping an agent withdraws its question. Under `servo run` without
+  `--detach` nobody can answer, so the command is refused and the agent is told why.
 
 The `agent` command is checked like any other. In `manual`, `agent start`, `run`,
 and `send` need permission. `agent list`, `transcript`, `wake`, and `stop` touch
@@ -347,8 +349,8 @@ with a limit is refused, since nothing would enforce it.
 
 ## After a restart
 
-Agents stop when Servo exits. When you resume the session, those that were working or
-waiting are `interrupted`, their uncommitted work in a worktree is committed, and
+Agents go on while their session runs, with or without a terminal, and stop when it ends.
+When you resume the session, those that were working or waiting are `interrupted`, their uncommitted work in a worktree is committed, and
 the session is told at your next prompt, together with any answer it had not read.
 Nothing starts again by itself. A [fork](/reference/commands/session/) of the
 session does not have its agents.

@@ -7,7 +7,7 @@ use servo_agent_sdk::{
     ContextEntry, ContextInfo, MsgId, Summary, estimate_tokens, pinned_ids, removed_ids, summaries,
 };
 
-/// Where the last turn begins: the last user or developer message that opened one.
+/// Where the last turn begins: the last message the model was told that opened one.
 ///
 /// A message steered into a turn sits inside it, so it is not where the turn began:
 /// stopping at it would summarize the request and the work that came before it, from
@@ -20,7 +20,7 @@ pub(crate) fn last_turn(info: &ContextInfo) -> Option<usize> {
 
 /// Whether `entry` was said to the model, rather than by it.
 pub(crate) fn opens_or_steers(entry: &ContextEntry) -> bool {
-    matches!(&*entry.role, "user" | "developer")
+    matches!(&*entry.role, "user" | "outside" | "developer")
 }
 
 /// A summary the model is still shown over older messages, and which of them it

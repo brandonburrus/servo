@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0065](0065-trust-walk-skips-linked-worktrees.md) · [ADR-0072](0072-linked-worktrees-inherit-trust.md) · [ADR-0097](0097-draw-before-trust.md)
+**Amended by**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0065](0065-trust-walk-skips-linked-worktrees.md) · [ADR-0072](0072-linked-worktrees-inherit-trust.md) · [ADR-0097](0097-draw-before-trust.md) · [ADR-0098](0098-a-workflow-is-a-folder-that-servo-runs.md)
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0028](0028-worktree-plugin.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md)
 
 ## Context

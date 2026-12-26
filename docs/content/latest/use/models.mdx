@@ -98,7 +98,8 @@ provider field, including gateways, headers, extra body fields, and cache modes.
 
 ## Send images, PDFs, and audio
 
-`servo run --attach` sends files with a task. Servo accepts PNG, JPEG, GIF, and
+`servo run --attach` sends files with a task, and `servo --attach` puts them in the prompt
+field of a new session, to go with your first message. Servo accepts PNG, JPEG, GIF, and
 WebP images, PDF documents, and WAV or MP3 recordings.
 
 Whether a model can read a file depends on the endpoint behind it. Declare

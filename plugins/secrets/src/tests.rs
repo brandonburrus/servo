@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{Plugin, PluginConfig, Registry, SecretValue};
+use servo_agent_sdk::{OwnerNeed, Plugin, PluginConfig, Registry, SecretValue};
 use tempfile::tempdir;
 
 use super::*;
@@ -125,20 +126,61 @@ fn contributed_store_round_trips() {
 
 #[test]
 fn the_keychain_status_reports_only_while_a_read_waits_for_the_user() {
-    let status = KeychainStatus;
-    let waiting = store::process_waiting();
+    let waits = Waits::default();
+    let status = KeychainStatus(waits.clone());
     assert_eq!(status.id(), "keychain");
     assert_eq!(status.status(), None, "an idle keychain says nothing");
 
-    waiting.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let waiting = waits.begin();
     assert_eq!(
         status.status().as_deref(),
         Some("Waiting for OS Keychain...")
     );
-    waiting.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    drop(waiting);
     assert_eq!(
         status.status(),
         None,
         "the wait clears when the keychain answers"
     );
+}
+
+/// Most reads answer at once, and nobody has to come and unlock anything for those.
+#[test]
+fn the_keychain_needs_its_owner_only_once_a_read_has_waited_a_while() {
+    let waits = Waits::default();
+    let status = KeychainStatus(waits.clone());
+    assert_eq!(status.needs_owner(), None, "nothing is being read");
+
+    let quick = waits.begin();
+    assert_eq!(status.needs_owner(), None, "it has only just begun");
+    let a_while_ago = Instant::now()
+        .checked_sub(Duration::from_secs(2))
+        .expect("the machine has been up for longer");
+    let locked = waits.begin_at(a_while_ago);
+    assert_eq!(status.needs_owner(), Some(OwnerNeed::Keychain));
+
+    drop(locked);
+    assert_eq!(status.needs_owner(), None, "the quick read alone");
+    drop(quick);
+    assert_eq!(status.status(), None);
+}
+
+/// A session loads plugins of its own, and any surface has to hear of its reads.
+#[test]
+fn the_registered_status_follows_every_store_of_the_process() {
+    let mut registry = Registry::new("secrets");
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &PluginConfig::default()))
+        .expect("registration waits on nothing")
+        .expect("register");
+    let contributions = registry.into_contributions();
+    let status = &contributions.statuses()[0].item();
+    let waits = store::process_waits();
+    let locked = waits.begin_at(
+        Instant::now()
+            .checked_sub(Duration::from_secs(3))
+            .expect("up"),
+    );
+    assert_eq!(status.needs_owner(), Some(OwnerNeed::Keychain));
+    drop(locked);
+    assert_eq!(status.needs_owner(), None);
 }

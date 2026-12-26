@@ -98,6 +98,15 @@ async fn a_handle_has_no_pending_question_to_resolve() {
     assert!(error.to_string().contains("cannot resolve question q_1"));
 }
 
+#[tokio::test]
+async fn a_handle_that_knows_no_files_says_so() {
+    let refused = Rooted(None, None).complete("src/").await.unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "this session handle cannot complete the name of a file"
+    );
+}
+
 #[test]
 fn reasoning_info_defaults_to_no_effort_and_no_levels() {
     let info = ReasoningInfo::default();
@@ -279,6 +288,22 @@ async fn a_handle_that_does_not_drive_a_session_refuses_to_run_a_persons_command
         matches!(&refused, crate::Error::Other(message) if message.contains("cannot run a shell command")),
         "{refused:?}"
     );
+}
+
+/// A handle that keeps no queue says so for each thing a person can do with a message
+/// that waits in one.
+#[tokio::test]
+async fn a_handle_with_no_queue_refuses_to_touch_a_message_in_it() {
+    let id = QueueId::new("queue_1");
+    let refused = [
+        Bare.take_queued(&id).await.map(drop),
+        Bare.drop_queued(&id).await,
+        Bare.send_unsent(&id).await.map(drop),
+    ];
+    for refused in refused {
+        let refused = refused.expect_err("the default does nothing").to_string();
+        assert!(refused.contains("message queue_1"), "{refused}");
+    }
 }
 
 #[test]
@@ -476,4 +501,11 @@ fn a_reload_report_without_a_prompt_hash_is_refused() {
         error.to_string().contains("system_prompt_sha256"),
         "{error}"
     );
+}
+
+/// A handle that cannot say how its session stands must not be read as one that is done.
+#[test]
+fn a_handle_that_cannot_say_claims_no_standing() {
+    let handle: &dyn SessionRef = &Rooted(None, None);
+    assert_eq!(handle.standing(), Standing::default());
 }

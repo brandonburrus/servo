@@ -1470,6 +1470,24 @@ fn what_agents_answered_is_redacted_by_the_host_boundary() {
 }
 
 #[test]
+fn text_from_elsewhere_and_its_name_are_redacted_by_the_host_boundary() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let words = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let mut message = Message::outside("pattern-secret", vec![words("it is pattern-secret")]);
+    assert!(pass.message(&mut message));
+    assert_eq!(
+        message,
+        Message::outside(
+            "[redacted]",
+            vec![words("it is [redacted]\n[redacted 1 secret(s)]")]
+        )
+    );
+}
+
+#[test]
 fn two_plugins_cannot_install_one_secret_store() {
     let plugins = arced(vec![
         TestPlugin::new("core").with_store(),

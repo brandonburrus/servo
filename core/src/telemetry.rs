@@ -1084,7 +1084,9 @@ impl SessionTrace {
             // One that reaches a running turn belongs to it; one that opens a turn
             // is written before that turn's start, so it waits for its span like a
             // user message does.
-            EventPayload::DeveloperMessage { .. } | EventPayload::AgentReport { .. } => {
+            EventPayload::OutsideMessage { .. }
+            | EventPayload::DeveloperMessage { .. }
+            | EventPayload::AgentReport { .. } => {
                 if let Some(words) = words(attrs) {
                     match &self.turn {
                         Some(turn) => turn.active.span.add_event(observed.name, vec![words]),

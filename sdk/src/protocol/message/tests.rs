@@ -784,3 +784,55 @@ fn text_blocks_and_deltas_keep_their_number_and_provider_data() {
     let written = serde_json::to_string(&delta).unwrap();
     assert_eq!(serde_json::from_str::<ModelDelta>(&written).unwrap(), delta);
 }
+
+fn words(text: &str) -> ContentPart {
+    ContentPart::Text {
+        text: text.to_owned(),
+    }
+}
+
+/// It is not the owner speaking, so it is no `user` message that a reader could take for
+/// theirs.
+#[test]
+fn words_from_elsewhere_are_a_role_of_their_own() {
+    let outside = Message::outside("acme/app#7", vec![words("it "), words("crashes")]);
+    let json = serde_json::to_value(&outside).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "role": "outside",
+            "content": [{"type": "text", "text": "it "}, {"type": "text", "text": "crashes"}],
+            "from": "acme/app#7",
+        })
+    );
+    assert_eq!(serde_json::from_value::<Message>(json).unwrap(), outside);
+    assert_eq!(outside.text(), "it crashes");
+    assert_eq!(outside.name(), None, "an endpoint is told in the text");
+    assert!(outside.blocks().is_empty());
+    assert_eq!(outside.reasoning_details(), None);
+    for unknown in [
+        serde_json::json!({"role": "outside", "from": "a"}),
+        serde_json::json!({"role": "outside", "content": []}),
+    ] {
+        assert!(serde_json::from_value::<Message>(unknown).is_err());
+    }
+}
+
+/// The first and the last part of a record are Servo's, and what is between them is what
+/// was sent.
+#[test]
+fn the_words_of_an_outside_message_are_read_without_what_servo_put_around_them() {
+    let file = ContentPart::Image {
+        media_type: "image/png".to_owned(),
+        blob: BlobRef::new("sha256:ab"),
+        name: None,
+    };
+    let sent = [file, words("it crashes")];
+    let mut content = vec![words("[x acme/app#7 begins]\n")];
+    content.extend(sent.clone());
+    content.push(words("\n[x acme/app#7 ends]"));
+    assert_eq!(outside_words(&content), sent);
+    // A log can be edited: what has nothing around it is all there is to show.
+    assert_eq!(outside_words(&sent[1..]), &sent[1..]);
+    assert_eq!(outside_words(&[]), []);
+}

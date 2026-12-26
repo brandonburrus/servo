@@ -160,6 +160,22 @@ fn a_developer_wake_splits_the_work_like_a_message() {
     assert_eq!(found(&info), [["msg_2"], ["msg_5"]]);
 }
 
+/// It is kept as it came, between the lines that say whose words it is not.
+#[test]
+fn text_from_elsewhere_splits_the_work_like_a_message() {
+    let info = conversation().with_entries(vec![
+        entry("msg_1", "outside", 5_000),
+        call("msg_2", 5_000),
+        entry("msg_3", "assistant", 10),
+        entry("msg_4", "outside", 5_000),
+        call("msg_5", 5_000),
+        entry("msg_6", "assistant", 10),
+        entry("msg_7", "user", 10),
+    ]);
+
+    assert_eq!(found(&info), [["msg_2"], ["msg_5"]]);
+}
+
 /// A turn that was interrupted ended on a call. There is no answer to keep, so all
 /// of it is work.
 #[test]

@@ -1,26 +1,60 @@
 ---
 title: servo session
-description: "List, resume, fork, move, rename, and inspect stored sessions with servo session."
+description: "List, resume, stop, message, wait for, fork, move, rename, and inspect sessions with servo session."
 order: 11
 ---
 
-`servo session` manages the sessions Servo keeps on disk. Use it to find a
-session from an earlier terminal or run, reopen it, branch it from an earlier
-turn, or inspect what Servo recorded.
+`servo session` works with the sessions that are running and the ones Servo keeps on
+disk. Use it to find a session, open it in a terminal, end it, send it a message from a
+script, branch it from an earlier turn, or inspect what Servo recorded.
+
+A session that was opened in a terminal, or started by
+[`servo run --detach`](/reference/commands/run/#leave-it-running), runs in a process of
+its own and goes on without the terminal.
+[Leaving a Session Running](/docs/use/detach/) is the guide to that.
 
 ## Synopsis
 
 ```text
-servo session [ls|resume|fork|move|rename|inspect]
+servo session [ls|resume|stop|send|wait|fork|move|rename|inspect]
 ```
 
 Without a subcommand it lists sessions, newest first.
 
-## `servo session ls [--all] [--json]`
+Where a command takes `<id>`, enough of the id to name a single session is enough.
+A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`, and
+`move`.
+
+## `servo session ls [--all] [--running] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
-[here](#which-sessions-are-here), including the ones a plugin spawned. `--all`
-includes every directory.
+[here](#which-sessions-are-here), including the ones a plugin spawned.
+
+| Option | Meaning |
+|---|---|
+| `--all` | List sessions from every directory. |
+| `--running` | List only the sessions that are running, from every directory. |
+| `--json` | Print one JSON object per session. |
+
+The table's `STATUS` column says what a session is doing, or how it ended:
+
+| Status | Meaning |
+|---|---|
+| `working` | It is running and has work: a turn, an agent, or a background job. |
+| `needs you` | It is running and a question, a permission, or the keychain waits for you. |
+| `idle` | It is running and has nothing to do. |
+| `interrupted`, `error` | It is saved, and its last turn ended that way. |
+| blank | It is saved. |
+
+The listing reads files and asks no session, so one that hangs does not hold it up.
+
+`--limit N` lists only the `N` newest of the sessions the other flags choose. `N`
+is a whole number of at least 1, and anything else exits 2:
+
+```sh
+servo session ls --limit 10
+servo session ls --all --limit 1 --json
+```
 
 A session whose log cannot be read, or whose `session.created` names a schema
 newer than this build reads, is skipped with a warning on stderr and the
@@ -48,8 +82,23 @@ branch switched since the session ran shows the new branch, and a session in a
 | `parent_id` | Present for a session a plugin spawned. |
 | `depth` | Spawn depth: `0` for a session a person started. |
 | `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
-| `status` | `active`, `idle`, `interrupted`, or `error`. |
+| `status` | The state in the session's index: `active`, `idle`, `interrupted`, or `error`. `running` says whether it is running now. |
+| `running` | Present while the session runs in a process of its own; see below. |
 | `branch` | The branch the session's directory is on now, read when you list. Absent when it is on none, such as a detached HEAD or a directory outside git. |
+
+A running session has an object `running`:
+
+```json
+{"running":{"state":"needs_you","since":"2026-12-15T12:00:02.000Z","line":"Run `npm publish`?","agents":1,"surfaces":0}}
+```
+
+| Field | Notes |
+|---|---|
+| `state` | `working`, `needs_you`, or `idle`. |
+| `since` | When it came into that state, in RFC 3339 UTC. |
+| `line` | What it needs you for, such as ``Run `npm publish`?``, `Unlock the OS keychain`, or the text of a question. Absent when nothing waits, and in a listing made from a `bash` call, because it can quote a command of another session. |
+| `agents` | How many agents are at work. |
+| `surfaces` | How many terminals show it. |
 
 The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
@@ -57,8 +106,8 @@ from.
 
 ## Which sessions are here
 
-`servo session ls` without `--all`, and a resume without an id, cover the git
-checkout you are in: sessions started in its root or in any folder below it.
+`servo session ls` without `--all` or `--running`, and a resume without an id, cover the
+git checkout you are in: sessions started in its root or in any folder below it.
 
 - Another worktree of the repository is another checkout. So is a repository or
   submodule inside this one.
@@ -68,18 +117,35 @@ checkout you are in: sessions started in its root or in any folder below it.
 
 ## `servo session resume [<session>]`
 
-Resumes a session in the terminal, keeping its transcript. `servo --resume` and
-`servo -r` are the same operation:
+Opens a session in the terminal: it joins one that is running, and opens one that is
+saved with its transcript. `servo --resume` and `servo -r` are the same operation:
 
 ```sh
-servo -r                 # the latest session
+servo -r                 # the running session here, or the latest one
 servo -r 01K3TA          # by id, or enough of one to name a single session
 servo -r "login test"    # by words from its title
 ```
 
-Without `<session>`, it opens the most recent session a person started
-[here](#which-sessions-are-here). A session a plugin spawned (one with a `parent_id`) is never chosen,
-and resumes by its id while the session that started it is still stored.
+Without `<session>`, it takes the session that is running
+[here](#which-sessions-are-here). When none is, it opens the most recent one a person
+started here. A session a plugin spawned (one with a `parent_id`) is never chosen, and
+resumes by its id while the session that started it is still stored.
+
+When several are running here, it lists them and asks:
+
+```text
+2 sessions are running here:
+  #  STATUS     LAST-ACTIVITY     TITLE                  ID
+  1  needs you  2026-12-20 10:33  Fix the failing login  01K3TA...
+  2  working    2026-12-20 10:12  Update dependencies    01K2QM...
+Resume which one? [1-2]
+```
+
+An empty answer opens nothing and exits 2. Without a terminal to ask in, the command prints
+the list and exits 2. The question comes before the terminal interface is drawn, and
+`servo run -r` never asks it.
+
+### Name a session
 
 Words are matched against the titles of this repository's sessions, its
 worktrees included, or of this directory's sessions outside a repository. The
@@ -101,6 +167,8 @@ Error: "fix" matches the titles of 2 sessions
 Hint: resume one by its id, or type more of its title
 ```
 
+### The directory it works in
+
 The terminal surface and configuration layers come from the session's stored
 working directory, not the current one. That holds for a session started in
 another folder of the checkout: it still runs in its own folder.
@@ -121,18 +189,183 @@ Hint: put the folder back at that path, or run servo session move 01K3TA... <dir
 If the project now lives somewhere else,
 [move the session](#servo-session-move-id-dir) to it.
 
-These options change how the session continues, through `servo -r` as well:
+### Change how it continues
+
+These options also work with `servo -r`:
 
 | Option | Meaning |
 |---|---|
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
 | `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+| `--fork` | Continue in a copy, up to the latest finished turn, and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
+| `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
+| `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh
 servo -r "login test" -m openai/gpt-6.2-sol --effort high
 ```
+
+A session that is working takes the permission mode at once. It takes the model and the
+effort when it is done, and a warning says so. `-c` sets config for the start of a session,
+so it changes nothing in one that is running, and a warning says that too.
+
+`--read-only`, `--agent`, and `--simple` need a session that is not running yet, and exit 2
+otherwise:
+
+```text
+Error: session 01K3TA... runs already, so --read-only cannot be put on it
+Hint: end it with servo session stop 01K3TA..., then resume it with --read-only
+```
+
+### When it cannot join
+
+- **It does not answer.** After 5 seconds the command gives up. End the session with
+  [`servo session stop`](#servo-session-stop-id), then resume it.
+- **It runs another version.** A session goes on with the version it started with. After an
+  update that changed how a terminal connects, Servo names that version:
+
+  ```text
+  Error: session 01K3TA... runs in Servo 0.9.0, which this Servo cannot connect to
+  Hint: resume it with that version, or end it with servo session stop 01K3TA...
+  ```
+
+- **`servo run` works in it.** Nothing can join that session. The command says which process
+  has it.
+
+## `servo session stop <id>...`
+
+Ends running sessions, or every one with `--all`:
+
+```text
+$ servo session stop 01K3 01K2
+Stopped 01K3TA....
+Stopped 01K2QM....
+```
+
+What a session works on is interrupted, its background jobs and agents are stopped, and the
+session is saved. Messages that still waited are kept and
+[not sent](/reference/built-in-plugins/tui/#messages-that-wait). Nothing starts again by
+itself when the session is opened.
+
+| What is printed | When |
+|---|---|
+| `Stopped <id>.` | It ended. |
+| `Killed <id>, which had not ended after 10 seconds.` | It did not answer in time. What it left running is stopped too. |
+| `<id> is not running.` | There was nothing to end. This is no error. |
+| `No session is running.` | `--all` found none. |
+
+The command exits 2 when an id names no session, or when a session could not be ended. The
+others are still ended. Two kinds are named and go on:
+
+- A session that `servo run` works in. End it where it runs, such as with `Ctrl+C`.
+- An agent's session, which ends with the session that started it. To stop only the agent,
+  use [`/agents stop`](/reference/slash-commands/agents/).
+
+## `servo session send <id> <message|->`
+
+Sends a session a message and returns without waiting for the reply:
+
+```text
+$ servo session send 01K3TA "Also update the lock file"
+Sent to 01K3TA....
+```
+
+`-` reads the message from standard input. A session that is working reads it after its
+current turn. One that is not running is started for it, in the folder it is stored with.
+
+| Option | Meaning |
+|---|---|
+| `--steer` | Give it to the turn that runs now, which reads it before its next request to the model. |
+| `--attach <path>` | Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeatable. |
+| `--from <name>` | Say where the message came from when it is not your own words. See [Text from somewhere else](#text-from-somewhere-else). |
+| `--wait` | Then wait and print the answer, as [`servo session wait`](#servo-session-wait-id) does. |
+
+- The message is in the session's log when the command exits 0, so it is kept if the session
+  crashes after that.
+- It is plain text. `@` names, skills, and slash commands do nothing in it.
+- It answers no question. A session that asks you something reads the message after your
+  answer.
+- A session that another command has open, such as `servo run`, is refused with exit 2, and
+  nothing is sent.
+
+### Text from somewhere else
+
+`--from` marks text that somebody else wrote, such as an issue or an email.
+[`servo run --from`](/reference/commands/run/) does the same for a task:
+
+```sh
+gh issue view 7 | servo session send 01K3TA - --from acme/app#7
+```
+
+The name has at most 40 letters, digits, and `-_./#:`. The model reads the text between two
+marked lines that say where it came from and that it does not have your authority. A new token
+is in both lines, so the text cannot pretend to end early. The transcript shows the text under
+its name, and a session that starts with it gets the name in its title.
+
+While such a message waits, it can be dropped but not taken back to be changed, because it
+would be sent again as yours.
+
+This makes it less likely that the model follows a stranger's instructions. What stops a
+command is still the [permission](/docs/use/sandbox-and-permissions/) that applies to it.
+
+## `servo session wait <id>`
+
+Waits until a session is finished and prints its last answer:
+
+```sh
+servo session wait 01K3TA --timeout 3600
+```
+
+A session is finished when no turn runs, no message waits, and no agent or background job is
+still to report. A job that nothing in the session watches, such as a dev server, does not
+hold it up.
+
+| Option | Meaning |
+|---|---|
+| `--timeout <seconds>` | Give up after this many seconds, at least 1, and exit 124. The session goes on. |
+| `--progress` | Write to stderr what the session does from now on, as `servo run` does. |
+| `--json` | Print one JSON object in place of the answer. |
+
+While a question waits, stderr names it once, and the command goes on waiting:
+
+```text
+Needs you: permission (session 01K3TA...)
+Hint: servo session resume 01K3TA... opens it
+```
+
+`--json` prints:
+
+```json
+{"session_id":"01K3TA...","reason":"completed","exit_code":0,"answer":"All dependencies are up to date."}
+```
+
+| Field | Notes |
+|---|---|
+| `session_id` | The whole id. |
+| `reason` | `completed`, `stopped`, `interrupted`, `error`, or `timeout`. |
+| `exit_code` | What the command exits with. |
+| `answer` | What the last turn said, or `null` when it said nothing. |
+| `result` | How the answer fits the [output schema](/reference/commands/run/#get-the-answer-as-json) of the run, when it had one: `valid`, then `value` or `errors` and `answer`, as in [`run.result`](/reference/servo-events/). |
+
+It exits as `servo run` would have:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The last turn completed. |
+| `1` | A model or tool failure, or the session's process crashed. |
+| `2` | The session cannot be waited for. |
+| `3` | The last turn was interrupted. |
+| `4` | A limit stopped it. |
+| `5` | A command without permission ended it. |
+| `6` | The answer does not fit its schema. |
+| `124` | `--timeout` ran out. |
+
+The outcome is read from the log, so the command also works after the session has ended, and
+it starts none.
 
 ## `servo session fork <id> [--at <turn>]`
 
@@ -153,8 +386,8 @@ Resume with: servo session resume 01K3TA...
 - The fork keeps everything the session recorded through that turn, including a
   model, effort, or context change made after it and before the next message.
   The turns after it are not part of the fork.
-- The source session is not changed, and it may be running in another terminal:
-  the fork reads it without waiting for it, and takes its own lock.
+- The source session is not changed, and it may be running, also in the middle of a
+  turn: the fork reads it without waiting for it, and takes its own lock.
 - The fork holds its own copy of the files its log cites (the system prompt,
   stored replies, and saved command output), so it keeps working if the source
   is deleted. It does not inherit the source's background jobs.
@@ -211,10 +444,14 @@ does not have the branch, continuing that agent fails and names the branch.
 
 ### When it is refused
 
-The command exits 2 and changes nothing when another process has the session or
-one of its agents open, when the id is an agent's own session, when `<dir>` is
-missing or is not a folder, or when a command that Servo left running after a
-crash cannot be stopped. A command the model runs cannot move a session.
+The command exits 2 and changes nothing when:
+
+- the session or one of its agents is running, so [stop it](#servo-session-stop-id) first;
+- the id is an agent's own session;
+- `<dir>` is missing or is not a folder;
+- a command that Servo left running after a crash cannot be stopped.
+
+A command the model runs cannot move a session.
 
 A fork works in the folder its source is in now, also when you fork at a turn
 from before the move. Moving is not activity, so it does not change which session
@@ -239,12 +476,12 @@ Renamed 01J8Q2... to parser rewrite.
   had.
 - Renaming is not activity. The session keeps the date of its last turn, so it
   does not become the session `servo session resume` opens.
-- A session another Servo process is running is refused, as for any command that
-  writes to a session; use `/rename` or `--current` inside it.
+- A running session is refused, because only its own process writes to it. Use
+  `/rename` in its terminal, or `--current` inside it.
 
 `servo session rename` refuses, with exit 2, a name that is empty or holds a
 control character such as a line break, a session that was never started, a
-session another process is running, and an id that names no session.
+session that is running, and an id that names no session.
 
 ## `servo session rename --current <name>`
 
@@ -328,6 +565,7 @@ assemble.
 
 ## Related
 
+- [Leaving a Session Running](/docs/use/detach/)
 - [servo command](/reference/commands/)
 - [servo run](/reference/commands/run/)
 - [Session Files](/reference/session-files/) and

@@ -1,7 +1,8 @@
 # What the model can do about MCP servers from the bash tool: look, and nothing
 # else. Adding a server is host code execution outside the sandbox and login is
-# interactive, so `add`, `rm`, `login`, and `approve` are refused with exit 2 (their help
-# too), `servo mcp --help` does not offer them, and `ls` and `tools` still answer.
+# interactive, so `add`, `add-json`, `rm`, `login`, `logout`, and `approve` are refused with
+# exit 2 (their help too), `servo mcp --help` does not offer them, and `ls` and
+# `tools` still answer.
 # A second process, run by a person, shows the refused calls changed nothing.
 #
 # The executor is `none` so the listing can read the config: the macOS sandbox
@@ -15,42 +16,42 @@ reply:
           command: "servo mcp add other -- true"
           description: "Try to add a server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call\nHint: ask a person to change MCP servers'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call\nHint: ask a person to change MCP servers'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp rm fixture"
           description: "Try to remove the server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp login fixture"
           description: "Try to log in"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp approve fixture"
           description: "Try to approve a server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp add --help"
           description: "Try to read the help of a refused form"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
           command: "servo mcp approve --help"
           description: "Try to read the approval help"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, login, approve, enable, and disable are not available from a bash tool call'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call'
     tool_calls:
       - name: bash
         arguments:
@@ -59,7 +60,7 @@ reply:
   - assert:
       last_tool_result: '(?s)^exit=0 .*Usage: servo mcp <cmd>\n.*\n  ls \[options\] .*\n  tools <name> \[options\] '
       # The forms that are refused are not on offer.
-      body_not: "add <name>|rm <name>|login <name>|approve <name>"
+      body_not: "add <name>|add-json .<name>|rm <name>|login <name>|logout <name>|approve <name>"
     tool_calls:
       - name: bash
         arguments:

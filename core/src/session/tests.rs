@@ -5000,6 +5000,39 @@ async fn a_reload_keeps_hook_state_and_pairs_each_plugins_start_with_an_end() {
     assert_eq!(said(&heard), ["kept session_end 2", "new session_end 2"]);
 }
 
+/// A reload makes a new shell, and the person is still where they were.
+#[tokio::test]
+async fn a_reload_leaves_commands_on_the_screen_of_whoever_is_attached() {
+    use servo_agent_sdk::protocol::connection::SurfaceEnv;
+
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = session_with_settings(
+        cwd.path(),
+        &Keeps::default(),
+        settings(cwd.path()),
+        Arc::new(UnusedProvider),
+    );
+    session.join(crate::child::Place::default());
+    let folder = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&folder, reload_prompt("after"));
+        let mut commands = ShellSettings::new(&folder);
+        commands.env_allow = vec!["DISPLAY".to_owned()];
+        let own = [("DISPLAY".to_owned(), "own".to_owned())];
+        fresh.shell = Shell::with_env(Arc::new(LocalExecutor::new()), commands, own);
+        Ok(fresh)
+    })));
+    let theirs = |name: &str| (name == "DISPLAY").then(|| "theirs".to_owned());
+    let attached = session.place().tree.attached_env();
+    let _surface = attached.attach(SurfaceEnv::of(theirs));
+    session.reload().await.expect("the reload succeeds");
+
+    let show = super::ShellCall::new("call_test", "printf \"[$DISPLAY]\"");
+    let ran = session.shell.run(show, &CancellationToken::new()).await;
+    let output = ran.expect("the command runs").output;
+    assert!(output.contains("[theirs]"), "{output}");
+}
+
 #[tokio::test]
 async fn a_reload_before_the_session_starts_announces_nothing() {
     let cwd = tempfile::tempdir().expect("temp dir");
@@ -7876,6 +7909,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
+            queue_id: None,
         },
     )]);
     let keeps = Keeps::default();
@@ -9804,6 +9838,36 @@ async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warni
     );
 }
 
+/// The note stands inside the lines around the text, as the file did.
+#[tokio::test]
+async fn a_file_from_elsewhere_that_a_model_cannot_take_is_left_out_too() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let captures = Arc::new(Captures::default());
+    let provider = Plays::new([saying("no picture here", FinishReason::STOP)]);
+    let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+    session.settings.reasoning.parts = Some(std::collections::BTreeSet::new());
+    let from = Some("acme/app#7".to_owned());
+    let input = servo_agent_sdk::Input::new("what is this?").with_from(from);
+    let mut message = super::Accepted::plain(input);
+    message.files = vec![png_part()];
+    session
+        .send_accepted("turn_1".into(), message, None, &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let asked = provider.asked();
+    let Message::Outside { content, .. } = &asked[0].messages[0] else {
+        panic!("it is not the owner's: {:?}", asked[0].messages);
+    };
+    let note = "[image shot.png omitted: model test does not accept images]";
+    assert_eq!(
+        servo_agent_sdk::outside_words(content),
+        [text_part(note), text_part("what is this?")]
+    );
+    assert_eq!(attachment_warnings(&keeps).len(), 1);
+}
+
 /// A PDF is left out the same way, by its own name for the kind.
 #[tokio::test]
 async fn a_pdf_a_model_cannot_take_is_left_out_naming_pdfs() {
@@ -10451,8 +10515,41 @@ fn reasoning_changes(keeps: &Keeps) -> Vec<Option<String>> {
         .collect()
 }
 
+/// What a reload protects is not named any more, by a completion or by a message.
+#[tokio::test]
+async fn a_reload_replaces_what_the_names_of_a_message_may_not_reach() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let posed = |protected: &str| {
+        let policy = servo_agent_sdk::NetworkPolicy::default();
+        let executor = Posed("posed", policy, vec![cwd.path().join(protected)]);
+        Shell::new(Arc::new(executor), ShellSettings::new(cwd.path()))
+    };
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        posed("a.txt"),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let mut fresh = refresh(cwd.path(), reload_prompt("after"));
+    fresh.shell = posed("b.txt");
+    let fresh = std::sync::Mutex::new(Some(fresh));
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        Ok(fresh.lock().unwrap().take().expect("one reload"))
+    })));
+    let handles = session.lookup();
+    let protected = || handles.here().folder.protected;
+    assert_eq!(protected(), [cwd.path().join("a.txt")]);
+    session.reload().await.expect("reloads");
+    assert_eq!(protected(), [cwd.path().join("b.txt")]);
+}
+
 /// An executor that only reports the confinement it was given.
-struct Posed(&'static str, servo_agent_sdk::NetworkPolicy);
+struct Posed(
+    &'static str,
+    servo_agent_sdk::NetworkPolicy,
+    Vec<std::path::PathBuf>,
+);
 
 impl servo_agent_sdk::Executor for Posed {
     fn id(&self) -> &str {
@@ -10467,6 +10564,7 @@ impl servo_agent_sdk::Executor for Posed {
         let mut posture = LocalExecutor::new().posture();
         posture.executor = self.0.to_owned();
         posture.network = self.1.clone();
+        posture.protected_paths.clone_from(&self.2);
         posture
     }
 
@@ -10522,7 +10620,7 @@ async fn reload_warnings(
         // The prompt stays the same: a reload that changes it also warns about
         // the cache, which is not what these tests are about.
         let mut fresh = refresh(&path, reload_prompt("before"));
-        fresh.shell = shell(Posed(name, network.clone()), &path);
+        fresh.shell = shell(Posed(name, network.clone(), Vec::new()), &path);
         fresh.warnings.clone_from(&host);
         fresh.ignored = host
             .iter()
@@ -10538,10 +10636,11 @@ async fn reload_warnings(
 async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
     use servo_agent_sdk::NetworkMode::{Allowlist, Off};
     let report = reload_warnings(
-        Posed("tight", policy(Off, &[], &[])),
+        Posed("tight", policy(Off, &[], &[]), Vec::new()),
         Posed(
             "loose",
             policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
+            Vec::new(),
         ),
         &["a plugin warned", "a setting is ignored"],
     )
@@ -10579,7 +10678,10 @@ async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
 
 #[tokio::test]
 async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
-    let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
+    let same = || {
+        let off = policy(servo_agent_sdk::NetworkMode::Off, &[], &[]);
+        Posed("tight", off, Vec::new())
+    };
     let report = reload_warnings(same(), same(), &[]).await;
     assert_eq!(report.warnings, Vec::<servo_agent_sdk::Warning>::new());
     assert_eq!(report.attention, Vec::<servo_agent_sdk::Warning>::new());
@@ -10631,6 +10733,44 @@ async fn a_reload_reports_the_names_of_the_rebuilt_slash_commands() {
     let report = session.reload().await.expect("reloads");
 
     assert_eq!(report.slash_commands, ["reloaded"]);
+}
+
+/// A handle that took a message before the reload finds the skills of after it too.
+#[tokio::test]
+async fn a_reload_replaces_the_skills_a_message_may_name() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let skill = || {
+        let options = servo_agent_sdk::SlashCommandOptions::default().with_kind("Skill");
+        Arc::new(servo_agent_sdk::SlashCommandEntry::new(
+            Arc::new(Reloaded),
+            options,
+        ))
+    };
+    let cwd_path = cwd.path().to_path_buf();
+    let left = std::sync::Mutex::new(vec![Vec::new(), vec![skill()]]);
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+        fresh.slash_commands = left.lock().unwrap().pop().expect("two reloads");
+        Ok(fresh)
+    })));
+    let handles = session.lookup().skills;
+    assert!(handles.find("reloaded").is_none());
+
+    session.reload().await.expect("reloads");
+    assert!(handles.find("Reloaded").is_some());
+
+    session.reload().await.expect("reloads");
+    assert!(handles.find("reloaded").is_none(), "the skill is gone");
 }
 
 #[tokio::test]
@@ -11764,7 +11904,7 @@ fn steered_at(
             && let Some(steering) = seat.get()
         {
             for input in inputs {
-                let answer = steering.offer(typed(input)).ok();
+                let answer = steering.offer(typed(input), |_, _| Ok(())).ok();
                 told.lock().expect("no test poisons the lock").push(answer);
             }
         }
@@ -13075,6 +13215,41 @@ async fn the_first_message_is_titled_by_the_summarizer() {
     );
 }
 
+/// A title a model made of it would not say whose words it is about, so the session keeps
+/// the one that does, also once its owner writes in it.
+#[tokio::test]
+async fn text_from_elsewhere_is_not_titled_by_the_summarizer() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let main = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+    let mut session = session_with_settings(&cwd, &keeps, set, main);
+    session.set_auto_title(true);
+
+    let from = Some("acme/app#7".to_owned());
+    let input = servo_agent_sdk::Input::new("it crashes").with_from(from);
+    let cancel = CancellationToken::new();
+    session
+        .send_accepted(
+            "turn_1".into(),
+            super::Accepted::plain(input),
+            None,
+            &cancel,
+        )
+        .await
+        .expect("a turn");
+    session.send("fix that", &cancel).await.expect("a turn");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    assert!(generated(&keeps).is_empty());
+    assert!(summarizer.asked().is_empty());
+}
+
 /// Only the first message of a session is sent: the second is part of a
 /// conversation that already has its name.
 #[tokio::test]
@@ -14279,6 +14454,114 @@ async fn the_kind_and_hint_of_a_stop_reach_the_turn_and_the_log() {
     assert_eq!(stopped_by.as_ref(), Some(&expected));
 }
 
+/// A plugin's reason can quote what it looked at, a token in a prompt for one. The log,
+/// the host that prints the turn, and the hooks that hear it end all get the same words.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_stop_reaches_nobody() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let (end, heard) = configured("command#0", servo_agent_sdk::HookPoint::TurnEnd, |_| {
+        servo_agent_sdk::HookOutcome::Continue
+    });
+    let gate = pointed("guard", servo_agent_sdk::HookPoint::TurnStart, |_| {
+        Ok(TestOutcome::Stop {
+            reason: "the prompt holds session-secret".to_owned(),
+        })
+    });
+    let mut session = configured_session(
+        &cwd,
+        &keeps,
+        Arc::new(UnusedProvider),
+        vec![end, gate],
+        instructed_prompt(),
+        asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+    );
+    session.set_redaction(test_redaction());
+
+    let turn = session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a stopped turn is not a failure");
+
+    let clean = "the prompt holds [redacted]";
+    assert_eq!(turn.stopped_by.expect("a plugin stopped it").reason, clean);
+    let told = take_seen(&heard);
+    assert_eq!(
+        told[0].stopped_by.as_ref().expect("who stopped it")["reason"],
+        clean
+    );
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(events.contains(clean), "{events}");
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
+/// A blocked prompt and a blocked model switch give their reason in words of their own.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_block_reaches_nobody() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let blocks = |point| {
+        handled("guard", point, |_: &servo_agent_sdk::HookPayload| {
+            servo_agent_sdk::HookOutcome::Block {
+                reason: "it holds session-secret".to_owned(),
+            }
+        })
+    };
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(AnyModel {
+        refuse: "nobody/none",
+    }));
+    set.hooks = vec![
+        blocks(servo_agent_sdk::HookPoint::UserMessage),
+        blocks(servo_agent_sdk::HookPoint::PreModelSwitch),
+    ];
+    let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+    session.set_redaction(test_redaction());
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a blocked turn is a completed turn");
+    let error = session
+        .set_model("beta/other")
+        .await
+        .expect_err("the gate refuses the switch")
+        .to_string();
+
+    assert!(error.contains("it holds [redacted]"), "{error}");
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(
+        events.contains("the prompt was blocked by guard: it holds [redacted]"),
+        "{events}"
+    );
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
+/// The model is told why its call was refused, in the same words as the log.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_refused_call_is_kept_from_the_model() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([running("echo hi"), saying("understood", FinishReason::STOP)]);
+    let gate = pointed("gate", servo_agent_sdk::HookPoint::ToolBefore, |_| {
+        Ok(TestOutcome::Deny {
+            reason: "it holds session-secret".to_owned(),
+        })
+    });
+    let mut session = session_watched(&cwd, &keeps, provider.clone(), vec![gate]);
+    session.set_redaction(test_redaction());
+    session
+        .send("run it", &CancellationToken::new())
+        .await
+        .expect("a refused call is not a failed turn");
+
+    let asked = provider.asked();
+    let told = results_in(asked.last().expect("two requests"));
+    assert_eq!(told, ["denied by gate: it holds [redacted]"]);
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
 /// The identity view, counted. It keeps the identity id, so the session treats
 /// what it shows as recomputable from the log.
 #[derive(Debug, Default)]
@@ -14966,4 +15249,54 @@ fn two_calls_that_share_the_last_index_there_is_are_told_apart() {
         index
     };
     assert_eq!((admitted("a"), admitted("b")), (u32::MAX, 0));
+}
+
+/// A name and a limit given at the start belong to the session, which has no log until
+/// something is sent: they follow the record that names it.
+#[tokio::test]
+async fn what_a_session_is_started_as_is_written_with_its_identity() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let main = Plays::new([saying("done", FinishReason::STOP)]);
+    let summarizer = Plays::new([saying("Generated", FinishReason::STOP)]);
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+    let mut session = session_with_settings(&cwd, &keeps, set, main);
+    session.set_auto_title(true);
+    session.record_read_only();
+    assert_eq!(session.name(" Login page ").expect("a name"), "Login page");
+    assert!(session.name("\n").is_err());
+    assert!(keeps.events().is_empty(), "nothing was sent yet");
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    let events = committed(&keeps);
+    assert!(matches!(
+        events[0].payload,
+        servo_agent_sdk::EventPayload::SessionCreated { .. }
+    ));
+    assert_eq!(
+        events[1..3]
+            .iter()
+            .map(|event| &event.payload)
+            .collect::<Vec<_>>(),
+        [
+            &servo_agent_sdk::EventPayload::SessionReadOnly {},
+            &servo_agent_sdk::EventPayload::SessionRenamed {
+                title: "Login page".to_owned(),
+                generated: false,
+            }
+        ]
+    );
+    assert!(summarizer.asked().is_empty(), "the chosen name stays");
+    assert!(super::recorded_read_only(&events));
+
+    // Once the log names the session, the record is written at once.
+    session.record_read_only();
+    assert!(matches!(
+        committed(&keeps).last().expect("a record").payload,
+        servo_agent_sdk::EventPayload::SessionReadOnly {}
+    ));
 }

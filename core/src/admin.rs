@@ -143,6 +143,14 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 ));
         }
     }
+    for source in contributions.dictations() {
+        if let Some(index) = row_for(&mut rows, source.plugin()) {
+            rows[index]
+                .contributions
+                .dictations
+                .push(source.item().id().to_owned());
+        }
+    }
     for external in contributions.external_commands() {
         if let Some(index) = row_for(&mut rows, external.plugin()) {
             rows[index]

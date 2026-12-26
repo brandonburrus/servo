@@ -25,7 +25,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use unicode_width::UnicodeWidthChar;
 
-use crate::keymap::{DEFS, Def, Key, KeyAction, Keymap};
+use crate::keymap::{Context, DEFS, Def, Key, KeyAction, Keymap};
 use crate::keymap_file;
 use crate::list;
 use crate::palette_style::PaletteStyle;
@@ -86,7 +86,12 @@ pub(crate) struct Editor {
     room: usize,
     mode: Mode,
     notice: Option<Notice>,
+    /// Whether vim editing is on, whose keys are not in the list.
+    vim: bool,
 }
+
+/// Why a person who edits with vim keys does not find them here.
+const VIM: &str = "Vim editing is on. Its keys are fixed and not listed.";
 
 /// The rows of the list a terminal `height` rows tall has room for.
 pub(crate) fn room(height: u16) -> usize {
@@ -110,7 +115,14 @@ impl Editor {
             room: room(height),
             mode: Mode::Browse,
             notice: None,
+            vim: false,
         }
+    }
+
+    /// The same screen for a person who edits as `vim` says.
+    pub(crate) fn with_vim(mut self, vim: bool) -> Self {
+        self.vim = vim;
+        self
     }
 
     pub(crate) fn mode(&self) -> Mode {
@@ -227,6 +239,15 @@ impl Editor {
     fn browse(&mut self, event: &KeyEvent) -> Outcome {
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
         let alt = event.modifiers.contains(KeyModifiers::ALT);
+        // The screen's own keys are fixed, so one of them a person scrolls with is still
+        // the screen's.
+        if !Self::changes_a_row(event)
+            && let Some(scroll) = self.keymap.scroll(event, Context::Transcript)
+        {
+            self.window.scroll(self.visible().len(), self.room, scroll);
+            self.follow();
+            return Outcome::Stay;
+        }
         match event.code {
             KeyCode::Esc => Outcome::Close,
             KeyCode::Char('c') if ctrl => Outcome::Close,
@@ -472,16 +493,17 @@ impl Editor {
                     Role::Prose,
                 ))
             }
-            Mode::Browse => self.notice.as_ref().map(|notice| {
-                (
+            Mode::Browse => match &self.notice {
+                Some(notice) => Some((
                     notice.text.clone(),
                     if notice.refused {
                         Role::Warn
                     } else {
                         Role::Dim
                     },
-                )
-            }),
+                )),
+                None => self.vim.then(|| (VIM.to_owned(), Role::Dim)),
+            },
         }
     }
 

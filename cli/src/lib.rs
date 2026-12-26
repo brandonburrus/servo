@@ -13,10 +13,13 @@ mod changelog;
 #[cfg(test)]
 mod checkouts;
 mod child;
+mod completions;
 mod config;
 mod docs;
 mod doctor;
+mod driver;
 mod hint;
+mod host;
 mod inspect;
 mod logging;
 mod manager;
@@ -38,16 +41,18 @@ mod sink;
 mod skills;
 mod style;
 mod table;
+mod takes;
 mod telemetry;
 mod trust;
 mod unsaved;
 mod usage;
 mod verbs;
 mod version;
+mod voice_cmd;
+mod waits;
 mod worktree;
 mod worktree_cmd;
 
-use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,13 +60,17 @@ use std::time::Duration;
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
-    ResumeTarget, SessionControl, SessionSurfaces, Sessions, WorktreeAdmin,
+    ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
+    WorktreeChoice,
 };
+
+use app::Given;
 
 use args::{
     Access, Command, Fail, InspectArgs, PluginArgs, Reopen, RunArgs, SandboxArgs, SessionArgs,
     TerminalArgs,
 };
+use driver::Driver;
 use verbs::{Load, Needs, Verb};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
@@ -70,17 +79,55 @@ use verbs::{Load, Needs, Verb};
 /// a plugin command shim. A plugin in `plugins` whose id matches a shipped plugin
 /// replaces it in place; the rest are appended after the shipped plugins. This is
 /// a process entry point and installs its plugin list once per process.
+///
+/// Each session of a terminal runs in a process of its own, which is started from the
+/// program that calls this.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    host::use_hosts();
+    run_in_process(program, plugins)
+}
+
+/// [`run`], with the sessions of a surface in its own process. For tests whose surface
+/// serves its session itself.
+#[doc(hidden)]
+pub fn run_in_process(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     plugins::install(program, plugins);
     dispatch(program, std::env::args_os())
 }
 
+/// Start the process of a session from this program itself, in place of a copy that no
+/// update changes. For tests, each of which has a home with no copy in it yet.
+#[doc(hidden)]
+pub fn host_from_itself() {
+    host::from_itself();
+}
+
+/// Have a session's process end after `empty` once the session is empty and no surface shows
+/// it, in place of the usual time. For tests, which cannot wait that long.
+#[doc(hidden)]
+pub fn end_empty_after(empty: std::time::Duration) {
+    host::end_empty_after(empty);
+}
+
+/// Have the program that shows a notification of the system found on `PATH`. For tests, which
+/// have another in its place.
+#[doc(hidden)]
+pub fn notify_by_name() {
+    host::notify_by_name();
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let argv0 = args.next();
+    if argv0.as_deref().is_some_and(host::invoked_as) {
+        return host::run();
+    }
+    if argv0.as_deref().is_some_and(voice_cmd::is_helper) {
+        return voice_cmd::listen(Access::from_env());
+    }
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
-    if let Some(name) = args
-        .next()
+    if let Some(name) = argv0
         .as_deref()
         .and_then(|argv0| shim::invoked_as(argv0, program))
     {
@@ -132,7 +179,11 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Run(run_args) => run_task(run_args, needs, access, verb, overrides),
+        Command::Completions(args) => match completions::run(args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Run(run_args) => run_task(*run_args, needs, access, verb, overrides),
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json, needs, &overrides)
         }
@@ -166,6 +217,24 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::Stop { ids, all }) => {
+            match sessions::stopping::run(&ids, all) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Session(SessionArgs::Send(args)) => {
+            match sessions::sending::run(args, verb, overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Session(SessionArgs::Wait(args)) => {
+            match sessions::waiting::run(&args, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -218,6 +287,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::VoiceRm => match voice_cmd::rm() {
+            Ok(said) => printed(|out| out.line(said)),
+            Err(fail) => usage(fail),
+        },
         Command::Doctor(mode) => match doctor::run(mode, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -250,11 +323,16 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
-        Command::Config(config_args) => match config::run(config_args) {
+        Command::Config(config_args) => match config::run(config_args, needs, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
+        Command::Session(SessionArgs::Ls {
+            all,
+            running,
+            json,
+            limit,
+        }) => match sessions::ls(all, running, json, limit, access) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -277,22 +355,61 @@ fn run_task(
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
-    let mut left = None;
-    let ran = runtime.block_on(run::run(args, access, verb, overrides.clone(), &mut left));
+    let given = run_settings(&args, overrides);
+    let mut left = run::Left::default();
+    let ran = runtime.block_on(run::run(args, access, verb, given, &mut left));
     // Whatever still held the session goes with the tasks of the runtime.
-    drop(runtime);
-    if let Some(top) = left {
+    see_out(FINISHING, || drop(runtime));
+    if let Some(copy) = &left.fork {
+        sessions::drop_fork(copy);
+    }
+    if let Some((top, given)) = left.unsaved {
         // Deleting can wait for git. The next start finishes one that is cut short.
         let signals = self::runtime(needs);
         if let Ok(signals) = &signals {
             signals.spawn(run::exit_on_signal());
         }
-        unsaved::delete(&top, &overrides);
+        unsaved::delete(&top, &given);
     }
     match ran {
         Ok(code) => ExitCode::from(code),
         Err(fail) => usage(fail),
     }
+}
+
+/// The settings of this run alone: what `-c` says, and then each option that stands for
+/// one, which the person typed for the same key or not.
+fn run_settings(args: &RunArgs, mut overrides: Vec<ConfigOverride>) -> Given {
+    if args.simple {
+        overrides.extend(plugins::simple(&needed(
+            &args.worktree,
+            args.agent.is_some(),
+        )));
+    }
+    let mut entries = Vec::new();
+    for (globs, rule) in [(&args.allow, "allow"), (&args.deny, "deny")] {
+        entries.extend(globs.iter().map(|glob| ConfigOverride {
+            key: vec!["permissions".into(), "commands".into(), glob.clone()],
+            value: rule.into(),
+        }));
+    }
+    Given {
+        entries: entries.into(),
+        simple: args.simple,
+        ..Given::from(overrides)
+    }
+}
+
+/// The plugins a `--simple` start keeps because another option uses them.
+fn needed(worktree: &WorktreeChoice, agent: bool) -> Vec<&'static str> {
+    let worktree = matches!(worktree, WorktreeChoice::New(_));
+    [
+        worktree.then_some(servo_agent_plugin_worktree::ID),
+        agent.then_some(servo_agent_plugin_agents::PLUGIN_ID),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// What the terminal surface is asked to start on.
@@ -305,9 +422,20 @@ fn run_task(
 /// Words that name a session are looked up here, before anything is drawn: that reads
 /// the session store and nothing of the project, and a refusal prints like any other.
 fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+    // Read first: a file that cannot be sent leaves no copy of a session behind.
+    let attachments = run::read_attachments(&terminal.attach)?;
+    fits_one_line(&attachments)?;
     let resume = match &terminal.resume {
         None => None,
-        Some(Reopen::Latest) => Some(ResumeTarget::Latest),
+        Some(reopen) if terminal.fork => {
+            let named = match reopen {
+                Reopen::Latest => None,
+                Reopen::Named(words) => Some(sessions::find(words)?.to_string()),
+            };
+            let copy = sessions::fork_to_resume(named.as_deref())?;
+            Some(ResumeTarget::Id(copy.to_string()))
+        }
+        Some(Reopen::Latest) => Some(sessions::resuming::unnamed()?),
         Some(Reopen::Named(words)) => Some(ResumeTarget::Id(sessions::find(words)?.to_string())),
     };
     Ok(FrontendStart::default()
@@ -315,7 +443,25 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
         .with_model(terminal.model.clone())
         .with_effort(terminal.effort.clone())
         .with_worktree(terminal.worktree.clone())
-        .with_prompt(terminal.prompt.clone()))
+        .with_prompt(terminal.prompt.clone())
+        .with_attachments(attachments)
+        .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
+}
+
+/// Refuse more files than one line of the prompt field may carry.
+fn fits_one_line(attachments: &[servo_agent_core::Attachment]) -> Result<(), Fail> {
+    const LARGEST: usize = 128 << 20;
+    let mut total = 0;
+    for file in attachments {
+        total += file.bytes().len();
+        if total > LARGEST {
+            return Err(Fail::new(
+                format!("{} would put this line over 128 MiB of files", file.name()),
+                "attach fewer files; the rest can go with a later message",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One plugin command, run the way a shim would run it.
@@ -385,18 +531,24 @@ fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
 }
 
 /// The async runtime, for a command whose verb says it drives async work.
-fn runtime(needs: Needs) -> Result<tokio::runtime::Runtime, Fail> {
+fn runtime(needs: Needs) -> Result<Driver, Fail> {
     if !needs.runtime {
         return Err(Fail::new(
             "this command declares no async runtime",
             "this is a bug in servo",
         ));
     }
+    driving_runtime()
+}
+
+/// The runtime sessions are driven on.
+fn driving_runtime() -> Result<Driver, Fail> {
     // The terminal surface draws and polls while commands run. A blocking
     // keychain read on the session must not hold the thread that drives it.
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .map(Driver::over)
         .map_err(|error| {
             Fail::new(
                 format!("the async runtime could not start: {error}"),
@@ -415,7 +567,7 @@ fn frontend_for(
     id: &str,
     absent: Fail,
     needs: Needs,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<(plugins::Surface, TuiConfig), Fail> {
     // A verb that declares no plugin set cannot register one.
     needs.plugin_set()?;
@@ -455,7 +607,7 @@ fn surface(
     terminal: TerminalArgs,
     absent: Fail,
     needs: Needs,
-    overrides: Vec<ConfigOverride>,
+    mut overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
     let mut start = match started(&terminal) {
         Ok(start) => start,
@@ -463,6 +615,21 @@ fn surface(
             unsaved::sweep();
             return usage(fail);
         }
+    };
+    // Deleted again when it is not opened, so a start that fails leaves nothing.
+    let copy = match &start.resume {
+        Some(ResumeTarget::Id(id)) if terminal.fork => Some(SessionId::from(id.clone())),
+        _ => None,
+    };
+    if terminal.simple {
+        overrides.extend(plugins::simple(&needed(
+            &terminal.worktree,
+            terminal.agent.is_some(),
+        )));
+    }
+    let overrides = Given {
+        simple: terminal.simple,
+        ..Given::from(overrides)
     };
     let found = frontend_for(id, absent, needs, &overrides)
         .and_then(|(chosen, tui)| Ok((chosen, tui, runtime(needs)?)));
@@ -475,6 +642,9 @@ fn surface(
             if let Some(target) = start.resume.as_ref() {
                 manager::settle_leftovers(target);
             }
+            if let Some(copy) = &copy {
+                sessions::drop_fork(copy);
+            }
             return usage(fail);
         }
     };
@@ -483,11 +653,13 @@ fn surface(
     start.theme = tui.theme;
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
-    chosen.frontend.install(chosen.commands);
+    chosen.frontend.install(chosen.commands.clone());
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    let own = host::Own::of(&chosen.commands, &chosen.statuses);
     chosen.frontend.install_statuses(chosen.statuses);
+    chosen.frontend.install_dictations(chosen.dictations);
     let manager = Arc::new(
         manager::Manager::for_surface(
             manager::Launch {
@@ -496,12 +668,24 @@ fn surface(
             },
             overrides,
         )
-        .permitting(assemble::StartPermissions {
-            mode: terminal.permissions,
-            ..assemble::StartPermissions::default()
+        .starting_with(assemble::First {
+            permissions: assemble::StartPermissions {
+                mode: terminal.permissions,
+                ..assemble::StartPermissions::default()
+            },
+            read_only: terminal.read_only,
+            name: terminal.name,
+            base: terminal.base,
+            agent: terminal.agent,
+            ..assemble::First::default()
         }),
     );
-    match attend(runtime, &manager, chosen.frontend.as_ref(), start) {
+    let frontend = chosen.frontend.as_ref();
+    let ran = attend(runtime, &manager, frontend, own, start);
+    if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
+        sessions::drop_fork(&copy);
+    }
+    match ran {
         Ok(code) => ExitCode::from(code),
         // What an option asked for can be refused only once the session opens, and
         // that refusal has its own hint.
@@ -531,11 +715,14 @@ impl Drop for Leftovers<'_> {
     }
 }
 
+/// What is waited for while a runtime ends.
+const FINISHING: &str = "finishing work like a config write";
+
 /// How long a wait with nothing on screen goes on before the person is told of it.
 const PATIENCE: Duration = Duration::from_secs(1);
 
-/// Do `work` for somebody who has left the surface, and say that servo is still doing
-/// `what` once that has taken long enough to wonder at.
+/// Do `work` for somebody who has left the surface, or whose run is over, and say that
+/// servo is still doing `what` once that has taken long enough to wonder at.
 ///
 /// A termination signal ends the process: the surface's handlers are what one meets now,
 /// and with the surface gone nobody listens to them.
@@ -549,44 +736,32 @@ fn see_out<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
         beside.spawn(run::exit_on_signal());
         beside.spawn(async move {
             tokio::time::sleep(PATIENCE).await;
-            // Not `eprintln`, which panics once the terminal is gone.
-            let _ = writeln!(
-                std::io::stderr(),
+            style::say(format_args!(
                 "servo is still {what}; press Ctrl+C to stop waiting"
-            );
+            ));
         });
     }
     work()
 }
 
-/// Run `frontend` on `manager` until the person leaves it, and end `runtime`.
+/// Run `frontend`, whose build has `commands`, on `manager` until the person leaves it, and
+/// end `runtime`.
 fn attend(
-    runtime: tokio::runtime::Runtime,
+    runtime: Driver,
     manager: &Arc<manager::Manager>,
     frontend: &dyn Frontend,
+    own: host::Own,
     start: FrontendStart,
 ) -> servo_agent_sdk::Result<u8> {
-    let sessions: Arc<dyn Sessions> = manager.clone();
-    let control: Arc<dyn SessionControl> = manager.clone();
-    let surfaces: Arc<dyn SessionSurfaces> = manager.clone();
-    let config: Arc<dyn ConfigAdmin> = manager.clone();
-    let plugins: Arc<dyn PluginAdmin> = manager.clone();
-    let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
-    let host = FrontendHost::new(sessions)
-        .with_control(control)
-        .with_surfaces(surfaces)
-        .with_config(config)
-        .with_plugins(plugins)
-        .with_worktrees(worktrees);
     // A frontend can be left before it has asked the host for anything, or while the host
     // is still stopping what a killed servo left running, and neither may end this process
     // with that still going. The terminal has been given back by the time it is waited for.
     let ran = {
         let _leftovers = Leftovers(manager);
-        let ran = runtime.block_on(frontend.run(host, start));
+        let ran =
+            opened_by(manager, own).and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
-            // Not `eprintln`, which panics once the terminal is gone.
-            let _ = writeln!(std::io::stderr(), "{}", style::literal(farewell));
+            style::say(style::literal(farewell));
         }
         ran
     };
@@ -594,17 +769,51 @@ fn attend(
     // still under way needs. A frontend that left before the project was settled has sent
     // nothing else there, and settling can take as long as the project is large.
     if manager.is_settling() {
-        runtime.shutdown_background();
+        runtime.abandon();
     } else {
-        see_out("finishing work like a config write", || drop(runtime));
+        see_out(FINISHING, || drop(runtime));
     }
     ran
 }
 
-/// A usage or configuration problem: two lines, exit 2.
+/// What a frontend on `manager` is given: its sessions are in this process or in hosts.
+fn opened_by(
+    manager: &Arc<manager::Manager>,
+    own: host::Own,
+) -> servo_agent_sdk::Result<FrontendHost> {
+    let hosted = host::hosted(manager, own).map_err(manager::failed)?;
+    Ok(match hosted {
+        Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted),
+        None => served_by(manager),
+    })
+}
+
+/// What a frontend is given when `manager` opens its sessions too.
+fn served_by(manager: &Arc<manager::Manager>) -> FrontendHost {
+    frontend_host(manager, manager.clone(), manager.clone(), manager.clone())
+}
+
+fn frontend_host(
+    manager: &Arc<manager::Manager>,
+    sessions: Arc<dyn Sessions>,
+    control: Arc<dyn SessionControl>,
+    surfaces: Arc<dyn SessionSurfaces>,
+) -> FrontendHost {
+    let config: Arc<dyn ConfigAdmin> = manager.clone();
+    let plugins: Arc<dyn PluginAdmin> = manager.clone();
+    let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
+    FrontendHost::new(sessions)
+        .with_control(control)
+        .with_surfaces(surfaces)
+        .with_config(config)
+        .with_plugins(plugins)
+        .with_worktrees(worktrees)
+}
+
+/// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.
 fn usage(fail: Fail) -> ExitCode {
     fail.print();
-    ExitCode::from(2)
+    ExitCode::from(fail.code())
 }
 
 /// Something this build does not have yet. Not a usage error, but still an exit

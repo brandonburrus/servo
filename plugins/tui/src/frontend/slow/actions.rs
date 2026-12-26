@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::AgentState;
+use futures::StreamExt;
+use servo_agent_sdk::{AgentState, Dictation, FrontendServices, Recording, Result};
 
 use super::command::DONE;
 use super::desk::Desk;
@@ -25,13 +26,16 @@ const _: fn(&Action) -> fn() = |action| match action {
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
     Action::Edit => || (),
     Action::Interrupt => an_interrupt_does_not_hold_the_surface,
+    Action::Dictate => a_recording_that_says_nothing_does_not_hold_the_surface,
     Action::Quit => leaving_does_not_hold_the_surface,
+    Action::Detach => a_message_on_its_way_is_taken_before_the_session_is_left_running,
     Action::Resolve(..) => an_approval_does_not_hold_the_surface,
     Action::ResolveQuestion(..) => an_answer_does_not_hold_the_surface,
     Action::ResolvePermission(..) => a_permission_does_not_hold_the_surface,
     Action::CyclePermissions => a_permission_mode_does_not_hold_the_surface,
     Action::ForceStop => stopping_jobs_does_not_hold_the_surface,
     Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
+    Action::Queue(_) => a_message_that_waits_does_not_hold_the_surface,
 };
 
 /// The check these tests rest on: with nothing stuck it finds a key drawn and frames.
@@ -103,15 +107,37 @@ async fn cancelling_a_command_does_not_hold_the_surface() {
     desk.lands_once(DONE).await;
 }
 
+/// A source that listens and never says a word, nor ends once it is told to stop.
+struct Mute;
+
+impl Dictation for Mute {
+    fn id(&self) -> &str {
+        "mute"
+    }
+
+    fn start(&self) -> Result<Recording> {
+        Ok(Recording::new(futures::stream::pending().boxed(), || ()))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recording_that_says_nothing_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.shared.replace_dictations(vec![Arc::new(Mute)]);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('t'));
+    desk.stays_up("a recording").await;
+    desk.keeps_what_was_typed();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_skill_named_in_a_prompt_does_not_hold_the_surface() {
     let desk = Desk::open().await;
-    desk.gates.hold(Call::Command);
+    desk.gates.hold(Call::Send);
     desk.sends("follow /okf here");
-    desk.stays_up_during(Call::Command).await;
+    desk.stays_up_during(Call::Send).await;
 
-    desk.gates.let_go(Call::Command);
-    desk.sends_the_skill_once("send").await;
+    desk.gates.let_go(Call::Send);
+    desk.does_once(&["send follow /okf here"]).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -143,6 +169,29 @@ async fn leaving_does_not_hold_the_surface() {
     let host = Arc::clone(&desk.host);
     assert_eq!(desk.ends().await, 0);
     assert_eq!(host.did(), ["close session-0"]);
+}
+
+/// Nor is the person held up by a session that never takes it.
+#[tokio::test(start_paused = true)]
+async fn a_message_on_its_way_is_taken_before_the_session_is_left_running() {
+    for (call, takes) in [(Call::Send, true), (Call::Place, true), (Call::Send, false)] {
+        let desk = Desk::stuck_on(call).await;
+        desk.session().tree.in_its_own_process(1, false);
+        desk.settles().await;
+        desk.sends("/detach");
+        desk.settles().await;
+        assert!(!desk.has_ended(), "{call:?}: it is still on its way");
+        if takes {
+            desk.gates.let_go(call);
+        }
+        let host = Arc::clone(&desk.host);
+        assert_eq!(desk.ends().await, 0);
+        let did = host.did();
+        match takes {
+            true => assert_eq!(did, ["send fix it", "leave session-0"], "{call:?}"),
+            false => assert_eq!(did, ["leave session-0"], "{call:?}"),
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -214,4 +263,17 @@ async fn stopping_an_agent_does_not_hold_the_surface() {
 
     scout.stops.send_replace(true);
     desk.shows("Agent 1 was stopped").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_waits_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Queue).await;
+    desk.stays_up_during(Call::Queue).await;
+
+    desk.gates.let_go(Call::Queue);
+    desk.says_once("Editing queued message").await;
+    assert_eq!(desk.host.did(), ["send fix it", "take queue_1"]);
+    desk.press(KeyCode::Esc);
+    desk.settles().await;
+    desk.keeps_what_was_typed();
 }

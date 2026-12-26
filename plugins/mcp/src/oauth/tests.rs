@@ -383,6 +383,59 @@ async fn two_processes_refreshing_one_stored_credential_take_turns() {
     assert!(second_guard.is_some());
 }
 
+/// A process that never lets go costs one refresh, which says what to do about it before the
+/// connection it is for gives up without a reason.
+#[tokio::test(start_paused = true)]
+async fn a_refresh_lock_that_is_never_let_go_of_is_named_after_a_while() {
+    let secrets = FakeSecretStore::new();
+    let dir = tempfile::tempdir().expect("a lock directory");
+    let store = |server: &str| {
+        store_for(server, "https://mcp.example/mcp", &secrets.handle())
+            .with_lock_dir(Some(dir.path()))
+    };
+    let _held = store("linear")
+        .acquire_refresh_guard()
+        .await
+        .unwrap()
+        .expect("a guard");
+    let locks: Vec<PathBuf> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let [lock] = locks.as_slice() else {
+        panic!("one lock: {locks:?}");
+    };
+
+    let refused = tokio::time::timeout(
+        crate::client::HANDSHAKE_TIMEOUT,
+        store("linear").acquire_refresh_guard(),
+    )
+    .await
+    .expect("it waits for longer than the connection does")
+    .map(drop);
+
+    let Err(AuthError::CredentialStoreError(said)) = refused else {
+        panic!("still held: {refused:?}");
+    };
+    assert_eq!(
+        said.to_string(),
+        format!(
+            "could not take the refresh lock {}: another process does not let go of it; end the \
+             process that lsof shows for the lock, and try again",
+            lock.display()
+        )
+    );
+    assert!(
+        lock.exists(),
+        "a lock is never removed from under its holder"
+    );
+    let other = store("other").acquire_refresh_guard().await.unwrap();
+    assert!(
+        other.is_some(),
+        "another server's login has a lock of its own"
+    );
+}
+
 #[tokio::test]
 async fn forgetting_removes_the_entry_once_and_then_reports_nothing_left() {
     let secrets = FakeSecretStore::new();

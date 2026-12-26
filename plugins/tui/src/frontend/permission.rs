@@ -57,16 +57,15 @@ impl Chosen {
     }
 }
 
-/// Give the session `answer`.
+/// Refuse question `id` if its answer was not `taken`.
 ///
 /// The box closed when the answer was picked, so a question the session goes on
-/// asking has nobody left to answer it: one whose answer is not taken is refused.
-async fn resolve(
+/// asking has nobody left to answer it.
+async fn or_refuse(
     session: &dyn SessionHandle,
     id: &PermissionId,
-    answer: PermissionAnswer,
+    taken: Result<()>,
 ) -> Result<()> {
-    let taken = session.resolve_permission(id, answer).await;
     if taken.is_err() {
         // Already settled is the usual reason, and then this one is refused too.
         let _ = session
@@ -79,32 +78,42 @@ async fn resolve(
 const NOT_PENDING: &str =
     "the question is no longer pending; answer the prompt that is on screen, or ask again";
 
-/// Write an `allow` entry for each of `patterns`, then answer. A write that fails
-/// still lets the line run, and the answer holds for this session only.
+/// Answer with "always". The session has an `allow` entry written for each of `patterns`
+/// once the question is this answer's: here, or by its host when it runs in another
+/// process. A write that fails still lets the line run, and the answer holds for this
+/// session only.
 async fn always(
     session: Arc<dyn SessionHandle>,
     config: Option<Arc<dyn ConfigAdmin>>,
     id: PermissionId,
     patterns: Vec<PermissionPattern>,
 ) -> Vec<Warning> {
-    let mut added = 0;
-    let writing = AssertUnwindSafe(write(&session, config, &patterns, &mut added)).catch_unwind();
-    // A writer that panicked must not leave the question waiting.
-    let written = writing
-        .await
-        .unwrap_or_else(|panic| Err(Error::Other(panicked(&*panic).to_owned())));
-    let mut warnings = Vec::new();
-    let answer = match written {
-        Ok(()) => PermissionAnswer::Always(patterns),
-        Err(error) => {
-            warnings.push(unwritten(&patterns, added, &error));
-            PermissionAnswer::Session(patterns)
+    let failed = Arc::new(Mutex::new(None));
+    let entries = {
+        let (session, patterns, failed) =
+            (Arc::clone(&session), patterns.clone(), Arc::clone(&failed));
+        async move {
+            let mut added = 0;
+            // A writer that panicked must not leave the question waiting.
+            let writing = write(&session, config, &patterns, &mut added);
+            let written = AssertUnwindSafe(writing)
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|panic| Err(Error::Other(panicked(&*panic).to_owned())));
+            written.inspect_err(|error| {
+                let warning = unwritten(&patterns, added, error);
+                *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(warning);
+            })
         }
     };
-    if let Err(error) = resolve(&*session, &id, answer).await {
-        warnings.push(Warning::new(error.to_string(), NOT_PENDING));
-    }
-    warnings
+    let taken = session
+        .resolve_permission_always(&id, patterns, entries.boxed())
+        .await;
+    let taken = or_refuse(&*session, &id, taken).await;
+    let failed = failed.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let refused = taken.err();
+    let refused = refused.map(|error| Warning::new(error.to_string(), NOT_PENDING));
+    failed.into_iter().chain(refused).collect()
 }
 
 /// Add each pattern to the user config, counting the ones that are there.
@@ -244,7 +253,8 @@ impl Attended<'_> {
             });
         } else {
             self.call(Kind::Ask, |session| async move {
-                Came::Permitted(resolve(&*session, &id, answer).await)
+                let taken = session.resolve_permission(&id, answer).await;
+                Came::Permitted(or_refuse(&*session, &id, taken).await)
             });
         }
     }

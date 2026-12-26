@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, Place,
-    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
-    SessionSettings, SharedContext, Shell, StoredLog,
+    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults, Hosting,
+    Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
+    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
+    Shell, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
@@ -23,11 +23,11 @@ use servo_agent_sdk::{
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
-    CliRefresher, Installed, effective_approval, effective_hook_timeouts, ignored_effort_warnings,
-    store_prompt, validate_reasoning,
+    CliRefresher, Installed, effective_approval, effective_hook_timeouts, held::RunApproval,
+    ignored_effort_warnings, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
 
@@ -43,6 +43,8 @@ pub(crate) enum Role {
         run_as: Option<RunAs>,
         /// Whether the run was given limits of its own.
         limited: bool,
+        /// What a session that may not write to its project is told of that.
+        read_only: Option<&'static str>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -73,10 +75,6 @@ impl Role {
 
     pub(crate) fn no_tools(&self) -> bool {
         matches!(self, Self::Child { no_tools: true, .. })
-    }
-
-    pub(crate) fn is_top(&self) -> bool {
-        matches!(self, Self::Top { .. })
     }
 
     /// Whether it can be held to limits its own config does not have.
@@ -112,15 +110,28 @@ impl Role {
             Self::Top {
                 owner,
                 run_as: None,
+                read_only: None,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
-                run_as: Some(run_as),
+                owner,
+                run_as,
+                read_only,
                 ..
-            } => prepared.child_prompt(workspace, hosted, None, &run_as.prompt.blocks()),
+            } => {
+                let mut added = run_as
+                    .as_ref()
+                    .map(|run_as| run_as.prompt.clone())
+                    .unwrap_or_default();
+                if let Some(note) = read_only {
+                    added.about = Some((*note).to_owned());
+                }
+                prepared.child_prompt(workspace, hosted, *owner, None, &added.blocks())
+            }
             Self::Child { base, agent, .. } => {
                 let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
-                let prompt = prepared.child_prompt(workspace, hosted, base.as_deref(), &added);
+                let prompt =
+                    prepared.child_prompt(workspace, hosted, false, base.as_deref(), &added);
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
                     Some(text) => prompt.with_text(text),
@@ -184,7 +195,7 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) socket: Socket,
     pub(crate) emitter: Emitter,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -229,16 +240,18 @@ pub(crate) struct SessionPlan {
     pub(crate) role: Role,
     pub(crate) approval: ApprovalReport,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) host: Arc<dyn ChildHost>,
     pub(crate) children: Children,
     pub(crate) emitter: Emitter,
     pub(crate) policy: ProjectConfigPolicy,
-    overrides: Vec<ConfigOverride>,
+    overrides: Given,
     pub(crate) headless: HeadlessPolicy,
     permissions: SharedPermissions,
     sandbox: RunSandbox,
     place: Place,
+    /// Whether the sandbox keeps the session from writing to its project.
+    enforced: bool,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -319,7 +332,7 @@ impl SessionPlan {
         let faults = HookFaults::default();
 
         let approval = approval
-            .unwrap_or_else(|| effective_approval(asks, approve, &prepared.config.permissions));
+            .unwrap_or_else(|| effective_approval(asks, None, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
@@ -457,6 +470,7 @@ impl SessionPlan {
             headless,
             permissions,
             sandbox,
+            enforced: place.read_only && prepared.enforces_read_only(),
             place,
             prompt,
             redaction,
@@ -511,6 +525,18 @@ impl SessionPlan {
 
     pub(crate) fn install(&self, session: &mut Session) {
         session.join(self.place.clone());
+        {
+            let installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.set_slash_commands(installed.slash_commands.clone());
+            // Not by its role: the owner can open a session that another one started.
+            if self.permissions.own {
+                let statuses = installed.statuses.clone();
+                self.place.tree.watch_statuses(statuses);
+            }
+        }
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
         if self.role.owner() {
@@ -540,11 +566,12 @@ impl SessionPlan {
             emitter: self.emitter.clone(),
             role: self.role.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: self.approve.clone(),
             headless: Arc::clone(&self.headless),
             permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),
             read_only: self.place.read_only,
+            enforced: self.enforced,
         }));
         let permissions = Arc::clone(&self.permissions.held);
         if self.permissions.own {
@@ -662,7 +689,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         .as_ref()
         .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
     let shell = prepared.shell_over(executor, Path::new(workspace), Some(open), &extra_env);
-    let approval = if role.is_top() {
+    let approval = if permissions.own {
         effective_approval(asks, approve, &prepared.config.permissions)
     } else {
         let mut approval = headless

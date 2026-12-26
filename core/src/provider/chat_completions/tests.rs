@@ -3053,6 +3053,22 @@ fn a_marked_developer_message_is_a_markable_text_part() {
 }
 
 #[test]
+fn a_marked_message_from_elsewhere_is_one_markable_text_part() {
+    let text = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let body = body(&marked(vec![Message::outside(
+        "acme/app#7",
+        vec![text("[t begins]\n"), text("it crashes"), text("\n[t ends]")],
+    )]));
+    assert_eq!(breakpoints_in(&body), [0, 1]);
+    assert_eq!(
+        body["messages"][1]["content"],
+        json!([{"cache_control": {"type": "ephemeral"}, "text": "[t begins]\nit crashes\n[t ends]", "type": "text"}])
+    );
+}
+
+#[test]
 fn a_first_request_marks_the_system_prompt_and_the_task() {
     let body = body(&marked(vec![Message::user("make notes.txt")]));
     assert_eq!(breakpoints_in(&body), [0, 1]);
@@ -3700,8 +3716,10 @@ mod dialect {
         let function = &mut expected["function"];
         function["strict"] = json!(true);
         function["parameters"]["additionalProperties"] = json!(false);
-        function["parameters"]["required"] = json!(["command", "description", "dir", "timeout"]);
+        function["parameters"]["required"] =
+            json!(["command", "description", "dir", "shell", "timeout"]);
         function["parameters"]["properties"]["dir"]["type"] = json!(["string", "null"]);
+        function["parameters"]["properties"]["shell"]["type"] = json!(["string", "null"]);
         function["parameters"]["properties"]["timeout"]["type"] = json!(["integer", "null"]);
         assert_eq!(strict_body(ToolDefinition::bash())["tools"][0], expected);
     }

@@ -8,7 +8,7 @@ use servo_agent_sdk::PromptAdornmentSpan;
 use servo_agent_sdk::{Page, PageRow, PickItem};
 
 use super::*;
-use crate::keymap::ALT;
+use crate::keymap::{ALT, Key};
 use crate::menu::Kind;
 
 /// One palette for every test, fixed rather than detected: a snapshot is the
@@ -149,13 +149,17 @@ fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
-        blocks,
+        blocks: blocks.into(),
         prompt: "run the tests",
         cursor: "run the tests".len(),
         marks: Vec::new(),
         shell: false,
+        notice: None,
         model: "claude-sonnet-5",
+        dictation: None,
+        dictating: false,
         effort: None,
+        editing: None,
         mode: None,
         agents_asking: 0,
         agents_held: false,
@@ -169,6 +173,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         scroll: 0,
         window: 0,
         follow: true,
+        above: Above::Nothing,
         frozen: None,
         frozen_high: 0,
         unseen: 0,
@@ -179,6 +184,10 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         preview: None,
         queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
+        unsent: Vec::new(),
+        files: 0,
+        open: None,
+        opens: None,
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
         alternate_held: false,
@@ -222,6 +231,7 @@ fn level() -> CommandLevel {
 
 fn finished(output: &str) -> Tool {
     Tool {
+        shell: None,
         call_id: CallId::new("call_1"),
         description: "run the tests".to_owned(),
         description_placeholder: false,
@@ -764,6 +774,7 @@ fn the_draw_reports_where_the_transcript_settled() {
         follow: false,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -967,6 +978,7 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -1112,6 +1124,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -1196,7 +1209,7 @@ fn a_long_queue_shows_two_turns_and_counts_the_rest() {
     let view = queued_view(&blocks, &status, &queued);
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
     assert_eq!(
-        dock_rows::<String>(&[], &queued),
+        dock_rows::<String>(&[], &[], &queued),
         4,
         "a heading, two turns and the count"
     );
@@ -1224,7 +1237,7 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
     assert_eq!(
-        dock_rows(&steering, &queued),
+        dock_rows(&steering, &[], &queued),
         4,
         "two headings and a line under each"
     );
@@ -1235,19 +1248,192 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
 #[test]
 fn each_section_of_the_dock_counts_its_own_overflow() {
     let lines = |count: usize| -> Vec<String> { (0..count).map(|n| n.to_string()).collect() };
-    assert_eq!(dock_rows::<String>(&[], &[]), 0, "nothing waiting, no rows");
-    assert_eq!(dock_rows(&lines(1), &[]), 2, "a heading and one line");
     assert_eq!(
-        dock_rows::<String>(&[], &lines(1)),
+        dock_rows::<String>(&[], &[], &[]),
+        0,
+        "nothing waiting, no rows"
+    );
+    assert_eq!(dock_rows(&lines(1), &[], &[]), 2, "a heading and one line");
+    assert_eq!(
+        dock_rows::<String>(&[], &[], &lines(1)),
         2,
         "the queue alone is as it was"
     );
     assert_eq!(
-        dock_rows(&lines(3), &[]),
+        dock_rows(&lines(3), &[], &[]),
         4,
         "a heading, two lines and the count"
     );
-    assert_eq!(dock_rows(&lines(3), &lines(5)), 8);
+    assert_eq!(dock_rows(&lines(3), &[], &lines(5)), 8);
+}
+
+/// What was left unsent says so on each row: nothing runs it, so it has no place in the
+/// queue under it and no heading that promises one.
+#[test]
+fn unsent_lines_dock_above_the_queue_and_each_says_so() {
+    let blocks = vec![turn("run the tests")];
+    let unsent = ["fix the parser", "then the docs", "and the changelog"];
+    let queued = vec!["update the lockfile".to_owned()];
+    let view = View {
+        unsent: unsent.to_vec(),
+        steering: vec!["use the v2 api"],
+        ..queued_view(&blocks, &Status::Executing, &queued)
+    };
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    let frame = probe_at(&view, 80, 24);
+    let row = (0..24)
+        .find(|&y| frame.row(y).contains("fix the parser"))
+        .expect("it is shown");
+    let of = |word: char| frame.row(row).chars().position(|cell| cell == word);
+    assert_eq!(frame.hue(of('◆').expect("a mark"), row), hue(Role::Warn));
+    assert_eq!(frame.hue(of('N').expect("a label"), row), hue(Role::Warn));
+
+    // The label is what a narrow row keeps.
+    let narrow = View {
+        unsent: vec!["a line that is longer than the row it is drawn on"],
+        ..queued_view(&blocks, &Status::Idle, &[])
+    };
+    let drawn = drawn_at(&narrow, 30, 16);
+    assert!(drawn.contains("◆ Not sent · a line"), "{drawn}");
+    assert_eq!(dock_rows::<String>(&[], &["a".to_owned()], &[]), 1);
+    assert_eq!(dock_rows(&["a"], &["b", "c", "d"], &["e"]), 7);
+}
+
+/// The field says that it holds a message that waits and not a new one, in the tone that
+/// the message has in the dock, and what `Enter` does with it: the same with either key.
+#[test]
+fn a_message_that_is_open_is_named_on_the_field() {
+    let blocks = vec![turn("run the tests")];
+    let open = |unsent, files, emptied| {
+        Some(Open {
+            unsent,
+            files,
+            emptied,
+        })
+    };
+    let cases = [
+        // What is open, the turn, what the edge says, its tone, the word, and the keys.
+        (
+            open(false, 0, false),
+            Status::Executing,
+            "╭─ Editing queued message ─",
+            Role::Queued,
+            Some("Queue →"),
+            "Enter Queue  Esc Cancel",
+        ),
+        (
+            open(false, 2, false),
+            Status::Idle,
+            "╭─ Editing queued message · 2 files ─",
+            Role::Queued,
+            None,
+            "Enter Send  Esc Cancel",
+        ),
+        (
+            open(true, 1, false),
+            Status::Idle,
+            "╭─ Editing unsent message · 1 file ─",
+            Role::Warn,
+            None,
+            "Enter Send  Esc Cancel",
+        ),
+        (
+            open(true, 0, true),
+            Status::Executing,
+            "╭─ Editing unsent message ─",
+            Role::Warn,
+            Some("Drop →"),
+            "Enter Drop  Esc Keep",
+        ),
+    ];
+    for (open, status, edge, tone, word, keys) in cases {
+        let emptied = open.is_some_and(|open| open.emptied);
+        let view = View {
+            open,
+            prompt: if emptied { "" } else { "fix the parser" },
+            cursor: 0,
+            enhanced_keys: false,
+            ..queued_view(&blocks, &status, &[])
+        };
+        let frame = probe_at(&view, 80, 16);
+        let row = (0..16).find(|&y| frame.row(y).starts_with(edge));
+        let row = row.unwrap_or_else(|| panic!("never {edge}:\n{}", drawn_at(&view, 80, 16)));
+        assert_eq!(frame.hue(0, row), hue(tone));
+        assert_eq!(frame.hue(4, row), hue(tone));
+        let field = frame.row(row + 1);
+        let word = word.unwrap_or("  →");
+        assert!(field.contains(word), "{word}: {field}");
+        let status_row = frame.row(15);
+        assert!(
+            status_row.trim_end().ends_with(keys),
+            "{keys}: {status_row}"
+        );
+    }
+
+    // A field that is too narrow for the name keeps its edge.
+    let narrow = View {
+        open: open(false, 0, false),
+        ..view(&blocks, &Status::Idle)
+    };
+    let frame = probe_at(&narrow, 20, 16);
+    let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
+    let edge = frame.row(edge.expect("a field"));
+    assert!(!edge.contains("Editing") && edge.ends_with('╮'), "{edge}");
+}
+
+/// Files are not part of the words in the field, so its edge says that they are there, and
+/// they are something to send without any.
+#[test]
+fn files_that_came_back_are_named_on_the_field() {
+    let blocks = vec![turn("run the tests")];
+    let field = |files, prompt| {
+        let view = View {
+            files,
+            prompt,
+            cursor: 0,
+            ..view(&blocks, &Status::Idle)
+        };
+        let frame = probe_at(&view, 80, 16);
+        let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
+        let edge = edge.expect("a field");
+        assert_eq!(frame.hue(0, edge), hue(Role::Dim));
+        let arrow = frame.row(edge + 1).chars().position(|cell| cell == '→');
+        let arrow = frame.hue(arrow.expect("an arrow"), edge + 1);
+        (frame.row(edge).to_owned(), arrow)
+    };
+    let (edge, arrow) = field(1, "read this");
+    assert!(edge.starts_with("╭─ Message with 1 file ─"), "{edge}");
+    assert_eq!(arrow, hue(Role::Steer));
+    let (edge, arrow) = field(2, "");
+    assert!(edge.starts_with("╭─ Message with 2 files ─"), "{edge}");
+    assert_eq!(arrow, hue(Role::Steer));
+    let (edge, arrow) = field(0, "");
+    assert!(edge.starts_with("╭───"), "{edge}");
+    assert_eq!(arrow, hue(Role::Dim));
+}
+
+/// The key is only worth teaching while there is a message for it, and it takes the place of
+/// one that the row always teaches.
+#[test]
+fn the_status_row_teaches_the_key_that_opens_a_message() {
+    let blocks = vec![turn("run the tests")];
+    let taught = |opens, status: &Status| {
+        let view = View {
+            opens,
+            ..queued_view(&blocks, status, &[])
+        };
+        probe_at(&view, 80, 16).row(15).trim_end().to_owned()
+    };
+    let up = Keymap::standard().first(KeyAction::EditFirstQueued);
+    let down = Keymap::standard().first(KeyAction::EditLastQueued);
+    let edit = |key: Option<Key>| format!("{} Edit", key.expect("a key").caps().join("+"));
+    let row = taught(Some(End::Last), &Status::Executing);
+    assert!(row.ends_with(&edit(down)), "{row}");
+    assert!(row.contains("Queue") && !row.contains("Newline"), "{row}");
+    let row = taught(Some(End::First), &Status::Idle);
+    assert!(row.ends_with(&edit(up)), "{row}");
+    let row = taught(None, &Status::Idle);
+    assert!(row.contains("Newline") && !row.contains("Edit"), "{row}");
 }
 
 /// The heading and the diamonds carry the section's tone, so the two docks read
@@ -1289,15 +1475,10 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
 /// the rows are paths with the typed part bold, and a directory ends in a slash.
 #[test]
 fn a_mention_lists_the_files_under_its_own_name() {
-    let files = crate::files::Index::new(
-        [
-            ("README.md", false),
-            ("src", true),
-            ("src/main.rs", false),
-            ("src/menu.rs", false),
-        ]
-        .map(|(path, dir)| (path.to_owned(), dir)),
-    );
+    let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
+        .map(|path| servo_agent_sdk::Completion::new(path, ""));
+    let mut files = crate::files::Files::default();
+    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
@@ -1330,7 +1511,7 @@ fn the_completion_list_shares_the_fields_top_edge() {
     let mut open = view(&[], &Status::Idle);
     open.prompt = "/";
     open.cursor = 1;
-    let menu = Menu::of(&candidates, &crate::files::Index::default(), open.prompt, 1)
+    let menu = Menu::of(&candidates, &crate::files::Files::default(), open.prompt, 1)
         .expect("a command is being named");
     let height = menu.height();
     open.menu = Some(menu);
@@ -1573,6 +1754,7 @@ fn a_captured_output_keeps_its_summary_on_one_row() {
 /// A command as it is being run, so a test can ask what a live block says.
 fn running(phase: u8) -> Tool {
     Tool {
+        shell: None,
         state: ToolState::Running,
         exit: None,
         duration_ms: Some(1_400),
@@ -2345,7 +2527,7 @@ fn a_theme_that_paints_a_page_fills_every_cell_with_it() {
     let blocks = vec![turn("hello"), Block::Tool(finished("ok\n"))];
     let status = Status::Idle;
     for (name, page) in [
-        ("dark", Color::Rgb(0x20, 0x1d, 0x26)),
+        ("dark", Color::Rgb(0x17, 0x15, 0x1c)),
         ("light", Color::Rgb(0xfd, 0xf6, 0xe3)),
         ("dark-high-contrast", Color::Rgb(0, 0, 0)),
         ("light-high-contrast", Color::Rgb(0xff, 0xff, 0xff)),
@@ -2428,7 +2610,7 @@ fn no_page_is_painted_where_there_is_none_to_paint() {
             for x in 0..40 {
                 let ground = probe.ground(x, y);
                 assert!(
-                    ground == Color::Reset || ground == Color::Rgb(0x26, 0x22, 0x2d),
+                    ground == Color::Reset || ground == Color::Rgb(0x23, 0x1f, 0x29),
                     "{what}: ({x}, {y}) is {ground:?}"
                 );
             }
@@ -3070,6 +3252,18 @@ fn inspected() -> Pager {
     )
 }
 
+/// Open the row the cursor of `open` is on.
+fn open_row(open: &mut Pager) {
+    let enter = crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+    );
+    let crate::pager::Control::Open(row, detail) = open.key(Keymap::standard(), enter) else {
+        panic!("the row has nothing to open");
+    };
+    open.read(row, &detail.text());
+}
+
 /// A page is the whole band between the title and the status row: the table is
 /// in the picker's frame with its headings above the rows, the chosen row marked
 /// the way the picker marks one, and the conversation's own rows are under it.
@@ -3089,14 +3283,14 @@ fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
     let blocks = vec![turn("/inspect")];
     let status = Status::Idle;
     drawn_at(&reading(&blocks, &status, &open), 80, 24);
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Down,
-        crossterm::event::KeyModifiers::NONE,
-    ));
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open.key(
+        Keymap::standard(),
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Down,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
+    open_row(&mut open);
     insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
 }
 
@@ -3168,10 +3362,7 @@ fn a_page_teaches_the_keys_it_answers_to() {
         "the field's keys step back: {row}"
     );
 
-    open.key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ));
+    open_row(&mut open);
     let row = status_row(&open);
     for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
@@ -3193,7 +3384,7 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
         crate::history::History::at(None),
     );
     assert!(View::from(&app).page.is_none());
-    let (heard, closed) = tokio::sync::oneshot::channel();
+    let (heard, closed) = tokio::sync::mpsc::unbounded_channel();
     app.show_modal(crate::app::modal::Shown::Page {
         pager: inspected(),
         heard,
@@ -4292,6 +4483,7 @@ fn a_fence_closed_above_the_window_is_not_put_back() {
 #[test]
 fn a_call_is_drawn_while_it_is_being_written() {
     let blocks = vec![Block::Tool(Tool {
+        shell: None,
         state: ToolState::Composing,
         command: "cargo test --quiet".to_owned(),
         description: "run the tests".to_owned(),
@@ -5362,7 +5554,7 @@ fn what_came_back_is_said_whole_at_every_width() {
             app.waiting.push(crate::held::Line {
                 draft: crate::input::Draft {
                     text: line.to_owned(),
-                    pasted: Vec::new(),
+                    ..crate::input::Draft::default()
                 },
                 alternate: false,
             });
@@ -5523,18 +5715,12 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         text: "explain the entrypoint".to_owned(),
         ran: true,
         files: vec![
-            crate::mention::Mentioned {
-                path: "src/main.rs".to_owned(),
-                lines: 120,
-            },
-            crate::mention::Mentioned {
-                path: "notes.txt".to_owned(),
-                lines: 1,
-            },
-            crate::mention::Mentioned {
-                path: "a/very/deep/directory/tree/that/goes/on/and/on/file.rs".to_owned(),
-                lines: 7,
-            },
+            servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
+            servo_agent_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_sdk::MentionedFile::new(
+                "a/very/deep/directory/tree/that/goes/on/and/on/file.rs",
+                7,
+            ),
         ],
         attachments: Vec::new(),
         marks: Vec::new(),
@@ -5600,6 +5786,7 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        ..crate::input::Draft::default()
     };
     assert_eq!(
         prompt_marks(&draft("/help jobs", Vec::new()), &[]),
@@ -5631,6 +5818,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
     let draft = |text: &str, pasted: Vec<Range<usize>>| crate::input::Draft {
         text: text.to_owned(),
         pasted,
+        ..crate::input::Draft::default()
     };
     let candidates = vec![
         Candidate {
@@ -7909,7 +8097,7 @@ fn surface_of(blocks: Vec<Block>) -> crate::app::App {
     let mut app = crate::app::App::new("a/model".to_owned(), crate::history::History::at(None));
     app.palette = palette().clone();
     app.transcript = TranscriptVerbosity::Full;
-    app.blocks = blocks;
+    app.blocks = blocks.into();
     app
 }
 
@@ -8504,13 +8692,13 @@ fn only_what_draws_rows_counts_as_between_two_commands() {
             let mut rows = Vec::new();
             block_lines(&mut rows, shape, 40, ink(), level(), 8, expanded);
             assert_eq!(
-                super::cache::draws(&shapes, at, expanded),
+                super::cache::draws(shapes[..].into(), at, expanded),
                 !rows.is_empty(),
                 "shape {at}, expanded {expanded}"
             );
         }
     }
-    assert!(!super::cache::draws(&shapes, shapes.len(), false));
+    assert!(!super::cache::draws(shapes[..].into(), shapes.len(), false));
 }
 
 /// A new width while following shows the newest rows, not the row number the
@@ -8535,6 +8723,7 @@ fn a_call_growing_above_unreached_units_leaves_a_following_view_at_the_end() {
     let call = |lines: usize| {
         let output: String = (0..lines).map(|line| format!("line {line}\n")).collect();
         Block::Tool(Tool {
+            shell: None,
             state: ToolState::Running,
             expanded: true,
             ..finished(&output)
@@ -8755,4 +8944,35 @@ fn a_marked_name_keeps_its_accent_in_the_transcript() {
     let (first, top) = frame.find("please");
     assert_ne!(frame.hue(first, top), hue(Role::Accent));
     assert!(row > top, "the name wrapped to a later row");
+}
+
+#[test]
+fn a_command_in_a_named_shell_shows_its_name() {
+    let tool = |command: &str, expanded| Tool {
+        shell: Some("py".to_owned()),
+        command: command.to_owned(),
+        expanded,
+        ..finished("all good\n")
+    };
+    for (level, expanded) in [
+        (CommandLevel::Command, false),
+        (CommandLevel::Output, false),
+        (CommandLevel::Command, true),
+    ] {
+        let rows = rendered_tool(tool("cd api\npytest", expanded), 60, level).join("\n");
+        assert!(rows.contains("↳ [py] cd api"), "{rows}");
+        assert_eq!(rows.matches("[py]").count(), 1, "{rows}");
+    }
+    let long = "x".repeat(200);
+    for level in [CommandLevel::Command, CommandLevel::Output] {
+        let widest = |tool| {
+            let rows = rendered_tool(tool, 40, level);
+            rows.iter().map(|row| cells(row)).max()
+        };
+        let clean = Tool {
+            shell: None,
+            ..tool(&long, false)
+        };
+        assert_eq!(widest(tool(&long, false)), widest(clean));
+    }
 }

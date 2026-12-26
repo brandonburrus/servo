@@ -74,8 +74,8 @@ what was typed before its first frame, so nothing unseen is confirmed.
   ` · 1 file not counted` to the detail.
 - **A refusal is a page of text**, `Nothing was changed`, with the reason wrapped under it, because a
   picker's title is one line. `Esc` goes back to the list.
-- **The preview is one SDK function**, `preview_edit`, so the command needs only the SDK when it
-  moves to the `commands` plugin ([detached sessions](detached-sessions.md#slash-commands-move)).
+- **The preview is one SDK function**, `preview_edit`, so the command, which is in the
+  [`commands` plugin](detached-sessions.md#slash-commands-move), needs only the SDK.
   The saving is the bytes of the messages the edit newly takes out of view, less the summary's
   bytes, at 4 bytes a token, always marked `~`. Sizes come from `context()`. Before is
   `last_input_tokens` when `edits.len() <= measured_edits`. The saving is capped at that text's

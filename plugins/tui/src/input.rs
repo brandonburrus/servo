@@ -10,23 +10,46 @@
 //! is held out of the field and drawn as one `[Pasted N lines]` placeholder that
 //! moves and deletes as a single character, and it is expanded where the line is
 //! read for sending.
+//!
+//! An attached file is a placeholder too, `[Image: shot.png]`. It stands for no text: the
+//! line keeps the label, and the file goes to the session beside the line's own words.
+//!
+//! With vim editing on, the field also keeps its mode and its undo history, which
+//! [`vim`] reads and writes.
 
 use std::ops::Range;
+use std::sync::Arc;
 
+use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
 use unicode_width::UnicodeWidthChar;
 
 /// A paste of more lines than this is held as a placeholder.
 const HELD_LINES: usize = 10;
 /// A paste of more characters than this is held as a placeholder.
 const HELD_CHARS: usize = 1000;
+/// The most characters of a file's name its placeholder shows.
+const LABEL_NAME: usize = 40;
 
 /// What the field holds, as it is sent: every placeholder replaced by the text it
 /// stands for, and the bytes that were pasted marked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Draft {
     pub(crate) text: String,
-    /// Byte ranges of `text` that arrived as a paste, in order.
+    /// Byte ranges of `text` that arrived as a paste, in order. The label of a file is
+    /// one of them: it was not typed.
     pub(crate) pasted: Vec<Range<usize>>,
+    /// The files the line carries, in order, each where its label is in `text`.
+    pub(crate) placed: Vec<Placed>,
+    /// The files that go with it and have no label in `text`: those of a message that came
+    /// back from the session.
+    pub(crate) files: Vec<Attachment>,
+}
+
+/// A file on a line, and where the label is that stands for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub(crate) range: Range<usize>,
+    pub(crate) file: Arc<Attachment>,
 }
 
 impl Draft {
@@ -37,22 +60,154 @@ impl Draft {
 
     /// This draft, and `next` on a line of its own under it.
     pub(crate) fn then(mut self, next: Self) -> Self {
-        self.text.push('\n');
+        self.files.extend(next.files);
+        if !self.text.is_empty() && !next.text.is_empty() {
+            self.text.push('\n');
+        }
         let from = self.text.len();
         self.text.push_str(&next.text);
         let moved = next.pasted.into_iter();
         self.pasted
             .extend(moved.map(|range| from + range.start..from + range.end));
+        let moved = next.placed.into_iter();
+        self.placed.extend(moved.map(|placed| Placed {
+            range: from + placed.range.start..from + placed.range.end,
+            ..placed
+        }));
         self
+    }
+
+    /// The line's own words, without the label of each file and one space after it: what
+    /// the model is sent, and what the history keeps.
+    pub(crate) fn words(&self) -> String {
+        let mut words = String::with_capacity(self.text.len());
+        let mut at = 0;
+        for cut in self.labels() {
+            words.push_str(&self.text[at..cut.start]);
+            at = cut.end;
+        }
+        words.push_str(&self.text[at..]);
+        words
+    }
+
+    /// Where `range` of the line is in [`Draft::words`].
+    pub(crate) fn in_words(&self, range: &Range<usize>) -> Range<usize> {
+        let moved = |at: usize| {
+            let before = self.labels().take_while(|cut| cut.start < at);
+            at - before.map(|cut| cut.end.min(at) - cut.start).sum::<usize>()
+        };
+        moved(range.start)..moved(range.end)
+    }
+
+    /// What of the line is not in its words: the label of each file and one space after it.
+    fn labels(&self) -> impl Iterator<Item = Range<usize>> {
+        self.placed.iter().map(|placed| {
+            let Range { start, end } = placed.range;
+            start..end + usize::from(self.text[end..].starts_with(' '))
+        })
+    }
+
+    /// The files of the line, the same bytes only once.
+    pub(crate) fn attached(&self) -> Vec<&Attachment> {
+        let placed = self.placed.iter().map(|placed| &*placed.file);
+        let mut files: Vec<&Attachment> = Vec::new();
+        for file in placed.chain(&self.files) {
+            if !files.iter().any(|known| known.bytes() == file.bytes()) {
+                files.push(file);
+            }
+        }
+        files
+    }
+
+    /// [`Draft::attached`], to be sent.
+    pub(crate) fn attachments(&self) -> Vec<Attachment> {
+        self.attached().into_iter().cloned().collect()
     }
 }
 
-/// One paste in the field: where it sits in the text, and when it was too large to
-/// show, the text the placeholder stands for.
-#[derive(Clone)]
+/// One paste in the field: where it sits in the text, and what a placeholder there
+/// stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Paste {
     range: Range<usize>,
-    held: Option<String>,
+    held: Option<Behind>,
+}
+
+/// What a placeholder stands for, shared with the undo steps and the register that name the
+/// same one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Behind {
+    /// A paste too large to show.
+    Text(Arc<str>),
+    /// An attached file.
+    File(Arc<Attachment>),
+}
+
+impl Behind {
+    /// The bytes it holds, whose address tells it from every other.
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::File(file) => file.bytes(),
+        }
+    }
+}
+
+/// The pastes of `draft`: written out, but for the files.
+fn pastes_of(draft: &Draft) -> Vec<Paste> {
+    draft
+        .pasted
+        .iter()
+        .map(|range| Paste {
+            range: range.clone(),
+            held: draft
+                .placed
+                .iter()
+                .find(|placed| placed.range == *range)
+                .map(|placed| Behind::File(Arc::clone(&placed.file))),
+        })
+        .collect()
+}
+
+/// A stretch of a field, with the pastes in it still marked and still standing for
+/// their text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Clip {
+    text: String,
+    /// In order, in the bytes of `text`.
+    pastes: Vec<Paste>,
+}
+
+impl Clip {
+    fn push(&mut self, next: &Self) {
+        let from = self.text.len();
+        self.text.push_str(&next.text);
+        self.pastes
+            .extend(next.pastes.iter().map(|paste| paste.moved(from)));
+    }
+}
+
+impl Paste {
+    /// This paste, `by` bytes further on.
+    fn moved(&self, by: usize) -> Self {
+        Self {
+            range: self.range.start + by..self.range.end + by,
+            held: self.held.clone(),
+        }
+    }
+}
+
+/// What a recording has put in the field so far.
+#[derive(Clone, Debug, Default)]
+struct Dictated {
+    /// Where it is in the text, with the space that parts it from what was before.
+    range: Range<usize>,
+    /// The words that will not change, as they were heard.
+    settled: String,
+    /// The words that still may.
+    partial: String,
+    /// Where in the text the words that still may change begin.
+    unsettled: usize,
 }
 
 #[derive(Default)]
@@ -61,6 +216,12 @@ pub(crate) struct Input {
     cursor: usize,
     /// The pasted stretches of `text`, in order and never overlapping.
     pastes: Vec<Paste>,
+    /// The files of what came back to the field from the session, which have no label. They
+    /// stay in it whatever becomes of the words, until a message is sent or the field is
+    /// cleared.
+    pub(crate) files: Vec<Attachment>,
+    /// What the recording that is on, or whose last words are awaited, wrote.
+    dictated: Option<Dictated>,
     /// How many times the text has been edited, counted from the first.
     ///
     /// The completion list is read from the text rather than kept beside it, and a
@@ -69,6 +230,8 @@ pub(crate) struct Input {
     /// line — a key, a paste, a history walk, an answer taken back — has to tell
     /// the list that it did.
     edits: u64,
+    /// The mode, the undo history and the rest of vim editing, when it is on.
+    vim: Option<Box<vim::Vim>>,
 }
 
 impl Input {
@@ -79,8 +242,9 @@ impl Input {
         &self.text
     }
 
+    /// Whether there is nothing to send: no word, and no file either.
     pub(crate) fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
+        self.text.trim().is_empty() && self.files.is_empty()
     }
 
     pub(crate) fn cursor(&self) -> usize {
@@ -100,7 +264,9 @@ impl Input {
         self.text = text.into();
         self.cursor = self.text.len();
         self.pastes.clear();
+        self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
+        self.replaced();
     }
 
     /// Put back a draft that was set aside, with the stretches of it that were
@@ -110,27 +276,49 @@ impl Input {
     /// sight is not worth having to read twice, and a line that is shown whole is
     /// the one a person can tell the words of.
     pub(crate) fn restore(&mut self, draft: Draft) {
+        self.pastes = pastes_of(&draft);
         self.text = draft.text;
+        self.dictated = None;
         self.cursor = self.text.len();
-        self.pastes = draft
-            .pasted
-            .into_iter()
-            .map(|range| Paste { range, held: None })
-            .collect();
+        self.files.splice(0..0, draft.files);
         self.edits = self.edits.wrapping_add(1);
+        self.replaced();
     }
 
     /// Put a draft back on lines of its own ahead of what is there, and leave the cursor
     /// on the same words.
-    pub(crate) fn restore_ahead(&mut self, draft: Draft) {
+    pub(crate) fn restore_ahead(&mut self, mut draft: Draft) {
         if self.text.is_empty() {
             self.restore(draft);
-            return;
+        } else {
+            self.files.splice(0..0, std::mem::take(&mut draft.files));
+            if !draft.text.is_empty() {
+                self.prepend(&format!("{}\n", draft.text));
+                self.pastes.splice(0..0, pastes_of(&draft));
+            }
         }
-        self.prepend(&format!("{}\n", draft.text));
-        let pastes = draft.pasted.into_iter();
-        self.pastes
-            .splice(0..0, pastes.map(|range| Paste { range, held: None }));
+        self.start_over();
+    }
+
+    /// Mark each file of `was` where its label still is in the text, after an editor had the
+    /// line. One whose label is gone is dropped.
+    fn mark_files(&mut self, was: Draft) {
+        for placed in was.placed {
+            let label = &was.text[placed.range];
+            let taken = |at: usize| self.pastes.iter().any(|paste| paste.range.contains(&at));
+            let found = self
+                .text
+                .match_indices(label)
+                .map(|(at, _)| at)
+                .find(|at| !taken(*at));
+            if let Some(at) = found {
+                self.pastes.push(Paste {
+                    range: at..at + label.len(),
+                    held: Some(Behind::File(placed.file)),
+                });
+            }
+        }
+        self.pastes.sort_by_key(|paste| paste.range.start);
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.
@@ -145,21 +333,32 @@ impl Input {
         draft
     }
 
-    /// What the prompt reads as when it is sent, without taking it.
+    /// What the prompt reads as when it is sent, without taking it. The files that have no
+    /// label stay with it.
     pub(crate) fn draft(&self) -> Draft {
         let mut draft = Draft {
             text: String::with_capacity(self.text.len()),
             pasted: Vec::with_capacity(self.pastes.len()),
+            ..Draft::default()
         };
         let mut at = 0;
         for paste in &self.pastes {
             draft.text.push_str(&self.text[at..paste.range.start]);
             let from = draft.text.len();
             match &paste.held {
-                Some(held) => draft.text.push_str(held),
-                None => draft.text.push_str(&self.text[paste.range.clone()]),
+                Some(Behind::Text(held)) => draft.text.push_str(held),
+                Some(Behind::File(_)) | None => {
+                    draft.text.push_str(&self.text[paste.range.clone()]);
+                }
             }
-            draft.pasted.push(from..draft.text.len());
+            let range = from..draft.text.len();
+            draft.pasted.push(range.clone());
+            if let Some(Behind::File(file)) = &paste.held {
+                draft.placed.push(Placed {
+                    range,
+                    file: Arc::clone(file),
+                });
+            }
             at = paste.range.end;
         }
         draft.text.push_str(&self.text[at..]);
@@ -176,14 +375,19 @@ impl Input {
                 .iter()
                 .map(|paste| paste.range.clone())
                 .collect(),
+            ..Draft::default()
         }
     }
 
     pub(crate) fn clear(&mut self) {
+        self.keep_change();
         self.cursor = 0;
         self.text.clear();
         self.pastes.clear();
+        self.files.clear();
+        self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
+        self.start_over();
     }
 
     /// Type `text` at the cursor.
@@ -221,24 +425,101 @@ impl Input {
         let lines = text.lines().count();
         let chars = text.chars().count();
         let (shown, held) = if lines > HELD_LINES {
-            (format!("[Pasted {lines} lines]"), Some(text))
+            (
+                format!("[Pasted {lines} lines]"),
+                Some(Behind::Text(text.into())),
+            )
         } else if chars > HELD_CHARS {
-            (format!("[Pasted {chars} characters]"), Some(text))
+            (
+                format!("[Pasted {chars} characters]"),
+                Some(Behind::Text(text.into())),
+            )
         } else {
             (text, None)
         };
+        self.hold(&shown, held);
+        self.settle();
+    }
+
+    /// Attach `file` at the cursor: its placeholder and a space after it, so that what is
+    /// typed next stands apart.
+    pub(crate) fn attach(&mut self, file: Attachment) {
+        let label = self.label_for(&file);
+        self.hold(&label, Some(Behind::File(Arc::new(file))));
+        self.insert(" ");
+        self.settle();
+    }
+
+    /// What the placeholder of `file` reads: unlike every other in the field, so that a
+    /// label always means one file.
+    fn label_for(&self, file: &Attachment) -> String {
+        let kind = match file.kind() {
+            Ok(AttachmentKind::Pdf) => "PDF",
+            Ok(AttachmentKind::Wav | AttachmentKind::Mp3) => "Audio",
+            Ok(_) => "Image",
+            Err(_) => "File",
+        };
+        let name = display_safe(file.name());
+        let mut shown: String = name.chars().take(LABEL_NAME).collect();
+        if shown.len() < name.len() {
+            shown.push('…');
+        }
+        let taken = |label: &str| {
+            let mut pastes = self.pastes.iter();
+            pastes.any(|paste| paste.held.is_some() && self.text[paste.range.clone()] == *label)
+        };
+        let first = format!("[{kind}: {shown}]");
+        if !taken(&first) {
+            return first;
+        }
+        (2..)
+            .map(|number| format!("[{kind}: {shown} {number}]"))
+            .find(|label| !taken(label))
+            .unwrap_or(first)
+    }
+
+    /// Put `shown` at the cursor as something that was not typed, with what it stands for.
+    fn hold(&mut self, shown: &str, held: Option<Behind>) {
         let at = self.cursor;
-        self.splice(at, at, &shown);
-        self.cursor = at + shown.len();
-        // `splice` split or shifted every paste around the new one; this one goes in
-        // among them in order.
-        let range = at..self.cursor;
+        let range = 0..shown.len();
+        let clip = Clip {
+            text: shown.to_owned(),
+            pastes: vec![Paste { range, held }],
+        };
+        self.put(at..at, &clip);
+        self.cursor = at + clip.text.len();
+    }
+
+    /// The stretch of the field in `range`, whose ends are inside no placeholder.
+    fn clip(&self, range: Range<usize>) -> Clip {
+        let pastes = self.pastes.iter().filter_map(|paste| {
+            let start = paste.range.start.max(range.start);
+            let end = paste.range.end.min(range.end);
+            (start < end).then(|| Paste {
+                range: start - range.start..end - range.start,
+                held: paste.held.clone(),
+            })
+        });
+        Clip {
+            pastes: pastes.collect(),
+            text: self.text[range].to_owned(),
+        }
+    }
+
+    /// Put `clip` where `range` was, with its pastes still pastes. The cursor is the
+    /// caller's.
+    fn put(&mut self, range: Range<usize>, clip: &Clip) {
+        self.splice(range.start, range.end, &clip.text);
+        // `splice` split or shifted every paste around the new text; its own go in among
+        // them in order.
+        let end = range.start + clip.text.len();
         let place = self
             .pastes
             .iter()
-            .position(|paste| paste.range.start >= range.end)
+            .position(|paste| paste.range.start >= end)
             .unwrap_or(self.pastes.len());
-        self.pastes.insert(place, Paste { range, held });
+        let pastes = clip.pastes.iter().map(|paste| paste.moved(range.start));
+        self.pastes.splice(place..place, pastes);
     }
 
     /// `range` drawn in so that neither end is inside a placeholder.
@@ -272,9 +553,11 @@ impl Input {
     /// covers. The cursor is the caller's.
     ///
     /// Every edit goes through here: one that changed `text` directly would leave the
-    /// pastes on the wrong bytes and the edit count, which reopens the completion
-    /// list, unmoved.
+    /// pastes on the wrong bytes, the edit count, which reopens the completion list,
+    /// unmoved, and the undo history of vim editing without a step for it.
     fn splice(&mut self, start: usize, end: usize, new: &str) {
+        self.move_dictated(start, end, new.len());
+        self.track(start..end, new.len());
         self.text.replace_range(start..end, new);
         self.edits = self.edits.wrapping_add(1);
         let removed = end - start;
@@ -325,6 +608,142 @@ impl Input {
         self.pastes = kept;
     }
 
+    /// Keep what a recording wrote on its own words through an edit of `start..end`.
+    ///
+    /// Text typed where the recording writes goes after it: the words that are still to
+    /// come were said first. An edit of the recorded words themselves makes them the
+    /// person's, and nothing more is written over them.
+    fn move_dictated(&mut self, start: usize, end: usize, added: usize) {
+        let Some(dictated) = &mut self.dictated else {
+            return;
+        };
+        let range = &dictated.range;
+        if start >= range.end {
+            return;
+        }
+        if end > range.start {
+            self.dictated = None;
+            return;
+        }
+        let moved = |at: usize| at - (end - start) + added;
+        dictated.range = moved(range.start)..moved(range.end);
+        dictated.unsettled = moved(dictated.unsettled);
+    }
+
+    /// Have a recording write at the cursor, or after the character it is on in NORMAL,
+    /// which goes to INSERT.
+    pub(crate) fn begin_dictation(&mut self) {
+        if self.normal() == Some(true) {
+            self.drop_command();
+            self.press('a');
+        }
+        self.dictated = Some(Dictated {
+            range: self.cursor..self.cursor,
+            unsettled: self.cursor,
+            ..Dictated::default()
+        });
+    }
+
+    /// Whether a recording may still write here. It may not once the line was sent, thrown
+    /// away, or edited where the recording wrote.
+    pub(crate) fn dictating(&self) -> bool {
+        self.dictated.is_some()
+    }
+
+    /// Show `text` as the words that may still change, in place of those before.
+    pub(crate) fn dictate_partial(&mut self, text: &str) {
+        self.write_dictated(|dictated| dictated.partial = spoken(text));
+    }
+
+    /// Keep `text`, in place of the words that could still change.
+    pub(crate) fn dictate_settled(&mut self, text: &str) {
+        self.write_dictated(|dictated| {
+            dictated.settled.push_str(&spoken(text));
+            dictated.partial.clear();
+        });
+    }
+
+    /// The recording is over: only what was settled stays.
+    pub(crate) fn finish_dictation(&mut self) {
+        self.write_dictated(|dictated| dictated.partial.clear());
+        let Some(dictated) = self.dictated.take() else {
+            return;
+        };
+        // Words said in the middle of a line do not run into the one after them.
+        let end = dictated.range.end;
+        let follows = self.text[end..].chars().next();
+        if !dictated.range.is_empty()
+            && follows.is_some_and(char::is_alphanumeric)
+            && !self.text[..end].ends_with(char::is_whitespace)
+        {
+            self.splice(end, end, " ");
+            if self.cursor >= end {
+                self.cursor += 1;
+            }
+        }
+        // The person can have gone to NORMAL while the last words settled.
+        self.settle();
+    }
+
+    /// Keep every word that is shown, and write no more.
+    pub(crate) fn accept_dictation(&mut self) {
+        self.dictated = None;
+    }
+
+    /// Take out what the recording wrote, and write no more.
+    pub(crate) fn drop_dictation(&mut self) {
+        self.write_dictated(|dictated| {
+            dictated.settled.clear();
+            dictated.partial.clear();
+        });
+        self.dictated = None;
+    }
+
+    /// The words that may still change, which the view draws apart.
+    pub(crate) fn unsettled(&self) -> Option<Range<usize>> {
+        self.dictated
+            .as_ref()
+            .map(|dictated| dictated.unsettled..dictated.range.end)
+            .filter(|range| !range.is_empty())
+    }
+
+    /// Change what the recording said, and write it where it stands.
+    fn write_dictated(&mut self, change: impl FnOnce(&mut Dictated)) {
+        // Out of the field while it is written, so `splice` does not take it for an edit
+        // of the recorded words.
+        let Some(mut dictated) = self.dictated.take() else {
+            return;
+        };
+        change(&mut dictated);
+        let Range { start, end } = dictated.range;
+        let said = format!("{}{}", dictated.settled, dictated.partial);
+        let parted = self.text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        // The source spaces its own words, and the field knows what they follow.
+        let words = said.trim_start();
+        let lead = if parted || words.is_empty() { "" } else { " " };
+        let cut = said.len() - words.len();
+        let settled = dictated.settled.len().saturating_sub(cut);
+        let new = format!("{lead}{words}");
+        self.splice(start, end, &new);
+        let after = start + new.len();
+        if self.cursor >= end {
+            self.cursor = self.cursor - end + after;
+        } else if self.cursor > start {
+            self.cursor = after;
+        }
+        dictated.unsettled = start
+            + if settled == 0 {
+                0
+            } else {
+                lead.len() + settled
+            };
+        dictated.range = start..after;
+        self.dictated = Some(dictated);
+    }
+
     /// Delete the character before the cursor, or the whole placeholder.
     pub(crate) fn backspace(&mut self) -> bool {
         match self.before() {
@@ -362,6 +781,7 @@ impl Input {
         match self.after() {
             Some(index) => {
                 self.cursor = index;
+                self.pass_line_end();
                 true
             }
             None => false,
@@ -370,16 +790,23 @@ impl Input {
 
     /// The start of the line the cursor is on.
     pub(crate) fn line_start(&mut self) -> bool {
-        let start = self.text[..self.cursor].rfind('\n').map_or(0, |at| at + 1);
-        self.seek(start)
+        self.seek(self.start_of_line(self.cursor))
     }
 
     /// The end of the line the cursor is on.
     pub(crate) fn line_end(&mut self) -> bool {
-        let end = self.text[self.cursor..]
+        self.seek(self.end_of_line(self.cursor))
+    }
+
+    fn start_of_line(&self, at: usize) -> usize {
+        self.text[..at].rfind('\n').map_or(0, |at| at + 1)
+    }
+
+    /// Where the line that `at` is on ends: at its line break, or at the end of the text.
+    fn end_of_line(&self, at: usize) -> usize {
+        self.text[at..]
             .find('\n')
-            .map_or(self.text.len(), |at| self.cursor + at);
-        self.seek(end)
+            .map_or(self.text.len(), |end| at + end)
     }
 
     /// Delete from the cursor back to the start of the word before it.
@@ -453,7 +880,11 @@ impl Input {
     /// The byte offset of the character before the cursor: the start of the
     /// placeholder when that is what it is.
     fn before(&self) -> Option<usize> {
-        self.text[..self.cursor]
+        self.before_at(self.cursor)
+    }
+
+    fn before_at(&self, at: usize) -> Option<usize> {
+        self.text[..at]
             .char_indices()
             .next_back()
             .map(|(at, _)| self.outside_held(at, false))
@@ -462,10 +893,14 @@ impl Input {
     /// The byte offset just past the character at the cursor: the end of the
     /// placeholder when that is what it is.
     fn after(&self) -> Option<usize> {
-        self.text[self.cursor..]
+        self.after_at(self.cursor)
+    }
+
+    fn after_at(&self, at: usize) -> Option<usize> {
+        self.text[at..]
             .chars()
             .next()
-            .map(|ch| self.outside_held(self.cursor + ch.len_utf8(), true))
+            .map(|ch| self.outside_held(at + ch.len_utf8(), true))
     }
 
     /// `at`, moved to the edge of the placeholder it falls inside. The cursor is
@@ -526,6 +961,16 @@ fn at_column(line: &str, column: usize) -> usize {
     }
     at
 }
+
+/// Recognized text as the field takes it: words on one line, and nothing that a terminal
+/// would act on.
+fn spoken(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
+pub(crate) mod vim;
 
 #[cfg(test)]
 mod tests;

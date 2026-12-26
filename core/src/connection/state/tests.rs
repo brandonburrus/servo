@@ -1,3 +1,9 @@
+use servo_agent_sdk::{
+    AgentLoad, AgentState, PermissionAccess, PermissionEntry, PermissionPattern, PermissionReport,
+    PermissionVerdict, PromptAdornmentSlot, PromptAdornmentSpan, Role, StoppedBy, TurnOutcome,
+    TurnReason,
+};
+
 use super::*;
 
 /// A folder with a git directory whose `HEAD` says `head`.
@@ -45,4 +51,77 @@ fn a_branch_is_read_again_for_another_folder() {
     let mut live = Live::default();
     assert_eq!(live.branch(one.path()).as_deref(), Some("one"));
     assert_eq!(live.branch(two.path()).as_deref(), Some("two"));
+}
+
+/// A state with `SECRET` in every text somebody wrote, and `NAME` in all that is a name.
+fn told_everything() -> State {
+    let agent = AgentInfo::new("1", NAME, SECRET, AgentState::Failed)
+        .with_reason(Some(SECRET.to_owned()))
+        .with_activity(Some(SECRET.to_owned()))
+        .with_definition(Some(NAME.to_owned()))
+        .with_branch(Some(NAME.to_owned()));
+    let mut permissions = PermissionReport::default();
+    permissions.answers = vec![PermissionPattern::command(SECRET)];
+    permissions.entries = vec![PermissionEntry::new(
+        PermissionPattern::file(SECRET, PermissionAccess::Read),
+        PermissionVerdict::Deny,
+        Some(NAME.to_owned()),
+    )];
+    let mut stopped_by = StoppedBy::new(NAME.to_owned(), SECRET.to_owned());
+    stopped_by.hint = Some(SECRET.to_owned());
+    let turn =
+        TurnOutcome::new("turn_1".into(), TurnReason::Stopped, "").with_stopped_by(stopped_by);
+    let spans = vec![PromptAdornmentSpan::new(SECRET, Role::Prose)];
+    let adornment = Adornment::new(NAME, PromptAdornmentSlot::AboveLeft, 0, spans);
+    State::default()
+        .with_agents(Some(AgentsState::new(AgentLoad::default(), vec![agent])))
+        .with_permissions(Some(permissions))
+        .with_activity(Some(ActivityState::new(Phase::Idle, Some((&turn).into()))))
+        .with_prompt(Some(PromptState::new(
+            Some(SECRET.to_owned()),
+            vec![adornment],
+        )))
+        .with_commands(Some(vec![SlashState::new(
+            help().with_subcommands(vec![help()]),
+            true,
+            true,
+        )]))
+}
+
+fn help() -> CommandDoc {
+    CommandDoc::new(NAME, SECRET)
+        .with_usage(SECRET)
+        .with_details(SECRET)
+        .with_aliases(vec![NAME.to_owned()])
+}
+
+const SECRET: &str = "correct-horse";
+const NAME: &str = "main";
+
+#[test]
+fn every_text_somebody_wrote_is_redacted_and_the_names_are_not() {
+    let written = serde_json::to_string(&told_everything()).unwrap();
+    let state = redacted(told_everything(), |text| text.replace(SECRET, "[redacted]"));
+    let told = serde_json::to_string(&state).unwrap();
+    assert_eq!(told, written.replace(SECRET, "[redacted]"));
+    assert_eq!(told.matches("[redacted]").count(), 15, "{told}");
+}
+
+#[test]
+fn a_state_with_nothing_in_it_or_nothing_to_hide_is_told_as_it_is() {
+    let kept = |text: &str| text.to_owned();
+    assert_eq!(redacted(State::default(), kept), State::default());
+    assert_eq!(redacted(told_everything(), kept), told_everything());
+}
+
+/// Whatever takes the secrets out sees each text once, and no name.
+#[test]
+fn a_name_that_a_secret_is_spelled_like_is_still_the_name() {
+    let state = redacted(told_everything(), |text| {
+        assert_ne!(text, NAME);
+        String::new()
+    });
+    let agent = &state.agents.unwrap().list[0];
+    assert_eq!((agent.id.as_str(), agent.label.as_str()), ("1", NAME));
+    assert_eq!(agent.branch.as_deref(), Some(NAME));
 }

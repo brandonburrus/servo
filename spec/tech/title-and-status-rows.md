@@ -24,7 +24,7 @@ A change to one goes back to the owner before it is built.
 
 ```jsonc
 "tui": { "components": {
-  // The defaults. They draw what the two rows draw today, and the vim mode when it is on.
+  // The defaults. They draw what the two rows draw today.
   "titleline":  { "left": ["cwd", "branch"], "center": [], "right": ["tokens"] },
   "statusline": { "left": ["model", "effort", "permission_mode", "mode", "preview"], "center": [], "right": ["hints"] }
   // An entry is a built-in's name, or a program:

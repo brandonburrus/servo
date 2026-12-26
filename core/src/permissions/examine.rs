@@ -51,9 +51,33 @@ pub(crate) struct Surroundings {
     pub(crate) confined: bool,
     /// The commands this session hosts, by name.
     pub(crate) hosted: Arc<BTreeMap<String, Arc<dyn Command>>>,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<InShell>,
+}
+
+/// What the earlier commands of a named shell mean for a line that runs in it.
+#[derive(Clone, Debug)]
+pub(crate) struct InShell {
+    pub(crate) name: String,
+    /// The variables they changed or removed.
+    pub(crate) changed: Vec<String>,
+    /// One of those could alter what a read-only command does.
+    pub(crate) may_alter_commands: bool,
+    /// What `~` is there. A rule's `~` stays the owner's home.
+    pub(crate) home: Option<PathBuf>,
+    /// The `PATH` a command finds outside the shell, when the shell has another.
+    pub(crate) usual_path: Option<OsString>,
 }
 
 impl Surroundings {
+    /// What `~` in the line is.
+    pub(super) fn tilde(&self) -> Option<&Path> {
+        match &self.shell {
+            Some(shell) => shell.home.as_deref(),
+            None => self.home.as_deref(),
+        }
+    }
+
     /// The checkouts a relative file entry holds in: the one the line runs in, the
     /// session's, and for an agent its owner's.
     pub(super) fn checkouts(&self) -> Vec<&Path> {
@@ -78,6 +102,7 @@ impl fmt::Debug for Surroundings {
             .field("writable", &self.writable)
             .field("confined", &self.confined)
             .field("hosted", &self.hosted.keys())
+            .field("shell", &self.shell)
             .finish_non_exhaustive()
     }
 }
@@ -226,6 +251,11 @@ impl Check<'_> {
         if self.policy.mode != PermissionMode::Manual
             || !self.policy.read_only_commands
             || self.reading.assigns
+            || self
+                .around
+                .shell
+                .as_ref()
+                .is_some_and(|shell| shell.may_alter_commands)
         {
             return reads;
         }

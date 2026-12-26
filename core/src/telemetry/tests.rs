@@ -206,6 +206,7 @@ fn tool_finished(output: &str, exit_code: i32) -> EventPayload {
     EventPayload::ToolFinished {
         call_id: CallId::from("call-1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: Some("/tmp/work".into()),
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(120, output)
             .with_exit_code(Some(exit_code))
@@ -315,6 +316,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
             text: format!("USER_{suffix}"),
         }],
         steered: false,
+        queue_id: None,
     });
     trace.observe(&EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg-dev"),
@@ -693,6 +695,7 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
             msg_id: MsgId::from(id),
             content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
             steered,
+            queue_id: None,
         };
         let turn = |id: &str| TurnId::from(id);
         trace.observe(&EventPayload::from(session_created("sess-1")));
@@ -752,6 +755,7 @@ async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
                 text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
             }],
             steered: false,
+            queue_id: None,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-late"),
@@ -810,6 +814,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
                 text: format!("USER_VISIBLE {message}"),
             }],
             steered: false,
+            queue_id: None,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
@@ -920,6 +925,7 @@ async fn missing_tool_exit_code_is_exported_as_a_failure() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-1"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: Some("/tmp/work".into()),
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "spawn failed")
                 .with_exit_code(None)
@@ -1132,6 +1138,7 @@ async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-missing"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "cancelled before start")
                 .with_exit_code(None)
@@ -1177,6 +1184,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-repaired"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "interrupted")
                 .with_exit_code(None)

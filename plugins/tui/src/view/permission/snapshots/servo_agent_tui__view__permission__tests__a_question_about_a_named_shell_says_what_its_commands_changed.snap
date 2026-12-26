@@ -1,0 +1,19 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: "boxed(&drawn(&mut app, 80, 24))"
+---
+╭─ Run this command? ──────────────────────────────────────────────────────────╮
+│ Command: git push origin main                                                │
+│ Shell:   py                                                                  │
+│ Folder:  /work/api                                                           │
+│                                                                              │
+│ Earlier commands in this shell changed GIT_EXTERNAL_DIFF, PATH.              │
+│ Asked by permission mode manual                                              │
+│                                                                              │
+│ › No                                                                         │
+│   Once                                                                       │
+│   This session                                                               │
+│   Always                                                                     │
+│                                                                              │
+│ Tab to give the model a reason.                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -11,6 +11,7 @@ use servo_agent_sdk::{
 };
 
 use crate::child::ChildHost;
+use crate::clock::millis_of;
 use crate::tree::{Bill, History, Tree};
 
 /// The account of a tree, as one session of it asks.
@@ -70,6 +71,7 @@ pub(crate) async fn stored_events(
 /// started those.
 pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId, events: &[Event]) {
     tree.read_with(host);
+    let since = tree.run_since(session);
     let mut copied_through = 0;
     let mut history = History::default();
     let mut asked = None;
@@ -80,6 +82,14 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
         if event.seq().is_some_and(|seq| seq <= copied_through) {
             continue;
         }
+        let in_run = since
+            .zip(event.ts().and_then(millis_of))
+            .is_some_and(|(since, at)| at >= since);
+        let spent = if in_run {
+            &mut history.in_run
+        } else {
+            &mut history.before
+        };
         match &event.payload {
             EventPayload::ModelRequest {
                 attempt,
@@ -88,12 +98,12 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
                 ..
             } => {
                 // The retries of one round are one request.
-                history.requests += u64::from(*attempt == 1);
+                spent.requests += u64::from(*attempt == 1);
                 asked = Some(ModelRef::new(provider, model));
             }
             EventPayload::ModelResponse { usage, .. } => {
                 if let Some(model) = asked.clone() {
-                    history.bills.push(Bill {
+                    spent.bills.push(Bill {
                         model,
                         usage: *usage,
                     });
@@ -105,8 +115,8 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
                 usage,
                 ..
             } => {
-                history.requests += 1;
-                history.bills.push(Bill {
+                spent.requests += 1;
+                spent.bills.push(Bill {
                     model: ModelRef::new(provider, model),
                     usage: *usage,
                 });
@@ -151,11 +161,14 @@ pub(crate) async fn count_unread(tree: &Tree, top: &SessionId) -> Result<()> {
 }
 
 /// [`count_unread`] for everything a limit on `session` covers. With no limit nothing
-/// is read, and a limit on the run needs no log: what one holds from before the run is
-/// not the run's, so a log that cannot be read is no reason to stop it.
+/// is read, and neither does a limit on a run that began here need a log: what one holds
+/// from before the run is not the run's, so a log that cannot be read is no reason to stop
+/// it.
 pub(crate) async fn count_limited(tree: &Tree, session: &SessionId) -> Result<()> {
-    match tree.limits(session).iter().rfind(|limit| !limit.run) {
-        Some(highest) => count_unread(tree, highest.above.as_ref().unwrap_or(session)).await,
+    let on = |limit: &SpendLimit| limit.above.clone().unwrap_or_else(|| session.clone());
+    let needs_logs = |limit: &&SpendLimit| !limit.run || tree.run_since(&on(limit)).is_some();
+    match tree.limits(session).iter().rfind(needs_logs) {
+        Some(highest) => count_unread(tree, &on(highest)).await,
         None => Ok(()),
     }
 }

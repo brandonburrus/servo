@@ -1,0 +1,180 @@
+//! Telling the owner about a session that no terminal shows: in its host's file, where other
+//! terminals find it, and by a notification of the system.
+
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use servo_agent_core::host::{HostNews, NewsKind};
+use servo_agent_sdk::{AttentionKind, OwnerNotice, OwnerNotices, SessionHandle, TransientPayload};
+use tokio::process::Command;
+use tokio::task::JoinSet;
+
+use super::keep::now;
+
+/// How long a program may take to show a notification.
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+
+/// What the owner of a session is told while no surface shows it.
+pub(super) struct Telling {
+    /// How it is shown, unless the owner turned that off.
+    by: Option<Arc<dyn Notify>>,
+    notices: OwnerNotices,
+    news: Option<HostNews>,
+    /// The notifications that are on their way.
+    sending: JoinSet<()>,
+}
+
+impl Telling {
+    pub(super) fn new(by: Option<Arc<dyn Notify>>) -> Self {
+        Self {
+            by,
+            notices: OwnerNotices::default(),
+            news: None,
+            sending: JoinSet::new(),
+        }
+    }
+
+    /// Take in something that happened in `session` while no surface showed it.
+    pub(super) fn happened(&mut self, session: &dyn SessionHandle, what: &TransientPayload) {
+        let Some(notice) = OwnerNotice::of(what, OwnerNotice::MIN_WORK) else {
+            return;
+        };
+        let kind = match notice.kind {
+            AttentionKind::NeedsYou => NewsKind::NeedsYou,
+            AttentionKind::Error => NewsKind::Error,
+            AttentionKind::Finished => NewsKind::Finished,
+            _ => return,
+        };
+        self.news = Some(HostNews {
+            at: now(),
+            kind,
+            line: notice.line.clone(),
+        });
+        let due = self.notices.take_in(notice, Instant::now());
+        self.send(session, due);
+    }
+
+    /// What the host's file has to say of it. A surface that shows `session` says it itself.
+    pub(super) fn news(&mut self, session: &dyn SessionHandle, shown: bool) -> Option<HostNews> {
+        if shown {
+            self.notices.seen();
+            self.news = None;
+        } else {
+            let due = self.notices.due(Instant::now());
+            self.send(session, due);
+        }
+        self.news.clone()
+    }
+
+    /// Say what is left to say of a session that has ended, and wait until it is said.
+    pub(super) async fn finish(mut self, session: &dyn SessionHandle) {
+        let due = self.notices.due(Instant::now() + OwnerNotices::APART);
+        self.send(session, due);
+        while self.sending.join_next().await.is_some() {}
+    }
+
+    fn send(&mut self, session: &dyn SessionHandle, due: Option<OwnerNotice>) {
+        let (Some(by), Some(notice)) = (&self.by, due) else {
+            return;
+        };
+        let title = session.title().map(|title| session.redact_text(&title));
+        let (by, title) = (Arc::clone(by), OwnerNotice::heading(title.as_deref()));
+        self.sending
+            .spawn(async move { by.notify(&title, &notice.line).await });
+    }
+}
+
+/// Shows a notification outside of any terminal.
+#[async_trait]
+pub(super) trait Notify: Send + Sync {
+    /// Show `line` under `title`. One that cannot be shown is lost: nobody is there to be
+    /// told of that either.
+    async fn notify(&self, title: &str, line: &str);
+}
+
+/// Whether the program of the system is found on `PATH`.
+static BY_NAME: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// Find what shows a notification on `PATH`, also where the system has one place for it.
+pub(crate) fn by_name() {
+    BY_NAME.store(true, Ordering::Relaxed);
+}
+
+/// A program that comes with the system, or with its desktop.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Program {
+    Osascript,
+    NotifySend,
+}
+
+impl Program {
+    /// The one this system has, if it has any.
+    pub(super) const HERE: Self = if cfg!(target_os = "macos") {
+        Self::Osascript
+    } else {
+        Self::NotifySend
+    };
+
+    fn command(self, title: &str, line: &str) -> Command {
+        self.named(BY_NAME.load(Ordering::Relaxed), title, line)
+    }
+
+    /// The command, whose program is found on `PATH` when it is run `by_name`.
+    fn named(self, by_name: bool, title: &str, line: &str) -> Command {
+        let (name, how): (_, &[&str]) = match self {
+            // The text is what the script is given and never a part of it.
+            Self::Osascript => (
+                // A folder of the project can come first on `PATH`, and a sandboxed command
+                // could put a program of its own there for this process to run.
+                if by_name {
+                    "osascript"
+                } else {
+                    "/usr/bin/osascript"
+                },
+                &[
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv)",
+                    "-e",
+                    "end run",
+                ],
+            ),
+            Self::NotifySend => ("notify-send", &["--app-name=Servo"]),
+        };
+        let mut command = Command::new(name);
+        command
+            .args(how)
+            // A title can start as an option does, and `-e` would be another script.
+            .arg("--")
+            .args([title, line])
+            // The folder of the session may be gone, and holds what a model wrote: no
+            // program is to be found by a relative entry of `PATH` in it.
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+}
+
+#[async_trait]
+impl Notify for Program {
+    async fn notify(&self, title: &str, line: &str) {
+        run(self.command(title, line), PATIENCE).await;
+    }
+}
+
+/// Run `command` for at most `patience`, whatever comes of it.
+async fn run(mut command: Command, patience: Duration) {
+    if let Ok(mut program) = command.spawn() {
+        let _ = tokio::time::timeout(patience, program.wait()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

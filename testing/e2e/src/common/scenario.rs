@@ -80,6 +80,10 @@ pub struct Reply {
     /// Hold the answer back, so an interrupt has something to land in.
     #[serde(default)]
     pub delay_ms: u64,
+    /// How long to wait before each piece of a streamed reply, so that something can
+    /// happen in the middle of it.
+    #[serde(default)]
+    pub piece_ms: u64,
     /// The `usage` object the endpoint sends, spelled the way that endpoint spells
     /// it, in place of the default of one token each way. For a scenario about
     /// what the client reads out of it.

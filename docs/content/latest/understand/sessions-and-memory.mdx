@@ -1,13 +1,31 @@
 ---
 title: How Sessions Remember
-description: "See what a session keeps, how resume restores it, and where compaction, forks, and checkpoints differ."
+description: "See what runs a session, what it keeps, how resume restores it, and where compaction, forks, and checkpoints differ."
 order: 20
 ---
 
 A session is the record of one conversation in one working directory. Closing
-the terminal does not lose it. This page explains what Servo keeps, what it
-rebuilds when you come back, and how the ways of forgetting or forking fit
-together.
+the terminal does not lose it, and does not stop it either. This page explains
+what runs a session, what Servo keeps, what it rebuilds when you open one that has
+ended, and how the ways of forgetting or forking fit together.
+
+## A session is separate from its terminal
+
+Each session you open in a terminal runs in a process of its own. The terminal only
+shows it: it draws the conversation, and passes on what you type. That is why you can
+[close the terminal and come back](/docs/use/detach/), and why two terminals can show
+the same session.
+
+- **Running.** The process is there, with or without a terminal. Turns, agents, and
+  background jobs go on.
+- **Saved.** The process has ended, because you quit, stopped it, left it idle for 10
+  minutes, or restarted the computer. The record is on disk.
+
+`servo -r` works for both. It joins a session that is running and opens one that is
+saved.
+
+`servo run` is different. It runs its session itself and ends with it, unless you pass
+`--detach`.
 
 ## What a session keeps
 
@@ -30,7 +48,7 @@ unfinished line.
 
 ## What resume rebuilds
 
-Resuming reads the record and reconstructs the conversation the model sees. It
+Resuming a saved session reads the record and reconstructs the conversation the model sees. It
 does not rerun anything. The result is the same conversation a live session
 would have had, which is why a resumed session picks up where it left off.
 
@@ -46,7 +64,7 @@ session keeps that directory until you give it another with
 
 ## After an interruption
 
-A session may stop in the middle of a turn: you interrupted it, the process was
+A session may stop in the middle of a turn: you stopped it, its process was
 killed, or the machine lost power. On resume, Servo settles what is open before
 answering a new message.
 
@@ -65,9 +83,10 @@ answering a new message.
   cannot be read is treated as corruption and stops the open instead of
   guessing.
 
-A session has one writer at a time. A second process trying to resume a session
-that is already open learns which process holds it and leaves the session alone.
-Listing sessions and inspecting one do not need the lock.
+A session has one writer at a time: its own process, or the `servo run` that works in
+it. A terminal that opens a running session joins that process and writes nothing
+itself. A second process that wants to write is refused and learns which one holds the
+session. Listing sessions and inspecting one do not need the lock.
 
 ## Compaction and context edits
 
@@ -107,6 +126,7 @@ instead, fork at that point.
 
 ## Recap
 
+- A session runs in a process of its own, and a terminal shows it.
 - A session is an ordered record of what happened, plus a rebuildable cache and
   the files it points at.
 - Resume reconstructs the conversation and settles interrupted turns, cancelling
@@ -120,7 +140,6 @@ instead, fork at that point.
 
 ## Next
 
+- [Leaving a Session Running](/docs/use/detach/)
 - [Managing Sessions](/docs/use/sessions/)
-- [Context and Compaction](/docs/use/context-management/)
-- [Checkpoints](/docs/use/checkpoints/)
 - [Session Storage reference](/reference/architecture/session-storage/)

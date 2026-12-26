@@ -31,6 +31,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::app;
 use crate::args::Fail;
+use crate::assemble::held::RunApproval;
 use crate::blocking::block_on;
 use crate::child::{ChildSessions, commit_startup_warnings, resolved};
 use crate::plan::{PlanInput, Role, Scope, SessionPlan, Socket};
@@ -185,7 +186,7 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool) -> String {
 
 /// What a session that may not write to its project is told. One that nothing keeps
 /// from it is only asked not to.
-fn read_only_note(unenforced: bool) -> &'static str {
+pub(crate) fn read_only_note(unenforced: bool) -> &'static str {
     if unenforced {
         "Do not change any file of the project."
     } else {
@@ -499,7 +500,7 @@ impl ChildSessions {
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),
             asks: false,
-            approve: None,
+            approve: RunApproval::default(),
             socket: Socket::StartOn(self.children.runtime()),
             emitter: emitter.clone(),
             host,
@@ -622,13 +623,13 @@ struct Stored {
     findings: Option<ResumeFindings>,
 }
 
-/// How long an agent's session that this process just closed may take to let go of
-/// its log: the tasks that served it are dropped by the runtime, not by the close.
+/// How long a session that this process just closed may take to let go of its log: the
+/// tasks that served it are dropped by the runtime, not by the close.
 const LET_GO: Duration = Duration::from_secs(2);
 
-/// Lock an agent's session, waiting only for this process to let go of it. A lock
-/// that names no holder is one being let go of: the pid is cleared before the release.
-fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDir, Fail> {
+/// Lock a session, waiting only for this process to let go of it. A lock that names no
+/// holder is one being let go of: the pid is cleared before the release.
+pub(crate) fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDir, Fail> {
     let give_up = Instant::now() + LET_GO;
     loop {
         match store.lock_only(session) {

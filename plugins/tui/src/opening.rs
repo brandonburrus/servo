@@ -15,9 +15,9 @@ use std::time::Duration;
 use crossterm::event::Event as Input;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened, PromptAdornment,
-    Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer, StartupQuestion,
-    StartupStep, StatusContribution, TurnReason, Warning,
+    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
+    PromptAdornment, Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer,
+    StartupQuestion, StartupStep, StatusContribution, TurnReason, Warning,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -25,11 +25,12 @@ use tokio::time::Instant;
 
 use crate::app::{Action, App};
 use crate::frontend::{
-    Capabilities, NOTICE, TICK, asked, beside, drain, edit_line, end_reason, exit_code, finish,
-    here, open, pressed, protected,
+    Beside, Capabilities, NOTICE, TICK, edit_line, end_reason, exit_code, finish, here, open,
+    pressed,
 };
 use crate::held::{self, Ahead};
 use crate::history::History;
+use crate::joining::join;
 use crate::keymap::Keymap;
 use crate::surface::{Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
@@ -69,15 +70,24 @@ pub(crate) struct Ready {
     commands: Option<Vec<Arc<SlashCommandEntry>>>,
     adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// Whether the person declined what the start asked, and it goes on all the same.
     declined: bool,
 }
 
 impl Ready {
     /// Close a session nobody will see, saying how to come back to one that is stored.
+    ///
+    /// One that nobody chose to leave goes on by itself if it can. So does one that can do
+    /// without this surface, whoever left: it may be at work, or shown somewhere else.
     async fn close(self, caps: &Capabilities, reason: TurnReason) -> u8 {
         let id = self.session.id();
-        let closed = caps.sessions.close(self.session, end_reason(reason)).await;
+        let (session, sessions) = (self.session, &caps.sessions);
+        let stays = session.activity().surfaces.is_some();
+        let closed = match reason {
+            TurnReason::Completed if !stays => sessions.close(session, end_reason(reason)).await,
+            _ => sessions.leave(session, end_reason(reason)).await,
+        };
         let committed = self.app.committed();
         finish(
             &id,
@@ -103,6 +113,9 @@ impl Ready {
         }
         if let Some(statuses) = self.statuses {
             shared.replace_statuses(statuses);
+        }
+        if let Some(dictations) = self.dictations {
+            shared.replace_dictations(dictations);
         }
         app.blocks.extend(shared.take_since(0));
         shared.replace(app);
@@ -132,13 +145,29 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     app.keymap = Arc::new(keymap);
     app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
+    app.edit_as(start.presentation.editing_mode);
     // Then a task that was named goes first.
     app.waiting.bar(match start.task {
         Some(_) => Ahead::Work(held::Work::Turn),
         None => Ahead::Answer(None),
     });
+    app.notice = start.notice.clone();
     // `--prompt` is a line sent before anything else could be typed, so it waits like one.
-    if let Some(line) = &start.prompt {
+    // It takes the attached files with it, as it would have typed behind them, but a
+    // command carries none, so they stay for the next line.
+    let command = start
+        .prompt
+        .as_deref()
+        .filter(|line| line.starts_with(['/', '!']));
+    if let Some(line) = command {
+        app.hold(line);
+    }
+    for file in &start.attachments {
+        app.input.attach(file.clone());
+    }
+    // They came with the start, so there is no line from before them to undo to.
+    app.input.start_over();
+    if let (Some(line), None) = (&start.prompt, command) {
         app.hold(line);
     }
     app
@@ -263,16 +292,20 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                             "The session is not open yet",
                             "wait for the session to open, then change the permission mode",
                         ),
+                        // Nothing waits that is known of: a session says what does.
+                        Action::Queue(_) => {}
                         // No key asks for these yet: a line is held, and there is nothing
                         // running to stop and no box to answer. Named one by one so that an
                         // action a key can ask for is not dropped without a word.
                         Action::None
+                        | Action::Detach
                         | Action::Send(_)
                         | Action::Steer(_)
                         | Action::Slash(_)
                         | Action::InlineSkills { .. }
                         | Action::Shell(_)
                         | Action::Interrupt
+                        | Action::Dictate
                         | Action::Cancel
                         | Action::Resolve(..)
                         | Action::ResolveQuestion(..)
@@ -485,7 +518,7 @@ async fn prepare(
         // The manager holds the closer, so a session returned without one keeps its
         // teardown, and whatever runs at the end of a session, from happening.
         Err(error) => {
-            let _ = caps.sessions.close(session, EndReason::Error).await;
+            let _ = caps.sessions.leave(session, EndReason::Error).await;
             return Err(error);
         }
     };
@@ -507,6 +540,9 @@ async fn prepare(
     ready.statuses = surfaces
         .and_then(|surfaces| surfaces.statuses(session))
         .or(answer.statuses);
+    ready.dictations = surfaces
+        .and_then(|surfaces| surfaces.dictations(session))
+        .or(answer.dictations);
     Ok(Some(Box::new(ready)))
 }
 
@@ -545,7 +581,7 @@ fn still_awaited(left: &mut oneshot::Receiver<()>) -> bool {
     matches!(left.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
-/// Read the log of `session` into an app for it.
+/// Read `session` into an app for it.
 ///
 /// The view is rebuilt from the committed events, because the transcript says what was
 /// said but not how each command ended or where its output went.
@@ -554,32 +590,14 @@ async fn read(
     start: &FrontendStart,
     warnings: &[Warning],
 ) -> Result<Ready> {
-    // What the subscription starts with is already in hand, so it is drained here; what
-    // follows arrives live.
-    let mut stream = session.subscribe(Some(0)).await?;
-    let model = asked(&*session, start.model.as_deref());
-    let mut app = App::new(model, History::at(None));
-    app.set_theme(start.theme.clone());
     let folded = std::time::Instant::now();
-    app.replay(drain(&mut stream), warnings);
-    // The replayed log says where the session runs, which a resume of
-    // another project's session needs: the title belongs to the session,
-    // not to the directory `servo` was typed in.
-    match app.canonical.session().map(|info| info.cwd.clone()) {
-        Some(cwd) => app.opened(&cwd),
-        None => app.rooted(),
-    }
-    app.protected = protected(&*session);
+    let (mut app, stream) = join(&*session, start.model.as_deref(), warnings).await?;
+    app.set_theme(start.theme.clone());
     app.commands = start.presentation.commands;
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
-    app.effort = session.reasoning().effort;
-    if let Ok(report) = session.permissions().await {
-        app.permitted(&report);
-    }
-    let (jobs, agents) = beside(&*session);
-    app.set_background_jobs(jobs);
-    app.set_live_agents(agents);
+    app.edit_as(start.presentation.editing_mode);
+    Beside::of(&*session).show(&mut app);
     Ok(Ready {
         session,
         stream,
@@ -588,6 +606,7 @@ async fn read(
         commands: None,
         adornments: None,
         statuses: None,
+        dictations: None,
         declined: false,
     })
 }

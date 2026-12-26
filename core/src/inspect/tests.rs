@@ -20,6 +20,7 @@ fn user(msg_id: &str, text: &str) -> CommittedPayload {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -70,6 +71,7 @@ fn finished(call_id: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(12, "a.txt".to_owned())
             .with_exit_code(Some(0))
@@ -196,6 +198,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     let answered = |id: &str| CommittedPayload::PermissionResolved {
         permission_id: PermissionId::from(id),
@@ -659,6 +662,7 @@ fn a_steered_message_is_listed_where_the_log_put_it() {
             text: "use the v2 api".to_owned(),
         }],
         steered: true,
+        queue_id: None,
     };
     let events = vec![
         committed(1, user("msg_1", "start the build")),
@@ -745,6 +749,42 @@ async fn records_from_one_long_context_edit_share_its_line() {
     }
 }
 
+/// The id, the role, and the record of each message.
+fn listed(inspection: &servo_agent_sdk::Inspection) -> Vec<(&str, &str, &str)> {
+    let messages = inspection.messages.iter();
+    messages
+        .map(|message| {
+            (
+                message.id.as_str(),
+                message.role.as_str(),
+                message.kind.as_str(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_from_elsewhere_is_listed_as_one() {
+    let inspection = inspect(&[committed(
+        1,
+        CommittedPayload::OutsideMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![ContentPart::Text {
+                text: "it crashes".to_owned(),
+            }],
+            from: "acme/app#7".to_owned(),
+            steered: false,
+            queue_id: None,
+        },
+    )]);
+    assert_eq!(
+        listed(&inspection),
+        [("msg_1", "outside", "outside.message")]
+    );
+    assert_eq!(inspection.messages[0].bytes, "it crashes".len());
+    assert_eq!(inspection.messages[0].records[0].seq, 1);
+}
+
 /// Developer messages and finished shell commands are folded messages too, so
 /// they are listed with their records and the command the shell message became.
 #[test]
@@ -778,19 +818,8 @@ fn developer_and_shell_messages_are_listed_with_their_records() {
         ),
     ];
     let inspection = inspect(&events);
-    let listed: Vec<(&str, &str, &str)> = inspection
-        .messages
-        .iter()
-        .map(|message| {
-            (
-                message.id.as_str(),
-                message.role.as_str(),
-                message.kind.as_str(),
-            )
-        })
-        .collect();
     assert_eq!(
-        listed,
+        listed(&inspection),
         [
             ("dev_1", "developer", "developer.message"),
             ("sh_msg_1", "user", "shell.finished")

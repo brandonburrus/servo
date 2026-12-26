@@ -43,6 +43,7 @@ The crate root re-exports four areas:
   `UserMessageHook`, `ModelRequestHook`, `ModelResponseHook`, `ToolBeforeHook`,
   `ToolAfterHook`, `ConfiguredHook`), `PromptContribution`, `PromptAdornment`,
   `PromptAdornmentEnv`, `PromptAdornmentSlot`, `PromptAdornmentSpan`,
+  `Dictation`, `DictationEvent`, `RecordMode`, `Recording`,
   `Frontend`, `FrontendHost`, `FrontendStart`, `FrontendServices`,
   `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, the session traits
   (`Sessions`, `SessionControl`, `SessionSurfaces`) and their options
@@ -71,6 +72,11 @@ The crate root re-exports four areas:
   `AgentLoad`, `AgentOutcome`, `AgentSent`), the spend types (`SpendCap`,
   `Spending`), the secret and redaction traits (`SecretStore`, `Redactor`,
   `RedactionStream`), and all protocol types.
+
+  `split_mentions` takes the files a person named with `@` back out of the text of a
+  message, as `MentionedFile` values, and `mention_block` writes one file as the session
+  puts it there. `lock_beside(path)` names the lock file next to a file, which the sandbox
+  keeps from commands when it is directly in the Servo home.
 
   `BoxStream` and `CancellationToken` are re-exported so a plugin needs only
   this crate.
@@ -137,12 +143,15 @@ re-exported at the root.
 | Group | Types |
 |---|---|
 | Events | `Event`, `EventPayload` (all variants in the [Servo Events reference](/reference/servo-events/)), `TurnReason`, `StoppedBy`, `ReapOutcome`, `ChildKind`, `PluginRef`, `ToolCallDelta`, `ErrorKind` |
-| Messages | `Message`, `Role`, `ContentPart`, `ToolCall`, `ToolDefinition`, `FinishReason`, `Usage` |
+| Messages | `Message` (`outside_words` gives the text of a `Message::Outside` without the lines Servo put around it), `Role`, `ContentPart`, `ToolCall`, `ToolDefinition`, `FinishReason`, `Usage` |
 | Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo`, `ReasoningEffort` |
 | Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
 | Approvals | `ApprovalId`, `Denial`, `Capabilities`, `NetworkGrant`, `Grant`, `Escalation`, `ApprovalDecision`, `ApprovalBy`, `ApprovalPolicy`, `ApprovalRecord`, `ESCALATION_KIND` |
 | Permissions | `PermissionId`, `PermissionItem`, `PermissionKind`, `PermissionAccess`, `PermissionVerdict`, `PermissionCause`, `PermissionMode`, `PermissionPattern`, `PermissionDecision`, `COMMAND_PERMISSION_KIND`, `PERMISSIONS_ID` |
 | Questions | `QuestionId`, `QuestionOutcome`, `QuestionRecord`, `QuestionReply` |
+| Attention | `AttentionKind`, `OwnerNeed`, `OwnerNotice`, `OwnerNotices`, `Standing` |
+| Messages that wait | `QueueId`, `QueuedInput`, `UnsentInput`, `Withdrawal` |
+| Detached runs | `RunTerms`, `OnAsk` |
 | Hooks and prompts | `HookPoint`, `PromptEnv` |
 
 ## Related

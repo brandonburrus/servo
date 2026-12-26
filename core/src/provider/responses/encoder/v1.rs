@@ -14,6 +14,7 @@ use servo_agent_sdk::{
 };
 
 use crate::provider::chat_completions::make_strict;
+use crate::provider::run_together;
 
 const MAX_CALL_ID_CHARS: usize = 64;
 const MAX_TOOL_NAME_CHARS: usize = 128;
@@ -181,6 +182,10 @@ impl Input {
                 }
                 // The API has no field for who of several people spoke.
                 Message::User { content, .. } => input.say("user", wire_parts(content, req)?),
+                // The lines Servo puts around the words are one text with them.
+                Message::Outside { content, .. } => {
+                    input.say("user", wire_parts(&run_together(content), req)?);
+                }
                 Message::Developer { content } => input.say("developer", json!(content)),
                 Message::Report { content } => input.say("user", json!(content)),
                 Message::Tool {

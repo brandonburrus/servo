@@ -718,6 +718,94 @@ async fn an_open_conversation_scrolls_folds_and_takes_a_paste() {
     assert_eq!(surface.screen().mode(), Mode::Open);
 }
 
+/// The field of a conversation has vim editing when the prompt does. They share
+/// one register, and each has a mode of its own.
+#[tokio::test(start_paused = true)]
+async fn a_conversation_has_vim_editing_and_the_prompts_register() {
+    let tree = talking();
+    let mut app = App::new("test/model".to_owned(), History::at(None));
+    app.edit_as(servo_agent_sdk::EditingMode::Vim);
+    for ch in "from the prompt".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+    app.key(KeyEvent::from(KeyCode::Esc));
+    for ch in "0dw".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+    app.agents = Some(Screen::new(&app));
+    app.cwd = "~/servo".to_owned();
+    let mut surface = Surface {
+        app,
+        watch: Watch::default(),
+        session: Arc::clone(&tree) as Arc<dyn SessionHandle>,
+    };
+    surface.turn().await;
+    let text = |surface: &Surface| surface.screen().field().expect("open").text().to_owned();
+
+    surface.press(KeyCode::Enter);
+    assert_eq!(surface.app.editing_label(), Some("INSERT"));
+    for ch in "go ".chars() {
+        surface.press(KeyCode::Char(ch));
+    }
+    surface.press(KeyCode::Esc);
+    assert_eq!(
+        surface.screen().mode(),
+        Mode::Open,
+        "Esc left INSERT and not the conversation"
+    );
+    assert_eq!(surface.app.editing_label(), Some("NORMAL"));
+    surface.press(KeyCode::Char('p'));
+    assert_eq!(text(&surface), "go from ");
+    // An unfinished command takes one press, and the next goes back.
+    surface.press(KeyCode::Char('d'));
+    surface.press(KeyCode::Esc);
+    assert_eq!(surface.screen().mode(), Mode::Open);
+    surface.press(KeyCode::Char('x'));
+    surface.press(KeyCode::Esc);
+    assert_eq!(surface.screen().mode(), Mode::List { any: true });
+    surface.press(KeyCode::Esc);
+    assert!(surface.app.agents.is_none());
+
+    // The space that was cut there is what the prompt puts.
+    assert_eq!(surface.app.editing_label(), Some("NORMAL"));
+    assert_eq!(surface.app.input.text(), "the prompt");
+    surface.press(KeyCode::Char('p'));
+    assert_eq!(surface.app.input.text(), "t he prompt");
+}
+
+/// The keys that scroll the transcript move through the list, which has no plain
+/// page keys of its own.
+#[tokio::test(start_paused = true)]
+async fn the_scroll_keys_move_through_the_list() {
+    let tree = FakeTree::of(
+        (1..=40).map(|at| agent(&at.to_string(), &format!("a{at}"), AgentState::Running)),
+    );
+    let mut surface = Surface::over(&tree).await;
+    surface.frame(80, 24);
+    let at = |surface: &Surface| -> usize {
+        let id = surface.screen().selected().expect("one").id.to_string();
+        id.parse().expect("a number")
+    };
+    assert_eq!(at(&surface), 1);
+    surface.press(KeyCode::PageDown);
+    let page = at(&surface);
+    assert!(page > 5, "{page}");
+    surface.press(KeyCode::PageUp);
+    surface.chord(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    let half = at(&surface);
+    assert!(half > 1 && half < page, "{half} of {page}");
+    surface.chord(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    assert_eq!(at(&surface), 1);
+    surface.chord(KeyCode::Down, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(at(&surface), 2);
+    surface.chord(KeyCode::End, KeyModifiers::CONTROL);
+    assert_eq!(at(&surface), 40);
+    surface.chord(KeyCode::Down, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(at(&surface), 40, "scrolling does not wrap");
+    surface.chord(KeyCode::Home, KeyModifiers::CONTROL);
+    assert_eq!(at(&surface), 1);
+}
+
 /// A model's own words fill these rows, and none of them reach the terminal as
 /// instructions or take a second row.
 #[tokio::test(start_paused = true)]

@@ -10,6 +10,8 @@ use servo_agent_sdk::{
     ToolDefinition, WireRequest,
 };
 
+use crate::provider::run_together;
+
 /// The output limit when neither the config nor the catalog knows one. Every
 /// Claude model allows at least this much.
 const FALLBACK_OUTPUT_LIMIT: u64 = 8_192;
@@ -273,6 +275,12 @@ impl Conversation {
             // The API has no field for who of several people spoke.
             Message::User { content, .. } => {
                 for part in content {
+                    self.said.extend(wire_part(part, req)?);
+                }
+            }
+            // The lines Servo puts around the words are one text with them.
+            Message::Outside { content, .. } => {
+                for part in &run_together(content) {
                     self.said.extend(wire_part(part, req)?);
                 }
             }

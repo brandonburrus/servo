@@ -51,6 +51,14 @@ Name it yourself with `/worktree new fix-login` or
 branch goes under `agents/`, and it appears in `git worktree list` and
 `servo session ls`.
 
+To start from another commit than the one you are on, add `--base` with a branch, a
+tag, or a commit. Servo does not fetch, so run `git fetch` first when you want the
+latest:
+
+```sh
+servo --worktree=hotfix --base origin/main
+```
+
 Set `worktree.default_prefix` to change the `agents` prefix, or to `""` for
 none. See the
 [worktree plugin reference](/reference/built-in-plugins/worktree/) for naming
@@ -94,7 +102,10 @@ deleted only if you pick **Remove**. Servo refuses when another live session is
 working in the worktree.
 
 You can remove the worktree you are in. Servo opens a session in the main
-checkout, switches you to it, and then removes the worktree.
+checkout, switches you to it, ends the one you were in, and then removes the
+worktree. A session that still runs holds its worktree, also without a terminal and for
+10 minutes after it is done. End it with
+[`servo session stop`](/docs/use/detach/#end-a-session-you-left) first.
 
 Once removed, Servo deletes the branch it created if git agrees nothing else
 needs it and keeps the branch, named, otherwise. A branch you switched the

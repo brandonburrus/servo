@@ -200,8 +200,9 @@ Limits matter less when less is written. These hold whatever the settings:
 - **Logs have a total size.** The diagnostic log keeps seven days, as today, and at most 50 MiB. The
   sandbox's log of refused connections, which only grows today, keeps 10 MiB.
 - **Copies of the `servo` program** that [running
-  sessions](detached-sessions.md#versions-and-updates) use are kept once for each version, 33 MB
-  each, and removed when nothing uses them. They count under "other".
+  sessions](detached-sessions.md#versions-and-updates) use are kept in `programs/`, one for each version
+  and program file, 33 MB each, and removed when nothing uses them. They count under "other". Their
+  locks are empty files in `run/programs/`, and go with them.
 - Command output and job logs keep the limits they have: 64 MiB and 50 MiB for each.
 
 ## Memory

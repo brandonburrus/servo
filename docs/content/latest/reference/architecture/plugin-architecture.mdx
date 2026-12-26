@@ -18,10 +18,14 @@ Loop, sessions, command runtime, prompt, built-in providers and executor.
 Wire types, plugin contract, and palette.
   </Block>
   <Block title="servo-agent" mono>
-The `servo` binary and composition root; default features are `tui` and `otlp`.
+The `servo` binary and composition root; default features are `tui`, `otlp`, and `voice`.
   </Block>
   <Block title="servo-agent-tui" mono>
-Terminal frontend and its slash commands.
+Terminal frontend and the slash commands that act on it.
+  </Block>
+  <Block title="servo-agent-plugin-commands" mono>
+The slash commands that act on a session, such as `/model`, `/config`, and
+`/reload`.
   </Block>
   <Block title="servo-agent-plugin-secrets" mono>
 Keychain-backed secret store, redactor, and redaction hooks.
@@ -42,6 +46,9 @@ Agents: the `agent` command, `/agents`, and agent definition files.
   </Block>
   <Block title="servo-agent-plugin-btw" mono>
 Side questions: `/btw`, answered from the conversation and recorded nowhere.
+  </Block>
+  <Block title="servo-agent-plugin-voice" mono>
+Voice input: speech recognized on this machine and written in the prompt field.
   </Block>
   <Block title="servo-agent-plugin-context-files" mono>
 Repository context files: `AGENTS.md` and relatives in the prompt, Cursor and
@@ -71,6 +78,9 @@ checkout, and `/undo`.
 Background jobs: the `job` command, `/jobs`, job lifecycle hooks, and per-job
 metadata.
   </Block>
+  <Block title="servo-agent-plugin-agents" mono>
+Agents: the `agent` command, `/agents`, and definition files.
+  </Block>
   <Block title="servo-agent-plugin-hooks" mono>
 User-configured command and HTTP handlers at lifecycle events and their
 completion records.
@@ -98,9 +108,10 @@ else is FSL-1.1-MIT. The fixture plugin, testkit, and E2E crates stay
 `servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core, the
-secrets, context, compaction, worktree, checkpoints, jobs, agents, btw, sandbox,
-context-files, skills, mcp, budgeting, and hooks plugins, and the TUI frontend,
-plus any plugin its caller adds, which is why it is the composition root.
+secrets, context, compaction, worktree, checkpoints, jobs, agents, btw, voice,
+commands, sandbox, context-files, skills, mcp, budgeting, and hooks plugins, and
+the TUI frontend, plus any plugin its caller adds, which is why it is the
+composition root.
 
 Two compile checks hold the separation:
 
@@ -111,8 +122,8 @@ surface links only the frontend it needs.
   </Block>
   <Block title="CLI without the TUI" icon="terminal">
 `cargo check -p servo-agent --no-default-features` checks the CLI without the
-default `tui` and `otlp` features. What it loses is the terminal surface and
-OTLP trace export; `servo run` and the session commands remain.
+default `tui`, `otlp`, and `voice` features. What it loses is the terminal
+surface, OTLP trace export, and voice input; `servo run` and the session commands remain.
   </Block>
 </Blocks>
 
@@ -120,10 +131,10 @@ OTLP trace export; `servo run` and the session commands remain.
 
 Plugins are compiled into the binary, and the composition root lists them in
 load order: `core`, `secrets`, `context`, `compaction`, `worktree`,
-`checkpoints`, `jobs`, `agents`, `btw`, `tui` when its feature is on, `sandbox`,
-`context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. Registration
-happens in that order. An error registering one plugin stops startup naming that
-plugin and its settings key.
+`checkpoints`, `jobs`, `agents`, `btw`, `voice` and `tui` when their features are on,
+`commands`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then
+`hooks`. Registration happens in that order. An error registering one plugin
+stops startup naming that plugin and its settings key.
 
 `Manifest::priority` orders contributions among themselves within their kind,
 for example prompt blocks with equal `order()` or hooks at the same point; it

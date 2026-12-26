@@ -5,14 +5,16 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
-use nix::fcntl::{Flock, FlockArg};
+use nix::fcntl::Flock;
 use serde_json::{Map, Number, Value};
+use servo_agent_sdk::{LOCK_SUFFIX, lock_beside};
 
 use super::error::ConfigError;
 use super::schema;
+use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 
 /// The file name a project uses, at the repository root and in any directory
 /// between it and the working directory.
@@ -493,13 +495,15 @@ pub(super) fn lock_config(
     target: &Path,
     lock_dir: Option<&Path>,
 ) -> Result<Flock<std::fs::File>, ConfigError> {
-    let failed = |error: std::io::Error| {
-        ConfigError::file(
-            target,
-            format!("could not be written: its lock could not be taken: {error}"),
-            "check that its directory is writable by you",
-        )
-    };
+    lock_config_within(target, lock_dir, LOCK_PATIENCE)
+}
+
+/// [`lock_config`], failing when the lock is not free within `limit`.
+fn lock_config_within(
+    target: &Path,
+    lock_dir: Option<&Path>,
+    limit: Duration,
+) -> Result<Flock<std::fs::File>, ConfigError> {
     let lock_path = match lock_dir {
         Some(dir) => {
             use sha2::{Digest, Sha256};
@@ -508,13 +512,23 @@ pub(super) fn lock_config(
                 name.push_str(&format!("{byte:02x}"));
                 name
             });
-            dir.join(format!("{name}.lock"))
+            dir.join(format!("{name}{LOCK_SUFFIX}"))
         }
-        None => {
-            let mut name = target.file_name().unwrap_or_default().to_owned();
-            name.push(".lock");
-            target.with_file_name(name)
-        }
+        None => lock_beside(target),
+    };
+    let failed = |error: std::io::Error| {
+        let hint = match error.kind() {
+            ErrorKind::TimedOut => LOCK_HELD_HINT,
+            _ => "check that its directory is writable by you",
+        };
+        ConfigError::file(
+            target,
+            format!(
+                "could not be written: its lock {} could not be taken: {error}",
+                lock_path.display()
+            ),
+            hint,
+        )
     };
     if let Some(parent) = lock_path.parent() {
         create_private_dirs(parent).map_err(failed)?;
@@ -526,8 +540,8 @@ pub(super) fn lock_config(
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let file = options.open(lock_path).map_err(failed)?;
-    Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, errno)| failed(errno.into()))
+    let file = options.open(&lock_path).map_err(failed)?;
+    lock_exclusive(file, limit).map_err(failed)
 }
 
 /// The file a write to `path` has to replace.

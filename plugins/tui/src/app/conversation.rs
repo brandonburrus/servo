@@ -1,7 +1,8 @@
+use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
-    Transcript,
+    Transcript, outside_words, split_mentions,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -15,13 +16,13 @@ use servo_agent_sdk::{ReasoningBlock, TextBlock};
 /// and adds input and viewport state.
 pub(crate) struct Conversation {
     pub(crate) canonical: Transcript,
-    pub(crate) blocks: Vec<Block>,
+    pub(crate) blocks: Blocks,
     pub(crate) model: String,
     pub(crate) effort: Option<String>,
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
-    pub(crate) queued: Vec<String>,
-    pub(crate) steering: Vec<SteeredLine>,
+    /// What waits for the session to read it.
+    pub(crate) queue: Queue,
     pub(crate) expanded_reply: Option<usize>,
     pub(crate) expanded_group: Option<usize>,
     pub(crate) command: Option<usize>,
@@ -48,10 +49,18 @@ pub(crate) struct Conversation {
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
     pub(crate) replaying: bool,
+    /// The `seq` of the first event loaded, when the log has older ones.
+    pub(crate) older: Option<u64>,
+    /// Events that go on with something an older page has the start of, oldest first.
+    pub(super) unplaced: Vec<Event>,
     pub(crate) startup_warnings: std::ops::Range<usize>,
     pub(crate) turn: Option<TurnId>,
     pub(crate) turn_start: usize,
     pub(crate) last: Option<TurnReason>,
+    /// Whether the session has a log.
+    pub(super) has_log: bool,
+    /// How the last turn in the log ended, unless one began after it.
+    pub(super) log_end: Option<TurnReason>,
     /// How the event just folded ended a turn or a command of the person's, for the app
     /// to hand to the lines that wait on it. An event replayed from the log says none.
     pub(crate) ended: Option<(Work, Ending)>,
@@ -67,11 +76,8 @@ pub(crate) struct Conversation {
     pub(crate) live_agents: usize,
     /// The agents this session started, by id.
     pub(crate) agents: HashMap<String, SeenAgent>,
-    /// Hosted commands that are still running and that a rollup counts.
-    pub(crate) nested: HashMap<InvocationId, (CallId, Nested)>,
-    /// What to say about the mentions of each line sent, held until that line
-    /// commits so a line queued behind a turn gets its own.
-    pub(crate) mention_notes: Vec<(String, Vec<Warning>)>,
+    /// Hosted commands that are still running, and what a rollup counts of each.
+    pub(crate) nested: HashMap<InvocationId, Option<(CallId, Nested)>>,
     pub(crate) person: Option<CallId>,
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
@@ -79,17 +85,6 @@ pub(crate) struct Conversation {
     /// The failed request this turn has said, so the session's record of the turn
     /// failing for that reason is not drawn as a second problem.
     pub(crate) model_failure: Option<String>,
-}
-
-/// What the log has said about one agent.
-#[derive(Debug, Default)]
-pub(crate) struct SeenAgent {
-    label: String,
-    /// When it was last given work, in milliseconds since the epoch.
-    began: Option<i64>,
-    /// How it ended and after how long, for each ending whose answer has not come yet:
-    /// one that is held back can be given more to do, and end again, before it is read.
-    ended: VecDeque<(AgentState, Option<u64>)>,
 }
 
 /// A hosted command that a rollup names apart from the command that ran it.
@@ -100,19 +95,6 @@ pub(crate) enum Nested {
     AgentStart,
     /// One that waits for the agent and prints its answer.
     AgentRun,
-}
-
-/// What became of an agent, after its name.
-fn how_it_ended(state: Option<AgentState>) -> &'static str {
-    match state {
-        Some(AgentState::Finished) => "completed",
-        Some(AgentState::Failed) => "failed",
-        Some(AgentState::Limited) => "was stopped by a limit",
-        Some(AgentState::Stopped) => "was stopped",
-        Some(AgentState::Interrupted) => "was cut off when Servo exited",
-        // A copy of a conversation has the answers in it and not how each agent ended.
-        _ => "answered",
-    }
 }
 
 impl Nested {
@@ -193,13 +175,12 @@ impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
             canonical: Transcript::default(),
-            blocks: Vec::new(),
+            blocks: Blocks::default(),
             model,
             effort: None,
             usage: None,
             status: Status::Idle,
-            queued: Vec::new(),
-            steering: Vec::new(),
+            queue: Queue::default(),
             expanded_reply: None,
             expanded_group: None,
             command: None,
@@ -217,10 +198,14 @@ impl Conversation {
             question: None,
             questions: VecDeque::new(),
             replaying: false,
+            older: None,
+            unplaced: Vec::new(),
             startup_warnings: 0..0,
             turn: None,
             turn_start: 0,
             last: None,
+            has_log: false,
+            log_end: None,
             ended: None,
             dirty: 0,
             touched: Vec::new(),
@@ -233,7 +218,6 @@ impl Conversation {
             live_agents: 0,
             agents: HashMap::new(),
             nested: HashMap::new(),
-            mention_notes: Vec::new(),
             person: None,
             compacting: Compacting::default(),
             own: Own::default(),
@@ -243,7 +227,22 @@ impl Conversation {
 
     /// Whether the session has a log, which the first committed turn creates.
     pub(crate) fn committed(&self) -> bool {
-        self.canonical.session().is_some()
+        self.has_log
+    }
+
+    /// How the last turn in the log ended, or none while one runs.
+    pub(crate) fn logged_end(&self) -> Option<TurnReason> {
+        self.log_end
+    }
+
+    /// When what an event says at `at` began. One read back from a log began when it was
+    /// written, and any other just now.
+    fn began(&self, at: Option<i64>) -> Option<Instant> {
+        let now = Instant::now();
+        match self.replaying {
+            true => crate::joining::ago(at?).and_then(|ago| now.checked_sub(ago)),
+            false => Some(now),
+        }
     }
 
     /// The message the reducer just appended, which is what a surface draws.
@@ -305,7 +304,7 @@ impl Conversation {
     /// nor a mark to turn, and is left to the cache.
     pub(crate) fn tick_calls(&mut self, now: Instant, turn: bool) {
         let mut turned = Vec::new();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        for (at, block) in self.blocks.numbered_mut() {
             let Block::Tool(tool) = block else {
                 continue;
             };
@@ -369,10 +368,10 @@ impl Conversation {
         if person {
             self.person = None;
         }
-        self.status = match (person, self.queued.is_empty()) {
+        self.status = match (person, self.queue.owes()) {
             (false, _) => Status::Working,
-            (true, true) => Status::Idle,
-            (true, false) => Status::Thinking,
+            (true, false) => Status::Idle,
+            (true, true) => Status::Thinking,
         };
     }
 
@@ -393,12 +392,12 @@ impl Conversation {
 
     /// Keep `block` at the end of the transcript.
     pub(crate) fn push_block(&mut self, block: Block) {
-        let at = self.blocks.len();
+        let at = self.blocks.end();
         let from = if self.transcript == TranscriptVerbosity::Condensed
             && self.blocks.last().is_some_and(groupable)
         {
             let mut start = at - 1;
-            while start > 0 && groupable(&self.blocks[start - 1]) {
+            while start > self.blocks.start() && groupable(&self.blocks[start - 1]) {
                 start -= 1;
             }
             start
@@ -417,7 +416,6 @@ impl Conversation {
     /// of the command it is calling, because that is the round that looks stalled.
     pub(crate) fn preview(&self) -> Option<Cow<'_, str>> {
         self.blocks
-            .iter()
             .rposition(|block| matches!(block, Block::Reply { running: true, .. }))
             .and_then(|at| match &self.blocks[at] {
                 Block::Reply { text, .. } => {
@@ -456,11 +454,11 @@ impl Conversation {
             self.apply(item);
         }
         self.replaying = replaying;
-        let first = self.blocks.len();
+        let first = self.blocks.end();
         for warning in warnings {
             self.emit_warning(warning.clone());
         }
-        self.startup_warnings = first..self.blocks.len();
+        self.startup_warnings = first..self.blocks.end();
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
         if !self.status.busy() || matches!(self.status, Status::Working) {
@@ -491,7 +489,7 @@ impl Conversation {
         if range.is_empty() {
             return;
         }
-        let first = self.blocks.len();
+        let first = self.blocks.end();
         for at in range.rev() {
             let Some(Block::Warning { message, .. }) = from.blocks.get(at) else {
                 continue;
@@ -501,7 +499,7 @@ impl Conversation {
                 self.blocks.insert(first, from.blocks.remove(at));
             }
         }
-        self.startup_warnings = first..self.blocks.len();
+        self.startup_warnings = first..self.blocks.end();
     }
 
     /// Fold one stream item in.
@@ -511,6 +509,7 @@ impl Conversation {
                 // The transcript a reader is looking at is missing events, and
                 // nothing else on the surface says so: the surface carried on, but
                 // not with everything it was given.
+                self.queue.missed_some();
                 self.push_block(Block::Warning {
                     message: format!(
                         "{dropped} events were dropped: this surface could not keep up"
@@ -621,6 +620,12 @@ impl Conversation {
                     Self::safe_content(part);
                 }
             }
+            EventPayload::OutsideMessage { content, from, .. } => {
+                Self::safe(from);
+                for part in content {
+                    Self::safe_content(part);
+                }
+            }
             EventPayload::Transient(TransientPayload::ModelDelta {
                 reasoning,
                 text,
@@ -721,8 +726,14 @@ impl Conversation {
                 items,
                 unreadable,
                 agent,
+                shell,
                 ..
             } => {
+                if let Some(shell) = shell {
+                    permission::spell::spell(&mut shell.name);
+                    permission::spell::spell(&mut shell.dir);
+                    shell.changed.iter_mut().for_each(permission::spell::spell);
+                }
                 permission::spell::spell_question(line, items, unreadable);
                 if let Some(agent) = agent {
                     permission::spell::spell(&mut agent.id);
@@ -757,6 +768,10 @@ impl Conversation {
     }
 
     pub(crate) fn event(&mut self, mut event: Event) -> bool {
+        if self.older.is_some() && self.began_before(&event.payload) {
+            self.unplaced.push(event);
+            return false;
+        }
         Self::sanitize(&mut event.payload);
         let at = event
             .stamp
@@ -790,6 +805,7 @@ impl Conversation {
                 provider, model, ..
             } => {
                 self.model = format!("{provider}/{model}");
+                self.has_log = true;
                 false
             }
             EventPayload::ReasoningChanged { reasoning_effort } => {
@@ -810,10 +826,7 @@ impl Conversation {
                 ..
             } => self.developer_message(content, trigger, steered),
             EventPayload::AgentQueued { id, label, .. } => {
-                // One that is given more to do after it ended begins again.
-                let agent = self.agents.entry(id).or_default();
-                agent.label = label;
-                agent.began = at;
+                self.agent(id, Step::Queued { label, at });
                 false
             }
             // One whose end is reported already has no answer to come.
@@ -823,26 +836,34 @@ impl Conversation {
                 reported: false,
                 ..
             } => {
-                let agent = self.agents.entry(id).or_default();
-                // An interrupted one is written down when the session is opened again,
-                // which says nothing about how long it worked.
-                let took = agent
-                    .began
-                    .zip(at)
-                    .filter(|_| state != AgentState::Interrupted)
-                    .and_then(|(began, at)| u64::try_from(at - began).ok());
-                agent.ended.push_back((state, took));
+                self.agent(id, Step::Ended { state, at });
                 false
             }
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
-            EventPayload::UserMessage { steered, .. } => self.user_message(change, steered),
+            EventPayload::UserMessage {
+                steered, queue_id, ..
+            } => {
+                let listed = queue_id.is_some();
+                self.queue.heard(queue_id, steered);
+                self.user_message(change, steered, listed)
+            }
+            EventPayload::OutsideMessage {
+                content,
+                from,
+                steered,
+                queue_id,
+                ..
+            } => {
+                self.queue.heard(queue_id, steered);
+                self.outside_message(&from, outside_words(&content))
+            }
             EventPayload::TurnStarted { turn_id } => {
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
                 self.compaction_cancelled(Compactor::Session);
-                self.turn_started(turn_id)
+                self.turn_started(turn_id, at)
             }
             EventPayload::ModelRetry {
                 attempt,
@@ -855,11 +876,12 @@ impl Conversation {
                 // own partial reply: what the attempt before this one streamed is
                 // not part of the answer, so it goes with the block that held it.
                 self.restart_reply();
-                // A wait read back from a log began before this surface did, so
-                // counting it from now would be wrong.
-                let at = (!self.replaying)
-                    .then(|| Instant::now().checked_add(Duration::from_millis(retry_in_ms)))
-                    .flatten();
+                let wait = Duration::from_millis(retry_in_ms);
+                // One read back from a log may have been over for long.
+                let at = self
+                    .began(at)
+                    .and_then(|began| began.checked_add(wait))
+                    .filter(|&at| !self.replaying || at > Instant::now());
                 self.set_status(Status::Retrying(Retry {
                     attempt: attempt.saturating_add(1),
                     of: max_attempts,
@@ -901,8 +923,13 @@ impl Conversation {
                 call_id,
                 description,
                 command,
+                shell,
                 ..
-            } => self.tool_started(call_id, description, command, person),
+            } => self.tool_started(Tool {
+                shell,
+                started: self.began(at),
+                ..Tool::running(call_id, description, command, person)
+            }),
             EventPayload::Transient(TransientPayload::ToolOutput { call_id, data }) => {
                 self.tool_output(&call_id, &data)
             }
@@ -914,14 +941,13 @@ impl Conversation {
             // it did. Both are worth a line: the second one may still be changing
             // the workspace, and nothing else in this transcript says so.
             EventPayload::CommandInvoked {
-                call_id: Some(call_id),
+                call_id,
                 invocation_id,
                 name,
                 argv,
             } => {
-                if let Some(kind) = Nested::of(&name, &argv) {
-                    self.nested.insert(invocation_id, (call_id, kind));
-                }
+                let counted = call_id.zip(Nested::of(&name, &argv));
+                self.nested.insert(invocation_id, counted);
                 false
             }
             EventPayload::CommandFinished {
@@ -929,7 +955,7 @@ impl Conversation {
                 exit_code,
                 ..
             } => {
-                let Some((call_id, kind)) = self.nested.remove(&invocation_id) else {
+                let Some((call_id, kind)) = self.nested.remove(&invocation_id).flatten() else {
                     return false;
                 };
                 exit_code == 0 && self.count_nested(&call_id, kind)
@@ -997,8 +1023,16 @@ impl Conversation {
                 reason,
                 stopped_by,
             } => self.turn_finished(turn_id, reason, stopped_by),
+            EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) => {
+                self.queue_changed(queue, unsent);
+                true
+            }
+            EventPayload::MessageWithdrawn { queue_id, why } => {
+                self.withdrawn(&queue_id, why);
+                true
+            }
             EventPayload::SteerRefused { turn_id } => {
-                self.refused_steer(&turn_id);
+                self.queue.refused(&turn_id);
                 true
             }
             // The session's own record of a failure that `model.error` already put on
@@ -1007,6 +1041,14 @@ impl Conversation {
                 if code == "turn.failed" && self.model_failure.as_ref() == Some(&message) =>
             {
                 false
+            }
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } if code == "skill_not_loaded" => {
+                self.unloaded(message, hint.unwrap_or_default());
+                true
             }
             EventPayload::Warning {
                 code,
@@ -1075,9 +1117,11 @@ impl Conversation {
                 unreadable,
                 rerun,
                 agent,
+                shell,
             } => self.permission_requested(
                 permission::Ask::new(permission_id, call_id, line, items, unreadable, rerun)
-                    .asked_by(agent),
+                    .asked_by(agent)
+                    .in_shell(shell),
             ),
             EventPayload::PermissionResolved {
                 permission_id,
@@ -1153,16 +1197,13 @@ impl Conversation {
             vec![(ids.join(", "), content)]
         });
         for (id, words) in answers {
-            let ended = self
-                .agents
-                .get_mut(&id)
-                .and_then(|agent| agent.ended.pop_front());
-            let state = ended.map(|(state, _)| state);
+            let block = self.blocks.end();
+            let heading = self.agent(id, Step::Reported { block }).unwrap_or_default();
             self.push_block(Block::Report {
-                title: format!("{} {}", self.agent_name(&id), how_it_ended(state)),
+                title: heading.title,
                 words: words.trim().to_owned(),
-                state,
-                took_ms: ended.and_then(|(_, took)| took),
+                state: heading.state,
+                took_ms: heading.took_ms,
                 expanded: false,
             });
         }
@@ -1170,17 +1211,45 @@ impl Conversation {
         true
     }
 
-    /// What agent `id` is called. One that was given no name has only its number: core
-    /// labels it `agent`, which would not tell two of them apart.
-    fn agent_name(&self, id: &str) -> String {
-        match self.agents.get(id).map(|agent| agent.label.as_str()) {
-            None | Some("" | "agent") => format!("Agent {id}"),
-            Some(label) => format!("{label} agent"),
+    /// Text that came `from` somewhere else, under where that was. It has no mark of a line
+    /// of the person's, because it is none.
+    fn outside_message(&mut self, from: &str, content: &[ContentPart]) -> bool {
+        let words = content.iter().filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.trim()),
+            _ => None,
+        });
+        let words = words.collect::<Vec<_>>().join("\n");
+        let files = content.iter().filter_map(Attachment::of);
+        let files: Vec<String> = files
+            .map(|file| file.name.unwrap_or_else(|| "a file".to_owned()))
+            .collect();
+        let mut title = format!("From {from}");
+        if !files.is_empty() {
+            title.push_str(&format!(", with {}", files.join(", ")));
         }
+        self.push_block(Block::Report {
+            title,
+            words,
+            state: None,
+            took_ms: None,
+            expanded: false,
+        });
+        self.reply = None;
+        true
+    }
+
+    /// Take in what the log says next of agent `id`, and give what goes above its answer.
+    pub(super) fn agent(&mut self, id: String, step: Step) -> Option<Heading> {
+        let agent = self.agents.entry(id.clone()).or_default();
+        let heading = agent.step(&id, &step);
+        if self.older.is_some() {
+            agent.steps.push(step);
+        }
+        heading
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
-    fn user_message(&mut self, change: Change, steered: bool) -> bool {
+    fn user_message(&mut self, change: Change, steered: bool, listed: bool) -> bool {
         let content = match self.appended(change) {
             Some(Message::User { content, .. }) => content.clone(),
             _ => return false,
@@ -1194,39 +1263,25 @@ impl Conversation {
             .collect::<Vec<_>>()
             .join(" ");
         let attachments: Vec<Attachment> = content.iter().filter_map(Attachment::of).collect();
-        let (typed, files) = match mention::split(&text) {
+        let (typed, files) = match split_mentions(&text) {
             Some((typed, files)) => (typed.into_owned(), files),
             None => (text.clone(), Vec::new()),
         };
-        if steered {
-            self.committed_steer(&typed);
+        // What was listed left the list as it was read.
+        if let Some(turn) = self.turn.as_ref().filter(|_| steered && !listed) {
+            self.queue.read(turn, &typed);
         }
         let skills = skill_turns(&text);
         if !skills.is_empty() {
-            let notes = self
-                .mention_notes
-                .iter()
-                .position(|(line, _)| skill_accepted(&typed, line))
-                .map(|at| self.mention_notes.remove(at).1)
-                .unwrap_or_default();
+            self.carried(&typed, files, attachments);
             for name in skills {
                 self.push_block(Block::Skill {
                     name: name.to_owned(),
                 });
             }
-            for note in notes {
-                self.emit_warning(note);
-            }
         } else if !typed.trim().is_empty() || !attachments.is_empty() {
             // A message of files alone is still a turn: dropping it
             // would leave the reply that answers it with nothing above.
-            // What was said about the line goes under the line it is about.
-            let notes = self
-                .mention_notes
-                .iter()
-                .position(|(line, _)| accepted(line, &typed))
-                .map(|at| self.mention_notes.remove(at).1)
-                .unwrap_or_default();
             self.push_block(Block::User {
                 text: typed,
                 ran: true,
@@ -1234,33 +1289,73 @@ impl Conversation {
                 attachments,
                 marks: Vec::new(),
             });
-            for note in notes {
-                self.emit_warning(note);
-            }
         }
         self.reply = None;
         true
     }
 
+    /// Show `files` and `attached` on the line that `turn` was made of, which went up as it
+    /// was sent and before anything it names was read.
+    fn carried(&mut self, turn: &str, files: Vec<MentionedFile>, attached: Vec<Attachment>) {
+        let waits = |block: &Block| match block {
+            // One that has its files is another turn of the same words.
+            Block::User {
+                text,
+                files,
+                attachments,
+                ..
+            } => files.is_empty() && attachments.is_empty() && skill_accepted(turn, text),
+            _ => false,
+        };
+        let Some(at) = self.blocks.rposition(waits) else {
+            return;
+        };
+        self.preserve(at);
+        if let Some(Block::User {
+            files: shown,
+            attachments,
+            ..
+        }) = self.blocks.get_mut(at)
+        {
+            *shown = files;
+            *attachments = attached;
+        }
+        self.mark(at);
+    }
+
+    /// A line names a skill that could not be loaded, so nothing of it was sent. It is
+    /// the oldest of those the session still has: what waits for the turn that runs, or
+    /// for one to start.
+    fn unloaded(&mut self, problem: String, hint: String) {
+        let sent = self.queue.taken_off(self.turn.as_ref());
+        let at = sent.and_then(|sent| {
+            let of_line =
+                |block: &Block| matches!(block, Block::User { text, .. } if accepted(text, &sent));
+            self.blocks.rposition(of_line)
+        });
+        self.unmark(at);
+        self.report(problem, hint);
+        if self.turn.is_none() && !self.replaying {
+            self.ended = Some((Work::Turn, Ending::Failed));
+        }
+    }
+
     /// Start the turn's clock and take its line out of the queue.
-    fn turn_started(&mut self, turn_id: TurnId) -> bool {
+    fn turn_started(&mut self, turn_id: TurnId, at: Option<i64>) -> bool {
         // Nothing has arrived yet, so the most the surface can say is that
         // it is working on it. The turn's own clock starts here, before
         // the first byte of anything, because that wait is the one a
         // person is sitting through.
         self.set_status(Status::Working);
         self.model_failure = None;
+        // The dock drops what the transcript now shows as a turn.
+        self.queue.begun(&turn_id);
         self.turn = Some(turn_id);
-        self.turn_start = self.blocks.len();
-        self.turn_since = Some(Instant::now());
+        self.turn_start = self.blocks.end();
+        self.log_end = None;
+        self.turn_since = self.began(at);
         self.turn_ms = Some(0);
         self.thinking = None;
-        // The turn that just started is the oldest one waiting, and the
-        // dock above the field drops it rather than keeping a copy of
-        // what the transcript now shows as a turn.
-        if !self.queued.is_empty() {
-            self.queued.remove(0);
-        }
         true
     }
 
@@ -1347,13 +1442,8 @@ impl Conversation {
     }
 
     /// Open a running command's row, or turn the row it was written on into it.
-    fn tool_started(
-        &mut self,
-        call_id: CallId,
-        description: String,
-        command: String,
-        person: bool,
-    ) -> bool {
+    fn tool_started(&mut self, tool: Tool) -> bool {
+        let person = tool.person;
         self.set_status(Status::Executing);
         // A call the model was writing has the row it was written on, and
         // starting it is that call beginning to run rather than a second
@@ -1362,36 +1452,8 @@ impl Conversation {
         // in. A call that arrives with nothing composed — a replay, or a
         // provider that sent no fragments — opens its own row.
         if person {
-            self.person = Some(call_id.clone());
+            self.person = Some(tool.call_id.clone());
         }
-        let tool = Tool {
-            call_id,
-            description,
-            description_placeholder: false,
-            command,
-            output: String::new(),
-            state: ToolState::Running,
-            exit: None,
-            duration_ms: None,
-            output_bytes: None,
-            output_newlines: 0,
-            output_lines: None,
-            output_head: String::new(),
-            output_path: None,
-            output_whole: true,
-            binary: false,
-            // What a person ran is what they asked to see, so it opens
-            // with its output showing rather than behind a key.
-            expanded: person,
-            phase: 0,
-            started: Some(Instant::now()),
-            person,
-            questions: 0,
-            background_jobs: 0,
-            mcp_calls: 0,
-            agents_started: 0,
-            agents_completed: 0,
-        };
         match self.started_call(&tool.call_id) {
             Some(at) => {
                 self.mark(at);
@@ -1426,7 +1488,7 @@ impl Conversation {
             tool.output = tail(&tool.output);
         }
         tool.output_whole = tool.output.len() as u64 == seen;
-        let from = group_start_at(&self.blocks, self.transcript, at);
+        let from = group_start_at(self.blocks.all(), self.transcript, at);
         self.mark(from);
         true
     }
@@ -1552,7 +1614,7 @@ impl Conversation {
         // the one that counts that wait; a reply's is the thought it spent,
         // and is opened by the thought itself.
         self.after_command(person);
-        let from = group_start_at(&self.blocks, self.transcript, at);
+        let from = group_start_at(self.blocks.all(), self.transcript, at);
         self.mark(from);
         true
     }
@@ -1616,23 +1678,19 @@ impl Conversation {
         // Only this turn's: a line the next turn has already taken is that
         // turn's to read, and this `turn.finished` may be still on its way
         // to a surface the session has moved past.
-        let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
-            .into_iter()
-            .partition(|line| line.turn == turn_id);
-        self.steering = others;
-        self.queued
-            .splice(0..0, unread.into_iter().map(|line| line.text));
+        self.queue.over(&turn_id, reason);
         // Queued turns are counted by their own `TurnStarted`, so finishing
         // one must not decrement another turn's place in the queue. A turn
         // that started before this one finished is already streaming, and
         // closing its reply would split it in two.
         self.last = Some(reason);
+        self.log_end = Some(reason);
         if !self.replaying {
             self.ended = Some((Work::Turn, Ending::of_turn(reason)));
         }
         if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
             self.turn = None;
-            self.turn_start = self.blocks.len();
+            self.turn_start = self.blocks.end();
             self.drop_call_permissions();
             self.drop_composing();
             self.finish_reply();
@@ -1641,7 +1699,7 @@ impl Conversation {
             // A turn accepted behind this one is still owed, so the
             // surface stays busy until that one starts, and its own clock
             // starts with it.
-            self.set_status(if !self.queued.is_empty() {
+            self.set_status(if self.queue.owes() {
                 Status::Working
             } else {
                 Status::Idle
@@ -1766,7 +1824,7 @@ impl Conversation {
     /// The invocation can close just after its bash call has finished, so both a
     /// running and a succeeded call are still eligible.
     fn count_nested(&mut self, call_id: &CallId, kind: Nested) -> bool {
-        let Some(at) = self.blocks.iter().rposition(|block| {
+        let Some(at) = self.blocks.rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id
                     && matches!(tool.state, ToolState::Running | ToolState::Ok))
@@ -1794,7 +1852,7 @@ impl Conversation {
     /// the words rather than in a block of its own that the words then follow.
     pub(crate) fn thought_text(&mut self) -> &mut String {
         let at = self.reply_slot();
-        self.mark(group_start_at(&self.blocks, self.transcript, at));
+        self.mark(group_start_at(self.blocks.all(), self.transcript, at));
         // Each stretch of reasoning is its own window. A turn thinks, acts, and
         // thinks again, and a thought that opens while the last one is still open
         // is the same thought still being written; one that opens after the model
@@ -1949,13 +2007,14 @@ impl Conversation {
                     (head, placeholder, command, call_id)
                 };
                 if let Some(writing) = self.composing.get_mut(at) {
-                    writing.block = Some(self.blocks.len());
+                    writing.block = Some(self.blocks.end());
                 }
                 self.push_block(Block::Tool(Tool {
                     call_id,
                     description: head,
                     description_placeholder: placeholder,
                     command,
+                    shell: None,
                     output: String::new(),
                     state: ToolState::Composing,
                     exit: None,
@@ -1977,7 +2036,7 @@ impl Conversation {
                     agents_started: 0,
                     agents_completed: 0,
                 }));
-                self.mark(self.blocks.len());
+                self.mark(self.blocks.end());
                 true
             }
             // A call whose arguments say nothing yet has nothing to draw, and a row
@@ -2027,7 +2086,7 @@ impl Conversation {
 
     /// Take one block out, keeping every saved block index naming its own block.
     pub(crate) fn remove_block(&mut self, at: usize) -> Block {
-        let group = group_start_at(&self.blocks, self.transcript, at);
+        let group = group_start_at(self.blocks.all(), self.transcript, at);
         let removed = self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
         self.expanded_reply = shifted(self.expanded_reply, at);
@@ -2039,6 +2098,7 @@ impl Conversation {
         self.command = shifted(self.command, at);
         self.compacting.shift(at);
         self.own.shift(at);
+        self.agents.values_mut().for_each(|agent| agent.shift(at));
         if self.turn_start > at {
             self.turn_start -= 1;
         }
@@ -2051,7 +2111,7 @@ impl Conversation {
     pub(crate) fn close_reply(&mut self) {
         self.settle_thought();
         if let Some(at) = self.reply {
-            self.mark(group_start_at(&self.blocks, self.transcript, at));
+            self.mark(group_start_at(self.blocks.all(), self.transcript, at));
             if let Some(Block::Reply {
                 running, thinking, ..
             }) = self.blocks.get_mut(at)
@@ -2084,11 +2144,11 @@ impl Conversation {
         }
         self.mark(at);
         let in_group = self.expanded_group.is_some_and(|start| {
-            units(&self.blocks, self.transcript).iter().any(|unit| {
+            units(self.blocks.all(), self.transcript).iter().any(|unit| {
                 matches!(unit, Unit::Group { start: group, end } if *group == start && *group <= at && at < *end)
             })
         });
-        if at + 1 == self.blocks.len() {
+        if at + 1 == self.blocks.end() {
             self.remove_block(at);
         } else if let Some(Block::Reply {
             text,
@@ -2130,7 +2190,7 @@ impl Conversation {
         {
             return at;
         }
-        let at = self.blocks.len();
+        let at = self.blocks.end();
         self.push_block(Block::Reply {
             text: String::new(),
             reasoning: String::new(),
@@ -2151,45 +2211,12 @@ impl Conversation {
     /// flight is one that never started, and the block an earlier call with that id
     /// left behind is a finished command, not where its result belongs.
     pub(crate) fn tool(&mut self, call_id: &CallId) -> Option<usize> {
-        let at = self.blocks.iter().rposition(|block| {
+        let at = self.blocks.rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id && tool.state == ToolState::Running)
         })?;
         self.mark(at);
         Some(at)
-    }
-
-    /// Take the line a committed steered message answers out of the dock.
-    ///
-    /// The message belongs to the turn that is running, so only that turn's lines
-    /// are candidates: a line another turn took is not this message's to clear.
-    /// Among them the one with the same words goes first, and the oldest otherwise,
-    /// because the committed words have been through redaction and hooks and the
-    /// line in the dock is what was typed.
-    pub(crate) fn committed_steer(&mut self, text: &str) {
-        let Some(turn) = self.turn.clone() else {
-            return;
-        };
-        let mine = |line: &SteeredLine| line.turn == turn;
-        let at = self
-            .steering
-            .iter()
-            .position(|line| mine(line) && line.text == text)
-            .or_else(|| self.steering.iter().position(mine));
-        if let Some(at) = at {
-            self.steering.remove(at);
-        }
-    }
-
-    /// Take the line a `user_message` hook refused out of the dock.
-    ///
-    /// The turn consumed that line without committing it, so it is neither the
-    /// transcript's nor queued for a turn of its own. Only the oldest line that
-    /// turn took goes: the lines behind it were not judged yet and still are.
-    fn refused_steer(&mut self, turn: &TurnId) {
-        if let Some(at) = self.steering.iter().position(|line| &line.turn == turn) {
-            self.steering.remove(at);
-        }
     }
 
     /// The machine saying what it did to itself — a session started, a leftover
@@ -2201,7 +2228,7 @@ impl Conversation {
     /// A compaction is running: one note, which its outcome takes the place of.
     pub(crate) fn compaction_running(&mut self, by: Compactor, text: impl Into<String>) {
         if self.compacting.of(by).is_none() {
-            let at = self.blocks.len();
+            let at = self.blocks.end();
             self.note(NoteKind::Compaction, text);
             *self.compacting.of(by) = Some(at);
         }
@@ -2302,7 +2329,6 @@ impl Conversation {
     /// Where the last line of the person's is.
     pub(super) fn last_line(&self) -> Option<usize> {
         self.blocks
-            .iter()
             .rposition(|block| matches!(block, Block::User { .. }))
     }
 
@@ -2333,9 +2359,9 @@ impl Conversation {
     /// Keep the frozen rows of the block at `at` as they were, before it changes.
     /// Every change to a settled block that leaves the view frozen goes through
     /// here first.
-    fn preserve(&mut self, at: usize) {
+    pub(super) fn preserve(&mut self, at: usize) {
         if let Some(snapshot) = &mut self.frozen {
-            snapshot.preserve(&self.blocks, at);
+            snapshot.preserve(self.blocks.all(), at);
         }
     }
 
@@ -2396,6 +2422,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
             EventPayload::ToolFinished {
                 call_id: shell_id,
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(duration_ms, output_inline)
                     .with_exit_code(exit_code)

@@ -19,7 +19,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::escalation::{Watch, refused_by};
+use super::escalation::Watch;
 use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
 use crate::shell::ShellCall;
@@ -88,7 +88,7 @@ impl Session {
         if reads_a_secret {
             // Nothing has run, so there is no status and nothing was refused.
             let ask = Escalation::new(None, Vec::new(), None);
-            let (decision, by) = self.decide(shell_id.as_str(), ask, cancel).await;
+            let (decision, refusal) = self.decide(shell_id.as_str(), ask, cancel).await;
             if decision == ApprovalDecision::AllowUnsandboxed
                 && !cancel.is_cancelled()
                 && self.emitter.failure().is_none()
@@ -98,8 +98,7 @@ impl Session {
             } else {
                 withheld = Some(format!(
                     "Not run: this line reads a secret, which the sandbox blocks, and running it \
-                     with no sandbox was {}.",
-                    refused_by(by)
+                     with no sandbox was {refusal}."
                 ));
             }
         }
@@ -137,6 +136,7 @@ impl Session {
                 cancel,
                 live: &tap,
                 clock: None,
+                named: None,
             };
             let escalated = self.escalate(call, refused, &denials, false, watch).await;
             outcome = escalated.outcome.map_err(|error| error.to_string());
