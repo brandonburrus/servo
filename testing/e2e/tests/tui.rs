@@ -24,10 +24,14 @@ use servo_agent_e2e::common::screen::Screen;
 mod attachments;
 #[path = "tui/auto.rs"]
 mod auto;
+#[path = "tui/backup.rs"]
+mod backup;
 #[path = "tui/cost.rs"]
 mod cost;
 #[path = "tui/diff.rs"]
 mod diff;
+#[path = "tui/mcp.rs"]
+mod mcp;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[path = "tui/providers.rs"]
@@ -283,27 +287,6 @@ impl Surface {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-    }
-
-    /// Page through the transcript until `wanted` is on screen.
-    fn page_to(&mut self, wanted: &str, down: bool) {
-        let deadline = Instant::now() + PATIENCE;
-        let key = if down { "\x1b[6~" } else { "\x1b[5~" };
-        while !self.screen.text().contains(wanted) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                !left.is_zero(),
-                "the surface never showed `{wanted}` while paging; it showed:\n{}",
-                self.screen.text()
-            );
-            self.type_at(key);
-            self.settle(Duration::from_millis(150));
-        }
-    }
-
-    /// Page up through the transcript until `wanted` is on screen.
-    fn page_up_to(&mut self, wanted: &str) {
-        self.page_to(wanted, false);
     }
 
     /// Page back down to the newest row and follow it again.
@@ -3039,13 +3022,15 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
     // first has finished replacing the session.
     surface.type_at("/new\r");
     surface.type_at("/permissions\r");
-    surface.wait_for("A refused command asks");
+    surface.wait_for("Permissions › Mode");
     assert!(
         !surface.screen.text().contains("share a name"),
         "the new session said it again:\n{}",
         surface.screen.text()
     );
 
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
@@ -3161,7 +3146,8 @@ fn list_is_ls_on_the_slash_commands_that_list() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/permissions list\r");
-    surface.wait_for("A refused command asks");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin lst\r");
@@ -4020,6 +4006,44 @@ fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     surface.wait_for(SETTLED);
     surface.wait_until_gone("Inspect · 1 message");
     assert_eq!(mock.received(), spent, "a page spends no turn");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// `/changelog` opens on the release that runs, goes into one, and finds a change of the
+/// first release from there. The notes are the binary's own, and no turn is spent.
+#[test]
+fn changelog_has_every_release_and_finds_a_change_in_any() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+
+    surface.type_at("/changelog\r");
+    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    surface.wait_for("Esc Close");
+    // The oldest release is there too, however many no longer fit on the screen.
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("Changelog › 0.1.0");
+    surface.type_at("\u{1b}[H");
+    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    surface.type_at("\r");
+    surface.wait_for("Added");
+    surface.wait_for("Esc Back");
+    surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
+
+    surface.type_at("/canonical servo-owned\r");
+    surface.wait_for("0.1.0: Added");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("0.1.0: Added");
+    surface.wait_for("Changelog › 0.1.0");
+    surface.wait_for("Esc Close");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_until_gone("Changelog ›");
+    assert_eq!(mock.received(), 0, "a page spends no turn");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -6188,7 +6212,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
 }
 
 /// The whole approval journey under the real sandbox: the box appears, each of
-/// its three answers does what it says, `/permissions` reports the grants, and a
+/// its three answers does what it says, `/sandbox` reports the grants, and a
 /// resume does not ask again.
 #[cfg(target_os = "macos")]
 #[test]
@@ -6286,10 +6310,18 @@ fn a_refused_command_is_answered_at_the_surface() {
     std::fs::remove_file(target).expect("removed");
     surface.wait_until_idle();
 
-    surface.type_at("/permissions\r");
-    surface.wait_for("Granted by you, one run");
-    surface.wait_for("no sandbox");
+    surface.type_at("/sandbox\r");
+    surface.wait_for("Permissions › Sandbox");
+    surface.type_at("\r");
+    surface.wait_for("Given this session");
+    surface.type_at("\u{1b}[F");
+    surface.type_at("\u{1b}[A");
+    surface.wait_for("› Given this session");
+    surface.type_at("\r");
+    surface.wait_for("run without the sandbox, allowed by you");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
@@ -8141,8 +8173,8 @@ fn wait_for_requests(mock: &Mock, count: usize) {
 }
 
 /// The whole side-question journey against the real binary and a scripted model: a
-/// question typed after a turn is answered in a box that closes with Esc, the
-/// request carries the conversation and the same tools plus the question, and
+/// question typed after a turn is answered in a sidebar that closes with Esc and that `/btw`
+/// opens again without asking anything, the request carries the conversation and the same tools plus the question, and
 /// neither the question nor the answer is in the transcript the next turn sends, in
 /// the log, or in a session of their own.
 #[test]
@@ -8169,6 +8201,10 @@ fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
         "the line that asked is still on screen:\n{}",
         surface.screen.text()
     );
+    surface.type_at("/btw\r");
+    surface.wait_for("you asked whether the build is green");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("you asked whether the build is green");
 
     turn(&mut surface, "and now", "all clear");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -8272,10 +8308,46 @@ fn a_side_question_asked_over_a_running_turn_leaves_the_turn_alone() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Closing the box before the answer lands cancels the question, and the surface
+/// Esc before the answer lands leaves the question out: the prompt is free meanwhile, the
+/// status row says when it is answered, and `/btw` opens it to put the answer in the prompt.
+#[test]
+fn a_side_question_that_was_closed_is_answered_and_put_in_the_prompt() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("the build is green"),
+        Reply {
+            delay_ms: 1_500,
+            ..says("it was flaky once")
+        },
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    turn(&mut surface, "is the build green", "the build is green");
+
+    surface.type_at("/btw is it flaky\r");
+    wait_for_requests(&mock, 2);
+    surface.type_at("\u{1b}");
+    surface.wait_for("/btw is still thinking");
+    surface.type_at("my draft");
+    surface.wait_for("/btw has your answer");
+    assert!(!surface.screen.text().contains("it was flaky once"));
+
+    for _ in "my draft".chars() {
+        surface.type_at("\u{7f}");
+    }
+    surface.type_at("/btw\r");
+    surface.wait_for("Put in prompt");
+    surface.type_at("p");
+    surface.wait_for("Nothing was sent");
+    assert!(surface.screen.text().contains("it was flaky once"));
+    assert_eq!(mock.received(), 2, "nothing was asked of the model for it");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// Ctrl+C before the answer lands cancels the question, and the surface
 /// carries on: the next turn is answered and its request holds nothing of it.
 #[test]
-fn closing_the_box_before_the_answer_arrives_cancels_the_question() {
+fn ctrl_c_before_the_answer_arrives_cancels_the_question() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![
         says("the build is green"),
@@ -8288,7 +8360,8 @@ fn closing_the_box_before_the_answer_arrives_cancels_the_question() {
 
     surface.type_at("/btw is it flaky\r");
     wait_for_requests(&mock, 2);
-    surface.type_at("\u{1b}");
+    surface.type_at("\u{3}");
+    surface.wait_for("Stopped the side question");
 
     turn(&mut surface, "and now", "all clear");
     assert!(

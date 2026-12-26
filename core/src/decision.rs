@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -17,13 +17,15 @@ use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     Answer, CommittedPayload, Decider, Decision, DecisionModel, DecisionRequest, Error,
     FinishReason, Media, Message, ModelRef, ModelRequest, Provider, Question, ReasoningEffort,
-    ReqId, Result, Usage,
+    ReqId, Result, Usage, estimate_tokens,
 };
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::backup::{no_backup_worked, too_small};
 use crate::config::{CacheMode, Cutoff, ReasoningProfile};
 use crate::events::Emitter;
+use crate::permissions::plain_error;
 use crate::plugins::RedactionBoundary;
 use crate::retry::{RetryPolicy, attempt_with_retry};
 use crate::session::ModelChoice;
@@ -69,6 +71,11 @@ impl fmt::Debug for Judge {
 }
 
 impl Judge {
+    /// `provider/model`.
+    fn name(&self) -> String {
+        format!("{}/{}", self.choice.provider, self.choice.model)
+    }
+
     /// The cutoff of a decision model, and whether the config sets it.
     pub(crate) fn cutoff(&self) -> Option<(Cutoff, bool)> {
         match &self.kind {
@@ -88,9 +95,72 @@ impl Judge {
     }
 }
 
-/// A [`Judge`] asked on behalf of one session.
+/// A backup of a [`Judge`], which is made ready when it is needed: that may read the
+/// secret store.
+#[derive(Clone)]
+pub(crate) struct Standby {
+    /// `provider/model`.
+    pub(crate) name: String,
+    pub(crate) judge: Arc<dyn Fn() -> Result<Judge> + Send + Sync>,
+}
+
+/// A judge with its backups. Once one of them has answered, it is asked first.
+pub(crate) struct Judges {
+    main: Judge,
+    standbys: Vec<Standby>,
+    in_use: Mutex<Option<Judge>>,
+}
+
+impl fmt::Debug for Judges {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Judges")
+            .field("in_use", &self.in_use())
+            .field("standbys", &self.standbys.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Judges {
+    pub(crate) fn new(main: Judge, standbys: Vec<Standby>) -> Self {
+        let main_name = main.name();
+        Self {
+            main,
+            standbys: standbys
+                .into_iter()
+                .filter(|standby| standby.name != main_name)
+                .collect(),
+            in_use: Mutex::new(None),
+        }
+    }
+
+    /// The one that is asked next.
+    pub(crate) fn in_use(&self) -> Judge {
+        let in_use = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
+        in_use.as_ref().unwrap_or(&self.main).clone()
+    }
+
+    fn go_on_with(&self, judge: Judge) {
+        *self.in_use.lock().unwrap_or_else(PoisonError::into_inner) = Some(judge);
+    }
+
+    /// The others, in the order they are tried when `failed` cannot be reached.
+    fn others(&self, failed: &Judge) -> Vec<Standby> {
+        let main = self.main.clone();
+        let main = Standby {
+            name: self.main.name(),
+            judge: Arc::new(move || Ok(main.clone())),
+        };
+        let failed = failed.name();
+        std::iter::once(main)
+            .chain(self.standbys.iter().cloned())
+            .filter(|standby| standby.name != failed)
+            .collect()
+    }
+}
+
+/// [`Judges`] asked on behalf of one session.
 pub(crate) struct Asking<'a> {
-    pub(crate) judge: &'a Judge,
+    pub(crate) judges: &'a Judges,
     pub(crate) redaction: &'a RedactionBoundary,
     pub(crate) emitter: &'a Emitter,
     /// Told what each answered request used.
@@ -126,6 +196,74 @@ impl Decider for Asking<'_> {
         if request.questions.is_empty() {
             return Ok(Decision::default());
         }
+        let first = self.judges.in_use();
+        let others = self.judges.others(&first);
+        let error = match self.one(&first, !others.is_empty()).decide(&request).await {
+            Err(error) if error.is_retryable() && !others.is_empty() => error,
+            answered => return answered,
+        };
+        let mut unusable = Vec::new();
+        for other in others {
+            match self.instead(&other, &request).await {
+                Ok((judge, decision)) => {
+                    self.judges.go_on_with(judge);
+                    return Ok(decision);
+                }
+                Err(why) => {
+                    let why = plain_error(&self.redaction.redact_error(why));
+                    unusable.push(format!("{}: {why}", other.name));
+                }
+            }
+        }
+        Err(no_backup_worked(error, &unusable))
+    }
+}
+
+impl Asking<'_> {
+    fn one<'a>(&'a self, judge: &'a Judge, hurried: bool) -> One<'a> {
+        One {
+            judge,
+            redaction: self.redaction,
+            emitter: self.emitter,
+            spent: self.spent,
+            keep: self.keep,
+            hurried,
+        }
+    }
+
+    async fn instead(
+        &self,
+        standby: &Standby,
+        request: &DecisionRequest,
+    ) -> Result<(Judge, Decision)> {
+        let ready = Arc::clone(&standby.judge);
+        let judge = tokio::task::spawn_blocking(move || ready())
+            .await
+            .map_err(|error| Error::Other(format!("it could not be made ready: {error}")))??;
+        let asks: usize = request.questions.iter().map(|asked| asked.text.len()).sum();
+        let holds = estimate_tokens(request.instructions.len() + request.state.len() + asks);
+        if let Some(why) = too_small(judge.window(), holds) {
+            return Err(Error::Invalid(why));
+        }
+        let decision = self.one(&judge, true).decide(request).await?;
+        Ok((judge, decision))
+    }
+}
+
+/// One [`Judge`] asked on behalf of one session.
+struct One<'a> {
+    judge: &'a Judge,
+    redaction: &'a RedactionBoundary,
+    emitter: &'a Emitter,
+    spent: &'a (dyn Fn(Bill) + Send + Sync),
+    keep: Option<&'a Path>,
+    /// Another can be asked in its place, and somebody waits for the answer: it is tried
+    /// twice, and once when it does not answer in time.
+    hurried: bool,
+}
+
+impl One<'_> {
+    async fn decide(&self, request: &DecisionRequest) -> Result<Decision> {
         match &self.judge.kind {
             JudgeKind::Ordinary {
                 provider,
@@ -140,7 +278,7 @@ impl Decider for Asking<'_> {
                     .cloned()
                     .partition(|question| question.untrusted);
                 let ask = |questions: Vec<Question>| {
-                    self.ordinary(provider, profile, *structured, &request, questions)
+                    self.ordinary(provider, profile, *structured, request, questions)
                 };
                 let (mut decision, second) = tokio::try_join!(ask(ours), ask(theirs))?;
                 decision.answers.extend(second.answers);
@@ -152,13 +290,11 @@ impl Decider for Asking<'_> {
                 Ok(decision)
             }
             JudgeKind::Decision { model, cutoff, .. } => {
-                self.probabilities(model, *cutoff, &request).await
+                self.probabilities(model, *cutoff, request).await
             }
         }
     }
-}
 
-impl Asking<'_> {
     async fn probabilities(
         &self,
         model: &Arc<dyn DecisionModel>,
@@ -264,22 +400,34 @@ impl Asking<'_> {
     ) -> Result<T> {
         // Whoever stops waiting drops this future, and the request with it.
         let never = CancellationToken::new();
+        // What ends the tries is `Ok`: an answer, or a wait that is not worth another.
         let one = || async {
             let cancel = CancellationToken::new();
             let _stop = cancel.clone().drop_guard();
-            tokio::time::timeout(limit, attempt(cancel))
-                .await
-                .unwrap_or_else(|_| {
-                    Err(Error::Timeout(format!(
-                        "there was no answer within {} s",
-                        limit.as_secs()
-                    )))
-                })
+            match tokio::time::timeout(limit, attempt(cancel)).await {
+                Ok(answered) => answered.map(Ok),
+                Err(_) => {
+                    let error =
+                        Error::Timeout(format!("there was no answer within {} s", limit.as_secs()));
+                    if self.hurried {
+                        Ok(Err(error))
+                    } else {
+                        Err(error)
+                    }
+                }
+            }
         };
-        attempt_with_retry(&self.judge.retry, &never, one, |_| {})
+        let policy = if self.hurried {
+            self.judge.retry.of_backup()
+        } else {
+            self.judge.retry
+        };
+        attempt_with_retry(&policy, &never, one, |_| {})
             .await
-            .map_err(|error| self.redaction.redact_error(error))?
-            .ok_or_else(|| Error::Other("the request was cancelled".to_owned()))
+            .and_then(|answered| {
+                answered.ok_or_else(|| Error::Other("the request was cancelled".to_owned()))?
+            })
+            .map_err(|error| self.redaction.redact_error(error))
     }
 
     /// Keep what was asked as `req_id`. The log does not hold it, and what it was made of can

@@ -91,7 +91,7 @@ impl Context {
             Self::Completion => "Completion list",
             Self::Picker => "Picker",
             Self::Approval => "Approval question",
-            Self::Aside => "Answer box",
+            Self::Aside => "Answer sidebar",
             Self::Question => "Owner question",
             Self::ForceStop => "Force-stop question",
             Self::Agents => "Agents",
@@ -239,12 +239,16 @@ actions! {
     ApprovalPageDown, Approval, "page_down", "Page down", ["pagedown"], false;
     ApprovalChoose, Approval, "choose", "Choose", ["enter"], true;
     ApprovalDeny, Approval, "deny", "Deny", ["esc"], true;
-    AsideCancel, Aside, "cancel", "Close", ["esc", "ctrl+c"], true;
-    AsideClose, Aside, "close", "Alternate close", ["enter", "space"], false;
+    AsideCancel, Aside, "cancel", "Close", ["esc"], true;
+    AsideStop, Aside, "stop", "Stop the question, or close an answer", ["ctrl+c"], true;
+    AsideClose, Aside, "close", "Alternate close", [], false;
+    AsideCopy, Aside, "copy", "Copy the answer", ["c"], false;
+    AsideInsert, Aside, "insert", "Put the answer in the prompt", ["p"], false;
+    AsideRetry, Aside, "retry", "Ask again after a failure", ["r"], false;
     AsideScrollUp, Aside, "scroll_up", "Scroll up", ["up", "k"], false;
     AsideScrollDown, Aside, "scroll_down", "Scroll down", ["down", "j"], false;
     AsidePageUp, Aside, "page_up", "Page up", ["pageup"], false;
-    AsidePageDown, Aside, "page_down", "Page down", ["pagedown"], false;
+    AsidePageDown, Aside, "page_down", "Page down", ["pagedown", "space"], false;
     AsideTop, Aside, "top", "Jump to top", ["home"], false;
     AsideBottom, Aside, "bottom", "Jump to bottom", ["end"], false;
     QuestionSubmit, Question, "submit", "Submit answer", ["enter"], true;
@@ -286,7 +290,8 @@ actions! {
     SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
     SessionsSearch, Sessions, "search", "Search", ["/"], false;
     SessionsPreview, Sessions, "preview", "Preview session", ["right"], false;
-    SessionsScope, Sessions, "scope", "This project or all", ["tab"], false;
+    SessionsNew, Sessions, "new", "New session", ["ctrl+n"], false;
+    SessionsScope, Sessions, "scope", "This project or all, or folder", ["tab"], false;
     SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
     SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
     SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;

@@ -43,7 +43,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0029 | [Publish the budgeting plugin, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Accepted, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034, 0042, 0043, 0044, 0051, 0056, 0066 | 2026-12-18 |
 | 0030 | [A person's shell command is a session call with its own events, folded to a user message](0030-person-run-shell-commands.md) | Accepted, amends 0003, 0018, amended by 0074 | 2026-12-18 |
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Accepted, amends 0011, 0029, amended by 0046 | 2026-12-19 |
-| 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Accepted, amends 0013, 0029, amended by 0034, 0042 | 2026-12-19 |
+| 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Accepted, amends 0013, 0029, amended by 0034, 0042, 0100 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Accepted, amends 0011 | 2026-12-18 |
 | 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Accepted, amends 0013, 0015, 0024, 0029, 0032, amended by 0042, 0044, 0058, 0061, 0064 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Accepted | 2026-12-19 |
@@ -107,3 +107,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Proposed, amends 0043 | 2026-12-25 |
+| 0100 | [A side question outlives its sidebar, in memory only](0100-a-side-question-outlives-its-sidebar.md) | Accepted, amends 0032 | 2026-12-26 |

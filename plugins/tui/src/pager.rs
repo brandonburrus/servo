@@ -29,10 +29,13 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart, is_invisible};
+use servo_agent_sdk::{
+    Page, PageAct, PageAnswer, PageContent, PageDetail, PagePart, PageQuestion, is_invisible,
+};
+use tokio::sync::oneshot;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::browser::{Ask, Browser};
+use crate::browser::{Ask, Browser, Got, Question, Said, draw_question, key_name};
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
@@ -106,6 +109,8 @@ pub(crate) enum Control {
     Ask(Vec<Ask>),
     /// Put this on the clipboard.
     Copy(String),
+    /// Have the command do this.
+    Act(PageAct),
     Close,
 }
 
@@ -205,6 +210,12 @@ pub(crate) struct Pager {
     scroll: usize,
     shape: Cell<Shape>,
     wrapped: RefCell<Option<Wrapped>>,
+    /// What the command asks on the page.
+    question: Option<Question>,
+    /// Whether the command is at something the person did here, which is one at a time.
+    acting: bool,
+    /// How many things the command was given to do.
+    begun: usize,
 }
 
 impl Pager {
@@ -265,6 +276,180 @@ impl Pager {
                 furthest: 0,
             }),
             wrapped: RefCell::new(None),
+            question: None,
+            acting: false,
+            begun: 0,
+        }
+    }
+
+    /// Be `page`, where the person was on this one.
+    pub(crate) fn show(&mut self, page: Page, height: u16) {
+        let title = one_line(&page.title);
+        if let (Content::Browser(old), PageContent::Browser { browser, sheets }) =
+            (&mut self.content, &page.content)
+        {
+            old.show(title.clone(), browser.clone(), sheets.clone());
+            self.title = title;
+            return;
+        }
+        *self = Self {
+            question: self.question.take(),
+            acting: self.acting,
+            begun: self.begun,
+            scroll: self.scroll,
+            ..Self::new(page, height)
+        };
+    }
+
+    /// Ask `question` on the page, in place of one that is up.
+    pub(crate) fn ask(&mut self, question: PageQuestion, to: oneshot::Sender<PageAnswer>) {
+        self.question = Some(Question::asked(question, to, self.acting));
+    }
+
+    pub(crate) fn question(&self) -> Option<&Question> {
+        self.question.as_ref()
+    }
+
+    pub(crate) fn question_mut(&mut self) -> Option<&mut Question> {
+        self.question.as_mut()
+    }
+
+    /// The command is done with the `taken` things the person did, and takes the next. It
+    /// may not have heard of the last one yet, which is then what it does first.
+    pub(crate) fn ready(&mut self, taken: usize) {
+        self.acting = self.begun != taken;
+        if self.question.as_ref().is_some_and(Question::is_answered) {
+            self.question = None;
+        }
+    }
+
+    /// Take down a question that nobody waits at. Says whether there was one.
+    pub(crate) fn drop_question(&mut self) -> bool {
+        let abandoned = self.question.as_ref().is_some_and(Question::is_abandoned);
+        if abandoned {
+            self.question = None;
+        }
+        abandoned
+    }
+
+    /// What there is to ask for what is on the page now.
+    pub(crate) fn wants(&mut self) -> Vec<Ask> {
+        let mut asks = self.browser_mut().map(Browser::wants).unwrap_or_default();
+        asks.extend(
+            self.question
+                .as_mut()
+                .map(Question::wants)
+                .unwrap_or_default(),
+        );
+        asks
+    }
+
+    /// Take an answer, and say what is to be asked because of it.
+    pub(crate) fn got(&mut self, got: Got) -> Vec<Ask> {
+        match got {
+            Got::Previewed(text, says) => {
+                let question = self.question.as_mut();
+                question
+                    .map(|question| question.previewed(text, says))
+                    .unwrap_or_default()
+            }
+            got => self
+                .browser_mut()
+                .map(|browser| browser.got(got))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// What `said` of a question comes to.
+    fn heard(&mut self, said: Said) -> Control {
+        match said {
+            Said::Stay => Control::Stay,
+            Said::Ask(asks) if asks.is_empty() => Control::Stay,
+            Said::Ask(asks) => Control::Ask(asks),
+            Said::Done => {
+                // It stays on screen until the command goes on, which is often at once and
+                // with another one.
+                if !self.acting {
+                    self.question = None;
+                }
+                Control::Stay
+            }
+            Said::Act(act) => {
+                self.question = None;
+                self.begin(act)
+            }
+        }
+    }
+
+    /// Have the command do `act`, unless it is still at another.
+    fn begin(&mut self, act: PageAct) -> Control {
+        if std::mem::replace(&mut self.acting, true) {
+            return Control::Stay;
+        }
+        self.begun += 1;
+        Control::Act(act)
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Control {
+        if let Some(question) = &mut self.question {
+            let said = question.click(x, y);
+            return self.heard(said);
+        }
+        let Some(browser) = self.browser_mut() else {
+            return Control::Stay;
+        };
+        let asks = browser.click(x, y);
+        match browser.take_act() {
+            Some(act) => self.begin(act),
+            None => Control::Ask(asks),
+        }
+    }
+
+    pub(crate) fn paste(&mut self, text: &str) -> Vec<Ask> {
+        if let Some(question) = &mut self.question {
+            return question.paste(text);
+        }
+        let browser = self.browser_mut();
+        browser
+            .map(|browser| browser.paste(text))
+            .unwrap_or_default()
+    }
+
+    /// The keys worth teaching now where the page has its own, with what each does.
+    pub(crate) fn hints(&self) -> Option<Vec<(String, String)>> {
+        match &self.question {
+            Some(question) => Some(question.hints()),
+            None => self.browser().map(Browser::hints),
+        }
+    }
+
+    /// Take a key for the question that is up, if one is.
+    fn question_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Option<Control> {
+        let question = self.question.as_mut()?;
+        if question.is_answered() {
+            // The command is at it. The person can still look at the page behind it.
+            if key.code == KeyCode::Esc {
+                self.question = None;
+            }
+            return Some(Control::Stay);
+        }
+        let said = question.key(keymap, key);
+        Some(self.heard(said))
+    }
+
+    /// The list of everything that can be done to the row, each with its key.
+    fn open_menu(&mut self) {
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        let actions = browser.actions().into_iter().map(|action| {
+            let key = action.key.map(key_name).unwrap_or_default();
+            (action.label.clone(), key, browser.act_on(action))
+        });
+        let actions: Vec<_> = actions.collect();
+        if !actions.is_empty() {
+            self.question = Some(Question::menu(actions));
         }
     }
 
@@ -298,8 +483,32 @@ impl Pager {
     /// The page's own keys are fixed. What scrolls the transcript scrolls it too, as the
     /// person has those keys.
     pub(crate) fn key(&mut self, keymap: &Keymap, key: KeyEvent) -> Control {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if key.code == KeyCode::Char('c') && ctrl {
+            return Control::Close;
+        }
+        if let Some(control) = self.question_key(keymap, &key) {
+            return control;
+        }
+        // Typed ahead for what the command is about to ask, and not for the page.
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if self.acting && plain && matches!(key.code, KeyCode::Char(_) | KeyCode::Enter) {
+            return Control::Stay;
+        }
         if let Some(browser) = self.browser_mut() {
-            return browser.key(keymap, key);
+            let typing = browser.is_typing();
+            if key.code == KeyCode::Char('k') && ctrl && !typing {
+                if !self.acting {
+                    self.open_menu();
+                }
+                return Control::Stay;
+            }
+            return match browser.key(keymap, key) {
+                Control::Act(act) => self.begin(act),
+                control => control,
+            };
         }
         if let Some(scroll) = keymap.scroll(&key, Context::Transcript) {
             self.go(match (scroll.by, scroll.up) {
@@ -316,10 +525,7 @@ impl Pager {
             });
             return Control::Stay;
         }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let plain = !ctrl && !key.modifiers.contains(KeyModifiers::ALT);
         let motion = match key.code {
-            KeyCode::Char('c') if ctrl => return Control::Close,
             KeyCode::Esc => {
                 return match self.back() {
                     true => Control::Stay,
@@ -561,9 +767,17 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         return;
     }
-    if let Some(browser) = pager.browser() {
-        return crate::browser::draw(frame, area, browser, palette);
+    match pager.browser() {
+        Some(browser) => crate::browser::draw(frame, area, browser, palette),
+        None => draw_text(frame, area, pager, palette),
     }
+    if let Some(question) = pager.question() {
+        let near = pager.browser().and_then(Browser::beside);
+        draw_question(frame, area, question, &pager.title, near, palette);
+    }
+}
+
+fn draw_text(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &Palette) {
     frame.render_widget(Clear, area);
     let width = area.width as usize;
     let shape = pager.measure(area);

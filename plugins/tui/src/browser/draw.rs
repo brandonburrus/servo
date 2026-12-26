@@ -7,11 +7,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
+use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, PagePart, Sheet};
 
 use super::lay::{self, Act, Ink, Layout, Strip, Way};
 use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::list::{GAP, cells, fit, seam};
+use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
 
 /// The fewest rows that leave room for a line between the path and the views.
@@ -39,7 +40,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     if height >= ROOMY {
         above.push(vec![pen.span("─".repeat(inner), Role::Faint)]);
     }
-    if !browser.open {
+    let bare = browser.page.rows.is_empty();
+    let whole = browser.open || bare;
+    // One view needs no name, and leaves its place to what is looked for.
+    let tabs = browser.page.views.len() > 1 || browser.typing || browser.finding();
+    if !whole && tabs {
         let y = area.y + 1 + above.len() as u16;
         above.push(pen.views(inner, left, y, &mut spots));
         if height >= ROOMY {
@@ -50,7 +55,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let top = area.y + 1 + above.len() as u16;
 
     // The two panes, with ` │ ` between them.
-    let (list_width, sheet_width) = match (browser.open, narrow) {
+    let (list_width, sheet_width) = match (whole, narrow) {
         (true, _) => (0, inner),
         (false, true) => (inner, 0),
         (false, false) => {
@@ -81,7 +86,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
         _ => {
             let (lines, all) = pen.behind(sheet_width, body, (sheet_left, top), &mut spots);
             shape.furthest = all.saturating_sub(body);
-            if browser.open && all > body {
+            if whole && all > body {
                 let first = browser.scroll.get().min(shape.furthest);
                 read = Some(format!("{}–{} of {all}", first + 1, first + lines.len()));
             }
@@ -89,8 +94,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
         }
     };
 
-    let place = rows.iter().position(|row| *row == browser.at);
-    let range = read.or_else(|| place.map(|place| format!("{} of {}", place + 1, rows.len())));
+    let stops = browser.stops();
+    let place = stops.iter().position(|row| *row == browser.at);
+    let range = read.or_else(|| place.map(|place| format!("{} of {}", place + 1, stops.len())));
     let mut drawn = Vec::with_capacity(height);
     drawn.push(pen.top(width));
     for line in above {
@@ -208,24 +214,28 @@ impl Pen<'_> {
             row.name.clone().unwrap_or_else(|| row.text.clone())
         };
         // The words, the row they lead to, and how short they may get.
-        let mut path: Vec<(String, Option<usize>, usize)> = Vec::new();
-        let Some(row) = rows.get(browser.at) else {
-            return Vec::new();
-        };
+        let under = browser.trail.iter();
+        let mut path: Vec<(String, Option<usize>, usize)> =
+            under.map(|title| (title.clone(), None, SHORT)).collect();
+        let row = rows.get(browser.at);
         let root = whole(None);
+        let above = browser.above(browser.at);
+        // With no row for the whole, the way back to the top is to what was gone into there.
         path.push((
             root.map_or_else(|| browser.title.clone(), named),
-            root,
+            root.or(above.first().copied()),
             usize::MAX,
         ));
-        for level in browser.above(browser.at) {
+        for level in above {
             let stands = whole(Some(level)).unwrap_or(level);
             path.push((named(stands), Some(stands), usize::MAX));
         }
-        if let Some(head) = row.under {
+        if let Some(head) = row.and_then(|row| browser.head(row)) {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
-        path.push((row.text.clone(), Some(browser.at), SHORT));
+        if let Some(row) = row {
+            path.push((row.text.clone(), Some(browser.at), SHORT));
+        }
         if let Some(sent) = browser.sent {
             let whom = match sent {
                 Sent::Model => "Sent to the model",
@@ -296,6 +306,7 @@ impl Pen<'_> {
             .views
             .iter()
             .enumerate()
+            .filter(|_| browser.page.views.len() > 1)
             .map(|(at, view)| (at, format!("{} {}", view.name, browser.count(at))))
             .collect();
         let all: usize = names.iter().map(|(_, name)| cells(name) + GAP).sum();
@@ -356,16 +367,19 @@ impl Pen<'_> {
             drawn.push((self.headings(&view.columns, &widths, width), false));
         }
         if rows.is_empty() {
-            drawn.push((
-                vec![self.span("Nothing matches".to_owned(), Role::Dim)],
-                false,
-            ));
+            let none = match browser.finding() {
+                true => "Nothing matches",
+                false => "Nothing here",
+            };
+            drawn.push((vec![self.span(none.to_owned(), Role::Dim)], false));
             return drawn;
         }
         // Room before each message, so that what belongs to it stands together.
         let mut lines: Vec<Option<usize>> = Vec::with_capacity(rows.len());
         for row in rows {
-            if browser.page.rows[*row].kind == BrowserRowKind::Head && !lines.is_empty() {
+            let kind = browser.page.rows[*row].kind;
+            let heads = matches!(kind, BrowserRowKind::Head | BrowserRowKind::Label);
+            if heads && !lines.is_empty() {
                 lines.push(None);
             }
             lines.push(Some(*row));
@@ -389,12 +403,14 @@ impl Pen<'_> {
                 drawn.push((Vec::new(), false));
                 continue;
             };
-            spots.push(Spot {
-                y: y + drawn.len() as u16,
-                from: x.saturating_sub(1),
-                to: x + width as u16,
-                zone: Zone::Row(row),
-            });
+            if browser.page.rows[row].kind != BrowserRowKind::Label {
+                spots.push(Spot {
+                    y: y + drawn.len() as u16,
+                    from: x.saturating_sub(1),
+                    to: x + width as u16,
+                    zone: Zone::Row(row),
+                });
+            }
             drawn.push((
                 self.row(row, &view.columns, &widths, width),
                 row == browser.at,
@@ -478,7 +494,15 @@ impl Pen<'_> {
             }
         }
         let taken: usize = after.iter().map(Span::width).sum();
-        let indent = match row.under.is_some() && browser.sort.is_none() {
+        if row.kind == BrowserRowKind::Label {
+            let room = width.saturating_sub(taken);
+            let text = fit(&row.text, room);
+            let gap = room.saturating_sub(cells(&text));
+            let mut line = vec![self.span(text, Role::Dim), Span::raw(" ".repeat(gap))];
+            line.extend(after);
+            return line;
+        }
+        let indent = match browser.head(row).is_some() && browser.sort.is_none() {
             true if row.faded => "┊ ",
             true => "  ",
             false => "",
@@ -495,7 +519,7 @@ impl Pen<'_> {
         ];
         // Whose it is, for one that belongs to a level further in.
         if row.within != browser.within
-            && (head || browser.sort.is_some() || row.under.is_none())
+            && (head || browser.sort.is_some() || browser.head(row).is_none())
             && let Some(level) = row.within
         {
             let whose = &browser.page.rows[level];
@@ -605,6 +629,9 @@ impl Pen<'_> {
     }
 
     fn inked(&self, ink: Ink) -> Style {
+        if let Some(drawn) = ink.drawn {
+            return drawn;
+        }
         let style = self.palette.style(ink.role);
         match ink.bold {
             true => style.add_modifier(Modifier::BOLD),
@@ -617,12 +644,21 @@ impl Pen<'_> {
         let browser = self.browser;
         let mut layout = Layout::default();
         let Some(row) = browser.row(browser.at) else {
-            return layout;
+            let nothing = [PagePart::note("There is nothing here")];
+            let says = match browser.page.empty.is_empty() {
+                true => &nothing,
+                false => browser.page.empty.as_slice(),
+            };
+            let way = Way {
+                width,
+                all: false,
+                turned: &browser.turned,
+                lines: false,
+                chrome: Chrome::new(self.palette),
+            };
+            return Layout::of(says, &way);
         };
-        let faint = Ink {
-            role: Role::Faint,
-            bold: false,
-        };
+        let faint = lay::ink(Role::Faint);
         let title = row.title.as_ref().unwrap_or(&row.text);
         let title = fit(title, width.saturating_sub(cells(&row.at) + GAP));
         let clock = match row.at.as_str() {
@@ -636,10 +672,7 @@ impl Pen<'_> {
         {
             let text = format!("In {}. Go into it ›", browser.page.rows[level].text);
             layout.target(Act::Into);
-            let tone = Ink {
-                role: whose_tone(),
-                bold: false,
-            };
+            let tone = lay::ink(whose_tone());
             layout.push(vec![(fit(&text, width), tone)]);
         }
         layout.push(Vec::new());
@@ -651,6 +684,7 @@ impl Pen<'_> {
             all: browser.all && matches!(browser.sheet(), Sheet::Request | Sheet::Review),
             turned: &browser.turned,
             lines: browser.raw == Raw::Lines,
+            chrome: Chrome::new(self.palette),
         };
         let mut said = Layout::of(parts, &way);
         // The title has the line over a heading that comes first.

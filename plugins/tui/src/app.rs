@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::aside::Outcome as AsideOutcome;
 use crate::compose::ComposingCall;
 use crate::dictation::Dictating;
 use crate::files::Files;
@@ -41,7 +42,7 @@ use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
 use crate::view::{Docked, WEDGE};
-use servo_agent_sdk::palette::Palette;
+use servo_agent_sdk::palette::{Palette, Role};
 use tokio::sync::oneshot;
 
 use attaching::Reads;
@@ -939,6 +940,8 @@ pub(crate) enum Action {
     Sessions(crate::sessions::Ask),
     /// Do what was decided about messages that wait.
     Queue(editing::Ask),
+    /// Copy an answer that is not in the conversation.
+    Copy(String),
 }
 
 /// The refusals an approval box names, at most.
@@ -1500,6 +1503,15 @@ pub(crate) struct App {
     unattended: bool,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<crate::aside::Aside>,
+    /// The last side question once it is closed, which `/btw` opens again. Its answer can
+    /// still be out.
+    put_away: Option<crate::aside::Aside>,
+    /// Whether what came of `put_away` has not been looked at.
+    aside_news: bool,
+    /// What was done with an answer, until the next key.
+    pub(crate) aside_note: Option<String>,
+    /// The line of the command that runs, or ran last, which an answer that it floats keeps.
+    pub(crate) asking: Option<String>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// Which startup choice is marked. None is until an arrow marks one: the question
@@ -1536,6 +1548,8 @@ pub(crate) struct App {
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
+    /// Whether what is typed has no list to choose from.
+    pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1676,6 +1690,10 @@ impl App {
             modal: None,
             unattended: false,
             aside: None,
+            put_away: None,
+            aside_news: false,
+            aside_note: None,
+            asking: None,
             startup: None,
             startup_pick: None,
             startup_reply: None,
@@ -1691,6 +1709,7 @@ impl App {
             comments: crate::diff::Comments::default(),
             diff_tint: true,
             sessions: None,
+            unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             ticks: 0,
@@ -1720,31 +1739,84 @@ impl App {
         std::mem::replace(&mut self.live_agents, count) != count
     }
 
-    /// Float a box for an answer that has not landed, in place of one that was open.
+    /// Float a box for an answer that has not landed, in place of the last one, open or not.
     pub(crate) fn float(&mut self, title: &str) {
-        self.aside = Some(crate::aside::Aside::pending(title));
+        self.aside = Some(crate::aside::Aside::pending(title, self.asking.clone()));
+        self.put_away = None;
+        self.aside_news = false;
+    }
+
+    /// Open the last side question again. Says whether there was one.
+    pub(crate) fn reopen(&mut self) -> bool {
+        if let Some(kept) = self.put_away.take() {
+            self.aside = Some(kept);
+            self.aside_news = false;
+        }
+        self.aside.is_some()
+    }
+
+    /// Whether what was sent after the answer that is up waits for it.
+    pub(crate) fn aside_holds(&self) -> bool {
+        self.aside.as_ref().is_some_and(|open| open.holds)
+    }
+
+    /// Close the answer that is up. A side question is kept, and one that is still out
+    /// goes on.
+    fn put_aside_away(&mut self) {
+        let Some(mut open) = self.aside.take().filter(crate::aside::Aside::reopens) else {
+            return;
+        };
+        if std::mem::take(&mut open.holds) && open.state == crate::aside::State::Pending {
+            // The question is asked, so what was sent behind it need not wait for the answer.
+            self.ended(Work::Command, Ending::Done);
+        }
+        self.put_away = Some(open);
+    }
+
+    /// What the status row says of an answer: what was just done with it, or what became of
+    /// the one that is put away.
+    pub(crate) fn aside_word(&self) -> Option<(String, Role)> {
+        use crate::aside::State;
+        if let Some(note) = &self.aside_note {
+            return Some((note.clone(), Role::Dim));
+        }
+        let kept = self.put_away.as_ref()?;
+        match (&kept.state, self.aside_news) {
+            (State::Pending, _) => Some(("/btw is still thinking".to_owned(), Role::Dim)),
+            (State::Answered(_), true) => Some(("/btw has your answer".to_owned(), Role::Steer)),
+            (State::Failed { .. }, true) => Some(("/btw could not answer".to_owned(), Role::Warn)),
+            _ => None,
+        }
     }
 
     /// Show what the reply the box was waiting on came to.
     ///
-    /// A box that was closed first has nothing to show it in: the loop drops the
-    /// reply with the box, so this is only reached by one that raced the close.
+    /// One that was closed keeps it for when it is opened again. With neither there is nothing to
+    /// show it in: the loop drops the reply then, so only one that raced that gets here.
     pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
-        // The command that floated the box has done its work once it is answered.
-        let ending = match reply {
-            Ok(_) => Ending::Done,
-            Err(_) => Ending::Failed,
-        };
-        self.ended(Work::Command, ending);
+        if let Some(kept) = &mut self.put_away {
+            kept.answer(reply);
+            self.aside_news = true;
+            return;
+        }
+        // The command that floated the box has done its work once it is answered. What waited
+        // behind one that was closed in between has gone, and this is not how that ended.
+        if self.aside.as_ref().is_none_or(|open| open.holds) {
+            let ending = match reply {
+                Ok(_) => Ending::Done,
+                Err(_) => Ending::Failed,
+            };
+            self.ended(Work::Command, ending);
+        }
         if let Some(open) = &mut self.aside {
             open.answer(reply);
         }
     }
 
-    /// Whether a box is floated over the transcript, which is what the loop keeps
-    /// the reply it is waiting on for.
-    pub(crate) fn aside_open(&self) -> bool {
-        self.aside.is_some()
+    /// Whether there is a box to show an answer in, open or put away, which is what the
+    /// loop keeps the reply it is waiting on for.
+    pub(crate) fn wants_answer(&self) -> bool {
+        self.aside.is_some() || self.put_away.is_some()
     }
 
     /// Take over what is the person's rather than the session's from the app this one goes
@@ -2107,7 +2179,7 @@ impl App {
             ..
         } = &mut self.conversation;
         let startup = self.startup.is_some().then_some(&mut self.startup_standing);
-        let modal = self.modal.as_mut().map(|up| &mut up.standing);
+        let modal = self.modal.as_mut().map(Modal::standing_mut);
         let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
         [
             (Front::Startup, startup),
@@ -2936,6 +3008,16 @@ impl App {
         self.input.start_over();
     }
 
+    /// Begin a line with `text` for the person to go on with, unless they began one.
+    pub(crate) fn fill(&mut self, text: &str) {
+        self.beneath_modal(|app| {
+            if app.input.is_empty() {
+                app.input.replace(text);
+                app.input.start_over();
+            }
+        });
+    }
+
     /// Put commands that will not be run in the input history, and say so.
     fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
         if commands.is_empty() {
@@ -3168,6 +3250,9 @@ impl App {
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
         self.track_modifiers(&key);
+        if key.kind != KeyEventKind::Release {
+            self.aside_note = None;
+        }
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
         self.handle(key)
@@ -3351,8 +3436,31 @@ impl App {
             };
         }
         if let Some(open) = &mut self.aside {
-            if open.key(&keymap, &key) {
-                self.aside = None;
+            let pending = open.state == crate::aside::State::Pending;
+            match open.key(&keymap, &key) {
+                AsideOutcome::Stay => {}
+                AsideOutcome::Stop if pending => {
+                    self.aside = None;
+                    self.aside_note = Some("Stopped the side question".to_owned());
+                }
+                AsideOutcome::Close | AsideOutcome::Stop => self.put_aside_away(),
+                AsideOutcome::Copy(text) => return Action::Copy(text),
+                AsideOutcome::Insert(text) => {
+                    self.put_aside_away();
+                    self.input.accept_dictation();
+                    self.input.append_answer(&crate::clipboard::plain(&text).0);
+                    self.aside_note =
+                        Some("The answer is in your prompt. Nothing was sent".to_owned());
+                }
+                AsideOutcome::Retry(line) => {
+                    // As if it were typed again, so it waits for what a line would wait for.
+                    self.aside = None;
+                    let line = Line::plain(line);
+                    if !self.waiting.takes() {
+                        return self.read_line(line);
+                    }
+                    self.waiting.push(line);
+                }
             }
             return Action::None;
         }
@@ -3651,7 +3759,7 @@ impl App {
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
         // Nothing is typed in NORMAL, whose keys the list would compete with.
-        if self.input.normal() == Some(true) {
+        if self.unlisted || self.input.normal() == Some(true) {
             return None;
         }
         let menu = Menu::of(
@@ -3971,7 +4079,11 @@ impl App {
             | KeyAction::ApprovalChoose
             | KeyAction::ApprovalDeny
             | KeyAction::AsideCancel
+            | KeyAction::AsideStop
             | KeyAction::AsideClose
+            | KeyAction::AsideCopy
+            | KeyAction::AsideInsert
+            | KeyAction::AsideRetry
             | KeyAction::AsideScrollUp
             | KeyAction::AsideScrollDown
             | KeyAction::AsidePageUp
@@ -4016,6 +4128,7 @@ impl App {
             | KeyAction::SessionsOpen
             | KeyAction::SessionsSearch
             | KeyAction::SessionsPreview
+            | KeyAction::SessionsNew
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
             | KeyAction::SessionsMore

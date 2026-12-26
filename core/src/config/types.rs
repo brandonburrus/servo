@@ -211,6 +211,9 @@ pub struct ModelProfile {
     pub request: RequestKnobs,
     /// The probability from which a decision model's answer counts as a yes.
     pub flag_above: Option<Cutoff>,
+    /// The models to go on with when this one's provider is down, as they are
+    /// written, instead of `model.backup`.
+    pub backup: Option<Vec<String>>,
 }
 
 /// The probability from which a decision model's answer to a question that raises a
@@ -236,7 +239,7 @@ impl Cutoff {
 
     /// The estimate Servo ships for a model that the config sets none for.
     #[must_use]
-    pub(crate) fn estimate(model: &str) -> Self {
+    pub fn estimate(model: &str) -> Self {
         let name = model.rsplit('/').next().unwrap_or(model);
         if name.starts_with("jev") {
             Self::JEV
@@ -566,6 +569,7 @@ impl ProviderConfig {
             return api;
         }
         match self.preset {
+            Some(preset) if !self.api_stated && preset.decides(model) => SYSTEMONE_API,
             Some(preset) if !self.api_stated => self
                 .cataloged_apis
                 .get(model)
@@ -813,6 +817,8 @@ pub struct TuiConfig {
     /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
     /// reads.
     pub diff_tint: bool,
+    /// What plain `servo` opens. User-only: a repository has no say in where a person starts.
+    pub start: TuiStart,
     /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
     pub notifications: Notifications,
@@ -832,11 +838,22 @@ impl Default for TuiConfig {
             submit_while_running: SubmitWhileRunning::default(),
             editing_mode: EditingMode::default(),
             diff_tint: true,
+            start: TuiStart::default(),
             notifications: Notifications::default(),
             notify_detached: NotifyDetached::default(),
             theme: Theme::default(),
         }
     }
+}
+
+/// `tui.start`: what `servo` with nothing after it opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TuiStart {
+    /// A new session.
+    #[default]
+    New,
+    /// The list of sessions.
+    Sessions,
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal
@@ -1355,6 +1372,8 @@ pub struct Config {
     pub bash: BashConfig,
     /// All resolved model roles.
     pub model_roles: ModelRoles,
+    /// The models to go on with when a provider is down.
+    pub backups: Backups,
     /// Who reviews commands in the permission mode `auto`. `None` when only a project
     /// file names a model.
     pub reviewer: Option<ReviewerModel>,
@@ -2303,7 +2322,7 @@ pub struct RuntimeSelection {
     pub(super) default_provider: Option<String>,
     /// The model a session starts on, when the config or environment names one.
     pub(super) default_model: Option<ResolvedModel>,
-    /// The models the summarizer and decision roles name.
+    /// The models the other roles and `model.backup` name.
     pub(super) role_models: Vec<ResolvedModel>,
     pub(super) env_provides: bool,
     /// Whether `SERVO_API_KEY_ENV` names the default provider's key.

@@ -73,6 +73,9 @@ fn log(shape: &str) -> Vec<Event> {
                     provider: "p".to_owned(),
                     model: "other".to_owned(),
                     api: "chat_completions".to_owned(),
+                    reason: servo_agent_sdk::ModelChangeReason::Owner,
+                    from: None,
+                    error_kind: None,
                 },
                 'r' => CommittedPayload::SessionRenamed {
                     title: "a chosen name".to_owned(),

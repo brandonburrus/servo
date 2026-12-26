@@ -126,8 +126,9 @@ process starts, so it is the same in every workspace the surface opens
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is what became of a compaction, and `NoticeKind::Feedback` is a short status, such as what a command did or why it did nothing. The TUI draws the first behind a dim `▰` and the second behind a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
 | `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
+| `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
-| `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
+| `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float an answer returns at once and owns the future, so the conversation keeps drawing. Dropping the future cancels the work behind it. The TUI does that when the person closes the answer, except for `/btw`, whose last question it keeps. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
@@ -149,7 +150,7 @@ process starts, so it is the same in every workspace the surface opens
 #### A page to look through
 
 `Page::browser` takes a `Browser`, which describes the rows, and a `BrowserSource`, which
-reads what is behind one when a person looks. `/inspect` is built with it.
+reads what is behind one when a person looks. `/inspect` and `/changelog` are built with it.
 
 ```rust
 struct Jobs(Vec<Job>);
@@ -172,7 +173,8 @@ let page = Page::browser("Jobs", Browser::new(views, Vec::new(), rows), Jobs(job
 services.page(page).await
 ```
 
-- A `BrowserView` names the columns it shows. `with_headings` gives them a heading line, and
+- A `BrowserView` names the columns it shows. A page with one view can leave its name empty,
+  and the terminal then shows no line of views. `with_headings` gives them a heading line, and
   `with_within` also lists the rows that are within other rows.
 - A `BrowserRow` lists the views it is in. `with_under` puts it under a `Head` row, and
   `with_within` puts it inside a row that a person has to open to see it.
@@ -193,6 +195,7 @@ What `read` returns are `PagePart` values. These are the ones a browser adds:
 | `Heading { text, note, tone }` | What the parts after it are about, with a dimmed note beside it. |
 | `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
 | `Command { text }`, `Output { text }` | A command line, and what it printed. |
+| `Markdown { text }` | Markdown, drawn as a reply is. |
 | `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
 | `Link { text, row, sheet }` | Leads to a row, a sheet, or both. |
 | `Record { seq, kind, clock, json }` | A log record, which the frontend lays out or shows as it is stored. |
@@ -247,6 +250,48 @@ that returns an error sends nothing.
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values
 are lowercase names.
+
+### Commands and names that come and go
+
+`Registry::slash_command_source` installs a `SlashCommandSource`, for commands a
+plugin learns of while a session runs. The `mcp` plugin uses one for the prompts of
+its servers.
+
+```rust
+pub trait SlashCommandSource: Send + Sync + 'static {
+    fn commands(&self) -> Vec<Arc<SlashCommandEntry>>;
+}
+```
+
+- Each name is a command's spelling, a colon, and up to 128 letters, digits, and
+  any of `_`, `-`, `.`, and `/`, such as `github:review_pull_request`. Servo leaves
+  out any other name, and the second of two that are the same.
+- Servo calls `commands` several times a second. Return what you already hold, and the
+  same `Arc` for a command that did not change.
+
+`Registry::reference_source` installs a `ReferenceSource`, for what a message can
+name after `@` besides a file:
+
+```rust
+#[async_trait]
+pub trait ReferenceSource: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn claims(&self, name: &str) -> bool;
+    async fn complete(&self, typed: &str) -> Completions;
+    async fn resolve(&self, name: &str) -> Result<Reference>;
+}
+```
+
+- `claims` says from its spelling whether a name is the source's. The first source that claims a
+  name reads it, and a name no source claims is a file's.
+- `complete` gives rows for the list that opens after `@`. It runs with every key, so
+  answer from memory, and set `reading` on the `Completions` when asking again can find more.
+- `resolve` reads the name when the turn that carries the message starts. An error leaves the
+  name as typed and shows a warning.
+
+A `Reference` has a `tag`, `attributes`, and an optional `body`. Servo writes them after the
+words of the message as one `<tag name="value">` block, and escapes them so that
+the text cannot end the block.
 
 ## Prompt adornments
 
@@ -498,6 +543,17 @@ makes a title safe to show. The frontend decides whether the person is away.
   the keychain.
 - `remove` takes a provider out, with its stored key. Ask the person before you call it.
 - `test` asks a configured provider for its models, and answers in Markdown.
+- `reviewers` answers a `ReviewerChoices`: the models that could review commands in the
+  permission mode `auto`. `used` names the models that are sent the commands today, as
+  `provider/model`, and `also` one more model to list. The default is an error, for a host
+  that cannot say.
+
+Each `ReviewerChoice` names who `receives` the commands with that model, in the order they
+go through, and which of them are `new_to` them. Say so before you make it the reviewer. One
+with a `setup` needs its provider added first: pass its id to `with_reviewer` on the
+`ProviderSetup`, and `add` writes the provider and the reviewer together. For any other, set
+`model.permissions` through `ConfigAdmin`. `fallback` marks the model that reviews while
+`model.permissions` is unset.
 
 A slash command that wants the guided setup calls `set_up_provider` on its
 `FrontendServices`. It answers what the person set up, or `None` when they left it.
@@ -607,6 +663,7 @@ pub trait SessionDriver: SessionOps {
         decision: ApprovalDecision,
     ) -> Result<()>;
     async fn permissions(&self) -> Result<PermissionReport>;
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck>;
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
     async fn resolve_permission(
@@ -682,6 +739,10 @@ such as `KeyMissing`. Each `OfferedModel` has its price, context window, effort 
 and what it reads, where those are known. The answer comes from the kept lists, so it
 only waits for a provider that was never asked. With `refresh` every provider is asked
 again.
+
+To choose a model for something else than the conversation, set `role`, such as
+`Reviewer`, before you pass the offers to `pick_model`. The list then has that title and
+offers no effort and no default.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
@@ -828,6 +889,13 @@ hash/blob, enabled plugins, the names of the rebuilt slash commands, and
 the rebuilt slash commands, prompt adornments, and live statuses from
 `SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
 `with_plugins`, `with_slash_commands`, `with_warnings`, and `with_attention`.
+
+`apply_config` applies a config that your surface just changed, also while a turn is running. It
+returns `ConfigApplied::Now` with the `ReloadReport` when the session was idle, and
+`ConfigApplied::AfterTurn` when the reload waits for the turn to end. Several changes during one turn
+are applied together. New permission rules and modes apply from the next command in either case. An
+invalid config returns an error and changes nothing. If the reload fails after the turn, the session
+keeps its settings and logs a `session.warning` with code `config_not_applied`.
 
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.
@@ -1005,14 +1073,15 @@ cannot approve its own rerun.
 
 #### Permissions
 
-Five `SessionDriver` methods let a frontend show and settle
+Six `SessionDriver` methods let a frontend show and settle
 [command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
 All of them work while a turn runs. The defaults return an error, and all but
-`permissions` refuse a caller running inside the session.
+`permissions` and `check_permissions` refuse a caller running inside the session.
 
 | Method | Purpose |
 |---|---|
 | `permissions` | The `PermissionReport`: what decides the session's commands now. |
+| `check_permissions` | What would happen to a line now, as a `PermissionCheck` with the verdict and cause of each part. Nothing is run and no model is asked. |
 | `set_permission_mode` | Choose `PermissionMode::All`, `Auto`, or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |
@@ -1210,6 +1279,7 @@ pub struct SettingEdit {
     pub change: SettingChange,
     pub scope: ConfigScope,
     pub file: Option<PathBuf>,
+    pub keep_trust: bool,
 }
 
 pub enum SettingChange {
@@ -1230,6 +1300,7 @@ pub struct SettingEditReport {
 | `change` | `Set(value)` stores the value, replacing whatever is at the path. `Remove` deletes the key, and a key that is not there is not an error. |
 | `scope` | `ConfigScope::User` for the user config, or `ConfigScope::Project` for a project file. |
 | `file` | For `Project`, the project file to edit, which must be one the session's configuration reads. `None` writes the project root's `.servo.json`, creating it when absent. Always `None` for `User`. |
+| `keep_trust` | For `Project`, whether the project stays trusted with this change in it. Set it only for a change the person made and was shown. The edit is refused when the project is not trusted as it is, or when a command the model ran asks for it. |
 
 `SettingEditReport` names the file that was written and whether its content
 changed; writing the value that is already there reports `changed: false`.
@@ -1240,10 +1311,15 @@ and for a project that is not trusted, with a hint to run `servo trust grant`. A
 project write takes its lock under `<SERVO_HOME>/locks/`, so no lock file lands
 in the repository.
 
-The change reaches a running session on its next reload. The CLI's manager calls
+The change reaches a running session when it reloads or when you call `SessionHandle::apply_config`. The CLI's manager calls
 `servo_agent_core::edit_plugin_setting`, which `servo mcp` also calls directly.
 [`servo mcp`](/reference/commands/mcp/) and
 [`/mcp`](/reference/slash-commands/mcp/) are the plugin commands built on it.
+
+`PluginAdmin::approve_entry(plugin, name, definition)` lets a trusted project use one
+entry of a plugin's settings, such as an MCP server, while its definition has the
+given SHA-256 digest. Call it only after a person has seen the definition and agreed. It is
+refused for a command the model ran.
 
 ## Related
 
