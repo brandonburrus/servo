@@ -1600,13 +1600,13 @@ impl Config {
             }
         };
         push(&mut values, &self.endpoint.base_url);
-        for value in self.endpoint.headers.values() {
+        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            self.endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
@@ -1616,13 +1616,13 @@ impl Config {
             if let Some(base_url) = &provider.base_url {
                 push(&mut values, base_url);
             }
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
             let secrets = EndpointSecrets::derive(
                 provider.base_url.as_deref(),
                 None,
-                provider.headers.values().map(String::as_str),
+                servo_agent_sdk::secret_header_values(&provider.headers),
                 &provider.extra_body,
             );
             for value in secrets.values() {
@@ -1677,26 +1677,26 @@ impl Config {
                 values.push(value.to_owned());
             }
         };
-        for value in self.endpoint.headers.values() {
+        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            self.endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
             push(&mut values, value);
         }
         for provider in self.providers.values() {
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
             let secrets = EndpointSecrets::derive(
                 provider.base_url.as_deref(),
                 None,
-                provider.headers.values().map(String::as_str),
+                servo_agent_sdk::secret_header_values(&provider.headers),
                 &provider.extra_body,
             );
             for value in secrets.values() {

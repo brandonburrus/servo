@@ -1099,7 +1099,7 @@ fn redaction_values_for(
     let derived = servo_agent_sdk::EndpointSecrets::derive(
         Some(&endpoint.base_url),
         key,
-        endpoint.headers.values().map(String::as_str),
+        servo_agent_sdk::secret_header_values(&endpoint.headers),
         &endpoint.extra_body,
     );
     let mut values: Vec<String> = derived.values().to_vec();

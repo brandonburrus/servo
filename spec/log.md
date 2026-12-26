@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.

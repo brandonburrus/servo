@@ -2031,6 +2031,37 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
 }
 
 #[test]
+fn a_session_header_named_like_the_folder_leaves_the_folder_readable() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/model"},
+            "providers": {"gateway": {
+                "base_url": "https://gateway.example/v1",
+                "headers": {
+                    "X-OpenCode-Session": "my-project",
+                    "x-gateway-pass": "gateway-header-secret"
+                }
+            }}
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, None).expect("loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
+    for values in [
+        config.sensitive_values_from_env(&sources.env),
+        config.credential_values_from_env(&sources.env),
+        setup.sensitive_values,
+    ] {
+        assert!(!values.iter().any(|value| value == "my-project"));
+        assert!(values.iter().any(|value| value == "gateway-header-secret"));
+    }
+}
+
+#[test]
 fn a_minimal_config_loads_with_every_default() {
     let (_dir, sources) = ready();
     let config = load(&sources, None).expect("loads");

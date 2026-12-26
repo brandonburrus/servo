@@ -444,13 +444,13 @@ impl LoadedConfig {
             }
         };
         for provider in settings.providers.values() {
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut sensitive_values, value);
             }
             let secrets = EndpointSecrets::derive(
                 provider.base_url.as_deref(),
                 None,
-                provider.headers.values().map(String::as_str),
+                servo_agent_sdk::secret_header_values(&provider.headers),
                 &provider.extra_body,
             );
             for value in secrets.values() {
