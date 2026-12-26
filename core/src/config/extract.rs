@@ -259,6 +259,15 @@ pub(super) fn routing_from(
 }
 
 /// An object whose values are all strings, empty when it is absent.
+/// The strings of `list`, which the schema has checked holds nothing else.
+pub(super) fn strings(list: &Value) -> Vec<String> {
+    let items = list.as_array().into_iter().flatten();
+    items
+        .filter_map(Value::as_str)
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
 fn string_map(
     value: &Value,
     field: &str,
@@ -678,8 +687,10 @@ fn extract_model(
         &apis,
     )?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
+    let backup = profile.get("backup").map(strings);
     Ok(ModelProfile {
         display_name,
+        backup,
         default_reasoning_effort,
         capabilities,
         context_window,

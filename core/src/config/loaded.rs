@@ -12,7 +12,7 @@ use super::extract::{self, Settings};
 use super::facts;
 use super::files::{self, FileStamp, Origins};
 use super::{
-    Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
+    Backups, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
     PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
     RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig,
     TuiConfig, catalog_cache, env_model, model, overridden_keys, price_table, read_catalog,
@@ -359,6 +359,11 @@ impl LoadedConfig {
             true,
             &overridden,
         )?;
+        // After the default's endpoint, which may be one that only the environment defines.
+        let backups = Backups::read(merged, &providers, origins)?;
+        for model in [&roles.default, &roles.summarizer] {
+            backups.refuse_decision_models(model, &providers, origins)?;
+        }
         for (role_name, explicit, role) in [
             (
                 "summarizer",
@@ -411,6 +416,7 @@ impl LoadedConfig {
         Ok(Config {
             model: default,
             model_roles: roles,
+            backups,
             reviewer,
             owner_extra_body: owner_extra_body(&owners.0),
             endpoint,
@@ -492,6 +498,7 @@ impl LoadedConfig {
                 model::resolve_role(spec, &settings.providers, env_provides, "model").ok()
             })
             .collect();
+        let backups = Backups::named(merged, &settings.providers);
         let env_key = env
             .get("SERVO_API_KEY_ENV")
             .is_some_and(|value| !value.is_empty());
@@ -504,7 +511,7 @@ impl LoadedConfig {
                 .map(|model| model.provider.clone())
                 .collect(),
             default_model,
-            role_models,
+            role_models: role_models.into_iter().chain(backups).collect(),
             env_provides,
             env_key,
             sandbox_mode: settings.sandbox.mode.clone(),

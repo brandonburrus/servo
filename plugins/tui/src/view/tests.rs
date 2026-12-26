@@ -171,6 +171,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         shell: false,
         notice: None,
         model: "claude-sonnet-5",
+        on_backup: None,
         dictation: None,
         dictating: false,
         effort: None,
@@ -8915,4 +8916,15 @@ fn a_command_in_a_named_shell_shows_its_name() {
         };
         assert_eq!(widest(tool(&long, false)), widest(clean));
     }
+}
+
+#[test]
+fn a_line_above_the_status_line_says_that_a_backup_answers() {
+    let status = Status::Idle;
+    let said = "Opus 5.6 is not answering, using GPT-5.2 as your backup for now";
+    let mut shown = view(&[], &status);
+    shown.on_backup = Some(said.to_owned());
+    let drawn = drawn_at(&shown, 80, 10);
+    let row = drawn.lines().rev().nth(1).unwrap_or_default();
+    assert_eq!(row.trim(), said);
 }

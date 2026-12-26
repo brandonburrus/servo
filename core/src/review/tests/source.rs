@@ -109,15 +109,15 @@ fn either_kind_of_model_can_be_got_ready() {
     let jev = source(chosen("jev/set")).start(None).expect("it starts");
     assert_eq!(jev.chosen_by, "model.permissions");
     assert_eq!(
-        jev.judge.cutoff(),
+        jev.judges.in_use().cutoff(),
         Cutoff::new(0.3).map(|cutoff| (cutoff, true))
     );
     assert_eq!(jev.auto.context, ReviewContext::Scripts);
     assert!(!format!("{jev:?}").contains(KEY));
 
     let ordinary = source(chosen("main/small")).start(None).expect("it starts");
-    assert_eq!(ordinary.judge.cutoff(), None);
-    assert_eq!(ordinary.judge.choice.model, "small");
+    assert_eq!(ordinary.judges.in_use().cutoff(), None);
+    assert_eq!(ordinary.judges.in_use().choice.model, "small");
 }
 
 #[test]
@@ -205,9 +205,9 @@ fn a_nested_run_takes_the_reviewer_the_policy_and_the_history() {
         "permissions": {"auto": {"allow": ["Everything"], "context": "minimal"}},
     })));
     let started = own.start(Some(&handed)).expect("it starts");
-    assert_eq!(started.judge.choice.model, "set");
+    assert_eq!(started.judges.in_use().choice.model, "set");
     assert_eq!(
-        started.judge.cutoff(),
+        started.judges.in_use().cutoff(),
         Cutoff::new(0.3).map(|cutoff| (cutoff, true))
     );
     assert_eq!(started.chosen_by, INHERITED);

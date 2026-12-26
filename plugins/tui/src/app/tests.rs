@@ -9741,6 +9741,96 @@ fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
     assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
 }
 
+fn backup_switch(to: (&str, &str), from: (&str, &str), kind: &str) -> CommittedPayload {
+    CommittedPayload::ModelChanged {
+        provider: to.0.to_owned(),
+        model: to.1.to_owned(),
+        api: "messages".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Backup,
+        from: Some(servo_agent_sdk::ModelRef::new(from.0, from.1)),
+        error_kind: Some(ErrorKind::new(kind)),
+    }
+}
+
+/// A line says that another model goes on for as long as it does, and the transcript that the
+/// session is on the owner's model again.
+#[test]
+fn a_backup_model_is_told_and_marked_until_the_main_one_is_back() {
+    let (main, backup) = (("alpha", "main"), ("beta", "first\u{1b}[2J"));
+    let mut app = app();
+    app.look.names = servo_agent_sdk::ModelNames::default().with_model("alpha/main", "Main 1", true);
+    app.apply(event(session_resumed(Some("alpha/main"))));
+    assert_eq!(app.backup_line(), None);
+
+    app.apply(event(backup_switch(backup, main, ErrorKind::OVERLOADED)));
+    let told = |app: &App| match app.blocks.iter().last() {
+        Some(Block::Note { text, .. }) => text.clone(),
+        _ => panic!("a note comes last"),
+    };
+    let line = app.backup_line().expect("a backup answers");
+    assert!(
+        line.starts_with("Main 1 is not answering, using beta/first"),
+        "{line:?}"
+    );
+    assert!(line.ends_with(" as your backup for now"), "{line:?}");
+    assert!(!line.contains('\u{1b}'), "{line:?}");
+
+    app.apply(event(CommittedPayload::ModelBackupSkipped {
+        provider: "gamma".to_owned(),
+        model: "second".to_owned(),
+        reason: "no key".to_owned(),
+    }));
+    assert_eq!(told(&app), "Skipped gamma/second: no key");
+
+    app.apply(event(backup_switch(main, backup, ErrorKind::CONNECT)));
+    assert_eq!(app.backup_line(), None, "it is the main model again");
+    let line = told(&app);
+    assert!(
+        line.ends_with("is not answering, back on Main 1"),
+        "{line:?}"
+    );
+}
+
+/// Choosing the backup makes it the main model, so the mark goes.
+#[test]
+fn a_backup_the_owner_chooses_loses_its_mark() {
+    let mut app = app();
+    let (main, backup) = (("alpha", "main"), ("beta", "first"));
+    app.apply(event(backup_switch(backup, main, ErrorKind::TIMEOUT)));
+    assert!(
+        app.backup_line().is_some(),
+        "the log need not say what the main one was"
+    );
+
+    app.apply(event(CommittedPayload::ModelChanged {
+        provider: "beta".to_owned(),
+        model: "first".to_owned(),
+        api: "messages".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
+    }));
+    assert_eq!(app.backup_line(), None);
+}
+
+/// The request that failed is closed before the switch, and nothing waits for it.
+#[test]
+fn a_backup_ends_the_wait_for_the_retry() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::TurnStarted {
+        turn_id: "turn_1".to_owned().into(),
+    }));
+    app.apply(retried(0, None));
+    let _ = retry_of(&app);
+
+    app.apply(event(backup_switch(
+        ("b", "m"),
+        ("a", "m"),
+        ErrorKind::SERVER,
+    )));
+    assert_eq!(app.status, Status::Working);
+}
+
 /// A page to look through hears clicks and what is pasted into its search, and passes on
 /// what it has to be told.
 #[test]

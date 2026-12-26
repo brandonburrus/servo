@@ -117,6 +117,8 @@ pub(crate) struct View<'a> {
     pub(crate) reviewing: bool,
     pub(crate) reviewer_silent: bool,
     pub(crate) model: &'a str,
+    /// That a backup model answers, and for which.
+    pub(crate) on_backup: Option<String>,
     /// What a recording has to say on the field's edge, and how it is drawn.
     pub(crate) dictation: Option<(&'static str, Role)>,
     /// Whether a recording takes the keys that stop it.
@@ -388,6 +390,7 @@ impl<'a> From<&'a App> for View<'a> {
             reviewing: app.mode == PermissionMode::Auto && app.reviews.waits(),
             reviewer_silent: app.mode == PermissionMode::Auto && app.reviews.is_silent(),
             model: &app.model,
+            on_backup: app.backup_line(),
             dictation: app.dictation_sign(),
             dictating: app.dictation.is_some(),
             notice: app.notice.as_deref(),
@@ -2494,6 +2497,9 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if view.reviewer_silent {
         let said = "The permission reviewer is not answering";
         left.push(vec![Span::styled(said, palette.style(Role::Warn))]);
+    }
+    if let Some(said) = view.on_backup.clone() {
+        left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
     }
     left.extend(notice);
     left.extend(adorned(PromptAdornmentSlot::BelowLeft));

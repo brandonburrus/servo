@@ -141,6 +141,24 @@ fn a_model_with_no_provider_named_counts_for_its_family() {
     assert!(roles_on(&settings, "openai").is_empty());
 }
 
+/// A provider that a backup is on is in use, wherever the list is, unless it is its own.
+#[test]
+fn a_provider_that_serves_a_backup_counts_as_used() {
+    let settings = json!({
+        "model": {"backup": ["claude-opus-5-6", "spare/a"], "backup_switch": "ask"},
+        "providers": {
+            "main": {"models": {"big": {"backup": ["spare/a"]}}},
+            "spare": {"models": {"a": {"backup": ["spare/b"]}}},
+        },
+    });
+    assert_eq!(roles_on(&settings, "anthropic"), ["model.backup"]);
+    assert_eq!(
+        roles_on(&settings, "spare"),
+        ["model.backup", "providers.main.models.big.backup"]
+    );
+    assert!(roles_on(&settings, "main").is_empty());
+}
+
 #[test]
 fn an_effort_that_was_chosen_is_written_with_the_default_model() {
     let dir = tempfile::tempdir().expect("temp dir");
