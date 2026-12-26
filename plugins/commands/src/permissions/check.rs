@@ -21,6 +21,7 @@ pub(super) fn said(check: &PermissionCheck) -> Vec<PagePart> {
         text: text.to_owned(),
         note: None,
         tone,
+        counts: None,
     }];
     if check.verdict == PermissionVerdict::Deny && check.parts.len() > 1 {
         parts.push(PagePart::note("One refused part refuses the whole line."));

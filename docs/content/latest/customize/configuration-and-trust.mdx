@@ -32,9 +32,9 @@ Objects merge key by key. Scalars and arrays replace the earlier value whole, so
 a later `bash.env_strip` list replaces an earlier one rather than adding to it.
 
 Edit the user file with [`servo config`](/reference/commands/config/) or
-`/config` inside a session. It changes one key at a time, keeps your comments
-and formatting, refuses a value Servo would reject at startup, and says whether
-a running session picks the change up. `servo config edit` opens the whole file
+`/config` inside a session, which lists every setting with what it does. Both
+change one key at a time, keep your comments and formatting, refuse a value Servo
+would reject at startup, and say when the change applies. `servo config edit` opens the whole file
 in your editor with the same checks.
 
 When a setting is not what you expect, list what is in force in the folder you
