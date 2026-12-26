@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests/deleting.rs
+expression: "surface.frame(46, 24)"
+---
+~/src/servo ⤷ main
+╭ Sessions ──────────────────────────────────╮
+│                                            │
+╭ Delete "Theme colors"? ────────────────────╮
+│                                            │
+│ You are keeping this one.                  │
+│ The only copy of some uncommitted work may │
+│ go with it.                                │
+│ 41 messages, 3 agents, 12 MiB, last used 2 │
+│ days ago. Its cost leaves servo usage.     │
+│                                            │
+│ These stay:                                │
+│   Its worktree, with uncommitted work      │
+│   ~/.servo/worktrees/api/rate-limiter      │
+│   The branch agents/parser, not merged     │
+│                                            │
+│ No                                         │
+│ Yes, delete it for good                    │
+╰────────────────────────────────────────────╯
+│   Docs search                       Dec 20 │
+│                                            │
+╰────────────────────────────────────────────╯
+
+/work/servo

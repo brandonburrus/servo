@@ -12,6 +12,7 @@ use crate::surface::Shared;
 use crate::view::View;
 
 mod archiving;
+mod deleting;
 mod preview;
 mod searching;
 
@@ -133,6 +134,7 @@ impl Surface {
             "Keep its files" | "Stop keeping its files" => Act::Keep,
             "Export as Markdown" => Act::Export,
             "Archive" | "Unarchive" => Act::Archive,
+            "Delete" => Act::Delete,
             _ => Act::Scope,
         };
         let at = self
@@ -604,6 +606,7 @@ async fn the_other_actions_are_those_that_fit_the_session() {
             Act::Keep,
             Act::Export,
             Act::Archive,
+            Act::Delete,
             Act::Scope
         ]
     );

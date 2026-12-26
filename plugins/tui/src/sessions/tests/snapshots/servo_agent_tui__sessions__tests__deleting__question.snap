@@ -1,0 +1,32 @@
+---
+source: plugins/tui/src/sessions/tests/deleting.rs
+expression: "surface.frame(100, 28)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ / to search                                                                                      │
+│                                                                                                  │
+│ Needs you                                                                                        │
+│ ? Billing expo╭ Delete "Theme colors"?  ↑↓ choose · Enter select · Esc cancel ───╮            4m │
+│               │                                                                  │               │
+│ Running       │ You are keeping this one.                                        │               │
+│ ◜ Rate limiter│ The only copy of some uncommitted work may go with it.           │            1h │
+│ ◜ Sessions scr│ 41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost    │            1h │
+│   Release note│ leaves servo usage.                                              │           30m │
+│               │                                                                  │               │
+│ Finished      │ These stay:                                                      │               │
+│ ✓ Flaky upload│   Its worktree, with uncommitted work                            │            3h │
+│ ✗ Bump the too│   ~/.servo/worktrees/api/rate-limiter                            │            4h │
+│               │   The branch agents/parser, not merged                           │               │
+│ Saved in /work│                                                                  │               │
+│   Theme colors│ No                                                               │        Dec 25 │
+│   Docs search │ Yes, delete it for good                                          │        Dec 20 │
+│               ╰──────────────────────────────────────────────────────────────────╯               │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+/work/servo

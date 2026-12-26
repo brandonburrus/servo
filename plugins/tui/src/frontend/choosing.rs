@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{FrontendServices, NoticeKind, StoredSession, SwitchTo};
+use servo_agent_sdk::{FrontendServices, NoticeKind, SessionHandle, StoredSession, SwitchTo};
 
 use super::command::{Job, Ran};
 use super::{Attended, here};
@@ -23,11 +23,7 @@ impl Attended<'_> {
         if self.shared.library().is_none() {
             return false;
         }
-        let project = self.session.cwd().or_else(|| here().ok());
-        let (project, drafts) = (project.unwrap_or_default(), self.shared.drafts());
-        let app = &mut *self.shared.app();
-        let screen = Screen::new(app, project, Some(self.session.id()), drafts);
-        app.sessions = Some(screen);
+        put_up(&self.shared, &**self.session);
         true
     }
 
@@ -95,6 +91,15 @@ impl Attended<'_> {
         app.edit_with(hands);
         app.input.append(kept.draft());
     }
+}
+
+/// Put the list of sessions up over `session`.
+pub(crate) fn put_up(shared: &Shared, session: &dyn SessionHandle) {
+    let project = session.cwd().or_else(|| here().ok());
+    let (project, drafts) = (project.unwrap_or_default(), shared.drafts());
+    let app = &mut *shared.app();
+    let screen = Screen::new(app, project, Some(session.id()), drafts);
+    app.sessions = Some(screen);
 }
 
 /// Open the session that was picked. One that cannot be opened is no reason to leave the

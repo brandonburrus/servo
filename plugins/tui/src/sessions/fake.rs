@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ExportFormat, ExportRequest,
-    ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input, ListFilter, Listing,
-    Opened, Preview, Result, ResumeOpts, RunningSession, RunningState, SearchItem, SearchStream,
-    SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery, SessionStatus, Sessions,
-    StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest, Warning,
+    AttentionKind, CreateOpts, Deleted, Deletion, EndReason, Ended, Error, Event, ExportFormat,
+    ExportRequest, ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input,
+    ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
+    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
+    SessionStatus, Sessions, StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest,
+    Warning,
 };
 
 use crate::agents::fake::FakeTree;
@@ -24,6 +25,9 @@ pub(crate) struct FakeLibrary {
     pub(crate) unread: Mutex<usize>,
     pub(crate) archived: Mutex<Vec<SessionId>>,
     pub(crate) kept: Mutex<Vec<SessionId>>,
+    /// What is said to go with a session, and what is left of it once it is deleted.
+    pub(crate) goes: Mutex<Option<Deletion>>,
+    pub(crate) left: Mutex<Vec<String>>,
     /// The ones that run and can be looked at, and the logs of the ones that do not.
     pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
@@ -121,6 +125,20 @@ impl SessionLibrary for FakeLibrary {
         self.does(format!("exported {id} {kind}{thinking}"))?;
         let file = request.file.unwrap_or_else(|| "a-title.md".into());
         Ok(PathBuf::from("/exports").join(file))
+    }
+
+    async fn deletion(&self, id: &SessionId) -> Result<Deletion> {
+        self.does(format!("looked what goes with {id}"))?;
+        let goes = self.goes.lock().expect("not poisoned").clone();
+        Ok(goes.unwrap_or_else(|| Deletion::new(id.clone(), "2026-12-26T09:00:00.000Z")))
+    }
+
+    async fn delete(&self, deletion: &Deletion) -> Result<Deleted> {
+        self.does(format!("deleted {}", deletion.id))?;
+        let mut stored = self.stored.lock().expect("not poisoned");
+        stored.retain(|meta| meta.id != deletion.id);
+        let left = self.left.lock().expect("not poisoned").clone();
+        Ok(Deleted::new(left))
     }
 
     async fn stop(&self, id: &SessionId) -> Result<()> {

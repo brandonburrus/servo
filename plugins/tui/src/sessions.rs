@@ -6,6 +6,7 @@
 //! is what the loop waits on for it. It also comes up before there is a session, from
 //! [`crate::opening::choose`].
 
+mod deleting;
 mod drafts;
 mod draw;
 #[cfg(test)]
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use servo_agent_sdk::{
-    Ended, Error, FoundSession, PickItem, Result, RunningSession, SearchItem, SessionId,
+    Deletion, Ended, Error, FoundSession, PickItem, Result, RunningSession, SearchItem, SessionId,
     SessionMeta,
 };
 
@@ -32,6 +33,7 @@ use crate::list;
 use crate::picker::{self, Picker};
 use crate::words::Words;
 
+use deleting::Question;
 pub(crate) use drafts::Drafts;
 pub(crate) use draw::draw;
 pub(crate) use place::{Place, Places};
@@ -66,6 +68,16 @@ pub(crate) enum Ask {
     Archive {
         id: SessionId,
         archived: bool,
+    },
+    /// Find out what would go with it, to ask whether to delete it.
+    Deletion {
+        id: SessionId,
+        title: String,
+    },
+    /// Delete what was agreed to.
+    Delete {
+        title: String,
+        deletion: Box<Deletion>,
     },
     Send(Box<Sending>),
     Answer {
@@ -136,6 +148,7 @@ enum Act {
     Keep,
     Export,
     Archive,
+    Delete,
 }
 
 /// What is over the list.
@@ -148,6 +161,8 @@ enum Over {
         picker: Picker,
         acts: Vec<Act>,
     },
+    /// The question whether to delete a session.
+    Delete(Box<Question>),
     Rename {
         id: SessionId,
         was: String,
@@ -292,7 +307,7 @@ impl Screen {
             }),
             None => Mode::List { any },
             Some(Over::Confirm { .. }) => Mode::Confirm,
-            Some(Over::More { .. }) => Mode::More,
+            Some(Over::More { .. } | Over::Delete(_)) => Mode::More,
             Some(Over::Rename { .. }) => Mode::Rename,
             Some(Over::Opening(_)) => Mode::Opening {
                 left: self.current.is_none(),
@@ -453,6 +468,19 @@ impl Screen {
                 }
                 Outcome::Stay
             }
+            Some(Over::Delete(question)) => match question.key(keymap, key) {
+                deleting::Answer::None => Outcome::Stay,
+                deleting::Answer::No => {
+                    self.over = None;
+                    Outcome::Stay
+                }
+                deleting::Answer::Yes(deletion) => {
+                    let title = question.title().to_owned();
+                    self.over = None;
+                    self.say(format!("Deleting {title}"));
+                    Outcome::Ask(Ask::Delete { title, deletion })
+                }
+            },
             Some(Over::Rename { id, name, .. }) => {
                 match keymap.sessions(key) {
                     Some(KeyAction::SessionsClose) => self.over = None,
@@ -491,6 +519,10 @@ impl Screen {
             Some(KeyAction::SessionsPreview) if self.search_ends() => self.previews(),
             Some(KeyAction::SessionsScope) => return self.act(Act::Scope),
             Some(KeyAction::SessionsStop) => return self.act(Act::Stop),
+            Some(KeyAction::SessionsKeep) => return self.act(Act::Keep),
+            Some(KeyAction::SessionsExport) => return self.act(Act::Export),
+            Some(KeyAction::SessionsArchive) => return self.act(Act::Archive),
+            Some(KeyAction::SessionsDelete) => return self.act(Act::Delete),
             Some(KeyAction::SessionsMore) => self.more(keymap),
             _ => {
                 if let Some(scroll) = keymap.scroll(key, Context::Sessions) {
@@ -668,7 +700,7 @@ impl Screen {
             acts.extend([Act::Rename, Act::Keep, Act::Export]);
         }
         if row.is_some_and(|row| !row.runs && !self.is_current(&row.id)) {
-            acts.push(Act::Archive);
+            acts.extend([Act::Archive, Act::Delete]);
         }
         acts.push(Act::Scope);
         acts
@@ -689,11 +721,12 @@ impl Screen {
                 Act::Stop => ("Stop", Some(KeyAction::SessionsStop)),
                 Act::Seen => ("Mark as seen", None),
                 Act::Rename => ("Rename", None),
-                Act::Keep if kept => ("Stop keeping its files", None),
-                Act::Keep => ("Keep its files", None),
-                Act::Export => ("Export as Markdown", None),
-                Act::Archive if archived => ("Unarchive", None),
-                Act::Archive => ("Archive", None),
+                Act::Keep if kept => ("Stop keeping its files", Some(KeyAction::SessionsKeep)),
+                Act::Keep => ("Keep its files", Some(KeyAction::SessionsKeep)),
+                Act::Export => ("Export as Markdown", Some(KeyAction::SessionsExport)),
+                Act::Archive if archived => ("Unarchive", Some(KeyAction::SessionsArchive)),
+                Act::Archive => ("Archive", Some(KeyAction::SessionsArchive)),
+                Act::Delete => ("Delete", Some(KeyAction::SessionsDelete)),
                 Act::Scope if self.everywhere => {
                     ("Show only this project", Some(KeyAction::SessionsScope))
                 }
@@ -734,6 +767,12 @@ impl Screen {
             }
             Act::Stop if !row.runs => self.refuse(&format!("{title} is not running")),
             Act::Stop => self.over = Some(Over::Confirm { id, title }),
+            Act::Archive | Act::Delete if self.is_current(&id) => {
+                self.refuse("This session is open here. Go to another one first");
+            }
+            Act::Archive | Act::Delete if row.runs => {
+                self.refuse(&format!("{title} is running. Stop it first"));
+            }
             Act::Rename => {
                 let mut name = Input::default();
                 name.insert(&title);
@@ -753,9 +792,23 @@ impl Screen {
                 let archived = !row.archived;
                 return Outcome::Ask(Ask::Archive { id, archived });
             }
+            Act::Delete => {
+                self.say(format!("Reading what goes with {title}"));
+                return Outcome::Ask(Ask::Deletion { id, title });
+            }
             Act::Scope => {}
         }
         Outcome::Stay
+    }
+
+    /// Ask whether to delete the session called `title`, unless the person has gone on to
+    /// something else.
+    pub(crate) fn asks_to_delete(&mut self, title: String, deletion: Deletion) {
+        self.notice = None;
+        if self.over.is_none() && self.preview.is_none() {
+            let question = Question::new(title, deletion);
+            self.over = Some(Over::Delete(Box::new(question)));
+        }
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
@@ -936,6 +989,20 @@ impl Screen {
             }
             Told::Archived(false, Err(error)) => {
                 self.refuse(&format!("It is still archived: {}", why(&error)));
+            }
+            Told::Deletion(title, Ok(deletion)) => self.asks_to_delete(title, deletion),
+            Told::Deletion(_, Err(error)) => {
+                self.refuse(&format!("It can't be deleted: {}", why(&error)));
+            }
+            Told::Deleted(title, Ok(deleted)) => self.say(match &deleted.left[..] {
+                [] => format!("Deleted {title}"),
+                left => format!(
+                    "Deleted {title}. The next start tries again to remove the rest: {}",
+                    plain(&left.join("; "))
+                ),
+            }),
+            Told::Deleted(_, Err(error)) => {
+                self.refuse(&format!("It was not deleted: {}", why(&error)));
             }
             Told::Seen(Ok(())) => {}
             Told::Seen(Err(error)) => {

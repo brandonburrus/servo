@@ -3954,6 +3954,10 @@ impl App {
             | KeyAction::SessionsPreview
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
+            | KeyAction::SessionsKeep
+            | KeyAction::SessionsExport
+            | KeyAction::SessionsArchive
+            | KeyAction::SessionsDelete
             | KeyAction::SessionsMore
             | KeyAction::SessionsClose => {}
         }
