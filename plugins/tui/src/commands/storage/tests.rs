@@ -172,7 +172,7 @@ fn host() -> Host {
 }
 
 #[tokio::test]
-async fn storage_shows_the_report_and_then_the_largest_sessions() {
+async fn storage_only_prints_the_report() {
     let surface = Surface::picking(host(), []);
     surface.run("storage").await.expect("shown");
 
@@ -182,9 +182,21 @@ async fn storage_shows_the_report_and_then_the_largest_sessions() {
         "| checkpoints | 1.0 GiB | 50% | 2 sessions |",
         "| logs | ? |  |",
         "Next trim: nothing to remove",
+        "`/storage sessions`",
+        "`/storage trim`",
     ] {
         assert!(said.contains(line), "{line}:\n{said}");
     }
+    assert!(surface.offered().is_empty(), "nothing to dismiss");
+    assert!(surface.asked().is_empty(), "looking changes nothing");
+}
+
+#[tokio::test]
+async fn storage_sessions_lists_the_largest_and_prints_nothing() {
+    let surface = Surface::picking(host(), []);
+    surface.run("storage sessions").await.expect("listed");
+
+    assert_eq!(surface.said(), "");
     let [(_, rows)] = &surface.offered()[..] else {
         panic!("one list");
     };
@@ -203,11 +215,11 @@ async fn storage_shows_the_report_and_then_the_largest_sessions() {
 #[tokio::test]
 async fn a_session_in_the_list_can_be_kept_or_trimmed() {
     let surface = Surface::picking(host(), [0, 0]);
-    surface.run("storage").await.expect("kept");
+    surface.run("storage sessions").await.expect("kept");
     assert_eq!(surface.asked(), [format!("keep {OLD} true")]);
 
     let surface = Surface::picking(host(), [0, 1, 1]);
-    surface.run("storage").await.expect("trimmed");
+    surface.run("storage sessions").await.expect("trimmed");
     let one = format!("[] None Some({OLD:?})");
     assert_eq!(
         surface.asked(),
@@ -230,12 +242,15 @@ async fn a_kept_session_and_the_one_on_screen_cannot_be_trimmed_from_the_list() 
     let mut open = host();
     open.report.largest[0].id = here.id();
     let surface = Surface::picking(open, [0]);
-    surface.run_in(here, "storage").await.expect("offered");
+    surface
+        .run_in(here, "storage sessions")
+        .await
+        .expect("offered");
     let (_, acts) = &surface.offered()[1];
     assert_eq!(acts.len(), 1, "{acts:?}");
 
     let surface = Surface::picking(host(), [1, 0]);
-    surface.run("storage").await.expect("let go");
+    surface.run("storage sessions").await.expect("let go");
     let (_, acts) = &surface.offered()[1];
     assert_eq!(acts.len(), 1, "{acts:?}");
     assert_eq!(surface.asked(), [format!("keep {KEPT} false")]);
@@ -258,6 +273,14 @@ async fn a_trim_removes_nothing_until_the_person_says_so() {
     let surface = Surface::picking(empty, [1]);
     surface.run("storage trim").await.expect("said");
     assert_eq!(surface.said(), "Nothing to trim");
+    assert!(surface.offered().is_empty());
+}
+
+#[tokio::test]
+async fn a_list_of_no_sessions_says_so() {
+    let surface = Surface::picking(Host::default(), [0]);
+    surface.run("storage sessions").await.expect("said");
+    assert_eq!(surface.said(), "No sessions are stored yet");
     assert!(surface.offered().is_empty());
 }
 
@@ -291,6 +314,7 @@ async fn sessions_keep_acts_on_the_session_on_screen() {
 async fn what_does_not_read_changes_nothing_and_says_what_does() {
     for (line, form) in [
         ("storage clean", "/storage trim"),
+        ("storage sessions all", "/storage sessions"),
         ("storage trim --older-than", "/storage trim"),
         ("storage trim --older-than soon", "/storage trim"),
         ("storage trim --yes", "/storage trim"),

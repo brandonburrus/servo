@@ -16,8 +16,8 @@ use crate::error_hint;
 use crate::seen;
 
 /// Every form `/storage` takes, for whoever typed another.
-const FORMS: &str = "use /storage to see what is stored, or /storage trim [--older-than <days>] \
-                     [<kind>...] to remove old files";
+const FORMS: &str = "use /storage to see what is stored, /storage sessions to keep or trim one \
+                     session, or /storage trim [--older-than <days>] [<kind>...] to remove old files";
 
 /// How many of the sessions a trim takes something from are named one by one.
 const NAMED: usize = 10;
@@ -31,22 +31,31 @@ impl SlashCommand for Storage {
     }
 
     fn usage(&self) -> &str {
-        "[trim]"
+        "[sessions | trim]"
     }
 
     fn summary(&self) -> &str {
-        "Show the disk space stored sessions take, and trim or keep one"
+        "Show the disk space stored sessions take, or trim or keep one"
     }
 
     fn details(&self) -> &str {
         "Shows the disk space stored sessions take, by kind, against the limit.\n\n\
-         - With no argument, what is stored and what the next cleanup removes, then the largest sessions: pick one to trim it or keep it\n\
+         - With no argument, what is stored and what the next cleanup removes\n\
+         - `sessions` lists the largest sessions: pick one to keep it or trim it\n\
          - `trim` removes old checkpoints, saved output, and job logs now, after showing what goes and asking\n\
          - Conversations are never removed, and a session that is open or kept is left alone"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
         vec![
+            CommandDoc::new(
+                "sessions",
+                "Pick one of the largest sessions to keep or trim",
+            )
+            .with_details(
+                "Lists the ten largest with what can be removed from each. Trimming one shows \
+                     what goes, then asks.",
+            ),
             CommandDoc::new("trim", "Remove files old sessions can do without")
                 .with_usage("[--older-than <days>] [<kind>...]")
                 .with_details(
@@ -65,7 +74,13 @@ impl SlashCommand for Storage {
     ) -> Result<()> {
         let admin = admin(services)?;
         match first_word(args) {
-            ("", "") => overview(services, &*admin, &session.id()).await,
+            ("", "") => {
+                let report = admin.storage().await?;
+                services.print(&report_markdown(&report));
+                seen::done();
+                Ok(())
+            }
+            ("sessions", "") => largest(services, &*admin, &session.id()).await,
             ("trim", rest) => match request(rest) {
                 Some(request) => trim(services, &*admin, request).await,
                 None => refuse(services, args),
@@ -111,16 +126,16 @@ fn request(rest: &str) -> Option<TrimRequest> {
     Some(request)
 }
 
-/// Show what is stored, then offer the largest sessions.
-async fn overview(
+/// Offer the largest sessions, and what can be done with the one picked.
+async fn largest(
     services: &dyn FrontendServices,
     admin: &dyn StorageAdmin,
     here: &SessionId,
 ) -> Result<()> {
     let report = admin.storage().await?;
-    services.print(&report_markdown(&report));
     seen::done();
     if report.largest.is_empty() {
+        services.notice(NoticeKind::Feedback, "No sessions are stored yet");
         return Ok(());
     }
     let items = report
@@ -172,7 +187,12 @@ fn report_markdown(report: &StorageReport) -> String {
             );
         }
     }
-    let _ = write!(text, "\n{}\n", report.next);
+    let _ = write!(
+        text,
+        "\n{}\n\n`/storage sessions` keeps or trims one session, and `/storage trim` removes old \
+         files now.\n",
+        report.next
+    );
     text
 }
 
@@ -393,7 +413,7 @@ impl SlashCommand for Sessions {
         "Protects the session on screen.\n\n\
          - `keep` keeps every file of this session and its agents: the daily cleanup and `/storage trim` leave them alone\n\
          - `keep off` stops that\n\
-         - `/resume` opens another session, and `/storage` lists the largest ones"
+         - `/resume` opens another session, and `/storage sessions` lists the largest ones"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {

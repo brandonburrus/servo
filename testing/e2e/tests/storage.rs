@@ -168,7 +168,7 @@ fn choose(terminal: &mut Terminal, key: &str) {
     terminal.press(key);
 }
 
-/// In the terminal, `/storage` trims the session picked from its list once the person says
+/// In the terminal, `/storage` only prints, `/storage sessions` trims the session picked from its list once the person says
 /// so, and `/sessions keep` protects the one on screen, which is open.
 #[test]
 fn the_terminal_shows_trims_and_keeps() {
@@ -190,6 +190,10 @@ fn the_terminal_shows_trims_and_keeps() {
     let here = work.session_of("say hello");
 
     terminal.enter("/storage");
+    terminal.wait_for("Outside the limit");
+    terminal.wait_for("keeps or trims one session");
+    assert!(!terminal.text().contains("The largest sessions"));
+    terminal.enter("/storage sessions");
     terminal.wait_for("The largest sessions");
     let shown = terminal.text();
     assert!(shown.contains("count to a lot"), "{shown}");
