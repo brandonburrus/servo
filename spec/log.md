@@ -5,6 +5,8 @@
 - `/btw` answers in a [sidebar](DESIGN.md#aside-sidebar) (`F181`): `Esc` closes it without stopping the question,
   `/btw` with nothing after it opens the last one again, and an answer can be copied or put in the prompt
   ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The owner approved it as a mock.
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
   start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
   configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in
