@@ -9,8 +9,9 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeView, Error, Result, SessionHandle};
 
-use super::text::Body;
+use super::comments::{Check, Checked, look_for};
 use crate::app::App;
+use crate::changed::Body;
 
 /// How long after it was compared a view is compared again, to say that the files have
 /// changed since.
@@ -39,6 +40,8 @@ pub(crate) enum Want {
         file: usize,
     },
     Copies,
+    /// Whether the lines that were commented on are still in their files.
+    Check(Vec<Check>),
 }
 
 /// What came of a [`Want`]. `level` is the comparison it was asked for, which may not be
@@ -60,6 +63,7 @@ pub(crate) enum News {
     },
     /// The agents that work in their own copy, each with what it changed there.
     Copies(Vec<(AgentInfo, ChangeSet)>),
+    Checked(Vec<Checked>),
 }
 
 /// The questions that are out.
@@ -140,13 +144,18 @@ fn asked(want: Want, session: Arc<dyn SessionHandle>) -> BoxFuture<'static, News
                 body: body(&*session, set, file).await,
             },
             Want::Copies => News::Copies(copies(&*session).await),
+            Want::Check(checks) => News::Checked(
+                tokio::task::spawn_blocking(move || look_for(checks))
+                    .await
+                    .unwrap_or_default(),
+            ),
         }
     })
 }
 
 async fn body(session: &dyn SessionHandle, set: Arc<ChangeSet>, file: usize) -> Result<Body> {
     let diff = session.file_changes(&set, file).await?;
-    tokio::task::spawn_blocking(move || Body::of(&set.files[file], diff))
+    tokio::task::spawn_blocking(move || Body::of(&set.files[file].path, diff))
         .await
         .map_err(|error| Error::Other(format!("the file could not be shown: {error}")))
 }

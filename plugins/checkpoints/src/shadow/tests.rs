@@ -2004,6 +2004,26 @@ fn a_file_that_was_too_large_stays_out_until_it_is_gone() {
     assert_eq!(call(&shadow, "make another").files, 1);
 }
 
+#[test]
+fn what_a_restore_would_change_leaves_out_a_file_that_is_too_large() {
+    let fx = Fixture::new();
+    let shadow = fx.open_settings(&small());
+    write(&fx.root, "data.bin", "small\n");
+    write(&fx.root, "notes", "one\n");
+    shadow.take(Kind::Start, "start", None, None).unwrap();
+    write(&fx.root, "notes", "two\n");
+    let edit = call(&shadow, "edit");
+
+    write(&fx.root, "data.bin", &"x".repeat(2000));
+    write(&fx.root, "new.bin", &"x".repeat(2000));
+    let now = shadow.now().unwrap();
+    let files = shadow.restore(&now, &edit).unwrap();
+    let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["notes"]);
+    shadow.undo(&edit).unwrap();
+    assert_eq!(fs::read(fx.root.join("data.bin")).unwrap().len(), 2000);
+}
+
 /// Text that does not compress, a different one for each `seed`.
 fn noise(seed: u64) -> String {
     let mut state = seed + 1;

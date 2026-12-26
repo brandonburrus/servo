@@ -36,6 +36,7 @@ fn test_fold(events: Vec<Event>) -> SessionSnapshot {
                 provider,
                 model,
                 api,
+                ..
             } => {
                 if let Some(session) = snapshot.session.as_mut() {
                     session.provider = provider;

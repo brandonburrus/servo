@@ -154,3 +154,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F180 — Help screen** (P1) (after `F147`) ([spec](../../tech/surfaces.md#help-screen), [screen](../../../plugins/tui/src/help.rs), [E2E](../../../testing/e2e/tests/tui.rs))
   - [x] **S839** — Open `/help` as a screen of commands by topic, with each one's help beside it, a search over everything, and Enter writing the command in the prompt.
   - [x] **S822** — Let a command name its topic and add a section to `/help`, and list the agents a person set up. ([agents](../../../plugins/agents/src/help.rs))
+- [x] **F139 — Sessions screen** (M9) (P1) (after `F136`) ([spec](../../tech/sessions-screen.md))
+  - [x] **S581** — Show every running session and this project's saved ones with `/sessions`, `servo -s|--sessions [--cwd DIR]`, and `servo session`, grouped by what needs the owner, with what each is doing, no model asked for it, and what finished unseen kept in view. A search filters by title and folder, until `S284` searches everything. `/resume` stays as a second name.
+  - [x] **S582** — Switch to a session chosen in the screen, and bring unsent text back with its session after any switch.
+  - [x] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
+  - [x] **S584** — Start a session in the background from the screen, in this folder or another, and open the screen from plain `servo` when `tui.start` says so.

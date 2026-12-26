@@ -2,7 +2,7 @@
 //! run, each in a process of its own, and the stored ones.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -169,4 +169,8 @@ pub trait SessionLibrary: Send + Sync + 'static {
     /// Send a message to a session without opening it. One that does not run is started for
     /// it, so its project has to be settled first, as for one that is opened.
     async fn send(&self, id: &SessionId, input: Input) -> Result<()>;
+    /// Start a session that works on `task` in the folder `cwd` with nobody there, and return
+    /// once it has begun. The project of `cwd` has to be settled first, as for one that is
+    /// opened. It has the config of that folder, and nothing of the session that is open.
+    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId>;
 }

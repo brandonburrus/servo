@@ -264,10 +264,21 @@ impl<'a> Observation<'a> {
                 provider,
                 model,
                 api,
+                error_kind,
+                ..
             } => new("model.changed", LogLevel::Info)
                 .log("provider", provider.as_str())
                 .log("model", model.as_str())
-                .log("api", api.as_str()),
+                .log("api", api.as_str())
+                .log("backup_for", error_kind.as_ref().map(|kind| kind.as_str())),
+            EventPayload::ModelBackupSkipped {
+                provider,
+                model,
+                reason,
+            } => new("model.backup_skipped", LogLevel::Warn)
+                .log("provider", provider.as_str())
+                .log("model", model.as_str())
+                .log("reason", reason.as_str()),
             EventPayload::ReasoningChanged { reasoning_effort } => {
                 new("reasoning.changed", LogLevel::Info).both(
                     "reasoning_effort",

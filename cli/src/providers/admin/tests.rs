@@ -220,6 +220,10 @@ async fn the_choices_are_the_built_in_ones_and_then_the_catalogs() {
         ["GEMINI_API_KEY"]
     );
     assert!(named("ollama").expect("built in").local);
+    assert!(
+        named("typesafe").is_none(),
+        "its models hold no conversation"
+    );
 
     let untested: Vec<&str> = choices
         .iter()

@@ -1068,3 +1068,29 @@ async fn leaving_ends_a_command_that_waits_for_an_answer() {
         assert_eq!(within(desk.ends()).await, Ok(3));
     }
 }
+
+/// `/diff` shows the command that changed a file in `/inspect`: the person typed no line for
+/// that, so there is none in the conversation or to recall, and what went wrong is said on
+/// the screen that has the keys.
+#[tokio::test]
+async fn a_command_shown_from_the_diff_screen_leaves_no_line() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    {
+        let app = &mut *attended.shared.app();
+        app.diff = Some(crate::diff::Screen::new(app, None));
+    }
+    attended
+        .act(Action::Inspect("call_1".to_owned()))
+        .await
+        .expect("asked");
+    assert_eq!(
+        texts(&attended.shared),
+        ["there is no /inspect"],
+        "this build has no such command"
+    );
+    let app = &mut *attended.shared.app();
+    assert!(app.history.entries().is_empty(), "nothing to recall");
+    let screen = app.diff.as_ref().expect("the screen is still up");
+    assert!(screen.said().contains("there is no /inspect"));
+}

@@ -46,7 +46,7 @@ impl Plugin for Compaction {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Context compaction: /compact and optional automatic summarizing of older turns",
+            "Summarizes old parts of a long conversation to make room.",
         )
         .with_hook_timeout_s(120)
     }

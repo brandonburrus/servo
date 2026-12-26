@@ -241,7 +241,8 @@ project, or change the instructions.
 - **`NameSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
   plugin's answer to the composer's `#` list and to a message that names a reference. The
   session holds the sources and a reload replaces them, so no frontend installs any.
-  [Agent mentions](agent-mentions.md) (`F178`) use the same one for `@`.
+  [Agent mentions](agent-mentions.md) (`F178`) use the same one for `@`. `mcp` already reads
+  `@<server>:<address>` through the built `ReferenceSource`, which this replaces.
 - **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
   no active source takes it and leaves it as typed.
 - **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),

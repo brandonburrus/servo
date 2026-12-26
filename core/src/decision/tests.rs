@@ -133,10 +133,17 @@ async fn ask(
     judge: &Judge,
     request: DecisionRequest,
 ) -> (Result<Decision>, Vec<EventPayload>, usize) {
+    ask_all(&Judges::new(judge.clone(), Vec::new()), request).await
+}
+
+async fn ask_all(
+    judges: &Judges,
+    request: DecisionRequest,
+) -> (Result<Decision>, Vec<EventPayload>, usize) {
     let log = Arc::new(Log::default());
     let bills = Mutex::new(0);
     let answer = Asking {
-        judge,
+        judges,
         redaction: &RedactionBoundary::default(),
         emitter: &Emitter::new(log.clone()),
         spent: &|_| *bills.lock().unwrap() += 1,
@@ -301,6 +308,134 @@ fn the_least_effort_still_thinks() {
     assert_eq!(least(&["none"]), None);
 }
 
+fn named(mut judge: Judge, model: &str) -> Judge {
+    judge.choice.model = model.to_owned();
+    judge
+}
+
+fn standby(judge: Judge) -> Standby {
+    Standby {
+        name: judge.name(),
+        judge: Arc::new(move || Ok(judge.clone())),
+    }
+}
+
+fn down() -> Result<String> {
+    Err(Error::Connect("connection refused".to_owned()))
+}
+
+fn asked_of(logged: &[EventPayload]) -> Vec<String> {
+    let models = logged.iter().filter_map(|payload| match payload {
+        EventPayload::ModelSideRequest { model, .. } => Some(model.clone()),
+        _ => None,
+    });
+    models.collect()
+}
+
+/// A backup of the other kind answers, and the ones after it do not wait for the first
+/// to fail again.
+#[tokio::test]
+async fn a_backup_of_the_other_kind_answers_and_is_asked_first_from_then_on() {
+    let main = Speaks::new([down(), down()]);
+    let backup = named(deciding(Some(0.9), 0.5), "jev");
+    let judges = Judges::new(ordinary(&main, false), vec![standby(backup)]);
+
+    for _ in 0..2 {
+        let (answer, logged, bills) = ask_all(&judges, request(two())).await;
+        assert_eq!(yes(&answer.expect("an answer")), ["harm.a", "asked_for"]);
+        assert_eq!(asked_of(&logged), ["jev"]);
+        assert_eq!(bills, 1);
+    }
+
+    assert_eq!(main.asked.lock().unwrap().len(), 2, "tried twice, once");
+    assert!(judges.in_use().cutoff().is_some());
+}
+
+#[tokio::test]
+async fn when_no_judge_can_be_reached_each_one_is_named() {
+    let main = Speaks::new([down(), down()]);
+    let second = Speaks::new([down(), down()]);
+    let mut small = named(deciding(Some(0.9), 0.5), "tiny");
+    if let JudgeKind::Decision { window, .. } = &mut small.kind {
+        *window = Some(1);
+    }
+    let locked = Standby {
+        name: "test/locked".to_owned(),
+        judge: Arc::new(|| Err(Error::Invalid("the keychain is locked".to_owned()))),
+    };
+    let judges = Judges::new(
+        ordinary(&main, false),
+        vec![
+            standby(named(ordinary(&second, false), "second")),
+            standby(small),
+            locked,
+        ],
+    );
+
+    let (answer, logged, _) = ask_all(&judges, request(two())).await;
+
+    let error = answer.expect_err("nothing answers").to_string();
+    assert!(
+        error.starts_with("Connect: connection refused. No backup"),
+        "{error}"
+    );
+    assert!(
+        error.contains("test/second: Connect: connection refused"),
+        "{error}"
+    );
+    assert!(
+        error.contains("test/tiny: its context window is 1"),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("test/locked: the keychain is locked"),
+        "{error}"
+    );
+    assert!(logged.is_empty(), "{logged:?}");
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_not_asked_of_a_backup() {
+    let main = Speaks::new([says("no idea")]);
+    let backup = named(deciding(Some(0.9), 0.5), "jev");
+    let judges = Judges::new(ordinary(&main, false), vec![standby(backup)]);
+
+    let (answer, _, _) = ask_all(&judges, request(two())).await;
+
+    answer.expect_err("the words are not an answer");
+}
+
+/// Whoever waits for a review waits 30 s at most, so one that hangs is tried once.
+#[tokio::test(start_paused = true)]
+async fn a_judge_that_hangs_is_tried_once_when_it_has_a_backup() {
+    struct Hangs;
+
+    #[async_trait]
+    impl DecisionModel for Hangs {
+        async fn decide(
+            &self,
+            _request: &DecisionRequest,
+            _cancel: CancellationToken,
+        ) -> Result<Probabilities> {
+            std::future::pending().await
+        }
+    }
+    let main = judge(JudgeKind::Decision {
+        model: Arc::new(Hangs),
+        cutoff: Cutoff::new(0.5).expect("in range"),
+        cutoff_set: false,
+        window: None,
+    });
+    let backup = named(deciding(Some(0.9), 0.5), "jev");
+    let judges = Judges::new(main, vec![standby(backup)]);
+    let started = tokio::time::Instant::now();
+
+    let (answer, _, _) = ask_all(&judges, request(two())).await;
+
+    answer.expect("the backup answers");
+    assert_eq!(started.elapsed(), DECISION_TRY);
+}
+
 struct Hides;
 
 impl servo_agent_sdk::Redactor for Hides {
@@ -323,7 +458,7 @@ async fn what_was_asked_is_kept_without_its_secrets() {
     let folder = dir.path().join("reviews");
     let request = DecisionRequest::new("review", "Judge it.", "curl -u sk-secret x", two());
     let decision = Asking {
-        judge: &deciding(Some(0.1), 0.5),
+        judges: &Judges::new(deciding(Some(0.1), 0.5), Vec::new()),
         redaction: &RedactionBoundary::new(Some(Arc::new(Hides)), None),
         emitter: &Emitter::new(Arc::new(Log::default())),
         spent: &|_| {},
@@ -357,7 +492,7 @@ async fn what_cannot_be_kept_is_said() {
     std::fs::write(&taken, "a file").expect("written");
     let log = Arc::new(Log::default());
     let decision = Asking {
-        judge: &deciding(Some(0.1), 0.5),
+        judges: &Judges::new(deciding(Some(0.1), 0.5), Vec::new()),
         redaction: &RedactionBoundary::default(),
         emitter: &Emitter::new(log.clone()),
         spent: &|_| {},

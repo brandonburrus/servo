@@ -67,6 +67,43 @@ async fn a_list_that_needs_the_key_is_the_check() {
 }
 
 #[tokio::test]
+async fn a_decision_models_provider_is_checked_by_its_list() {
+    let list = json!({"models": [
+        {"name": "jev-1.16.0", "description": "x", "release_date": "2026-12-16"},
+        {"id": "other", "name": "Other"},
+    ]});
+    let (url, server) = serve(vec![(200, list)]).await;
+    let mut endpoint = endpoint(&url, KeySource::Env("K".to_owned()));
+    endpoint.api = "systemone".to_owned();
+    let check = check_provider(&factories(), &endpoint, &SecretValue::new("sk-mine"))
+        .await
+        .expect("answers");
+    assert_eq!(check.key, KeyVerdict::Accepted);
+    let models = check.listing.models().expect("a list");
+    let ids: Vec<&str> = models.iter().map(|model| &*model.id).collect();
+    assert_eq!(ids, ["jev-1.16.0", "other"]);
+    let asked = server.await.expect("served");
+    assert!(asked[0].starts_with("get /v1/models "), "{asked:?}");
+    assert!(
+        asked[0].contains("authorization: bearer sk-mine"),
+        "{asked:?}"
+    );
+
+    let (url, _server) = serve(vec![(401, json!({"detail": "no"}))]).await;
+    endpoint.base_url = url;
+    let error = check_provider(&factories(), &endpoint, &SecretValue::new("sk-mine"))
+        .await
+        .expect_err("refused");
+    let kind = error.error_kind().expect("a kind");
+    assert_eq!(kind.as_str(), servo_agent_sdk::ErrorKind::INVALID_KEY);
+
+    let lister = lister(&factories(), "systemone").expect("asks for models");
+    assert_eq!(lister.api(), "systemone");
+    let keyed = wire_endpoint(&endpoint, &SecretValue::new("k"), "c");
+    assert!(lister.create(&keyed, "jev-1.16.0").is_err());
+}
+
+#[tokio::test]
 async fn a_refused_key_is_told_apart_and_never_repeated() {
     let refusal = json!({"error": {"message": "bad key sk-mine", "code": "invalid_api_key"}});
     let (url, _server) = serve(vec![(401, refusal)]).await;

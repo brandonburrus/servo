@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::aside::Outcome as AsideOutcome;
 use crate::compose::ComposingCall;
 use crate::dictation::Dictating;
 use crate::files::Files;
@@ -41,7 +42,7 @@ use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
 use crate::view::{Docked, WEDGE};
-use servo_agent_sdk::palette::Palette;
+use servo_agent_sdk::palette::{Palette, Role};
 use tokio::sync::oneshot;
 
 use attaching::Reads;
@@ -907,6 +908,10 @@ pub(crate) enum Action {
     Shell(String),
     /// Write the line in the person's own editor.
     Edit,
+    /// Open a changed file in the person's own editor.
+    Open(crate::diff::At),
+    /// Show the command with this call id in `/inspect`.
+    Inspect(String),
     /// Start a recording into the field, or stop the one that is on.
     Dictate,
     /// Stop the turn that is running.
@@ -935,6 +940,8 @@ pub(crate) enum Action {
     Sessions(crate::sessions::Ask),
     /// Do what was decided about messages that wait.
     Queue(editing::Ask),
+    /// Copy an answer that is not in the conversation.
+    Copy(String),
 }
 
 /// The refusals an approval box names, at most.
@@ -957,6 +964,7 @@ pub(crate) enum Front {
     Startup,
     Modal,
     Diff,
+    Cost,
     Approval,
     Leaving,
     Permission,
@@ -1495,6 +1503,15 @@ pub(crate) struct App {
     unattended: bool,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<crate::aside::Aside>,
+    /// The last side question once it is closed, which `/btw` opens again. Its answer can
+    /// still be out.
+    put_away: Option<crate::aside::Aside>,
+    /// Whether what came of `put_away` has not been looked at.
+    aside_news: bool,
+    /// What was done with an answer, until the next key.
+    pub(crate) aside_note: Option<String>,
+    /// The line of the command that runs, or ran last, which an answer that it floats keeps.
+    pub(crate) asking: Option<String>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// Which startup choice is marked. None is until an arrow marks one: the question
@@ -1521,12 +1538,18 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/cost` screen, while it is over the surface.
+    pub(crate) cost: Option<crate::cost::Screen>,
     /// The `/diff` screen, while it is over the surface.
     pub(crate) diff: Option<crate::diff::Screen>,
+    /// The comments on changed files that were not sent. The screen has them while it is up.
+    pub(crate) comments: crate::diff::Comments,
     /// Whether `/diff` fills changed lines with a color.
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
+    /// Whether what is typed has no list to choose from.
+    pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1667,6 +1690,10 @@ impl App {
             modal: None,
             unattended: false,
             aside: None,
+            put_away: None,
+            aside_news: false,
+            aside_note: None,
+            asking: None,
             startup: None,
             startup_pick: None,
             startup_reply: None,
@@ -1677,9 +1704,12 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            cost: None,
             diff: None,
+            comments: crate::diff::Comments::default(),
             diff_tint: true,
             sessions: None,
+            unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             ticks: 0,
@@ -1709,31 +1739,84 @@ impl App {
         std::mem::replace(&mut self.live_agents, count) != count
     }
 
-    /// Float a box for an answer that has not landed, in place of one that was open.
+    /// Float a box for an answer that has not landed, in place of the last one, open or not.
     pub(crate) fn float(&mut self, title: &str) {
-        self.aside = Some(crate::aside::Aside::pending(title));
+        self.aside = Some(crate::aside::Aside::pending(title, self.asking.clone()));
+        self.put_away = None;
+        self.aside_news = false;
+    }
+
+    /// Open the last side question again. Says whether there was one.
+    pub(crate) fn reopen(&mut self) -> bool {
+        if let Some(kept) = self.put_away.take() {
+            self.aside = Some(kept);
+            self.aside_news = false;
+        }
+        self.aside.is_some()
+    }
+
+    /// Whether what was sent after the answer that is up waits for it.
+    pub(crate) fn aside_holds(&self) -> bool {
+        self.aside.as_ref().is_some_and(|open| open.holds)
+    }
+
+    /// Close the answer that is up. A side question is kept, and one that is still out
+    /// goes on.
+    fn put_aside_away(&mut self) {
+        let Some(mut open) = self.aside.take().filter(crate::aside::Aside::reopens) else {
+            return;
+        };
+        if std::mem::take(&mut open.holds) && open.state == crate::aside::State::Pending {
+            // The question is asked, so what was sent behind it need not wait for the answer.
+            self.ended(Work::Command, Ending::Done);
+        }
+        self.put_away = Some(open);
+    }
+
+    /// What the status row says of an answer: what was just done with it, or what became of
+    /// the one that is put away.
+    pub(crate) fn aside_word(&self) -> Option<(String, Role)> {
+        use crate::aside::State;
+        if let Some(note) = &self.aside_note {
+            return Some((note.clone(), Role::Dim));
+        }
+        let kept = self.put_away.as_ref()?;
+        match (&kept.state, self.aside_news) {
+            (State::Pending, _) => Some(("/btw is still thinking".to_owned(), Role::Dim)),
+            (State::Answered(_), true) => Some(("/btw has your answer".to_owned(), Role::Steer)),
+            (State::Failed { .. }, true) => Some(("/btw could not answer".to_owned(), Role::Warn)),
+            _ => None,
+        }
     }
 
     /// Show what the reply the box was waiting on came to.
     ///
-    /// A box that was closed first has nothing to show it in: the loop drops the
-    /// reply with the box, so this is only reached by one that raced the close.
+    /// One that was closed keeps it for when it is opened again. With neither there is nothing to
+    /// show it in: the loop drops the reply then, so only one that raced that gets here.
     pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
-        // The command that floated the box has done its work once it is answered.
-        let ending = match reply {
-            Ok(_) => Ending::Done,
-            Err(_) => Ending::Failed,
-        };
-        self.ended(Work::Command, ending);
+        if let Some(kept) = &mut self.put_away {
+            kept.answer(reply);
+            self.aside_news = true;
+            return;
+        }
+        // The command that floated the box has done its work once it is answered. What waited
+        // behind one that was closed in between has gone, and this is not how that ended.
+        if self.aside.as_ref().is_none_or(|open| open.holds) {
+            let ending = match reply {
+                Ok(_) => Ending::Done,
+                Err(_) => Ending::Failed,
+            };
+            self.ended(Work::Command, ending);
+        }
         if let Some(open) = &mut self.aside {
             open.answer(reply);
         }
     }
 
-    /// Whether a box is floated over the transcript, which is what the loop keeps
-    /// the reply it is waiting on for.
-    pub(crate) fn aside_open(&self) -> bool {
-        self.aside.is_some()
+    /// Whether there is a box to show an answer in, open or put away, which is what the
+    /// loop keeps the reply it is waiting on for.
+    pub(crate) fn wants_answer(&self) -> bool {
+        self.aside.is_some() || self.put_away.is_some()
     }
 
     /// Take over what is the person's rather than the session's from the app this one goes
@@ -2074,6 +2157,7 @@ impl App {
             () if self.modal.is_some() => Front::Modal,
             // It holds every key, so nothing typed at it answers a question that comes up.
             () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
+            () if self.cost.is_some() && self.leaving.is_none() => Front::Cost,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -2095,7 +2179,9 @@ impl App {
             ..
         } = &mut self.conversation;
         let startup = self.startup.is_some().then_some(&mut self.startup_standing);
-        let modal = self.modal.as_mut().map(|up| &mut up.standing);
+        let modal = self.modal.as_mut().map(Modal::standing_mut);
+        let agents = self.agents.as_mut();
+        let agents = agents.and_then(crate::agents::Screen::standing_mut);
         let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
         [
             (Front::Startup, startup),
@@ -2116,6 +2202,7 @@ impl App {
                 Front::Question,
                 question.as_mut().map(|open| &mut open.standing),
             ),
+            (Front::Agents, agents),
             (Front::ForceStop, force_stop),
         ]
         .into_iter()
@@ -2135,6 +2222,7 @@ impl App {
         self.agents.is_none()
             && self.sessions.is_none()
             && self.diff.is_none()
+            && self.cost.is_none()
             && !self.force_stop
             && self.aside.is_none()
     }
@@ -2213,6 +2301,27 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
+    /// Do what a key or a click came to on the `/agents` screen.
+    fn agents_said(&mut self, outcome: crate::agents::Outcome) -> Action {
+        match outcome {
+            crate::agents::Outcome::Stay => Action::None,
+            crate::agents::Outcome::Close => {
+                self.agents = None;
+                Action::None
+            }
+            crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+        }
+    }
+
+    /// Give a click to the `/agents` screen while it is in front, and say what it came to.
+    pub(crate) fn click(&mut self, event: &MouseEvent) -> Option<Action> {
+        if event.kind != MouseEventKind::Down(MouseButton::Left) || self.front() != Front::Agents {
+            return None;
+        }
+        let outcome = self.agents.as_mut()?.click(event);
+        Some(self.agents_said(outcome))
+    }
+
     /// What the wheel does. A box that has something to move takes it; otherwise
     /// it moves the transcript two rows a notch, counted from the row the reader is
     /// on. Says whether anything moved, so a notch that changed nothing draws no
@@ -2236,17 +2345,17 @@ impl App {
         {
             return screen.wheel(event);
         }
-        // A question goes over a screen and gives the place back.
-        let asked = self.startup.is_some()
-            || self.modal.is_some()
-            || self.approval.is_some()
-            || self.leaving.is_some()
-            || !self.permissions.is_empty()
-            || self.question.is_some();
-        if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
+        if self.front() == Front::Cost
+            && let Some(screen) = &mut self.cost
+        {
             return screen.wheel(event);
         }
-        if let Some(screen) = self.sessions.as_mut().filter(|_| !asked) {
+        // A question goes over a screen and gives the place back.
+        let front = self.front();
+        if let Some(screen) = self.agents.as_mut().filter(|_| front == Front::Agents) {
+            return screen.wheel(event);
+        }
+        if let Some(screen) = self.sessions.as_mut().filter(|_| front == Front::Sessions) {
             return screen.wheel(event);
         }
         if self.modal.is_none()
@@ -2349,28 +2458,39 @@ impl App {
     /// The editor shares the surface's process group, so a turn that is running
     /// would be sent the Ctrl+C the person types into it.
     fn edit(&mut self) -> Action {
-        if self.placing.is_some() {
-            self.warning(
-                "The session is being prepared",
-                "wait until the message is sent and its turn ends, then open the editor",
-            );
-            return Action::None;
-        }
-        if self.running {
-            self.warning(
-                "A command is running",
-                "wait for the command to end, then open the editor",
-            );
-            return Action::None;
-        }
-        if self.status.busy() {
-            self.warning(
-                "A turn is running",
-                "wait for the turn to end, then open the editor between turns",
-            );
+        if let Some((why, hint)) = self.keeps_the_editor() {
+            self.warning(why, hint);
             return Action::None;
         }
         Action::Edit
+    }
+
+    /// What an editor has to wait for, and what the person can do about it.
+    fn keeps_the_editor(&self) -> Option<(&'static str, &'static str)> {
+        if self.placing.is_some() {
+            return Some((
+                "The session is being prepared",
+                "wait until the message is sent and its turn ends, then open the editor",
+            ));
+        }
+        if self.running {
+            return Some((
+                "A command is running",
+                "wait for the command to end, then open the editor",
+            ));
+        }
+        self.status.busy().then_some((
+            "A turn is running",
+            "wait for the turn to end, then open the editor between turns",
+        ))
+    }
+
+    /// Say on the `/diff` screen why it does not do what a key asked for.
+    fn refuse_diff(&mut self, why: &str) -> Action {
+        if let Some(screen) = &mut self.diff {
+            screen.told(why, false);
+        }
+        Action::None
     }
 
     /// What the editor left in the line: the draft, from where it was.
@@ -2401,6 +2521,9 @@ impl App {
             && let Some(screen) = &mut self.diff
         {
             screen.paste(text);
+            return;
+        }
+        if self.front() == Front::Cost {
             return;
         }
         if self.approval.is_some() || self.leaving.is_some() {
@@ -2739,6 +2862,13 @@ impl App {
     pub(crate) fn command_failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
         let line = self.own.line.or_else(|| self.last_line());
         self.unmark(line);
+        let problem = problem.into();
+        if let Some(screen) = &mut self.diff {
+            screen.told(&problem, true);
+        }
+        if let Some(screen) = &mut self.cost {
+            screen.told(&problem, true);
+        }
         self.by_command(|app| app.report(problem, hint));
     }
 
@@ -2897,6 +3027,16 @@ impl App {
         self.input.start_over();
     }
 
+    /// Begin a line with `text` for the person to go on with, unless they began one.
+    pub(crate) fn fill(&mut self, text: &str) {
+        self.beneath_modal(|app| {
+            if app.input.is_empty() {
+                app.input.replace(text);
+                app.input.start_over();
+            }
+        });
+    }
+
     /// Put commands that will not be run in the input history, and say so.
     fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
         if commands.is_empty() {
@@ -2923,6 +3063,7 @@ impl App {
             || self.question.is_some()
             || self.agents.is_some()
             || self.diff.is_some()
+            || self.cost.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
@@ -3128,6 +3269,9 @@ impl App {
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
         self.track_modifiers(&key);
+        if key.kind != KeyEventKind::Release {
+            self.aside_note = None;
+        }
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
         self.handle(key)
@@ -3197,10 +3341,39 @@ impl App {
         if self.front() == Front::Diff
             && let Some(screen) = &mut self.diff
         {
-            if screen.key(&keymap, &key) == crate::diff::Outcome::Close {
-                self.diff = None;
-            }
-            return Action::None;
+            use crate::diff::Outcome;
+            return match screen.key(&keymap, &key) {
+                Outcome::Stay => Action::None,
+                Outcome::Close => {
+                    self.close_diff();
+                    Action::None
+                }
+                Outcome::Edit(at) => match self.keeps_the_editor() {
+                    Some((why, _)) => self.refuse_diff(&format!("{why}, so the editor waits")),
+                    None => Action::Open(at),
+                },
+                Outcome::Inspect(_) if self.running || self.placing.is_some() => {
+                    self.refuse_diff("A command is running, so wait for it to end first")
+                }
+                Outcome::Inspect(call) => Action::Inspect(call),
+            };
+        }
+        if self.front() == Front::Cost
+            && let Some(screen) = &mut self.cost
+        {
+            use crate::cost::Outcome;
+            return match screen.key(&keymap, &key) {
+                Outcome::Stay => Action::None,
+                Outcome::Close => {
+                    self.cost = None;
+                    Action::None
+                }
+                Outcome::Inspect(_) if self.running || self.placing.is_some() => {
+                    screen.told("A command is running, so wait for it to end first", true);
+                    Action::None
+                }
+                Outcome::Inspect(what) => Action::Inspect(what),
+            };
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
@@ -3247,14 +3420,8 @@ impl App {
             return self.question_key(&keymap, &key);
         }
         if let Some(screen) = &mut self.agents {
-            return match screen.key(&keymap, &key) {
-                crate::agents::Outcome::Stay => Action::None,
-                crate::agents::Outcome::Close => {
-                    self.agents = None;
-                    Action::None
-                }
-                crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
-            };
+            let outcome = screen.key(&keymap, &key);
+            return self.agents_said(outcome);
         }
         if let Some(screen) = &mut self.sessions {
             return match screen.key(&keymap, &key) {
@@ -3282,8 +3449,31 @@ impl App {
             };
         }
         if let Some(open) = &mut self.aside {
-            if open.key(&keymap, &key) {
-                self.aside = None;
+            let pending = open.state == crate::aside::State::Pending;
+            match open.key(&keymap, &key) {
+                AsideOutcome::Stay => {}
+                AsideOutcome::Stop if pending => {
+                    self.aside = None;
+                    self.aside_note = Some("Stopped the side question".to_owned());
+                }
+                AsideOutcome::Close | AsideOutcome::Stop => self.put_aside_away(),
+                AsideOutcome::Copy(text) => return Action::Copy(text),
+                AsideOutcome::Insert(text) => {
+                    self.put_aside_away();
+                    self.input.accept_dictation();
+                    self.input.append_answer(&crate::clipboard::plain(&text).0);
+                    self.aside_note =
+                        Some("The answer is in your prompt. Nothing was sent".to_owned());
+                }
+                AsideOutcome::Retry(line) => {
+                    // As if it were typed again, so it waits for what a line would wait for.
+                    self.aside = None;
+                    let line = Line::plain(line);
+                    if !self.waiting.takes() {
+                        return self.read_line(line);
+                    }
+                    self.waiting.push(line);
+                }
             }
             return Action::None;
         }
@@ -3582,7 +3772,7 @@ impl App {
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
         // Nothing is typed in NORMAL, whose keys the list would compete with.
-        if self.input.normal() == Some(true) {
+        if self.unlisted || self.input.normal() == Some(true) {
             return None;
         }
         let menu = Menu::of(
@@ -3902,7 +4092,11 @@ impl App {
             | KeyAction::ApprovalChoose
             | KeyAction::ApprovalDeny
             | KeyAction::AsideCancel
+            | KeyAction::AsideStop
             | KeyAction::AsideClose
+            | KeyAction::AsideCopy
+            | KeyAction::AsideInsert
+            | KeyAction::AsideRetry
             | KeyAction::AsideScrollUp
             | KeyAction::AsideScrollDown
             | KeyAction::AsidePageUp
@@ -3929,13 +4123,25 @@ impl App {
             | KeyAction::DiffPreviousChange
             | KeyAction::DiffNextChange
             | KeyAction::DiffFind
+            | KeyAction::DiffSelect
+            | KeyAction::DiffComment
+            | KeyAction::DiffSend
+            | KeyAction::DiffEdit
+            | KeyAction::DiffInspect
             | KeyAction::DiffRefresh
             | KeyAction::DiffClose
+            | KeyAction::CostPrevious
+            | KeyAction::CostNext
+            | KeyAction::CostOpen
+            | KeyAction::CostNextView
+            | KeyAction::CostPreviousView
+            | KeyAction::CostClose
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen
             | KeyAction::SessionsSearch
             | KeyAction::SessionsPreview
+            | KeyAction::SessionsNew
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
             | KeyAction::SessionsMore

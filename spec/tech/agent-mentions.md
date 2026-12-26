@@ -127,7 +127,7 @@ The session decides what a mention means, because a terminal can be a
 - **The `agents` plugin is a [`NameSource`](plugin-system.md#other-contribution-traits) for `@`**, the contribution that
   [GitHub references](github.md#what-the-sdk-needs) (`F95`) use for `#`. `holds` knows the definitions, `read` writes the note
   of [a line for the main session](#a-line-for-the-main-session), and `direct` starts or messages the agent. Core knows
-  nothing of definitions.
+  nothing of definitions. `mcp` reads `@<server>:<address>` through `ReferenceSource` today, which this replaces.
 - **A surface marks an agent mention as it marks a file**, in `Input::expand`, and the session tells them apart.
 - **`SessionDriver::direct(input) -> Result<Option<DirectLine>>`**, and `direct` on the
   [connection](protocols.md#session-connection), which takes `text`, `expand`, and `attachments`:
