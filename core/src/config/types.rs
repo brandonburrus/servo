@@ -631,8 +631,10 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
-    /// What tells the owner about a session that no terminal shows. User-only: a
+    /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
+    pub notifications: Notifications,
+    /// What tells the owner about a session that no terminal shows. User-only too.
     pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a

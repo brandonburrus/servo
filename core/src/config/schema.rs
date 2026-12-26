@@ -173,6 +173,9 @@ const ECHOES: &[&str] = &[
     "none",
 ];
 
+/// What `tui.notifications.on` can name.
+pub(super) const NOTIFIED_OF: &[&str] = &["needs_you", "error", "finished"];
+
 /// The `caching.mode` tokens, held to [`CacheMode`](super::CacheMode) by a test.
 const CACHE_MODES: &[&str] = &["prefix", "markers", "none"];
 
@@ -571,19 +574,55 @@ const TUI: Node = Node::Object(&[
             Unset,
             "How you are told that a session wants you while you look elsewhere.",
         ),
-        Node::Object(&[entry(
-            "detached",
-            UserOnly,
-            NextSession,
-            doc(
-                Json(r#""system""#),
-                "What tells you that a session that no terminal shows needs you, stopped \
-                 with an error, or finished. `system` shows a notification of the \
-                 system, with `osascript` on macOS and `notify-send` on Linux; `off` \
-                 shows none.",
+        Node::Object(&[
+            entry(
+                "method",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#""auto""#),
+                    "How the terminal tells you while it is not in front. `auto` shows a \
+                     notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell \
+                     in any other; `bell` always rings the bell; `off` does nothing.",
+                ),
+                Node::OneOf(&["auto", "bell", "off"]),
             ),
-            Node::OneOf(&["system", "off"]),
-        )]),
+            entry(
+                "on",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#"["needs_you", "error", "finished"]"#),
+                    "What you are told of: that something waits for your answer, that a turn \
+                     failed or was stopped, or that the work is done.",
+                ),
+                Node::StringsOf(NOTIFIED_OF),
+            ),
+            entry(
+                "min_work_s",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json("30"),
+                    "Seconds the work has to take for `finished` to tell you. Work in which \
+                     an agent ran always does.",
+                ),
+                Node::Integer,
+            ),
+            entry(
+                "detached",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#""system""#),
+                    "What tells you that a session that no terminal shows needs you, stopped \
+                     with an error, or finished. `system` shows a notification of the \
+                     system, with `osascript` on macOS and `notify-send` on Linux; `off` \
+                     shows none.",
+                ),
+                Node::OneOf(&["system", "off"]),
+            ),
+        ]),
     ),
     entry(
         "disabled",

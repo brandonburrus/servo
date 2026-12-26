@@ -80,10 +80,11 @@ The following minimal file loads as written against the current build:
 }
 ```
 
-The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "disabled": false, "hook_timeout_s": 5 }`;
-all six are optional, `bash_verbosity` defaults to `"command"`,
+The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "editing_mode": "default", "notifications": {}, "disabled": false, "hook_timeout_s": 5 }`;
+all seven are optional, `bash_verbosity` defaults to `"command"`,
 `transcript_verbosity` defaults to `"condensed"`, `submit_while_running` defaults
-to `"steer"`, `editing_mode` defaults to `"default"`, and an omitted `hook_timeout_s` uses the five-second hook default.
+to `"steer"`, `editing_mode` defaults to `"default"`, `notifications` has the defaults in
+[agent visibility](visibility.md#notifications), and an omitted `hook_timeout_s` uses the five-second hook default.
 Keys reserved for later slices fail loudly rather than being ignored or mistaken
 for plugin ids, and the hint says only what this build reads: no roadmap ID, ADR,
 or planned work. For example:
@@ -289,6 +290,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
   - `tui.editing_mode`: how a person types is theirs alone
+  - `tui.notifications`: what appears on a person's screen is theirs alone
   - `session.on_disconnect` and `session.on_ask_detached`: what becomes of a session and of its questions is the person's to say, not the project's
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
