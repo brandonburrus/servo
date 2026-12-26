@@ -673,3 +673,6 @@ fn placed(area: Rect, width: usize, height: usize, near: Option<(u16, u16)>) -> 
     };
     Rect::new(x, y, width, height)
 }
+
+#[cfg(test)]
+mod tests;

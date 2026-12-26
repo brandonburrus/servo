@@ -132,7 +132,8 @@ pub(super) struct Up {
     board: Board,
     id: PageId,
     height: u16,
-    acts: tokio::sync::Mutex<mpsc::UnboundedReceiver<PageAct>>,
+    /// What the person does, and how much of it the command has taken.
+    acts: tokio::sync::Mutex<(mpsc::UnboundedReceiver<PageAct>, usize)>,
     /// What the command's own code ended in, which ends the command once it asks.
     panicked: Mutex<oneshot::Receiver<Panic>>,
     attends: AbortHandle,
@@ -158,7 +159,7 @@ impl Up {
             board,
             id,
             height,
-            acts: tokio::sync::Mutex::new(acts),
+            acts: tokio::sync::Mutex::new((acts, 0)),
             panicked: Mutex::new(panicked),
             attends: attends.abort_handle(),
         }
@@ -169,14 +170,16 @@ impl Up {
 impl OpenPage for Up {
     async fn next(&self) -> Option<PageAct> {
         let mut acts = self.acts.lock().await;
+        let (acts, taken) = &mut *acts;
         // One that came for a wait that was dropped is still to be done.
-        if let Ok(act) = acts.try_recv() {
-            return Some(act);
-        }
-        self.board.app().with_page(self.id, Pager::ready);
+        self.board
+            .app()
+            .with_page(self.id, |pager| pager.ready(*taken));
         self.board.ask_for_frame();
         let act = acts.recv().await;
-        if act.is_none() {
+        if act.is_some() {
+            *taken += 1;
+        } else {
             let panicked = self
                 .panicked
                 .lock()
