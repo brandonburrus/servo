@@ -25,7 +25,7 @@ fn shop() -> Workspace {
 }
 
 /// A surface over `workspace` in a terminal wide enough for a file beside the list.
-fn wide(workspace: &Workspace, mock: &Mock) -> Surface {
+pub(super) fn wide(workspace: &Workspace, mock: &Mock) -> Surface {
     if workspace.project.join(".git").exists() {
         workspace.succeeds(mock, &["trust", "grant"]);
     }

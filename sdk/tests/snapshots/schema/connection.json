@@ -844,8 +844,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "view": {
+          "default": 0,
+          "description": "The view the page opens on, by its place in `views`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "views": {
-          "description": "The ways to look at the rows. The person goes from one to the next, and starts on\nthe first.",
+          "description": "The ways to look at the rows. The person goes from one to the next, and starts on\n`view`.",
           "items": {
             "$ref": "#/$defs/BrowserView"
           },
@@ -7596,6 +7603,10 @@
       },
       "type": "object"
     },
+    "ReadSpending": {
+      "description": "Read what the session and everything below it spent.",
+      "type": "object"
+    },
     "ReapOutcome": {
       "description": "What opening a session did with a process group a dead process left behind.",
       "oneOf": [
@@ -8738,6 +8749,281 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "SpendingCost": {
+      "description": "What requests cost, by what it went on.\n\nEvery amount is in trillionths of a US dollar ([`COST_UNITS_PER_USD`]), which add up\nexactly.\n\n[`COST_UNITS_PER_USD`]: crate::COST_UNITS_PER_USD",
+      "properties": {
+        "cache_reads": {
+          "description": "The input that the provider read from its cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_writes": {
+          "description": "The input that the provider wrote into its cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "description": "The input that no cache had part in.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "saved": {
+          "description": "What the cached input would have cost at the plain input price, less what it did.\nBelow zero where writing to the cache cost more than reading it saved.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input",
+        "cache_reads",
+        "cache_writes",
+        "output",
+        "saved"
+      ],
+      "type": "object"
+    },
+    "SpendingEntry": {
+      "description": "What one session used of one model, for one message and one purpose.",
+      "properties": {
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpendingCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when the model has no known price. A price of zero is a known one."
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MsgId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The message of the person that the work was for, in the session the report is\nabout. For an agent it is the one that the agent was working for. Absent for a\nrequest made before the first one."
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What a request beside the conversation was for, such as `review` or `compaction`.\nAbsent for the conversation itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "How many were sent. The retries of one are not counted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session that asked."
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage",
+          "description": "What they used together."
+        }
+      },
+      "required": [
+        "session",
+        "model",
+        "requests",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "SpendingLimit": {
+      "description": "One limit, and how much of it is used.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SpendingLimitKind"
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session it is on."
+        },
+        "used": {
+          "description": "In the unit of `kind`, as `limit` is. Absent when it is not known, as the cost is\nwith a model that has no known price.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "kind",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "SpendingLimitKind": {
+      "description": "What a limit counts.",
+      "oneOf": [
+        {
+          "enum": [
+            "requests"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cost",
+          "description": "Trillionths of a US dollar.",
+          "type": "string"
+        },
+        {
+          "const": "tokens",
+          "description": "Input and output tokens together.",
+          "type": "string"
+        },
+        {
+          "const": "turns",
+          "description": "The turns of the session alone. Every other kind counts what is below it too.",
+          "type": "string"
+        }
+      ]
+    },
+    "SpendingMessage": {
+      "description": "A message of the person's that the session worked for.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "text": {
+          "description": "What they typed, or the beginning of it when it is long.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SpendingReport": {
+      "description": "What a session and everything below it spent so far.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/SpendingEntry"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "items": {
+            "$ref": "#/$defs/SpendingLimit"
+          },
+          "type": "array"
+        },
+        "messages": {
+          "description": "The messages that the entries name, in the order they were sent.",
+          "items": {
+            "$ref": "#/$defs/SpendingMessage"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "description": "The session the report is about, then each one below it after the one that started\nit.",
+          "items": {
+            "$ref": "#/$defs/SpendingSession"
+          },
+          "type": "array"
+        },
+        "unpriced_models": {
+          "description": "The models without a known price, as `provider/model`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unreadable": {
+          "description": "The sessions whose logs could not be read, so what they used is not in here.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries",
+        "limits",
+        "sessions",
+        "messages"
+      ],
+      "type": "object"
+    },
+    "SpendingSession": {
+      "description": "A session that the report counts.",
+      "properties": {
+        "above": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that started it. Absent for the one the report is about."
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "label": {
+          "description": "What listings call it. Empty for one that a plugin started without a name, and for\nthe one the report is about.",
+          "type": "string"
+        },
+        "task": {
+          "description": "What it was first told to do. Empty for the one the report is about.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Spent": {
+      "description": "What the session and everything below it spent.",
+      "properties": {
+        "report": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpendingReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no plugin keeps count."
         }
       },
       "type": "object"
@@ -9961,6 +10247,14 @@
       },
       "reply": {
         "$ref": "#/$defs/SlashEnded"
+      }
+    },
+    "spending": {
+      "params": {
+        "$ref": "#/$defs/ReadSpending"
+      },
+      "reply": {
+        "$ref": "#/$defs/Spent"
       }
     },
     "state": {
