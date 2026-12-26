@@ -5,6 +5,8 @@
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.
+- kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
+  their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
   path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
   uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
