@@ -420,6 +420,18 @@ If the source is open at the time, a note adds that both sessions edit the same 
 If git fails to make the worktree, there is no fork: the command prints git's reason
 and exits non-zero. `--here` forks without one.
 
+When a fork closes and nothing was done in its worktree, Servo removes the worktree and
+its branch. It stays when:
+
+- a file was changed, added, or committed;
+- it holds a file that git ignores, unless that is in a folder ignored as a whole, such
+  as `target/`;
+- another session works in it, or was forked from it.
+
+Resuming a fork whose worktree is gone makes it again at the same path. The files come
+from its branch, or from what the fork started with when the branch is gone too. If the
+branch is checked out somewhere else, the resume fails and names that folder.
+
 ### What cannot be forked
 
 `servo session fork` refuses, with exit 2, a session with no finished turn, a

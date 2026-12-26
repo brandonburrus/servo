@@ -25,7 +25,7 @@ use servo_agent_sdk::{
     SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
     ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
-use servo_agent_sdk::{SessionId, Warning};
+use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::agent::RunAs;
@@ -34,6 +34,7 @@ use crate::args::{Access, Fail, Resume};
 use crate::assemble::{self, Built, First, Installed, Opening, Request};
 use crate::child::check_limits_kept;
 use crate::config;
+use crate::forks;
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::run;
@@ -104,7 +105,7 @@ struct Inner {
     cwd: OnceLock<PathBuf>,
     /// The one pass over what a killed servo left running, once made, and what it found:
     /// which session is being brought back, and where it is stored.
-    leftovers: OnceLock<Option<(SessionId, String)>>,
+    leftovers: OnceLock<Option<SessionMeta>>,
     /// The one deletion of the runs that were not to be saved that a surface makes, once
     /// made, and what there is to say about it.
     swept: OnceLock<Vec<String>>,
@@ -421,11 +422,13 @@ impl Manager {
         // It also says where the session was stored, and that is where the settings
         // come from: a resume runs in the directory the session was started in, so
         // resuming project A from project B must read A's config and not B's.
-        if let Some((id, at)) = self.settle_leftovers_once() {
+        if let Some(meta) = self.settle_leftovers_once() {
             // Refused before anything is opened or asked: a session cannot run where
             // there is no longer a folder.
-            assemble::has_its_folder(id, at).map_err(|fail| self.unsettled(fail))?;
-            let _ = self.inner.cwd.set(PathBuf::from(at));
+            forks::come_back(meta, self.given())
+                .and_then(|()| assemble::has_its_folder(&meta.id, &meta.cwd))
+                .map_err(|fail| self.unsettled(fail))?;
+            let _ = self.inner.cwd.set(PathBuf::from(&meta.cwd));
         }
         app::sources_at(
             self.inner.cwd.get().map(PathBuf::as_path),
@@ -460,7 +463,7 @@ impl Manager {
     /// There is one pass, and a caller that finds it under way waits for it. Another pass
     /// could not stand in for that: the one under way holds the session's lock, so a second
     /// is turned away at once.
-    pub(crate) fn settle_leftovers_once(&self) -> Option<&(SessionId, String)> {
+    pub(crate) fn settle_leftovers_once(&self) -> Option<&SessionMeta> {
         self.inner
             .leftovers
             .get_or_init(|| {
@@ -874,7 +877,7 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// time the resume itself has loaded it the plugin set is already built. `None`
 /// when the store cannot say — nothing stored yet, or a target that does not
 /// resolve — which leaves the settings the ones where the command was typed.
-pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, String)> {
+pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<SessionMeta> {
     let cwd = std::env::current_dir().ok()?;
     let here = workspace(&cwd).ok()?;
     let request = match target {
@@ -888,8 +891,7 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, Stri
     // so this is a read of the meta and not a second pass over the history.
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
-    let meta = opened.meta();
-    Some((meta.id, meta.cwd))
+    Some(opened.meta())
 }
 
 pub(crate) fn workspace(path: &Path) -> Result<String> {
@@ -1181,6 +1183,7 @@ impl Manager {
         // The index read, the log repair, the config load, and the key resolution
         // block on files; they run on the blocking pool so the runtime can keep
         // driving the surface while they do.
+        let given = self.given().clone();
         let (stored, torn, prepared, stored_cwd) =
             tokio::task::spawn_blocking(move || -> std::result::Result<_, Unopened> {
                 // The index is read and the log repaired on the same lock, which is
@@ -1195,7 +1198,8 @@ impl Manager {
                     say(&warning);
                 }
                 let stored_cwd = stored.meta().cwd;
-                assemble::has_its_folder(&stored.meta().id, &stored_cwd)
+                forks::come_back(&stored.meta(), &given)
+                    .and_then(|()| assemble::has_its_folder(&stored.meta().id, &stored_cwd))
                     .map_err(Unopened::Refused)?;
                 let prepared = prepare(&stored).map_err(Unopened::Failed)?;
                 Ok((stored, torn, prepared, stored_cwd))
@@ -1653,8 +1657,7 @@ impl Sessions for Manager {
             let source = store
                 .resolve(&opts.source)
                 .map_err(|error| failed(sessions::fail(error)))?;
-            crate::forks::fork(&store, &source, opts.turn, opts.here, manager.given())
-                .map_err(failed)
+            forks::fork(&store, &source, opts.turn, opts.here, manager.given()).map_err(failed)
         })
         .await
     }
@@ -1688,9 +1691,11 @@ impl Sessions for Manager {
             }
             Ok((registered, _held)) => {
                 let ended = registered.closer.close(reason).await;
-                match registered.moved {
-                    true => forget(&session).await,
-                    false => crate::storage::ended(&*session).await,
+                if registered.moved {
+                    forget(&session).await;
+                } else {
+                    crate::storage::ended(&*session).await;
+                    self.tidy(&session).await;
                 }
                 ended
             }
@@ -1698,11 +1703,17 @@ impl Sessions for Manager {
     }
 }
 
+/// The store that holds `session`, unless it is in none.
+fn store_of(session: &Arc<dyn SessionHandle>) -> Option<SessionStore> {
+    let dir = session.dir();
+    dir.as_deref().and_then(Path::parent).map(SessionStore::at)
+}
+
 /// Delete the log of `session`, which has ended, if it has one. All it says is that a hook
 /// was asked and what was chosen, and the session that took its place has the latter.
 async fn forget(session: &Arc<dyn SessionHandle>) {
-    let (id, dir) = (session.id(), session.dir());
-    let Some(store) = dir.as_deref().and_then(Path::parent).map(SessionStore::at) else {
+    let id = session.id();
+    let Some(store) = store_of(session) else {
         return;
     };
     // One that cannot be deleted stays, as a session that says nothing.

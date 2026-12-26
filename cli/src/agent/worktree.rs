@@ -445,6 +445,46 @@ impl Ground {
         }
     }
 
+    /// Make the worktree of the fork `session` again at `place`, from its branch, or from
+    /// what it started from when that is gone.
+    pub(crate) fn refork(
+        &self,
+        held: &AgentWorktree,
+        session: &SessionId,
+        place: &Path,
+    ) -> Result<(), Fail> {
+        let tree = agent::Tree::of_fork(held, None, session.as_str())
+            .map_err(refused)?
+            .ok_or_else(|| gone(&held.source))?
+            .at(place);
+        self.make(&tree, held).map(drop)
+    }
+
+    /// Remove the worktree of the fork `session` and its branch if nothing was done in it.
+    pub(crate) fn end_unused(&self, held: &AgentWorktree, session: &SessionId) -> Result<(), Fail> {
+        let Some(tree) = agent::Tree::of_fork(held, None, session.as_str()).map_err(refused)?
+        else {
+            return Ok(());
+        };
+        let Some(path) = tree.path() else {
+            return Ok(());
+        };
+        let trusted = ProjectRoot::resolve(path).ok();
+        let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
+        let confined = self.confined(Some(path), &[], files, &[])?;
+        let refs = self.refs(Path::new(&held.source));
+        let went = tree
+            .end_unused(agent::Sandboxes {
+                files: &|line| confined.run(line),
+                refs: &|line| ran(&refs, line),
+            })
+            .map_err(refused)?;
+        if let Some(trusted) = trusted.filter(|_| went) {
+            self.worktrees.forget_trust(&trusted);
+        }
+        Ok(())
+    }
+
     /// Take back what [`fork`](Self::fork) made, for a session that did not come to be.
     pub(crate) fn unfork(&self, held: &AgentWorktree, session: &SessionId) {
         let root = self.worktrees.root().ok();
@@ -578,7 +618,7 @@ pub(crate) fn release(
                 if kept.only_copy {
                     format!(
                         "{} stays in {source}, because nothing else has the uncommitted \
-                         changes an agent started from; {} deletes it",
+                         changes an agent or a fork started from; {} deletes it",
                         kept.reference,
                         kept.deletion()
                     )
@@ -587,7 +627,7 @@ pub(crate) fn release(
                 }
             })),
             Err(refusal) => said.push(format!(
-                "what agents started from stays in {source}: {}",
+                "what agents and forks started from stays in {source}: {}",
                 refused(refusal)
             )),
         }

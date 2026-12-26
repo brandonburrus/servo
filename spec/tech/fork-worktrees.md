@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22. A fork gets its worktree and is told of it (`S21`); the files of an earlier turn, `take`, and cleanup are planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. A fork gets its worktree, is told of it, and an unused one is cleaned up (`S21`, `S22`); the files of an earlier turn and `take` are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, and a copy that edited the same files would get in the way of its
@@ -166,9 +166,10 @@ first, and `take` says so when it names the branch.
   uncommitted work and asks first ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)).
 - **One that was never used is removed when its session closes**, with its branch. It counts as unused
   when nothing changed since the start, it holds no ignored file, which could be something the
-  owner put there, and no other stored session works in it. A folder that is ignored as a whole, such
+  owner put there, and no other stored session works in it or was forked from it. A file git was told to
+  pass over (`--assume-unchanged`, `--skip-worktree`) counts as a change, because git does not look at it. A folder that is ignored as a whole, such
   as `target/`, is build output and does not count, as with [agents](subagents.md).
-- **What it started from is kept** under `refs/servo/forks/<session>/`, with what was last taken, until
+- **What it started from is kept** under `refs/servo/forks/<session>/`, with what was last taken (planned), until
   the session is deleted. Git would otherwise clean them up, and the start can be the only copy of
   the owner's uncommitted work from that moment.
 - **Resuming the fork makes its worktree again** at the same path, from its branch, or from its start

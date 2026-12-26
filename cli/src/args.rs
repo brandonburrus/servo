@@ -995,6 +995,10 @@ impl Fail {
         format!("{} ({})", self.problem, self.hint)
     }
 
+    pub(crate) fn problem(&self) -> &str {
+        &self.problem
+    }
+
     pub(crate) fn hint(&self) -> &str {
         &self.hint
     }

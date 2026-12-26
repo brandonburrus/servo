@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use servo_agent_core::{ForkPlace, SessionStore, StoreError};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::protocol::{EventPayload, ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{AgentWorktree, Forked, SessionId};
+use servo_agent_sdk::{AgentWorktree, Forked, SessionId, SessionMeta};
 
 use crate::agent::Ground;
 use crate::app::Given;
@@ -106,7 +106,7 @@ fn placed(
     }
     let failed = |fail: Fail| {
         Fail::new(
-            format!("the fork got no worktree: {}", fail.message()),
+            format!("the fork got no worktree: {}", fail.problem()),
             INSTEAD,
         )
     };
@@ -137,12 +137,63 @@ fn below(cwd: &Path, root: &Path) -> Option<PathBuf> {
     let source = Checkout::detect(cwd)?.root;
     let cwd = cwd.canonicalize().ok()?;
     let below = root.join(cwd.strip_prefix(source).ok()?);
-    // One that held only what git ignores is not in the commit.
-    let _ = std::fs::create_dir_all(&below);
+    make_below(&below, root);
     // A link there could lead anywhere.
     match below.canonicalize() {
         Ok(real) if real.starts_with(root) => Some(real),
         _ => Some(root.to_path_buf()),
+    }
+}
+
+/// Make `folder` in the worktree at `root`. One that held only what git ignores is not in
+/// the commit.
+fn make_below(folder: &Path, root: &Path) {
+    // Not through a link, which could lead anywhere.
+    let mut at = root.to_path_buf();
+    for part in folder.strip_prefix(root).into_iter().flatten() {
+        at.push(part);
+        if at.is_symlink() || (!at.is_dir() && std::fs::create_dir(&at).is_err()) {
+            return;
+        }
+    }
+}
+
+/// The worktree of a fork, as its record has it.
+struct Own {
+    /// The top of the checkout the source worked in.
+    source: PathBuf,
+    held: AgentWorktree,
+    /// Where it is, or was.
+    path: PathBuf,
+}
+
+impl Own {
+    /// The one `workspace` is about, if the fork got one.
+    fn of(workspace: ForkWorkspace) -> Option<Self> {
+        let ForkWorkspace {
+            source,
+            worktree: Some(path),
+            branch: Some(branch),
+            start: Some(start),
+            ..
+        } = workspace
+        else {
+            return None;
+        };
+        // Its own folder may be gone from a checkout that is still there.
+        let source = Checkout::detect(Path::new(&source))
+            .map_or_else(|| PathBuf::from(&source), |checkout| checkout.root);
+        Some(Self {
+            held: AgentWorktree::new(source.to_string_lossy(), branch, start, None),
+            source,
+            path: PathBuf::from(path),
+        })
+    }
+
+    /// The one the session `meta` is about works in. One that was moved has left it.
+    fn worked_in(meta: &SessionMeta) -> Option<Self> {
+        Self::of(meta.forked_from.clone()?.workspace?)
+            .filter(|own| Path::new(&meta.cwd).starts_with(&own.path))
     }
 }
 
@@ -154,24 +205,69 @@ pub(crate) fn drop_worktree(store: &SessionStore, id: &SessionId, overrides: &Gi
             _ => None,
         })
     });
-    let Some(ForkWorkspace {
-        source,
-        branch: Some(branch),
-        start: Some(start),
-        ..
-    }) = made
-    else {
-        return;
-    };
-    let source = Path::new(&source);
-    let Some(top) = Checkout::detect(source).map(|checkout| checkout.root) else {
+    let Some(own) = made.and_then(Own::of) else {
         return;
     };
     // What cannot be removed stays for `servo worktree rm`.
-    if let Ok(ground) = Ground::for_fork(source, overrides) {
-        let held = AgentWorktree::new(top.to_string_lossy(), branch, start, None);
-        ground.unfork(&held, id);
+    if let Ok(ground) = Ground::for_fork(&own.source, overrides) {
+        ground.unfork(&own.held, id);
     }
+}
+
+/// Make the worktree of the fork `meta` is about again, if that is where it works and it is
+/// gone. What keeps any other session from its folder is not said here.
+pub(crate) fn come_back(meta: &SessionMeta, overrides: &Given) -> Result<(), Fail> {
+    let cwd = Path::new(&meta.cwd);
+    // Whatever else is there now is not to be written over.
+    let Some(own) = Own::worked_in(meta).filter(|own| own.path.symlink_metadata().is_err()) else {
+        return Ok(());
+    };
+    let ground = Ground::for_fork(&own.source, overrides)?;
+    ground
+        .refork(&own.held, &meta.id, &own.path)
+        .map_err(|fail| {
+            Fail::new(
+                format!(
+                    "the worktree of this fork, {}, is gone and could not be made again: {}",
+                    own.path.display(),
+                    fail.problem()
+                ),
+                fail.hint().to_owned(),
+            )
+        })?;
+    make_below(cwd, &own.path);
+    Ok(())
+}
+
+/// Remove the worktree of the fork `id`, which has just closed, if nothing was done in it
+/// and no other session needs it. [`come_back`] makes it again.
+pub(crate) fn tidy(store: &SessionStore, id: &SessionId, overrides: &Given) {
+    let work = || -> Option<()> {
+        // Whoever opens it from here on waits for this, or has it already.
+        let locked = crate::agent::lock(store, id).ok()?;
+        let open = locked.into_session().ok()?;
+        let own = Own::worked_in(&open.meta())?;
+        let others = store.list(None).ok()?;
+        let needed = others.entries.iter().chain(&others.unsaved).any(|other| {
+            let source = other
+                .forked_from
+                .as_ref()
+                .and_then(|from| from.workspace.as_ref());
+            // An agent is in it for this fork, or for another session that is.
+            other.id != *id
+                && other.parent_id.is_none()
+                && (Path::new(&other.cwd).starts_with(&own.path)
+                    || source.is_some_and(|from| Path::new(&from.source).starts_with(&own.path)))
+        });
+        if !needed {
+            // One that cannot be judged stays, for `servo worktree rm`.
+            Ground::for_fork(&own.source, overrides)
+                .and_then(|ground| ground.end_unused(&own.held, id))
+                .ok()?;
+        }
+        Some(())
+    };
+    let _ = work();
 }
 
 /// What to tell the person about where a fork works, each a label and what it is. Empty for
