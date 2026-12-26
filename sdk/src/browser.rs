@@ -23,7 +23,7 @@ use crate::theme::Role;
 #[non_exhaustive]
 pub struct Browser {
     /// The ways to look at the rows. The person goes from one to the next, and starts on
-    /// the first.
+    /// `view`.
     pub views: Vec<BrowserView>,
     /// What the cells of a row are, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -32,6 +32,9 @@ pub struct Browser {
     /// The row the page opens on.
     #[serde(default)]
     pub start: usize,
+    /// The view the page opens on, by its place in `views`.
+    #[serde(default)]
+    pub view: usize,
     /// What can be done on the page whatever row the person is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PageAction>,
@@ -52,6 +55,7 @@ impl Browser {
             columns,
             rows,
             start: 0,
+            view: 0,
             actions: Vec::new(),
             empty: Vec::new(),
         }
@@ -59,6 +63,7 @@ impl Browser {
 
     with_fields!(
         with_start => start: usize,
+        with_view => view: usize,
         with_actions => actions: Vec<PageAction>,
         with_empty => empty: Vec<PagePart>,
     );

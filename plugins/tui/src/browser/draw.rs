@@ -10,9 +10,10 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
 use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way};
-use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
+use super::{Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::changed::draw::{Window, drawn_lines};
 use crate::list::{GAP, cells, fit, seam};
+use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
 
 /// The fewest rows that leave room for a line between the path and the views.
@@ -31,7 +32,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let width = area.width as usize;
     let height = area.height as usize;
     let inner = width.saturating_sub(4);
-    let narrow = width < BESIDE;
+    let narrow = browser.at_width(area.width);
     let mut spots = Vec::new();
     let left = area.x + 2;
 
@@ -209,22 +210,21 @@ impl Pen<'_> {
             rows.iter()
                 .position(|row| row.kind == BrowserRowKind::Whole && row.within == level)
         };
-        let named = |row: usize| {
-            let row = &rows[row];
-            row.name.clone().unwrap_or_else(|| row.text.clone())
-        };
+        let named = |row: usize| called(&rows[row]).to_owned();
         // The words, the row they lead to, and how short they may get.
         let under = browser.trail.iter();
         let mut path: Vec<(String, Option<usize>, usize)> =
             under.map(|title| (title.clone(), None, SHORT)).collect();
         let row = rows.get(browser.at);
         let root = whole(None);
+        let above = browser.above(browser.at);
+        // With no row for the whole, the way back to the top is to what was gone into there.
         path.push((
             root.map_or_else(|| browser.title.clone(), named),
-            root,
+            root.or(above.first().copied()),
             usize::MAX,
         ));
-        for level in browser.above(browser.at) {
+        for level in above {
             let stands = whole(Some(level)).unwrap_or(level);
             path.push((named(stands), Some(stands), usize::MAX));
         }
@@ -232,7 +232,12 @@ impl Pen<'_> {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
         if let Some(row) = row {
-            path.push((row.text.clone(), Some(browser.at), SHORT));
+            // One that stands for a level is what that level is called one step before.
+            let text = match row.kind {
+                BrowserRowKind::Whole => &row.text,
+                _ => called(row),
+            };
+            path.push((text.trim_start().to_owned(), Some(browser.at), SHORT));
         }
         if let Some(sent) = browser.sent {
             let whom = match sent {
@@ -517,11 +522,11 @@ impl Pen<'_> {
         ];
         // Whose it is, for one that belongs to a level further in.
         if row.within != browser.within
-            && (head || browser.sort.is_some() || row.under.is_none())
+            && (head || browser.sort.is_some() || browser.head(row).is_none())
             && let Some(level) = row.within
         {
             let whose = &browser.page.rows[level];
-            let whose = fit(&format!("{}: ", whose.text), room / 2);
+            let whose = fit(&format!("{}: ", called(whose)), room / 2);
             room -= cells(&whose);
             line.push(self.span(whose, whose_tone()));
         }
@@ -650,7 +655,14 @@ impl Pen<'_> {
             room: 1,
             width: changed.width,
         };
-        let drawn = drawn_lines(lines, &window, None, self.browser.tint, self.palette);
+        let drawn = drawn_lines(
+            lines,
+            Vec::new(),
+            &window,
+            None,
+            self.browser.tint,
+            self.palette,
+        );
         let Some(row) = drawn.into_iter().next() else {
             return Vec::new();
         };
@@ -663,6 +675,9 @@ impl Pen<'_> {
     }
 
     fn inked(&self, ink: Ink) -> Style {
+        if let Some(drawn) = ink.drawn {
+            return drawn;
+        }
         let style = self.palette.style(ink.role);
         match ink.bold {
             true => style.add_modifier(Modifier::BOLD),
@@ -680,14 +695,12 @@ impl Pen<'_> {
                 all: false,
                 turned: &browser.turned,
                 lines: false,
+                chrome: Chrome::new(self.palette),
                 read: &browser.empty,
             };
             return Layout::of(&way);
         };
-        let faint = Ink {
-            role: Role::Faint,
-            bold: false,
-        };
+        let faint = lay::ink(Role::Faint);
         let title = row.title.as_ref().unwrap_or(&row.text);
         let title = fit(title, width.saturating_sub(cells(&row.at) + GAP));
         let clock = match row.at.as_str() {
@@ -699,12 +712,9 @@ impl Pen<'_> {
         if row.within != browser.within
             && let Some(level) = row.within
         {
-            let text = format!("In {}. Go into it ›", browser.page.rows[level].text);
+            let text = format!("In {}. Go into it ›", called(&browser.page.rows[level]));
             layout.target(Act::Into);
-            let tone = Ink {
-                role: whose_tone(),
-                bold: false,
-            };
+            let tone = lay::ink(whose_tone());
             layout.push(vec![(fit(&text, width), tone)]);
         }
         layout.push(Vec::new());
@@ -716,6 +726,7 @@ impl Pen<'_> {
             all: browser.all && matches!(browser.sheet(), Sheet::Request | Sheet::Review),
             turned: &browser.turned,
             lines: browser.raw == Raw::Lines,
+            chrome: Chrome::new(self.palette),
             read,
         };
         let mut said = Layout::of(&way);
@@ -732,6 +743,11 @@ impl Pen<'_> {
         }
         layout
     }
+}
+
+/// What a row is called where it is not the one that says its text.
+fn called(row: &BrowserRow) -> &str {
+    row.name.as_ref().unwrap_or(&row.text)
 }
 
 /// The colour of what belongs to another level. No other words on a page have it.

@@ -161,6 +161,7 @@ impl BrowserSource for Source {
         match text {
             "peek" => vec![PEEK],
             "line 30" => vec![BUILD],
+            "its" => vec![2, 5],
             _ => vec![TEST, PEEK, 99],
         }
     }
@@ -666,6 +667,99 @@ fn what_the_reviewer_was_sent_comes_after_what_the_model_was() {
     }
 }
 
+/// Two rows that hold others, listed the newest first, with one view that has no name.
+fn nameless() -> sdk::Browser {
+    let row = |text: &str| BrowserRow::new(text, BrowserCell::default(), vec![0]);
+    let rows = vec![
+        row("Two"),
+        row("Added")
+            .with_kind(BrowserRowKind::Head)
+            .with_within(Some(0)),
+        row("Its change").with_under(Some(1)).with_within(Some(0)),
+        row("One"),
+        row("Fixed")
+            .with_kind(BrowserRowKind::Head)
+            .with_within(Some(3)),
+        row("Its repair").with_under(Some(4)).with_within(Some(3)),
+    ];
+    sdk::Browser::new(vec![BrowserView::new("", Vec::new())], Vec::new(), rows)
+}
+
+/// One view with no name takes no line until something is looked for, and a page with
+/// neither other views nor records teaches no key for them.
+#[test]
+fn a_view_with_no_name_has_no_line() {
+    let mut desk = Desk::of(nameless(), 120, 24);
+    let hints = desk.browser.hints();
+    let keys: Vec<_> = hints.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(keys, ["↑↓", "Enter", "/", "Esc"]);
+    assert!(desk.screen()[3].contains("Two"), "{:?}", desk.screen());
+    desk.types("r");
+    assert_eq!(desk.browser.sheet(), Sheet::Details);
+    desk.types("/");
+    assert!(desk.screen()[3].contains("/ ▏"), "{:?}", desk.screen());
+}
+
+/// Going into a row that has no row for the whole of it starts on the first thing in it,
+/// and the start of the path leads back out.
+#[test]
+fn going_in_starts_past_the_heading() {
+    let mut desk = Desk::of(nameless(), 120, 24);
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Enter);
+    assert_eq!(desk.browser.at, 5);
+    assert_eq!(desk.path(), "Inspect › One › Fixed › Its repair");
+    desk.click("Inspect ›");
+    assert_eq!((desk.browser.within, desk.browser.at), (None, 3));
+}
+
+/// A search goes to the next row that says it, and leaving it goes to the row that holds
+/// what it was on.
+#[test]
+fn a_search_stays_near() {
+    let mut desk = Desk::of(nameless(), 120, 24);
+    desk.browser.typing = true;
+    let asks = desk.browser.paste("its");
+    desk.answers(asks);
+    assert_eq!(desk.browser.at, 2);
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Down);
+    assert_eq!(desk.browser.at, 5);
+    desk.press(KeyCode::Esc);
+    assert_eq!(desk.browser.at, 3);
+}
+
+/// Markdown is laid out as a reply is, in the colours of one, and what a terminal would act
+/// on is spelled out.
+#[test]
+fn markdown_is_drawn_as_a_reply_is() {
+    let turned = HashSet::new();
+    let chrome = crate::markdown::Chrome::new(palette());
+    let part = PagePart::markdown("Run `servo -r` to\ncome back\u{1b}[2J");
+    let read = Read::of(vec![part]);
+    let way = lay::Way {
+        width: 20,
+        all: false,
+        turned: &turned,
+        lines: false,
+        chrome,
+        read: &read,
+    };
+    let lines = Layout::of(&way).lines;
+    let said: Vec<String> = lines
+        .iter()
+        .map(|line| line.iter().map(|(text, _)| text.as_str()).collect())
+        .collect();
+    assert_eq!(said, ["Run servo -r to come", "back\\u{1b}[2J"]);
+    let drawn = |text: &str| {
+        let mut all = lines.iter().flatten();
+        all.find(|(said, _)| said.contains(text))
+            .and_then(|(_, ink)| ink.drawn)
+    };
+    assert_eq!(drawn("servo").and_then(|style| style.fg), chrome.accent.fg);
+    assert_eq!(drawn("come").and_then(|style| style.fg), chrome.prose.fg);
+}
+
 /// A window with no room for both has the list alone, and what is behind a row in its
 /// place when it is opened.
 #[test]
@@ -771,6 +865,7 @@ fn laid(parts: &[PagePart], width: usize) -> Vec<String> {
         all: false,
         turned: &turned,
         lines: false,
+        chrome: crate::markdown::Chrome::default(),
         read: &read,
     };
     let lines = Layout::of(&way).lines;
@@ -980,6 +1075,7 @@ fn a_heading_stands_apart_from_what_it_heads() {
         all: false,
         turned: &turned,
         lines: false,
+        chrome: crate::markdown::Chrome::default(),
         read: &read,
     };
     let lines = Layout::of(&way).lines;
@@ -1115,6 +1211,18 @@ fn a_label_is_no_stop() {
     desk.types("/make");
     desk.shows(&["/ make", "Runs"]);
     desk.hides("Refused");
+}
+
+/// Rows that stand under labels inside others say whose they are when a search shows them
+/// side by side.
+#[test]
+fn a_row_that_is_found_under_a_label_says_whose_it_is() {
+    let mut page = rules();
+    page.rows[2].within = Some(5);
+    page.rows[3].within = Some(5);
+    let mut desk = Desk::of(page, 140, 24);
+    desk.types("/make");
+    desk.shows(&["Reviews: make"]);
 }
 
 /// The keys of the row come before those of the page, both before the page's own letters,

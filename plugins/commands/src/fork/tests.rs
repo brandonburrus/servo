@@ -272,9 +272,8 @@ async fn choosing(
         fork_start: start,
         ..Manager::opening(&[])
     });
-    let surface = Said::over(manager.clone());
-    let acts = takes.map(|row| ("fork", row));
-    surface.acts.lock().expect("not poisoned").extend(acts);
+    let acts = [takes.map(|row| ("fork", row))];
+    let surface = Said::over(manager.clone()).acting(&acts);
     let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
     command
@@ -310,7 +309,7 @@ async fn a_fork_asks_which_files_it_gets_when_they_changed() {
         let (surface, asked) = choosing("1", start.clone(), row).await;
         assert_eq!(asked, files, "{row:?}");
         assert_eq!(surface.switched().is_empty(), files.is_empty(), "{row:?}");
-        let up = surface.up.lock().expect("not poisoned");
+        let up = surface.shown();
         let (title, rows, read) = shown(&up[0]);
         assert_eq!(title, "Fork from turn 1");
         assert_eq!(rows, ["Files as of turn 1", "Files as they are now"]);
@@ -333,7 +332,7 @@ async fn files_that_are_not_known_are_not_offered() {
     let start = ForkStart::new(1).with_unknown(Some("they were removed".to_owned()));
     let (surface, asked) = choosing("1", start, Some("now")).await;
     assert_eq!(asked, [Some(ForkFiles::Now)]);
-    let up = surface.up.lock().expect("not poisoned");
+    let up = surface.shown();
     let (_, rows, read) = shown(&up[0]);
     assert_eq!(rows, ["Files as they are now"]);
     assert_eq!(
@@ -371,7 +370,7 @@ async fn files_named_on_the_line_are_not_asked_about() {
     ] {
         let (surface, asked) = choosing(args, start.clone(), None).await;
         assert_eq!(asked, [Some(files)], "{args}");
-        assert!(surface.up.lock().expect("not poisoned").is_empty());
+        assert!(surface.shown().is_empty());
     }
 }
 

@@ -70,13 +70,9 @@ async fn take(
     answers: &[usize],
 ) -> (Arc<Manager>, Said, Result<()>) {
     let manager = Arc::new(manager);
-    let surface = Said::over(manager.clone());
-    surface.acts.lock().expect("not poisoned").extend(acts);
-    surface
-        .answers
-        .lock()
-        .expect("not poisoned")
-        .extend(answers);
+    let acts: Vec<_> = acts.iter().copied().map(Some).collect();
+    let answers = answers.iter().copied().map(PageAnswer::Chosen).collect();
+    let surface = Said::over(manager.clone()).acting(&acts).answering(answers);
     let args = format!("take {args}");
     let ran = super::super::Fork.run(&args, &surface, Fake::ready()).await;
     (manager, surface, ran)
@@ -91,7 +87,7 @@ async fn changes_are_looked_at_and_then_taken() {
     let (manager, surface, ran) = take(world, "", &acts, &[]).await;
     ran.expect("it was taken");
 
-    let up = surface.up.lock().expect("not poisoned");
+    let up = surface.shown();
     let (title, rows, _) = shown(&up[0]);
     assert_eq!(title, "Take from a fork");
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -160,7 +156,7 @@ async fn a_fork_can_be_named() {
         let (manager, surface, ran) = take(world(changes), name, &[], &[]).await;
         ran.expect("it is no error");
         assert_eq!(surface.said(), Vec::from_iter(said), "{name}");
-        let up = surface.up.lock().expect("not poisoned").len();
+        let up = surface.shown().len();
         assert_eq!(up, usize::from(said.is_none()), "{name}");
         assert!(manager.taken.lock().expect("not poisoned").is_empty());
         assert!(!surface.heard_done(), "{name}");
@@ -224,10 +220,8 @@ async fn a_fork_that_works_is_asked_about() {
         let (manager, surface, ran) = take(world, "fork-1", &[(TAKE, "/")], &[answer]).await;
         ran.expect("it is no error");
         assert_eq!(manager.taken.lock().expect("not poisoned").len(), taken);
-        assert_eq!(
-            *surface.told.lock().expect("not poisoned"),
-            ["Take the changes while the fork is working?"]
-        );
+        let asked: Vec<String> = surface.asked().into_iter().map(|it| it.title).collect();
+        assert_eq!(asked, ["Take the changes while the fork is working?"]);
     }
 }
 
@@ -243,10 +237,7 @@ async fn changes_that_moved_on_are_shown_anew() {
     let acts = [(TAKE, "/"), (TAKE, "/")];
     let (manager, surface, ran) = take(manager, "fork-1", &acts, &[]).await;
     ran.expect("it was taken");
-    assert_eq!(
-        *surface.told.lock().expect("not poisoned"),
-        ["the files changed"]
-    );
+    assert_eq!(surface.told(), ["the files changed"]);
     assert_eq!(
         *manager.taken.lock().expect("not poisoned"),
         [(SessionId::new("fork-1"), "new".to_owned())]

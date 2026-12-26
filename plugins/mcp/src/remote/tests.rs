@@ -1,5 +1,6 @@
 use std::net::Ipv4Addr;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use axum::Router;
@@ -173,7 +174,7 @@ fn request<'a>(
         secrets,
         project_root: None,
         lock_dir: None,
-        stale: Arc::new(AtomicBool::new(false)),
+        stale: Arc::<Stale>::default(),
         elicitation: Arc::new(ElicitationBridge::default()),
     }
 }

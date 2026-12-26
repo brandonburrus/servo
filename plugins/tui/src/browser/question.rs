@@ -21,6 +21,7 @@ use super::lay::{Layout, Read, Way};
 use crate::app::Standing;
 use crate::keymap::{By, Context, Keymap};
 use crate::list::{self, GAP, cells, fit};
+use crate::markdown::Chrome;
 use crate::pager::one_line;
 use crate::palette_style::PaletteStyle;
 
@@ -402,6 +403,7 @@ impl Question {
                 all: false,
                 turned: &Default::default(),
                 lines: false,
+                chrome: Chrome::new(palette),
                 read,
             };
             let mut lines: Vec<_> = Layout::of(&way)
@@ -409,9 +411,10 @@ impl Question {
                 .into_iter()
                 .map(|strip| {
                     let spans = strip.into_iter().map(|(text, how)| {
-                        let style = match how.bold {
-                            true => ink(how.role).add_modifier(Modifier::BOLD),
-                            false => ink(how.role),
+                        let style = match (how.drawn, how.bold) {
+                            (Some(drawn), _) => drawn,
+                            (None, true) => ink(how.role).add_modifier(Modifier::BOLD),
+                            (None, false) => ink(how.role),
                         };
                         Span::styled(text, style)
                     });

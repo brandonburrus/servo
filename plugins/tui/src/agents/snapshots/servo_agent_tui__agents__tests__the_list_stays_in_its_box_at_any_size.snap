@@ -1,0 +1,18 @@
+---
+source: plugins/tui/src/agents/tests.rs
+expression: "surface.frame(48, 14)"
+---
+~/src/servo ⤷ main
+╭ Agents ──────────────────────────────────────╮
+│ Agents › reviewer                            │
+│ Running                                      │
+│ ◆ reviewer                                1m │
+│ ◇   tokens                                1s │
+│                                              │
+│ Ended                                        │
+│ ✗ docs                                    1h │
+│ ✓ lexer                                   1m │
+│                                              │
+│                                              │
+╰────────────────────────────────────── 1 of 4 ╯
+a/model    Enter Open  x Stop  / Find  Esc Close

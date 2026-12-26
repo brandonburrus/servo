@@ -1,5 +1,7 @@
 //! Drawing changed lines, for every screen that shows them.
 
+use std::ops::RangeInclusive;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -111,34 +113,55 @@ pub(crate) struct Window {
     pub(crate) width: usize,
 }
 
-/// The rows of `lines` in `window`, with the cursor on the row `on`.
+/// What is written under a line, in as many rows as that takes.
+pub(crate) struct Note {
+    pub(crate) row: usize,
+    pub(crate) rows: Vec<Drawn>,
+}
+
+/// The rows of `lines` in `window`, with each of `notes` under its line and with the
+/// lines `on` selected.
 pub(crate) fn drawn_lines(
     lines: &Lines,
+    notes: Vec<Note>,
     window: &Window,
-    on: Option<usize>,
+    on: Option<RangeInclusive<usize>>,
     tint: bool,
     palette: &Palette,
 ) -> Vec<Drawn> {
     let &Window { from, room, width } = window;
     let cells = lines.room(width);
+    let mut notes = notes.into_iter().peekable();
     let (mut row, mut skipped) = lines.starts(cells, |starts| {
+        // The rows of the notes that end above what is in view.
+        let mut above = 0;
+        while let Some(note) =
+            notes.next_if(|note| starts[note.row + 1] + above + note.rows.len() <= from)
+        {
+            above += note.rows.len();
+        }
+        let from = from - above;
         let row = starts
             .partition_point(|start| *start <= from)
             .saturating_sub(1);
-        (row, from - starts.get(row).copied().unwrap_or(0))
+        let row = notes.peek().map_or(row, |note| row.min(note.row));
+        (row, from - starts[row])
     });
     let mut drawn = Vec::with_capacity(room);
     while drawn.len() < room
         && let Some(each) = lines.rows.get(row)
     {
-        match each {
-            Row::Gap(under) => drawn.push(gap(under, lines.digits, width, palette)),
-            Row::Line(line) => drawn.extend(
-                line_rows(line, lines.digits, cells, on == Some(row), tint, palette)
-                    .into_iter()
-                    .skip(skipped),
-            ),
+        let mut rows = match each {
+            Row::Gap(under) => vec![gap(under, lines.digits, width, palette)],
+            Row::Line(line) => {
+                let on = on.as_ref().is_some_and(|on| on.contains(&row));
+                line_rows(line, lines.digits, cells, on, tint, palette)
+            }
+        };
+        while let Some(note) = notes.next_if(|note| note.row == row) {
+            rows.extend(note.rows);
         }
+        drawn.extend(rows.into_iter().skip(skipped));
         skipped = 0;
         row += 1;
     }
