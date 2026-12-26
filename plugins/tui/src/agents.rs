@@ -130,8 +130,9 @@ pub(crate) struct Screen {
     /// them is where the cursor goes.
     before_start: Option<Vec<String>>,
     /// How many of the next lists still open on their first row. A session in a process of
-    /// its own can answer the first time with a list from before the newest agent. Zero
-    /// from the first key on.
+    /// its own can answer the first two times with a list from before the newest agent: it
+    /// lists them as often as this asks, and says so a moment later. Zero from the first
+    /// key on.
     opening: u8,
     opened: Option<Opened>,
     notice: Option<Notice>,
@@ -164,7 +165,7 @@ impl Screen {
             listed,
             asking: None,
             before_start: None,
-            opening: 2,
+            opening: 3,
             opened: None,
             notice: None,
             now_ms: now_ms(),
