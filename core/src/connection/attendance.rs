@@ -27,6 +27,8 @@ pub enum Left {
 pub struct Attendance {
     /// How many clients are a person's screen.
     pub surfaces: usize,
+    /// How many only look at the session from somewhere else, which is not being there.
+    pub previews: usize,
     /// How many have not said yet what they are.
     pub arriving: usize,
     /// How many slash commands are at work, whether or not their client is still there.
@@ -60,6 +62,10 @@ impl Register {
 
     pub(super) fn arrives(&self) -> Counted {
         self.count(|now| &mut now.arriving)
+    }
+
+    pub(super) fn previews(&self) -> Counted {
+        self.count(|now| &mut now.previews)
     }
 
     pub(super) fn runs_command(&self) -> Counted {

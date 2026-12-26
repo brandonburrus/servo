@@ -75,9 +75,9 @@ servo session stop <id>... | --all
 - **`/detach`** leaves at once and prints `Detached. Come back with: servo session resume <id>`. The
   session goes on. Only what was sent and has not reached the session yet is waited for, at most 5
   seconds. A line that still waits in the terminal is kept in its input history, and the way out says so.
-- **Another session in the same terminal**, which `/new`, `/resume`, `/fork`, and `/worktree new` open, leaves the
+- **Another session in the same terminal**, which `/new`, `/sessions`, `/fork`, and `/worktree new` open, leaves the
   one on screen as `/detach` does, without a question and also during a turn. The new one says in a line what
-  was left: `Rate limiter goes on: 1 turn, 1 job. /resume <id> goes back to it.`, or `Rate limiter is not done
+  was left: `Rate limiter goes on: 1 turn, 1 job. /sessions shows it.`, or `Rate limiter is not done
   yet.` when there is nothing to count. One at rest is `The previous session is <id>; /resume <id> opens it
   again.` The way back is left out when the command said it. One that was never
   [used](#what-counts-as-running) ends and is not named.
@@ -97,7 +97,7 @@ servo session stop <id>... | --all
   more than was asked for. All but `-c` and `--simple`, which are config of the whole terminal, are for the
   first session that opens. A later one that runs already warns that those two change nothing in it.
 - **`/new` starts in the folder of the session on screen**, not in the one the terminal was opened in.
-- *Later* (`F139`): **[`/sessions`](sessions-screen.md)** shows every running session and this project's
+- **[`/sessions`](sessions-screen.md)** shows every running session and this project's
   saved ones, and switches to the chosen one by the same rules.
 - **`servo session ls`** has a STATUS column. A running session is `working`, `needs you`, or
   `idle`. A saved one keeps `interrupted` or `error` when its last turn ended that way, and is blank
@@ -435,8 +435,8 @@ messages back and [older ones are loaded](surfaces.md#a-long-session) as the per
 Commands such as `/model`, `/config`, `/permissions`, `/inspect`, and `/reload` act on the session.
 A host that serves the desktop app must not link the terminal, so they are in a plugin of their own,
 `servo-agent-plugin-commands`. The terminal keeps
-those that act on it alone: `/quit`, `/new`, `/resume`, `/help`, `/copy`, `/theme`,
-`/keybinds`, `/changelog`, `/detach`, and the planned `/sessions`. A command says which side it is
+those that act on it alone: `/quit`, `/new`, `/sessions`, `/help`, `/copy`, `/theme`,
+`/keybinds`, `/changelog`, and `/detach`. A command says which side it is
 for when it registers (`SlashCommandOptions::for_surface`), and the host is
 the default. A plugin that needs the owner's own machine, such as [voice](voice.md), is loaded by the
 terminal instead of the host. It has the settings of when the terminal started, since a `/reload` is the

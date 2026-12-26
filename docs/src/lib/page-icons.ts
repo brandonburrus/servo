@@ -83,7 +83,6 @@ export const pageIcons: Record<string, IconName> = {
   'reference/configuration/themes': 'palette',
   'reference/slash-commands': 'laptop-minimal-check',
   'reference/slash-commands/new': 'circle-fading-plus',
-  'reference/slash-commands/resume': 'history',
   'reference/slash-commands/fork': 'split',
   'reference/slash-commands/rename': 'square-pen',
   'reference/slash-commands/sessions': 'message-circle-code',

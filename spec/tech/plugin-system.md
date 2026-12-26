@@ -1195,7 +1195,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | Plugin id | Crate | Contributes |
 |---|---|---|
 | `core` (not disableable) | servo-agent-core | `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` providers, `LocalExecutorFactory` (`none` executor), `core.base` + `core.index` prompt, identity context view, `ask-user` command (owner-only; absent from headless and child sessions) |
-| `tui` | servo-agent-tui | `tui` frontend (owner-capable, with the model question box), the slash commands that act on it (`/new`, `/resume`, `/copy`, `/theme`, `/keybinds`, `/changelog`, `/help`, `/quit`), built-in `background-jobs` prompt adornment |
+| `tui` | servo-agent-tui | `tui` frontend (owner-capable, with the model question box), the slash commands that act on it (`/new`, `/sessions`, `/copy`, `/theme`, `/keybinds`, `/changelog`, `/help`, `/quit`), built-in `background-jobs` prompt adornment |
 | `commands` | servo-agent-plugin-commands | The slash commands that act on a session (`/fork`, `/rename`, `/sessions keep`, `/storage`, `/model`, `/effort`, `/system-prompt`, `/inspect`, `/plugin`, `/permissions`, `/sandbox`, `/config`, `/reload`), so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `/jobs`, `SessionStart`/`SessionEnd` bookkeeping, per-job metadata under `plugins/jobs/`; core owns the supervised process, guard, and log |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks, `keychain` live status |
