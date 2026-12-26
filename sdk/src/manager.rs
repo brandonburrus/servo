@@ -15,8 +15,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::admin::{
-    ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
-    ThemeList,
+    ConfigChange, ConfigEntry, ConfigSetting, PluginListing, PluginToggle, SettingEdit,
+    SettingEditReport, ThemeList,
 };
 use crate::attachment::Attachment;
 use crate::attention::Notifications;
@@ -33,7 +33,7 @@ use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::Theme;
 use crate::warning::Warning;
-use crate::{EndReason, Result};
+use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
 
 /// A session that was opened, and anything worth saying about how.
@@ -918,6 +918,16 @@ pub trait SessionSurfaces: Send + Sync + 'static {
 pub trait PluginAdmin: Send + Sync + 'static {
     /// Every plugin this build links, with its state and contributions.
     async fn plugins(&self) -> Result<Vec<PluginListing>>;
+    /// The same list for one session: with the config of the folder it works in, and with
+    /// [`PluginListing::needed`] for each plugin it cannot do without. The default knows of
+    /// no session.
+    async fn plugins_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<PluginListing>> {
+        let _ = session;
+        self.plugins().await
+    }
     /// Enable or disable one installed plugin for the user config and report the
     /// rebuilt contributions.
     async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
@@ -964,6 +974,21 @@ pub trait ThemeAdmin: Send + Sync + 'static {
 pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
     /// Every leaf the user config file holds, sorted by key.
     async fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    /// Every setting this build reads, sorted by key, with what the user config sets it to
+    /// and what wins over that in the session's folder.
+    ///
+    /// `<plugin>.disabled` is left out unless the file sets it, because
+    /// [`PluginAdmin`] turns plugins on and off. The default refuses, for a host that
+    /// cannot describe its settings.
+    async fn config_settings(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<ConfigSetting>> {
+        let _ = session;
+        Err(Error::Invalid(
+            "this host cannot describe its settings".to_owned(),
+        ))
+    }
     /// The value the user config file holds at `key`, or `None` when it sets
     /// nothing there. A key this build does not read is refused.
     async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;

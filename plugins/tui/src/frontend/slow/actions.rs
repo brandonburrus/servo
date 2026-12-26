@@ -258,13 +258,17 @@ async fn stopping_an_agent_does_not_hold_the_surface() {
     desk.sends("/agents");
     desk.shows("scout").await;
     desk.press(KeyCode::Char('x'));
+    desk.shows("Stop scout?").await;
+    desk.press(KeyCode::Down);
     desk.press(KeyCode::Enter);
-    desk.shows("Stopping agent 1").await;
+    desk.shows("Stopping scout").await;
+    desk.press(KeyCode::Enter);
+    desk.shows("the task of scout").await;
     desk.press(KeyCode::Enter);
     desk.stays_up("an agent that does not stop").await;
 
     scout.stops.send_replace(true);
-    desk.shows("Agent 1 was stopped").await;
+    desk.shows("Stopped scout").await;
 }
 
 #[tokio::test(start_paused = true)]

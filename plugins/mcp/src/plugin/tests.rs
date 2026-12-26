@@ -185,7 +185,7 @@ fn the_manifest_names_the_plugin_mcp_at_the_current_api_version() {
 
     assert_eq!(manifest.id, "mcp");
     assert_eq!(manifest.api_version, API_VERSION);
-    assert!(manifest.description.contains("mcp-<server>"));
+    assert_eq!(manifest.description, "Connects MCP servers.");
 }
 
 #[test]

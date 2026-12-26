@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
@@ -20,7 +22,9 @@ use servo_agent_sdk::{
 };
 use tokio::sync::{mpsc, watch};
 
+use crate::app::App;
 use crate::queue::fake::FakeQueue;
+use crate::view::{self, Settled, View};
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().expect("the record is not poisoned")
@@ -45,6 +49,24 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
             queue_id: None,
         },
     )
+}
+
+/// The whole surface as it is drawn.
+pub(crate) fn frame(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+    let mut settled = Settled::default();
+    terminal
+        .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
+        .expect("the frame renders");
+    app.settle(settled);
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+            row.trim_end().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// An agent in `state`, `depth` below the session.

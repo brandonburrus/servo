@@ -60,8 +60,8 @@ secret store a provider reads its key from. It also refuses `enable` and
 `disable` inside commands the model runs, so the model cannot change the
 installed set on its own.
 
-The terminal interface offers the same operations as `/plugin`, and `/reload`
-starts the session again with the new set.
+Inside a session, `/plugin` shows what each plugin does and turns it on or off.
+The session uses the new set at once, or when the running turn ends.
 
 Turning off `commands` also removes `/plugin` and `/config`. To bring them back,
 run `servo plugin enable commands` in your shell, then start a new session.

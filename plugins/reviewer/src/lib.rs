@@ -31,7 +31,7 @@ impl Plugin for ReviewerPlugin {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Command review: what a model is asked about a command in permission mode auto",
+            "The model that reviews commands in auto mode.",
         )
     }
 

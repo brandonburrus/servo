@@ -7,10 +7,11 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, PagePart, Sheet};
+use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
-use super::lay::{self, Act, Ink, Layout, Strip, Way};
-use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
+use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way};
+use super::{Browser, Raw, Sent, Shape, Spot, Zone};
+use crate::changed::draw::{Window, drawn_lines};
 use crate::list::{GAP, cells, fit, seam};
 use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
@@ -31,7 +32,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     let width = area.width as usize;
     let height = area.height as usize;
     let inner = width.saturating_sub(4);
-    let narrow = width < BESIDE;
+    let narrow = browser.at_width(area.width);
     let mut spots = Vec::new();
     let left = area.x + 2;
 
@@ -209,10 +210,7 @@ impl Pen<'_> {
             rows.iter()
                 .position(|row| row.kind == BrowserRowKind::Whole && row.within == level)
         };
-        let named = |row: usize| {
-            let row = &rows[row];
-            row.name.clone().unwrap_or_else(|| row.text.clone())
-        };
+        let named = |row: usize| called(&rows[row]).to_owned();
         // The words, the row they lead to, and how short they may get.
         let under = browser.trail.iter();
         let mut path: Vec<(String, Option<usize>, usize)> =
@@ -234,7 +232,12 @@ impl Pen<'_> {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
         if let Some(row) = row {
-            path.push((row.text.clone(), Some(browser.at), SHORT));
+            // One that stands for a level is what that level is called one step before.
+            let text = match row.kind {
+                BrowserRowKind::Whole => &row.text,
+                _ => called(row),
+            };
+            path.push((text.trim_start().to_owned(), Some(browser.at), SHORT));
         }
         if let Some(sent) = browser.sent {
             let whom = match sent {
@@ -523,7 +526,7 @@ impl Pen<'_> {
             && let Some(level) = row.within
         {
             let whose = &browser.page.rows[level];
-            let whose = fit(&format!("{}: ", whose.text), room / 2);
+            let whose = fit(&format!("{}: ", called(whose)), room / 2);
             room -= cells(&whose);
             line.push(self.span(whose, whose_tone()));
         }
@@ -597,13 +600,20 @@ impl Pen<'_> {
             return (Vec::new(), 0);
         };
         let furthest = layout.lines.len().saturating_sub(room);
-        if browser.parts().is_some() && browser.seek.replace(false) {
+        if browser.read().is_some() && browser.seek.replace(false) {
             let find = browser.find.to_lowercase();
             let says = |line: &Strip| {
                 line.iter()
                     .any(|(text, _)| text.to_lowercase().contains(&find))
             };
-            let at = layout.lines.iter().position(says);
+            let changed = layout.changed.iter().filter_map(|changed| {
+                let lines = changed.body.lines()?;
+                let row = lines.saying(&find)?;
+                let within = lines.starts(lines.room(changed.width), |starts| starts[row]);
+                Some(changed.lines.start + within)
+            });
+            let at = layout.lines.iter().position(says).into_iter();
+            let at = at.chain(changed).min();
             if let Some(at) = at.filter(|at| !find.is_empty() && at + 2 >= room) {
                 browser.scroll.set(at.saturating_sub(4));
             }
@@ -622,10 +632,39 @@ impl Pen<'_> {
             for (text, ink) in line {
                 spans.extend(self.lit(text, self.inked(*ink)));
             }
+            let changed = layout
+                .changed
+                .iter()
+                .find(|changed| changed.lines.contains(&at));
+            if let Some(changed) = changed {
+                spans.extend(self.changed_line(changed, at));
+            }
             let on = target.is_some() && target == browser.focus && browser.open;
             drawn.push(self.filled(spans, width, on));
         }
         (drawn, layout.lines.len())
+    }
+
+    /// The line `at` of the layout, one of a file's changed lines.
+    fn changed_line(&self, changed: &Changed, at: usize) -> Vec<Span<'static>> {
+        let Some(lines) = changed.body.lines() else {
+            return Vec::new();
+        };
+        let window = Window {
+            from: at - changed.lines.start,
+            room: 1,
+            width: changed.width,
+        };
+        let drawn = drawn_lines(lines, &window, None, self.browser.tint, self.palette);
+        let Some(row) = drawn.into_iter().next() else {
+            return Vec::new();
+        };
+        let taken: usize = row.spans.iter().map(Span::width).sum();
+        let rest = Span::raw(" ".repeat(changed.width.saturating_sub(taken)));
+        let spans = row.spans.into_iter().chain([rest]);
+        spans
+            .flat_map(|span| self.lit(&span.content, row.fill.patch(span.style)))
+            .collect()
     }
 
     fn inked(&self, ink: Ink) -> Style {
@@ -644,19 +683,15 @@ impl Pen<'_> {
         let browser = self.browser;
         let mut layout = Layout::default();
         let Some(row) = browser.row(browser.at) else {
-            let nothing = [PagePart::note("There is nothing here")];
-            let says = match browser.page.empty.is_empty() {
-                true => &nothing,
-                false => browser.page.empty.as_slice(),
-            };
             let way = Way {
                 width,
                 all: false,
                 turned: &browser.turned,
                 lines: false,
                 chrome: Chrome::new(self.palette),
+                read: &browser.empty,
             };
-            return Layout::of(says, &way);
+            return Layout::of(&way);
         };
         let faint = lay::ink(Role::Faint);
         let title = row.title.as_ref().unwrap_or(&row.text);
@@ -670,13 +705,13 @@ impl Pen<'_> {
         if row.within != browser.within
             && let Some(level) = row.within
         {
-            let text = format!("In {}. Go into it ›", browser.page.rows[level].text);
+            let text = format!("In {}. Go into it ›", called(&browser.page.rows[level]));
             layout.target(Act::Into);
             let tone = lay::ink(whose_tone());
             layout.push(vec![(fit(&text, width), tone)]);
         }
         layout.push(Vec::new());
-        let Some(parts) = browser.parts() else {
+        let Some(read) = browser.read() else {
             return layout;
         };
         let way = Way {
@@ -685,17 +720,27 @@ impl Pen<'_> {
             turned: &browser.turned,
             lines: browser.raw == Raw::Lines,
             chrome: Chrome::new(self.palette),
+            read,
         };
-        let mut said = Layout::of(parts, &way);
+        let mut said = Layout::of(&way);
         // The title has the line over a heading that comes first.
         let from = layout.lines.len();
         layout.lines.append(&mut said.lines);
+        for mut changed in said.changed {
+            changed.lines = changed.lines.start + from..changed.lines.end + from;
+            layout.changed.push(changed);
+        }
         for mut target in said.targets {
             target.line += from;
             layout.targets.push(target);
         }
         layout
     }
+}
+
+/// What a row is called where it is not the one that says its text.
+fn called(row: &BrowserRow) -> &str {
+    row.name.as_ref().unwrap_or(&row.text)
 }
 
 /// The colour of what belongs to another level. No other words on a page have it.

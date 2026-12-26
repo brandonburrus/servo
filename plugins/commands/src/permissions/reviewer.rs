@@ -537,6 +537,7 @@ fn alert(text: String) -> PagePart {
         text,
         note: None,
         tone: Role::Steer,
+        counts: None,
     }
 }
 

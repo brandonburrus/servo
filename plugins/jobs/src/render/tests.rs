@@ -5,6 +5,7 @@ fn listed(record: Record) -> Listed {
     Listed {
         record,
         log_bytes: 42,
+        log: None,
     }
 }
 
@@ -120,10 +121,8 @@ fn markdown_rows_escape_pipes_and_render_markers() {
     job.unverified = Some("why".to_owned());
     let row = Row::from_listed(&listed(job), 10_000, &|s| s.to_owned());
     let line = row.markdown_row();
-    assert!(
-        line.contains("| `1` | a\\|b | unverified: why | command | 0s | 42 bytes | truncated |")
-    );
-    assert!(MARKDOWN_HEADER.contains("| ID | Name | Status | Kind | Age | Log | Notes |"));
+    assert!(line.contains("| `1` | a\\|b | unverified: why | 0s | 42 bytes | truncated |"));
+    assert!(MARKDOWN_HEADER.contains("| ID | Name | Status | Age | Log | Notes |"));
 }
 
 #[test]
@@ -133,7 +132,7 @@ fn an_agent_row_has_its_label_kind_and_state_and_no_log() {
     assert_eq!(row.plain_line(), "3\tparser\trunning\tagent\t12s");
     assert_eq!(
         row.markdown_row(),
-        "| `3` | parser | running | agent | 12s | - | - |"
+        "| `3` | parser | running | 12s | - | - |"
     );
 
     let marked = agent.with_note(Some("read-only (not enforced)".to_owned()));
