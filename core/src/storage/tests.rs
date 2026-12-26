@@ -778,7 +778,7 @@ fn an_archived_session_is_out_of_sight_with_its_agents_until_it_is_used() {
     home.store.rename(&top, "another name").expect("a name");
     assert_eq!(archived(&home), both);
     goes_on(&home, &top, SystemTime::now() + DAY);
-    assert_eq!(archived(&home), [other.clone()]);
+    assert_eq!(archived(&home), std::slice::from_ref(&other));
     assert_eq!(latest().expect("it is back"), top);
     assert!(!archive(&home.store, &top, false).expect("it is back already"));
 
@@ -796,7 +796,7 @@ fn an_agent_that_is_gone_on_with_by_itself_is_in_sight_again() {
     let agent = home.agent(2, &top);
     archive(&home.store, &top, true).expect("archived");
     goes_on(&home, &agent, SystemTime::now() + DAY);
-    assert_eq!(archived(&home), [top.clone()]);
+    assert_eq!(archived(&home), std::slice::from_ref(&top));
     // An agent can be listed without its session, when that is of another folder.
     let listed = home.store.list(None).expect("a listing").entries;
     let agents: Vec<_> = listed.into_iter().filter(|meta| meta.id == agent).collect();

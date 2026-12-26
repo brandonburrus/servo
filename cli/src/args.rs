@@ -373,6 +373,18 @@ pub(crate) struct SearchArgs {
     pub(crate) json: bool,
 }
 
+/// What `servo session export` writes down, and where.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ExportArgs {
+    pub(crate) id: String,
+    /// `--out`: a file that is not there yet, instead of standard output.
+    pub(crate) out: Option<PathBuf>,
+    /// `--json`: the log instead of Markdown.
+    pub(crate) json: bool,
+    /// `--thinking`: Markdown with what the model thought.
+    pub(crate) thinking: bool,
+}
+
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
@@ -383,6 +395,8 @@ pub(crate) enum SessionArgs {
         id: String,
         off: bool,
     },
+    /// Write a session down for somebody else.
+    Export(ExportArgs),
     /// Put sessions out of sight, or bring them back.
     Archive {
         ids: Vec<String>,
@@ -794,6 +808,7 @@ pub(crate) enum HelpTopic {
     SessionRename,
     SessionMove,
     SessionKeep,
+    SessionExport,
     SessionArchive,
     SessionUnarchive,
     SessionInspect,
@@ -2624,6 +2639,42 @@ pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
 }
 
+/// `servo session export <id> [--out FILE] [--json] [--thinking]`.
+pub(crate) fn session_export(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut id, mut out) = (None, None);
+    let (mut json, mut thinking) = (false, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionExport)),
+            Long("json") => json = true,
+            Long("thinking") => thinking = true,
+            Long("out") => {
+                let file = PathBuf::from(line.parser.value()?);
+                if file.as_os_str().is_empty() || out.replace(file).is_some() {
+                    return Err(Fail::new(
+                        "--out takes the one file to write",
+                        "such as --out session.md",
+                    ));
+                }
+            }
+            Value(value) if id.is_none() => id = Some(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let id = id.filter(|id| !id.is_empty()).ok_or_else(|| {
+        Fail::new(
+            "session export takes the id of a session",
+            "such as servo session export 01MAN5; see servo session ls",
+        )
+    })?;
+    Ok(Command::Session(SessionArgs::Export(ExportArgs {
+        id,
+        out,
+        json,
+        thinking,
+    })))
+}
+
 /// `servo session archive <id>...`.
 pub(crate) fn session_archive(line: &mut Line<'_>) -> Result<Command, Fail> {
     archives(line, true)
@@ -3887,6 +3938,7 @@ Sub-commands:
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
+  export <id>        Write a session down as Markdown or JSON
   archive <id>...    Hide sessions from the lists until you go on in them
   unarchive <id>...  Bring archived sessions back
   keep <id> [--off]  Never remove this session's files to free disk space
@@ -4085,6 +4137,26 @@ Arguments:
 
 Options:
   --off    Stop keeping it
+";
+
+pub(crate) const SESSION_EXPORT_HELP: &str = "\
+Usage: servo session export <id> [options]
+
+Write a session down as Markdown, for reading and sharing: what you typed, what the
+model replied, and the commands that ran with the output the model saw. Files that
+came with a message are named only. A running session is written as far as it has come.
+
+Arguments:
+  <id>          A session id, or enough of one to name it
+
+Options:
+  --out <file>  Write a file that only you can read, instead of standard output. A
+                file that exists is never overwritten
+  --json        Write the session's log instead, one JSON event on each line
+  --thinking    Include what the model thought, which --json always does
+
+Secrets Servo knows are removed. Others can still be in it, so read it before you
+share it.
 ";
 
 pub(crate) const SESSION_ARCHIVE_HELP: &str = "\

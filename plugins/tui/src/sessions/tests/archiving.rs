@@ -88,9 +88,21 @@ async fn what_was_refused_says_why() {
     for (label, said) in [
         ("Archive", "It was not archived: it is open"),
         ("Keep its files", "That could not be changed: it is open"),
+        ("Export as Markdown", "It was not exported: it is open"),
     ] {
         surface.library.refuses("it is open");
         surface.does(label);
         surface.until(said).await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_export_says_where_it_is_and_what_can_still_be_in_it() {
+    let mut surface = Surface::over(a_day()).await;
+    goes_to(&mut surface, "new");
+    surface.does("Export as Markdown");
+    let frame = surface.until("Exported to /exports/a-title.md.").await;
+    assert!(frame.contains("can still hold secrets Servo"), "{frame}");
+    let did = surface.library.did();
+    assert!(did.contains(&"exported new page".to_owned()), "{did:?}");
 }

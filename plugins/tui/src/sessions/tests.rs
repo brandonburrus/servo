@@ -131,6 +131,7 @@ impl Surface {
             "Mark as seen" => Act::Seen,
             "Rename" => Act::Rename,
             "Keep its files" | "Stop keeping its files" => Act::Keep,
+            "Export as Markdown" => Act::Export,
             "Archive" | "Unarchive" => Act::Archive,
             _ => Act::Scope,
         };
@@ -586,15 +587,25 @@ async fn the_other_actions_are_those_that_fit_the_session() {
     let acts = |surface: &Surface| surface.screen().acts();
     assert_eq!(
         acts(&surface),
-        [Act::Stop, Act::Rename, Act::Keep, Act::Scope]
+        [Act::Stop, Act::Rename, Act::Keep, Act::Export, Act::Scope]
     );
     surface.finds("screen");
-    assert_eq!(acts(&surface), [Act::Rename, Act::Keep, Act::Scope]);
+    assert_eq!(
+        acts(&surface),
+        [Act::Rename, Act::Keep, Act::Export, Act::Scope]
+    );
     surface.ctrl('c');
     surface.finds("flaky");
     assert_eq!(
         acts(&surface),
-        [Act::Seen, Act::Rename, Act::Keep, Act::Archive, Act::Scope]
+        [
+            Act::Seen,
+            Act::Rename,
+            Act::Keep,
+            Act::Export,
+            Act::Archive,
+            Act::Scope
+        ]
     );
     surface.ctrl('c');
     surface.finds("nothing like it");

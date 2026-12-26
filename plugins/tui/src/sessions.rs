@@ -25,7 +25,7 @@ use servo_agent_sdk::{
     SessionMeta,
 };
 
-use crate::app::{App, notch, plain};
+use crate::app::{App, notch, plain, shorten};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
@@ -60,6 +60,8 @@ pub(crate) enum Ask {
         id: SessionId,
         kept: bool,
     },
+    /// Write it down as Markdown.
+    Export(SessionId),
     /// Put it out of sight, or back.
     Archive {
         id: SessionId,
@@ -132,6 +134,7 @@ enum Act {
     Rename,
     Seen,
     Keep,
+    Export,
     Archive,
 }
 
@@ -662,7 +665,7 @@ impl Screen {
             acts.push(Act::Seen);
         }
         if row.is_some() {
-            acts.extend([Act::Rename, Act::Keep]);
+            acts.extend([Act::Rename, Act::Keep, Act::Export]);
         }
         if row.is_some_and(|row| !row.runs && !self.is_current(&row.id)) {
             acts.push(Act::Archive);
@@ -688,6 +691,7 @@ impl Screen {
                 Act::Rename => ("Rename", None),
                 Act::Keep if kept => ("Stop keeping its files", None),
                 Act::Keep => ("Keep its files", None),
+                Act::Export => ("Export as Markdown", None),
                 Act::Archive if archived => ("Unarchive", None),
                 Act::Archive => ("Archive", None),
                 Act::Scope if self.everywhere => {
@@ -744,6 +748,7 @@ impl Screen {
                 let kept = !row.kept;
                 return Outcome::Ask(Ask::Keep { id, kept });
             }
+            Act::Export => return Outcome::Ask(Ask::Export(id)),
             Act::Archive => {
                 let archived = !row.archived;
                 return Outcome::Ask(Ask::Archive { id, archived });
@@ -918,6 +923,10 @@ impl Screen {
             Told::Kept(_, Err(error)) => {
                 self.refuse(&format!("That could not be changed: {}", why(&error)));
             }
+            Told::Exported(Ok(path)) => self.say(exported(&path)),
+            Told::Exported(Err(error)) => {
+                self.refuse(&format!("It was not exported: {}", why(&error)));
+            }
             Told::Archived(archived, Ok(_)) => self.say(match archived {
                 true => "Archived. A search still finds it".to_owned(),
                 false => "Not archived any more".to_owned(),
@@ -934,6 +943,14 @@ impl Screen {
             }
         }
     }
+}
+
+/// Where a session was written down, and what whoever shares it has to know.
+pub(crate) fn exported(path: &Path) -> String {
+    format!(
+        "Exported to {}. It can still hold secrets Servo doesn't know",
+        plain(&shorten(path))
+    )
 }
 
 /// Why something was refused, in the words of whoever refused it.

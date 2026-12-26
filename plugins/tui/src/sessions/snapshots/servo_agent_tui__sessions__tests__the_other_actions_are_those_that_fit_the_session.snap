@@ -14,9 +14,9 @@ expression: "surface.frame(80, 24)"
 │ ◜ Rate limiter        Run│ Stop            Ctrl+X │                       1h │
 │ ◜ Sessions screen     Ope│ Rename                 │                       1h │
 │   Release notes       The│ Keep its files         │                      30m │
-│                          │ Show all projects  Tab │                          │
-│ Finished                 ╰────────────────────────╯                          │
-│ ✓ Flaky upload test   The race was in the cleanup.                        3h │
+│                          │ Export as Markdown     │                          │
+│ Finished                 │ Show all projects  Tab │                          │
+│ ✓ Flaky upload test   The╰────────────────────────╯                       3h │
 │ ✗ Bump the tools      The model could not be reached                      4h │
 │                                                                              │
 │ Saved in /work/servo                                                         │

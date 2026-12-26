@@ -104,7 +104,7 @@ fn a_session_is_archived_until_it_is_opened() {
             assert!(sessions.archive(&id, true).await.expect("archived"));
             assert!(!sessions.archive(&id, true).await.expect("it is already"));
             let list = sessions.stored().await.expect("read");
-            assert_eq!(list.archived, [id.clone()]);
+            assert_eq!(list.archived, std::slice::from_ref(&id));
             assert_eq!(list.listing.entries.len(), 1, "it is told of all the same");
 
             let opened = sessions.resume(stored(&root, STORED)).await;

@@ -14,13 +14,13 @@ use servo_agent_sdk::{
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
     ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
     ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
-    ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
-    PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
-    Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession, RunningState,
-    SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary,
-    SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList,
-    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    ExportRequest, ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened,
+    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed,
+    Presentation, Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession,
+    RunningState, SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId,
+    SessionLibrary, SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces,
+    Sessions, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin,
+    ThemeList, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -312,6 +312,10 @@ impl SessionLibrary for SlowHost {
 
     async fn rename(&self, _: &SessionId, name: &str) -> Result<String> {
         Ok(name.to_owned())
+    }
+
+    async fn export(&self, _: &SessionId, _: ExportRequest) -> Result<PathBuf> {
+        Err(Error::Invalid("nothing here exports one".to_owned()))
     }
 
     async fn archive(&self, _: &SessionId, _: bool) -> Result<bool> {

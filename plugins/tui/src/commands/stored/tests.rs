@@ -118,3 +118,30 @@ async fn what_is_offered_leaves_out_what_is_archived() {
     assert_eq!(offered("archive names").await, ["archive next1"]);
     assert_eq!(offered("unarchive ").await, ["unarchive old1"]);
 }
+
+#[tokio::test]
+async fn the_open_session_is_exported_as_the_words_say() {
+    let library = library();
+    let surface = Said::over(Arc::clone(&library) as Arc<_>);
+    let id = SessionId::new("open1");
+    for words in ["", "--json --thinking  my notes.txt"] {
+        export(&surface, &*library, &id, words)
+            .await
+            .expect("written");
+    }
+    assert_eq!(
+        library.did(),
+        ["exported open1 page", "exported open1 log thinking"]
+    );
+    let note = "It can still hold secrets Servo doesn't know";
+    assert_eq!(
+        surface.said(),
+        [
+            format!("Exported to /exports/a-title.md. {note}"),
+            format!("Exported to /exports/my notes.txt. {note}"),
+        ]
+    );
+    let refused = export(&surface, &*library, &id, "--html").await;
+    let refused = refused.expect_err("there is none").to_string();
+    assert!(refused.contains("--html is not a flag"), "{refused}");
+}

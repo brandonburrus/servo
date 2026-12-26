@@ -10,8 +10,8 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    ConfigAdmin, Error, FrontendServices, Result, RunningSession, SearchItem, SearchStream,
-    SessionHandle, SessionId, SessionLibrary, SessionQuery, Warning, resume,
+    ConfigAdmin, Error, ExportRequest, FrontendServices, Result, RunningSession, SearchItem,
+    SearchStream, SessionHandle, SessionId, SessionLibrary, SessionQuery, Warning, resume,
 };
 
 use super::looking::{Look, Looking};
@@ -35,6 +35,8 @@ pub(crate) enum Told {
     Seen(Result<()>),
     /// Whether its files are to be kept, and what came of it.
     Kept(bool, Result<bool>),
+    /// The file that a session was written to.
+    Exported(Result<PathBuf>),
     /// Whether it is to be archived, and what came of it.
     Archived(bool, Result<bool>),
     Sent {
@@ -186,6 +188,11 @@ impl Watch {
                         },
                     )
                 })
+            }
+            Ask::Export(id) => {
+                Box::pin(
+                    async move { Told::Exported(library.export(&id, ExportRequest::new()).await) },
+                )
             }
             Ask::Archive { id, archived } => {
                 Box::pin(

@@ -654,10 +654,12 @@ impl SlashCommand for Copy {
 struct GoTo;
 
 /// The words of `/sessions` that are no title, and what each does.
-const WORDS: [(&str, &str); 5] = [
+const WORDS: [(&str, &str); 7] = [
     ("search", "Search what was said in every session"),
     ("archive", "Hide another session from the list"),
     ("unarchive", "Bring an archived session back"),
+    ("export", "Write this session to a Markdown file"),
+    ("export --json", "Write this session's log to a file"),
     ("keep", "Keep this session's files from being trimmed"),
     ("keep off", "Stop keeping this session's files"),
 ];
@@ -758,7 +760,14 @@ impl SlashCommand for GoTo {
                      back. A running session cannot be archived.",
                 ),
             CommandDoc::new("unarchive", WORDS[2].1).with_usage("[title]"),
-            CommandDoc::new("keep", WORDS[3].1)
+            CommandDoc::new("export", WORDS[3].1)
+                .with_usage("[--json] [--thinking] [file]")
+                .with_details(
+                    "The file goes to `exports` in Servo's home, named after the title unless you \
+                     name it, and only you can read it. A file that exists is never overwritten. \
+                     Secrets Servo knows are removed, but others can still be in it.",
+                ),
+            CommandDoc::new("keep", WORDS[5].1)
                 .with_usage("[off]")
                 .with_details(
                     "The daily cleanup and `/storage trim` leave its files alone. With `off`, \
@@ -777,7 +786,7 @@ impl SlashCommand for GoTo {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
             // The surface does these itself.
-            ["search" | "archive" | "unarchive", ..] => {
+            ["search" | "archive" | "unarchive" | "export", ..] => {
                 return Err(Error::Invalid(
                     "there is no list of sessions to look in here".to_owned(),
                 ));

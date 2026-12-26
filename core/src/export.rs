@@ -124,6 +124,33 @@ pub fn export<E>(
     }
 }
 
+/// What to call the file of the session `id` before its extension: its title in small
+/// letters, or the id when no letter is left of that.
+#[must_use]
+pub fn file_stem(store: &SessionStore, id: &SessionId, how: &Export) -> String {
+    const LONGEST: usize = 60;
+    let title = store.listed(id).ok().flatten().and_then(|meta| meta.title);
+    let title = Redactions::new(&how.secrets).sanitize(&title.unwrap_or_default());
+    let words = title.split(|c: char| !c.is_alphanumeric());
+    let mut stem = String::new();
+    for word in words.filter(|word| !word.is_empty()) {
+        let word = word.to_lowercase();
+        if !stem.is_empty() {
+            if stem.len() + 1 + word.len() > LONGEST {
+                break;
+            }
+            stem.push('-');
+        }
+        // A first word as long as that is cut.
+        let fits = word.char_indices().take_while(|(at, _)| *at < LONGEST);
+        stem.extend(fits.map(|(_, c)| c));
+    }
+    match stem.is_empty() {
+        true => id.to_string(),
+        false => stem,
+    }
+}
+
 /// An event as the log has it, unless a secret is taken out of it.
 fn event_line(line: &[u8], redactions: &Redactions) -> Result<String, serde_json::Error> {
     let value: serde_json::Value = serde_json::from_slice(line)?;

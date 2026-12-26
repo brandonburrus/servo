@@ -11,15 +11,15 @@ use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
-    AttentionKind, Ended, Error, HistoryPage, Input, ListFilter, Preview, Result, RunningSession,
-    RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary, SessionOps as _,
-    SessionQuery, SessionRef as _, Sessions as _, StoredList,
+    AttentionKind, Ended, Error, ExportRequest, HistoryPage, Input, ListFilter, Preview, Result,
+    RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary,
+    SessionOps as _, SessionQuery, SessionRef as _, Sessions as _, StoredList,
 };
 
 use super::hosted::Hosted;
 use super::start::Asked;
 use crate::manager::failed;
-use crate::sessions::{self, running, searching, stopping};
+use crate::sessions::{self, exporting, running, searching, stopping};
 
 /// What a session came to whose process was killed while it was at work.
 const CRASHED: &str = "Its process ended before the work was done";
@@ -98,6 +98,14 @@ impl SessionLibrary for Hosted {
         let id = id.clone();
         self.at_home("the session", move |_, store| {
             storage::archive(&store, &id, archived).map_err(crate::storage::refused)
+        })
+        .await
+    }
+
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
+        let id = id.clone();
+        self.at_home("the session", move |home, store| {
+            exporting::to_home(&home, &store, &id, &request).map_err(failed)
         })
         .await
     }

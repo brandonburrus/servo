@@ -3,16 +3,18 @@
 //! The host's list of every session is the surface's own to ask, as its screen does, so the
 //! surface runs these and not the command.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    Completion, Error, FrontendServices, NoticeKind, Result, SessionHandle, SessionId,
-    SessionLibrary, SessionMeta,
+    Completion, Error, ExportFormat, ExportRequest, FrontendServices, NoticeKind, Result,
+    SessionHandle, SessionId, SessionLibrary, SessionMeta,
 };
 
 use super::{Stored, pick_label};
 use crate::frontend::here;
+use crate::sessions::exported;
 use crate::surface::Shared;
 
 /// One of the words after `/sessions` that act on a session.
@@ -20,6 +22,8 @@ use crate::surface::Shared;
 pub(crate) enum Act {
     /// Put the session that the words name out of sight, or back.
     Archive { words: String, archived: bool },
+    /// Write the session that is open down, as the words say.
+    Export { words: String },
 }
 
 impl Act {
@@ -33,6 +37,7 @@ impl Act {
                 words,
                 archived: word == "archive",
             }),
+            "export" => Some(Self::Export { words }),
             _ => None,
         }
     }
@@ -45,6 +50,7 @@ impl Act {
             Self::Archive { words, archived } => {
                 archive(shared, &*library, &session.id(), &words, archived).await
             }
+            Self::Export { words } => export(shared, &*library, &session.id(), &words).await,
         }
     }
 }
@@ -62,7 +68,7 @@ pub(crate) async fn offers(
         // The word itself is still being typed.
         Some(Act::Archive { .. }) if !args.trim_start().contains(char::is_whitespace) => None,
         Some(Act::Archive { words, archived }) => Some((words, archived)),
-        None => None,
+        Some(Act::Export { .. }) | None => None,
     };
     if named.is_none() && !args.trim().is_empty() {
         return offered;
@@ -149,6 +155,41 @@ async fn archive(
     };
     services.notice(NoticeKind::Feedback, said);
     Ok(())
+}
+
+/// Write the session `id` down in the way and the file that `words` say.
+async fn export(
+    services: &dyn FrontendServices,
+    library: &dyn SessionLibrary,
+    id: &SessionId,
+    words: &str,
+) -> Result<()> {
+    let path = library.export(id, requested(words)?).await?;
+    services.done();
+    services.notice(NoticeKind::Feedback, &exported(&path));
+    Ok(())
+}
+
+/// What the words after `export` ask for: flags, then the name of a file, which can have
+/// spaces in it.
+fn requested(words: &str) -> Result<ExportRequest> {
+    let mut request = ExportRequest::new();
+    let mut rest = words.trim();
+    while rest.starts_with("--") {
+        let (flag, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        request = match flag {
+            "--json" => request.with_format(ExportFormat::Json),
+            "--thinking" => request.with_thinking(true),
+            other => {
+                return Err(Error::Invalid(format!(
+                    "{other} is not a flag of /sessions export, which takes --json and --thinking"
+                )));
+            }
+        };
+        rest = after.trim_start();
+    }
+    let file = (!rest.is_empty()).then(|| PathBuf::from(rest));
+    Ok(request.with_file(file))
 }
 
 #[cfg(test)]

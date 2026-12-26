@@ -250,6 +250,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::Export(export)) => match sessions::exporting::run(&export) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Archive { ids, archived }) => {
             match sessions::archiving::run(&ids, archived) {
                 Ok(code) => ExitCode::from(code),

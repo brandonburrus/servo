@@ -2151,7 +2151,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, archive, unarchive, keep, rename, and inspect"
+        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, export, archive, unarchive, keep, rename, and inspect"
     );
 }
 
@@ -3814,5 +3814,36 @@ fn sessions_are_archived_and_brought_back_by_their_ids() {
             parsed,
             Command::Session(SessionArgs::Ls { archived: true, .. })
         ));
+    }
+}
+
+#[test]
+fn an_export_names_one_session_and_at_most_one_file() {
+    let export = |id: &str, out: Option<&str>, json, thinking| {
+        Command::Session(SessionArgs::Export(ExportArgs {
+            id: id.to_owned(),
+            out: out.map(PathBuf::from),
+            json,
+            thinking,
+        }))
+    };
+    assert_eq!(
+        parse_args(&["session", "export", "01MAN5"]).unwrap(),
+        export("01MAN5", None, false, false)
+    );
+    let every = "session export --json --out a.jsonl 01MAN5 --thinking";
+    assert_eq!(
+        parse_args(&every.split(' ').collect::<Vec<_>>()).unwrap(),
+        export("01MAN5", Some("a.jsonl"), true, true)
+    );
+    for refused in [
+        &[][..],
+        &[""],
+        &["a", "b"],
+        &["a", "--out", ""],
+        &["a", "--out", "b", "--out", "c"],
+    ] {
+        let line = [&["session", "export"], refused].concat();
+        parse_args(&line).expect_err("it is refused");
     }
 }

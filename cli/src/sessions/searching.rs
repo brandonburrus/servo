@@ -55,14 +55,19 @@ pub(crate) fn run(args: &SearchArgs) -> Result<u8, Fail> {
 }
 
 /// `query` with the secrets taken out that `sources` name.
-///
-/// A config that does not read is no reason to find nothing: the variables that are named
-/// like secrets and the patterns are taken out all the same.
 fn without_secrets(query: Query, sources: &Sources) -> Query {
-    match LoadedConfig::read(sources).and_then(|loaded| loaded.config(None)) {
-        Ok(config) => query.with_secrets(config.credential_values_from_env(&sources.env)),
-        Err(_) => query,
-    }
+    query.with_secrets(secrets(sources))
+}
+
+/// The secrets that the config in `sources` names.
+///
+/// A config that does not read is no reason to do nothing: the variables that are named like
+/// secrets and the patterns are taken out all the same.
+pub(super) fn secrets(sources: &Sources) -> Vec<String> {
+    LoadedConfig::read(sources)
+        .and_then(|loaded| loaded.config(None))
+        .map(|config| config.credential_values_from_env(&sources.env))
+        .unwrap_or_default()
 }
 
 /// Look in `store` for what a surface asks for, and hand each thing over until `stop` is

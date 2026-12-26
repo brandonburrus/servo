@@ -1,15 +1,16 @@
 //! A library of sessions that a test has written down.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ForkOpts, Forked, FoundKind,
-    FoundLine, FoundSession, HistoryPage, Input, ListFilter, Listing, Opened, Preview, Result,
-    ResumeOpts, RunningSession, RunningState, SearchItem, SearchStream, SessionHandle, SessionId,
-    SessionLibrary, SessionMeta, SessionQuery, SessionStatus, Sessions, StorageAdmin,
-    StorageReport, StoredList, TrimReport, TrimRequest, Warning,
+    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ExportFormat, ExportRequest,
+    ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input, ListFilter, Listing,
+    Opened, Preview, Result, ResumeOpts, RunningSession, RunningState, SearchItem, SearchStream,
+    SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery, SessionStatus, Sessions,
+    StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest, Warning,
 };
 
 use crate::agents::fake::FakeTree;
@@ -109,6 +110,17 @@ impl SessionLibrary for FakeLibrary {
     async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
         self.does(format!("archived {id} {archived}"))?;
         Ok(marked(&self.archived, id, archived))
+    }
+
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
+        let kind = match request.format {
+            ExportFormat::Json => "log",
+            _ => "page",
+        };
+        let thinking = if request.thinking { " thinking" } else { "" };
+        self.does(format!("exported {id} {kind}{thinking}"))?;
+        let file = request.file.unwrap_or_else(|| "a-title.md".into());
+        Ok(PathBuf::from("/exports").join(file))
     }
 
     async fn stop(&self, id: &SessionId) -> Result<()> {
