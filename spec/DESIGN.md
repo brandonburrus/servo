@@ -1340,8 +1340,8 @@ at the size of the band, so the two read as one kind of object.
 
 #### A page to look through
 
-`/inspect` is a list with what is behind the chosen row beside it. It is the page's box and
-its rules hold here, with these of its own:
+`/inspect` and `/changelog` are a list with what is behind the chosen row beside it. It is the
+page's box and its rules hold here, with these of its own:
 
 - **The path is the first line:** `Session › Fix the build › Run tests › Records`, in `DIM`
   with the last part bold. A message and a step give way when it does not fit, down to 12
@@ -1349,6 +1349,8 @@ its rules hold here, with these of its own:
 - **The views are on a line under it**, each with its count, the one in use bold and
   underlined. A search stands at the end of that line in the steer tone, and what it found
   is reversed in the `WARN` tone.
+- **A search goes to the next row that says it**, and leaving one goes back to the row that
+  holds what it was on.
 - **The top edge has the totals** of the level a person is at. The facts before a problem
   give way first.
 - **110 columns hold both.** The list has five twelfths of the width, or half under
@@ -1375,6 +1377,7 @@ its rules hold here, with these of its own:
   after the rule. A heading that tells how something came out keeps the tone of that.
 - **Details read from the top down:** headings, fields with their names in one `FAINT`
   column, a bar for a share of time, and a link in the accent.
+- **Markdown in the details is drawn as a reply is**, so inline code is in the accent.
 - **A record is laid out by field:** its type as a heading, its time and `seq` at the right, names
   in `FAINT`, numbers in the accent, hashes in `FAINT`, and text of several lines behind a
   `│`.
@@ -1382,8 +1385,8 @@ its rules hold here, with these of its own:
   every key works meanwhile.
 - **A label names a group of rows.** It is no stop for the cursor, is not counted, and goes when
   no row under it is shown.
-- **A page with one view has no line of views.** An empty one says why in the command's words, or
-  `There is nothing here`.
+- **A page with one view has the line of views only while something is looked for.** An empty
+  one says why in the command's words, or `There is nothing here`.
 
 - **A changed file on a page** is a row of its own: `+`, `~`, or `✗`, the path, what becomes of it in
   `DIM`, and then its counts, added in `USER` and removed in `ALERT`, each in a column of its own. A

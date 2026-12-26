@@ -16,6 +16,7 @@ mod attach;
 mod browser;
 mod calls;
 mod changed;
+mod changelog;
 mod clipboard;
 mod commands;
 mod compose;
