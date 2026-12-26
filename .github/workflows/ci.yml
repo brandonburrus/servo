@@ -22,8 +22,7 @@ env:
   # larger and the cold build slower.
   CARGO_INCREMENTAL: "0"
   # The toolchain action turns debug info off for `dev` alone. Without it `test`
-  # compiles faster, and a job that builds in both profiles compiles each crate
-  # once, because the two are then the same. A panic still names its line.
+  # compiles faster. A panic still names its line; a backtrace names functions.
   CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
