@@ -4,6 +4,8 @@
 //! The git work is the `worktree` plugin's library, which says what has to run in the
 //! sandbox and what does not.
 
+pub(crate) mod deleting;
+
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

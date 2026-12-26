@@ -11,7 +11,7 @@ use servo_agent_core::{LockedDir, Session, SessionStore, StoreError};
 use servo_agent_sdk::{AgentWorktree, EventPayload, Reaped, SessionId};
 
 use crate::app::Given;
-use crate::{agent, run, sessions, style};
+use crate::{agent, deleting, run, sessions, style};
 
 /// How long to wait for a session another process holds. It is deleting it too, or only
 /// looking whether anybody has it.
@@ -72,6 +72,8 @@ fn swept(store: &SessionStore) -> Vec<String> {
         }
         Err(error) => said.push(undeleted(&error)),
     }
+    // Before the trash is emptied, which holds what this takes out.
+    said.extend(deleting::finish(store));
     if let Err(error) = store.empty_deleted() {
         said.push(undeleted(&error));
     }
@@ -149,14 +151,14 @@ fn held(store: &SessionStore, id: &SessionId) -> Result<Option<LockedDir>, Store
 }
 
 /// Stop what `session` left running, as a resume would.
-fn stop(session: &LockedDir, said: &mut Vec<String>) {
+pub(crate) fn stop(session: &LockedDir, said: &mut Vec<String>) {
     let (found, _, _, warnings) = run::reconcile(session);
     // Kept for whoever resumes the session, and nobody will.
     drop(Session::take_background_handoff(session.id()));
     said.extend(warnings.into_iter().map(|warning| warning.message));
     said.extend(found.into_iter().filter_map(|found| match found {
         Reaped::Unverified { pid, reason } => Some(format!(
-            "a command of a run that was not saved may still be running, as process {pid}: \
+            "a command of a session that is deleted may still be running, as process {pid}: \
              {reason}"
         )),
         _ => None,

@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{Error, Result};
 
@@ -24,6 +25,9 @@ const LIMIT: usize = 1000;
 /// How many bytes of escaped history are kept. A single enormous paste must not
 /// make every later send rewrite an unbounded file.
 const BYTES: usize = 256 * 1024;
+
+/// How long [`forget`] waits for another session, whose write is short.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// The prompts typed before, and where they live.
 #[derive(Debug)]
@@ -334,6 +338,34 @@ impl History {
     /// Every prompt kept, oldest first.
     pub(crate) fn entries(&self) -> &[String] {
         &self.entries
+    }
+}
+
+/// Take `prompts` out of the history in the servo home `home`, for a session that is
+/// deleted. It waits a moment for another session that is writing there.
+///
+/// # Errors
+///
+/// The history cannot be read or written, or is being written all along.
+pub fn forget(home: &Path, prompts: &[String]) -> std::io::Result<()> {
+    let path = home.join("history");
+    if prompts.is_empty() || !path.exists() {
+        return Ok(());
+    }
+    let give_up = Instant::now() + PATIENCE;
+    let _locked = loop {
+        match Lock::take(&path)? {
+            Some(locked) => break locked,
+            None if Instant::now() < give_up => std::thread::sleep(Duration::from_millis(20)),
+            None => return Err(std::io::ErrorKind::WouldBlock.into()),
+        }
+    };
+    let mut entries = read(&path)?;
+    let before = entries.len();
+    entries.retain(|entry| !prompts.contains(entry));
+    match entries.len() == before {
+        true => Ok(()),
+        false => write(&path, &entries),
     }
 }
 

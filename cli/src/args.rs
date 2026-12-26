@@ -402,6 +402,12 @@ pub(crate) enum SessionArgs {
         ids: Vec<String>,
         archived: bool,
     },
+    /// Delete sessions with their agents for good.
+    Rm {
+        ids: Vec<String>,
+        /// `--yes`: without asking.
+        yes: bool,
+    },
     /// Give a stored session another folder.
     Move {
         id: String,
@@ -811,6 +817,7 @@ pub(crate) enum HelpTopic {
     SessionExport,
     SessionArchive,
     SessionUnarchive,
+    SessionRm,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -2707,6 +2714,26 @@ fn archives(line: &mut Line<'_>, archived: bool) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Archive { ids, archived }))
 }
 
+/// `servo session rm <id>... [--yes]`.
+pub(crate) fn session_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut ids, mut yes) = (Vec::new(), false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("yes") => yes = true,
+            Value(value) => ids.push(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if ids.is_empty() || ids.iter().any(String::is_empty) {
+        return Err(Fail::new(
+            "session rm takes the ids of sessions",
+            "such as servo session rm 01MAN5; see servo session ls",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Rm { ids, yes }))
+}
+
 /// `servo session rename <id> <name>...`.
 ///
 /// The words after the id are the name, joined by one space, so a name does not
@@ -3942,6 +3969,7 @@ Sub-commands:
   archive <id>...    Hide sessions from the lists until you go on in them
   unarchive <id>...  Bring archived sessions back
   keep <id> [--off]  Never remove this session's files to free disk space
+  rm <id>...         Delete sessions for good (aliases: remove, delete)
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -4182,6 +4210,27 @@ Bring archived sessions back into the lists.
 Arguments:
   <id>     A session id, or enough of one to name it, as `servo session ls
            --archived` prints it
+";
+
+pub(crate) const SESSION_RM_HELP: &str = "\
+Usage: servo session rm <id>... [--yes]
+
+Delete sessions and their agents for good: their conversations and files, their prompts
+in the history, and their cost in `servo usage`. It says what goes and what stays, then
+asks. A running session cannot be deleted. To only hide one, use `servo session archive`.
+Aliases: `remove`, `delete`.
+
+A worktree Servo made for a session goes with it unless there is work in it. Such a
+worktree stays and is named, as does a branch that is not merged. Forks stay too.
+
+Arguments:
+  <id>     A session id, or enough of one to name it
+
+Options:
+  --yes    Do not ask. Refused for a session you keep, and for one whose deletion could
+           lose the only copy of uncommitted work
+
+Exits 1 when a session cannot be deleted, or when the answer is no.
 ";
 
 pub(crate) const SESSION_MOVE_HELP: &str = "\

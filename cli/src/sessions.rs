@@ -574,6 +574,7 @@ fn status_text(status: SessionStatus) -> &'static str {
 pub(crate) mod archiving;
 pub(crate) mod exporting;
 pub(crate) mod moving;
+pub(crate) mod removing;
 pub(crate) mod resuming;
 pub(crate) mod running;
 pub(crate) mod searching;

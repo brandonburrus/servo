@@ -15,6 +15,7 @@ mod checkouts;
 mod child;
 mod completions;
 mod config;
+mod deleting;
 mod docs;
 mod doctor;
 mod driver;
@@ -256,6 +257,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         },
         Command::Session(SessionArgs::Archive { ids, archived }) => {
             match sessions::archiving::run(&ids, archived) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Session(SessionArgs::Rm { ids, yes }) => {
+            match sessions::removing::run(&ids, yes) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             }

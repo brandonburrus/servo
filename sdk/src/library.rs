@@ -227,6 +227,94 @@ impl ExportRequest {
     );
 }
 
+/// Something that is still there once a session is deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stays {
+    /// What it is and why it stays, such as "Its worktree, with uncommitted work".
+    pub what: String,
+    /// Where it is, when it is a folder.
+    pub place: Option<String>,
+}
+
+impl Stays {
+    #[must_use]
+    pub fn new(what: impl Into<String>) -> Self {
+        Self {
+            what: what.into(),
+            place: None,
+        }
+    }
+
+    with_fields!(
+        with_place => place: Option<String>,
+    );
+}
+
+/// What goes with a session that is deleted, for the person to agree to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Deletion {
+    pub id: SessionId,
+    /// What a listing calls it.
+    pub title: Option<String>,
+    /// How many messages the person and the model wrote in it, without its agents.
+    pub messages: usize,
+    /// How many agents go with it.
+    pub agents: usize,
+    /// What it takes on disk with its agents.
+    pub bytes: u64,
+    /// When it or an agent of it was last used, as RFC 3339 UTC.
+    pub last_used: String,
+    /// Whether the person keeps it.
+    pub kept: bool,
+    /// Whether the only copy of some uncommitted work goes with it, or may.
+    pub only_copy: bool,
+    pub stays: Vec<Stays>,
+}
+
+impl Deletion {
+    #[must_use]
+    pub fn new(id: SessionId, last_used: impl Into<String>) -> Self {
+        Self {
+            id,
+            title: None,
+            messages: 0,
+            agents: 0,
+            bytes: 0,
+            last_used: last_used.into(),
+            kept: false,
+            only_copy: false,
+            stays: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_title => title: Option<String>,
+        with_messages => messages: usize,
+        with_agents => agents: usize,
+        with_bytes => bytes: u64,
+        with_kept => kept: bool,
+        with_only_copy => only_copy: bool,
+        with_stays => stays: Vec<Stays>,
+    );
+}
+
+/// A session that is deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Deleted {
+    /// What could not be removed, and is tried again at the next start.
+    pub left: Vec<String>,
+}
+
+impl Deleted {
+    #[must_use]
+    pub fn new(left: Vec<String>) -> Self {
+        Self { left }
+    }
+}
+
 /// What a line that was found is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -358,6 +446,12 @@ pub trait SessionLibrary: Send + Sync + 'static {
     /// One that runs is written down as far as it has come. Secrets that Servo knows are
     /// taken out, and others can still be in it, which a surface has to say.
     async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf>;
+    /// What deleting a session with its agents would remove and what stays. It changes
+    /// nothing. One that runs cannot be deleted.
+    async fn deletion(&self, id: &SessionId) -> Result<Deletion>;
+    /// Delete what `deletion` is about, for good. Refused if the session has changed since
+    /// the person saw it.
+    async fn delete(&self, deletion: &Deletion) -> Result<Deleted>;
     /// End a session that runs. One that does not is left as it is.
     async fn stop(&self, id: &SessionId) -> Result<()>;
     /// Look at a session without opening it. A host that does not answer is an error, after

@@ -48,6 +48,7 @@ pub(crate) enum Denial {
     SessionMove,
     SessionKeep,
     SessionArchive,
+    SessionRm,
     SessionExport,
     SessionSearch,
     StorageTrim,
@@ -128,6 +129,10 @@ impl Denial {
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
                 "ask a person which sessions to archive or bring back",
+            ),
+            Self::SessionRm => Fail::new(
+                "servo session rm is not available from a bash tool call",
+                "ask a person to delete the session",
             ),
             Self::SessionExport => Fail::new(
                 "servo session export is not available from a bash tool call",
@@ -1058,6 +1063,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[Value::Session], &[switch(&["--off"])]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "rm",
+        aliases: &["remove", "delete"],
+        topic: HelpTopic::SessionRm,
+        access: denied(Denial::SessionRm),
+        parse: args::session_rm,
+        help: args::SESSION_RM_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Session], &[switch(&["--yes"])]),
     },
     Verb {
         parent: HelpTopic::Session,
