@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    AgentClosed, Answer, Aside, Call, CancelSlash, CloseAside, ForAgent, Hello, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, RunSlash, ShowPage, State, Stop, Tell,
-    UNKNOWN_METHOD, Welcome,
+    AgentClosed, Answer, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, ForAgent,
+    Hello, INVALID_PARAMS, INVALID_REQUEST, Interrupt, PROTOCOL, Print, Progress, RunSlash,
+    SayOnPage, ShowPage, State, Stop, Tell, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
@@ -158,6 +158,10 @@ pub enum HostSaid {
     Ask(AskParams, Answering<AskParams>),
     Pick(PickParams, Answering<PickParams>),
     Page(ShowPage, Answering<ShowPage>),
+    /// What is asked, shown, or said on a page that is [open](ShowPage::open).
+    AskOnPage(AskOnPage, Answering<AskOnPage>),
+    ChangePage(ChangePage),
+    SayOnPage(SayOnPage),
     /// The slash command this surface runs asks it to show another session.
     Switch(SwitchTo, Answering<SwitchTo>),
     /// Another session took the place of this one, and the surface is to go to that. The
@@ -534,6 +538,8 @@ impl Reading {
             WarnParams::METHOD => read(params).map(HostSaid::Warn),
             SubmitParams::METHOD => read(params).map(HostSaid::Submit),
             Aside::METHOD => read(params).map(HostSaid::Aside),
+            ChangePage::METHOD => read(params).map(HostSaid::ChangePage),
+            SayOnPage::METHOD => read(params).map(HostSaid::SayOnPage),
             _ => None,
         };
         if let Some(said) = said {
@@ -546,6 +552,7 @@ impl Reading {
             AskParams::METHOD => self.asking(id, params, HostSaid::Ask),
             PickParams::METHOD => self.asking(id, params, HostSaid::Pick),
             ShowPage::METHOD => self.asking(id, params, HostSaid::Page),
+            AskOnPage::METHOD => self.asking(id, params, HostSaid::AskOnPage),
             // By what was read before this, not by what the surface has taken: the answer to
             // the command and this can be here before it has looked at either.
             SwitchTo::METHOD => match self.inner.upgrade() {

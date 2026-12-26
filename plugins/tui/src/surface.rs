@@ -33,35 +33,32 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
-use futures::StreamExt as _;
-use futures::future::{BoxFuture, OptionFuture};
-use futures::stream::FuturesUnordered;
+use futures::future::BoxFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
+    NoticeKind, OpenPage, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
     SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin,
     StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::app::modal::{Reading, Row, Shown};
+use crate::app::modal::{PageId, Row, Shown};
 use crate::app::{App, Block, Compactor};
-use crate::browser::{Ask, Browser, Got};
-use crate::clipboard;
 use crate::editor::{self, Edited};
 use crate::frontend::here;
 use crate::history;
 use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
-use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
+
+mod page;
 
 /// The terminal a surface draws on.
 ///
@@ -234,9 +231,34 @@ impl Signals {
     }
 }
 
+/// The app and the bell that has it drawn, for what goes on beside the loop.
+#[derive(Clone)]
+pub(crate) struct Board {
+    app: Arc<Mutex<App>>,
+    /// Told when something beside the loop changed what is to be shown.
+    changed: Arc<Notify>,
+}
+
+impl Board {
+    fn new(app: App) -> Self {
+        Self {
+            app: Arc::new(Mutex::new(app)),
+            changed: Arc::default(),
+        }
+    }
+
+    pub(crate) fn app(&self) -> MutexGuard<'_, App> {
+        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn ask_for_frame(&self) {
+        self.changed.notify_one();
+    }
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
-    app: Mutex<App>,
+    board: Board,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
     keys: Mutex<Keyboard>,
@@ -259,8 +281,6 @@ pub(crate) struct Shared {
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
-    /// Told when something beside the loop changed what is to be shown.
-    changed: Notify,
     frames: Mutex<Frames>,
     /// Every frame drawn, as the text it showed, and a blank one for the terminal given
     /// back.
@@ -283,7 +303,7 @@ impl Shared {
         let level = app.commands;
         let app = adopted(app, &commands, level);
         Self {
-            app: Mutex::new(app),
+            board: Board::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: Mutex::new(Keyboard::reading(keys)),
@@ -299,7 +319,6 @@ impl Shared {
             warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
-            changed: Notify::new(),
             frames: Mutex::new(Frames::new()),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
@@ -383,7 +402,7 @@ impl Shared {
 
     /// The app, for a caller that might be holding nothing else.
     pub(crate) fn app(&self) -> MutexGuard<'_, App> {
-        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.board.app()
     }
 
     /// Ask the terminal how it reports keys, once the first frame is up.
@@ -402,12 +421,12 @@ impl Shared {
     /// Have the loop draw what changed, which it does at its next tick: a command that
     /// prints a hundred lines is one frame, as a reply that comes in a hundred pieces is.
     pub(crate) fn ask_for_frame(&self) {
-        self.changed.notify_one();
+        self.board.ask_for_frame();
     }
 
     /// Wait until something beside the loop asked for a frame.
     pub(crate) async fn frame_asked(&self) {
-        self.changed.notified().await;
+        self.board.changed.notified().await;
     }
 
     /// Give the terminal back for good, whatever still holds this surface.
@@ -939,81 +958,26 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
-        let (heard, mut keys) = mpsc::unbounded_channel();
-        let mut pager = Pager::new(page, self.height());
-        let sheets = pager.browser().map(Browser::sheets);
-        if let Some(browser) = pager.browser_mut() {
-            let _ = heard.send(Reading::Asked(browser.wants()));
-        }
-        let closed = async move {
-            // The detail of the row opened last. One that was left is nothing to wait for.
-            let mut reading = OptionFuture::default();
-            let mut asked = FuturesUnordered::new();
-            let mut copying = OptionFuture::default();
-            loop {
-                tokio::select! {
-                    key = keys.recv() => match key {
-                        Some(Reading::Opened(row, detail)) => {
-                            let read = move || (row, detail.text().into_owned());
-                            reading = Some(tokio::task::spawn_blocking(read)).into();
-                        }
-                        Some(Reading::Asked(asks)) => {
-                            for ask in asks {
-                                let Some(sheets) = sheets.clone() else {
-                                    continue;
-                                };
-                                asked.push(tokio::task::spawn_blocking(move || match ask {
-                                    Ask::Sheet(row, sheet) => {
-                                        Got::Sheet(row, sheet, sheets.read(row, sheet))
-                                    }
-                                    Ask::Find(text) => {
-                                        let rows = sheets.find(&text);
-                                        Got::Found(text, rows)
-                                    }
-                                }));
-                            }
-                        }
-                        Some(Reading::Copied(text)) => {
-                            let copy = async move { (text.lines().count(), clipboard::copy(&text).await) };
-                            copying = Some(Box::pin(copy)).into();
-                        }
-                        Some(Reading::Closed) => return true,
-                        None => return false,
-                    },
-                    Some(got) = asked.next() => {
-                        match got.map_err(tokio::task::JoinError::try_into_panic) {
-                            Ok(got) => self.app().page_got(got),
-                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
-                            Err(Err(_)) => return false,
-                        }
-                        self.ask_for_frame();
-                    }
-                    Some((lines, copied)) = &mut copying => {
-                        copying = OptionFuture::default();
-                        self.app().page_told(match copied {
-                            Ok(_) if lines == 1 => "Copied 1 line".to_owned(),
-                            Ok(_) => format!("Copied {lines} lines"),
-                            Err(why) => format!("Could not copy: {why}"),
-                        });
-                        self.ask_for_frame();
-                    }
-                    Some(read) = &mut reading => {
-                        reading = OptionFuture::default();
-                        // What fails in the command's own code fails the command.
-                        match read.map_err(tokio::task::JoinError::try_into_panic) {
-                            Ok((row, text)) => self.app().page_read(row, &text),
-                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
-                            Err(Err(_)) => return false,
-                        }
-                        self.ask_for_frame();
-                    }
-                }
-            }
-        };
-        if self.wait_at(Shown::Page { pager, heard }, closed).await {
-            seen::printed();
+        let id = PageId::next();
+        let (shown, readings) = page::shown(id, page, self.height());
+        let closed = page::attend(self.board.clone(), id, readings, None);
+        match self.wait_at(shown, closed).await {
+            Ok(true) => seen::printed(),
+            Ok(false) => {}
+            // What fails in the command's own code fails the command.
+            Err(panic) => std::panic::resume_unwind(panic),
         }
         Ok(())
+    }
+
+    /// Show the page and go on. It counts as looked at, like one that was closed.
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        seen::printed();
+        Ok(Box::new(page::Up::open(
+            self.board.clone(),
+            page,
+            self.height(),
+        )))
     }
 
     fn submit(&self, text: String) -> Result<()> {

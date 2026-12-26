@@ -10,26 +10,34 @@
 //! [`Browser::got`] is given the answer.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk as sdk;
-use servo_agent_sdk::{BrowserRow, BrowserRowKind, BrowserSheets, PagePart, Sheet};
+use servo_agent_sdk::{
+    BrowserRow, BrowserRowKind, BrowserSheets, PageAct, PageAction, PageKey, PagePart, PagePreview,
+    Sheet,
+};
 
 use crate::keymap::{By, Context, Keymap};
 use crate::pager::{Control, one_line};
 
 mod draw;
 mod lay;
+mod question;
 
 pub(crate) use draw::draw;
 use lay::{Act, Layout};
+pub(crate) use question::{Question, Said, draw as draw_question};
 
 /// The fewest columns the rows and what is behind one stand beside each other in.
 const BESIDE: usize = 110;
 
 /// The answers that are kept. Going up and down a list shows what was just read at once.
 const KEPT: usize = 64;
+
+/// The most actions the bottom row teaches. The rest are in the list of all of them.
+const TAUGHT: usize = 4;
 
 /// What the page has to be told before it can show what it is at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +46,8 @@ pub(crate) enum Ask {
     Sheet(usize, Sheet),
     /// The rows that say this.
     Find(String),
+    /// What this comes to, which is being typed in answer to a question.
+    Preview(PagePreview, String),
 }
 
 /// The answer to an [`Ask`].
@@ -45,6 +55,17 @@ pub(crate) enum Ask {
 pub(crate) enum Got {
     Sheet(usize, Sheet, Vec<PagePart>),
     Found(String, Vec<usize>),
+    Previewed(String, Vec<PagePart>),
+}
+
+/// What is behind a row, as it was answered.
+struct Held {
+    row: usize,
+    sheet: Sheet,
+    parts: Vec<PagePart>,
+    /// Whether the page was shown anew since, so that it is asked again. It is on screen
+    /// until then.
+    stale: bool,
 }
 
 /// Whom something was sent to for a row.
@@ -118,6 +139,8 @@ struct Spot {
 
 pub(crate) struct Browser {
     title: String,
+    /// The titles of the pages under this one, which the path starts with.
+    trail: Vec<String>,
     page: sdk::Browser,
     /// Whether any row is within the row.
     holds: Vec<bool>,
@@ -155,10 +178,14 @@ pub(crate) struct Browser {
     seek: Cell<bool>,
     /// What came of the last key that did something out of sight.
     told: Option<String>,
+    /// What the last key or click asks the command to do.
+    act: Option<PageAct>,
 
-    held: Vec<(usize, Sheet, Vec<PagePart>)>,
+    held: Vec<Held>,
     asked: HashSet<(usize, Sheet)>,
     asked_find: Option<String>,
+    /// Whether what was found is of the page as it was before it was shown anew.
+    stale_find: bool,
 
     first: Cell<usize>,
     shape: Cell<Shape>,
@@ -178,6 +205,8 @@ impl Browser {
             column.name = one_line(&column.name);
             column.sorted = column.sorted.as_deref().map(one_line);
         }
+        page.empty = page.empty.into_iter().map(lay::spelled).collect();
+        page.actions.iter_mut().for_each(spell_action);
         for row in &mut page.rows {
             spell_row(row);
         }
@@ -193,6 +222,7 @@ impl Browser {
         let at = page.start.min(page.rows.len().saturating_sub(1));
         let mut browser = Self {
             title,
+            trail: Vec::new(),
             within: page.rows.get(at).and_then(|row| row.within),
             page,
             holds,
@@ -214,9 +244,11 @@ impl Browser {
             scroll: Cell::new(0),
             seek: Cell::new(false),
             told: None,
+            act: None,
             held: Vec::new(),
             asked: HashSet::new(),
             asked_find: None,
+            stale_find: false,
             first: Cell::new(0),
             shape: Cell::new(Shape {
                 rows: 1,
@@ -227,7 +259,132 @@ impl Browser {
             laid: RefCell::new(None),
         };
         browser.settle();
+        browser.scroll.set(browser.start_of_sheet());
         browser
+    }
+
+    /// Be the page `page`, where the person was on this one.
+    pub(crate) fn show(&mut self, title: String, page: sdk::Browser, sheets: BrowserSheets) {
+        let starts = page.start;
+        let mut to = Self::new(title, page, sheets);
+        to.shape = Cell::new(self.shape.get());
+        to.told = self.told.take();
+        to.trail = std::mem::take(&mut self.trail);
+        let old = std::mem::replace(self, to);
+        // Where each row is now, by its id. One without is itself while its place says the
+        // same.
+        let ids: HashMap<&str, usize> = self
+            .rows()
+            .filter(|(_, row)| !row.id.is_empty())
+            .map(|(at, row)| (row.id.as_str(), at))
+            .collect();
+        let moved: Vec<Option<usize>> = old
+            .rows()
+            .map(|(at, row)| match row.id.as_str() {
+                "" => self
+                    .row(at)
+                    .filter(|now| now.id.is_empty() && now.text == row.text)
+                    .map(|_| at),
+                id => ids.get(id).copied(),
+            })
+            .collect();
+        let moved = |row: usize| moved.get(row).copied().flatten();
+        let view = |view: usize| view.min(self.page.views.len() - 1);
+
+        let mut held = Vec::new();
+        for old in &old.held {
+            if let Some(row) =
+                moved(old.row).filter(|row| self.page.rows[*row].sheets.contains(&old.sheet))
+            {
+                held.push(Held {
+                    row,
+                    sheet: old.sheet,
+                    parts: old.parts.clone(),
+                    stale: true,
+                });
+            }
+        }
+        let folded = old.folded.iter().filter_map(|row| moved(*row)).collect();
+        let found = old.found.as_ref().map(|(text, hits)| {
+            let mut now = vec![false; self.page.rows.len()];
+            for (row, _) in hits.iter().enumerate().filter(|(_, hit)| **hit) {
+                if let Some(row) = moved(row) {
+                    now[row] = true;
+                }
+            }
+            (text.clone(), now)
+        });
+        let came = old
+            .came
+            .iter()
+            .filter_map(|place| {
+                let within = match place.within {
+                    Some(level) => Some(moved(level)?),
+                    None => None,
+                };
+                Some(Place {
+                    within,
+                    at: moved(place.at)?,
+                    view: view(place.view),
+                    ..place.clone()
+                })
+            })
+            .collect();
+        let now = view(old.view);
+        let within = old.within.map(&moved);
+        let on = moved(old.at);
+
+        self.held = held;
+        self.folded = folded;
+        if starts != 0 {
+            // The command puts the person where it wants them.
+            self.open = old.open && self.shape.get().narrow;
+            return self.settle();
+        }
+        self.view = now;
+        self.sort = old.sort;
+        self.found = found;
+        self.stale_find = self.found.is_some();
+        self.find = old.find.clone();
+        self.typing = old.typing;
+        // A level that is gone is left for the one around it.
+        if within != Some(None) {
+            self.within = within.flatten();
+            self.came = came;
+        }
+        match on {
+            Some(on) => {
+                self.at = on;
+                self.open = old.open;
+                self.sent = old.sent;
+                self.raw = old.raw;
+                self.all = old.all;
+                self.turned = old.turned.clone();
+                self.focus = old.focus;
+                self.scroll = Cell::new(old.scroll.get());
+            }
+            None => {
+                let before = old.stops().iter().position(|row| *row == old.at);
+                let rows = self.stops();
+                let last = rows.len().saturating_sub(1);
+                if let Some(row) = rows.get(before.unwrap_or(0).min(last)) {
+                    self.at = *row;
+                }
+            }
+        }
+        self.first = Cell::new(old.first.get());
+        self.settle();
+    }
+
+    /// Be on top of the pages with these titles, the lowest first.
+    pub(crate) fn follow_on(&mut self, trail: Vec<String>) {
+        self.trail = trail;
+    }
+
+    /// The titles that a page on top of this one starts its path with.
+    pub(crate) fn trail(&self) -> Vec<String> {
+        let own = std::iter::once(self.title.clone());
+        self.trail.iter().cloned().chain(own).collect()
     }
 
     /// What answers for the rows.
@@ -311,13 +468,14 @@ impl Browser {
         let mut shown = vec![false; self.page.rows.len()];
         for (at, row) in self.rows() {
             shown[at] = listed(at);
-            if row.kind != BrowserRowKind::Head && shown[at] {
+            if !matches!(row.kind, BrowserRowKind::Head | BrowserRowKind::Label) && shown[at] {
                 heads.extend(row.under);
             }
         }
         self.rows()
             .filter(|(at, row)| match row.kind {
                 BrowserRowKind::Head => shown[*at] || heads.contains(at),
+                BrowserRowKind::Label => heads.contains(at),
                 _ => {
                     shown[*at]
                         && (self.finding()
@@ -326,6 +484,19 @@ impl Browser {
             })
             .map(|(at, _)| at)
             .collect()
+    }
+
+    /// The rows the person can be on.
+    fn stops(&self) -> Vec<usize> {
+        let mut rows = self.visible();
+        rows.retain(|row| self.page.rows[*row].kind != BrowserRowKind::Label);
+        rows
+    }
+
+    /// The row of the kind that opens and closes what is under it, for one of those.
+    fn head(&self, row: &BrowserRow) -> Option<usize> {
+        let head = |under: &usize| self.page.rows[*under].kind == BrowserRowKind::Head;
+        row.under.filter(head)
     }
 
     /// How many rows `view` has.
@@ -340,11 +511,11 @@ impl Browser {
     /// What is shown of the row the person is on.
     fn sheet(&self) -> Sheet {
         match (self.sent, self.raw) {
+            (None, Raw::No) if self.open && self.has(Sheet::Whole) => Sheet::Whole,
             (None, Raw::No) => Sheet::Details,
             (None, _) => Sheet::Records,
             (Some(sent), Raw::No) => sent.sheet(),
-            (Some(Sent::Model), _) => Sheet::RequestBody,
-            (Some(Sent::Reviewer), _) => Sheet::ReviewBody,
+            (Some(_), _) => self.raw_sheet(),
         }
     }
 
@@ -362,26 +533,91 @@ impl Browser {
             .find(|sent| self.has(sent.sheet()))
     }
 
+    /// What `r` shows of what is on screen.
+    fn raw_sheet(&self) -> Sheet {
+        match self.sent {
+            None => Sheet::Records,
+            Some(Sent::Model) => Sheet::RequestBody,
+            Some(Sent::Reviewer) => Sheet::ReviewBody,
+        }
+    }
+
     fn has(&self, sheet: Sheet) -> bool {
         self.row(self.at)
             .is_some_and(|row| row.sheets.contains(&sheet))
     }
 
-    fn parts(&self) -> Option<&[PagePart]> {
+    fn held(&self) -> Option<&Held> {
         let (at, sheet) = (self.at, self.sheet());
-        let held = self
-            .held
+        self.held
             .iter()
-            .find(|(row, of, _)| *row == at && *of == sheet)?;
-        Some(&held.2)
+            .find(|held| held.row == at && held.sheet == sheet)
+    }
+
+    fn parts(&self) -> Option<&[PagePart]> {
+        self.held().map(|held| held.parts.as_slice())
+    }
+
+    /// What can be done now, those of the row first.
+    pub(crate) fn actions(&self) -> Vec<&PageAction> {
+        let row = self.row(self.at).filter(|_| !self.stops().is_empty());
+        let mut actions: Vec<&PageAction> = row.iter().flat_map(|row| &row.actions).collect();
+        for action in &self.page.actions {
+            let taken = |other: &&PageAction| action.key.is_some() && other.key == action.key;
+            if !actions.iter().any(taken) {
+                actions.push(action);
+            }
+        }
+        actions
+    }
+
+    /// `action` done to the row the person is on.
+    pub(crate) fn act_on(&self, action: &PageAction) -> PageAct {
+        let row = self.row(self.at).filter(|row| !row.id.is_empty());
+        let rows = row.map(|row| row.id.clone()).into_iter().collect();
+        PageAct::new(&action.id, rows)
+    }
+
+    /// Have the action with this key done, if there is one.
+    fn act(&mut self, key: PageKey) -> bool {
+        let actions = self.actions();
+        let action = actions.iter().find(|action| action.key == Some(key));
+        let act = action.map(|action| self.act_on(action));
+        let does = act.is_some();
+        self.act = act.or_else(|| self.act.take());
+        does
+    }
+
+    /// What a click asks the command to do.
+    pub(crate) fn take_act(&mut self) -> Option<PageAct> {
+        self.act.take()
+    }
+
+    /// Whether what to find is being typed, so that letters are not keys.
+    pub(crate) fn is_typing(&self) -> bool {
+        self.typing
+    }
+
+    /// The cell of the screen the row starts at, while the rows are on it.
+    pub(crate) fn beside(&self) -> Option<(u16, u16)> {
+        let spots = self.spots.borrow();
+        let mut spots = spots.iter();
+        spots
+            .find(|spot| spot.zone == Zone::Row(self.at))
+            .map(|spot| (spot.from, spot.y))
     }
 
     /// Bring what is shown in line with what the rows are now, after anything changed.
     fn settle(&mut self) {
-        let rows = self.visible();
+        let rows = self.stops();
         if !rows.contains(&self.at) {
             let item = |row: &&usize| self.page.rows[**row].kind == BrowserRowKind::Item;
-            if let Some(row) = rows.iter().rev().find(item).or(rows.last()) {
+            // From the end of the list that the page opened at.
+            let near = match self.page.start {
+                0 => rows.iter().find(item).or(rows.first()),
+                _ => rows.iter().rev().find(item).or(rows.last()),
+            };
+            if let Some(row) = near {
                 self.at = *row;
                 self.turned();
             }
@@ -395,7 +631,7 @@ impl Browser {
 
     /// What is behind the row is another thing now.
     fn turned(&mut self) {
-        self.scroll.set(0);
+        self.scroll.set(self.start_of_sheet());
         self.focus = None;
         self.all = false;
         self.turned.clear();
@@ -403,19 +639,28 @@ impl Browser {
         self.laid.borrow_mut().take();
     }
 
+    /// Where what is behind the row starts out: at its end while it grows.
+    fn start_of_sheet(&self) -> usize {
+        match self.row(self.at) {
+            Some(row) if row.follow => usize::MAX,
+            _ => 0,
+        }
+    }
+
     /// What has to be asked to show what the page is at.
     pub(crate) fn wants(&mut self) -> Vec<Ask> {
         let mut asks = Vec::new();
         let answered = self.found.as_ref().map(|(text, _)| text);
         if self.finding()
-            && answered != Some(&self.find)
+            && (answered != Some(&self.find) || self.stale_find)
             && self.asked_find.as_ref() != Some(&self.find)
         {
             self.asked_find = Some(self.find.clone());
             asks.push(Ask::Find(self.find.clone()));
         }
         let wanted = (self.at, self.sheet());
-        if !self.page.rows.is_empty() && self.parts().is_none() && self.asked.insert(wanted) {
+        let known = self.held().is_some_and(|held| !held.stale);
+        if self.has(wanted.1) && !known && self.asked.insert(wanted) {
             asks.push(Ask::Sheet(wanted.0, wanted.1));
         }
         asks
@@ -426,11 +671,17 @@ impl Browser {
         match got {
             Got::Sheet(row, sheet, parts) => {
                 self.asked.remove(&(row, sheet));
+                let same = |held: &Held| held.row == row && held.sheet == sheet;
+                self.held.retain(|held| !same(held));
                 if self.held.len() >= KEPT {
                     self.held.remove(0);
                 }
-                let parts = parts.into_iter().map(lay::spelled).collect();
-                self.held.push((row, sheet, parts));
+                self.held.push(Held {
+                    row,
+                    sheet,
+                    parts: parts.into_iter().map(lay::spelled).collect(),
+                    stale: false,
+                });
                 self.laid.borrow_mut().take();
             }
             Got::Found(text, rows) => {
@@ -442,10 +693,15 @@ impl Browser {
                         }
                     }
                     self.found = Some((text, hits));
-                    self.seek.set(true);
+                    // What was found again does not move what is being read.
+                    if !std::mem::take(&mut self.stale_find) {
+                        self.seek.set(true);
+                    }
                     self.settle();
                 }
             }
+            // The question has it.
+            Got::Previewed(..) => {}
         }
         self.wants()
     }
@@ -461,7 +717,11 @@ impl Browser {
 
     pub(crate) fn key(&mut self, keymap: &Keymap, key: KeyEvent) -> Control {
         self.told = None;
+        self.act = None;
         let control = self.take(keymap, key);
+        if let Some(act) = self.act.take() {
+            return Control::Act(act);
+        }
         match control {
             Control::Stay => match self.wants() {
                 asks if asks.is_empty() => Control::Stay,
@@ -478,6 +738,17 @@ impl Browser {
             return Control::Close;
         }
         if self.typing && self.type_key(&key, plain) {
+            return Control::Stay;
+        }
+        if let KeyCode::Char(ch) = key.code
+            && let chord = match ctrl {
+                true => PageKey::Ctrl(ch.to_ascii_lowercase()),
+                false => PageKey::Letter(ch),
+            }
+            && (ctrl || plain)
+            && !self.typing
+            && self.act(chord)
+        {
             return Control::Stay;
         }
         if let Some(scroll) = keymap.scroll(&key, Context::Transcript) {
@@ -541,7 +812,7 @@ impl Browser {
                 self.focus = None;
                 self.laid.borrow_mut().take();
             }
-            'r' => {
+            'r' if self.raw != Raw::No || self.has(self.raw_sheet()) => {
                 self.raw = match (self.sent, self.raw) {
                     (_, Raw::No) => Raw::Records,
                     (None, Raw::Records) => Raw::Lines,
@@ -639,7 +910,7 @@ impl Browser {
 
     /// Go to the row after or before this one, from one end to the other when `wrap`.
     fn step(&mut self, down: bool, wrap: bool) {
-        let rows = self.visible();
+        let rows = self.stops();
         let Some(place) = rows.iter().position(|row| *row == self.at) else {
             return;
         };
@@ -657,7 +928,7 @@ impl Browser {
             self.scroll_by(down, usize::MAX);
             return;
         }
-        let rows = self.visible();
+        let rows = self.stops();
         if let Some(row) = if down { rows.last() } else { rows.first() } {
             self.select(*row);
         }
@@ -667,7 +938,7 @@ impl Browser {
     fn scroll_by(&mut self, down: bool, lines: usize) {
         let shape = self.shape.get();
         if shape.narrow && !self.open {
-            let rows = self.visible();
+            let rows = self.stops();
             let Some(place) = rows.iter().position(|row| *row == self.at) else {
                 return;
             };
@@ -679,7 +950,10 @@ impl Browser {
             return;
         }
         let now = self.scroll.get().min(shape.furthest);
+        let follows = self.row(self.at).is_some_and(|row| row.follow);
         self.scroll.set(match down {
+            // The end is wherever that is by then.
+            true if follows && now.saturating_add(lines) >= shape.furthest => usize::MAX,
             true => now.saturating_add(lines).min(shape.furthest),
             false => now.saturating_sub(lines),
         });
@@ -732,17 +1006,45 @@ impl Browser {
     /// Open the row, or go into what is within it.
     fn enter(&mut self) {
         if self.open {
-            if let Some(target) = self.focus {
-                self.follow(target);
+            match self.focus {
+                Some(target) => self.follow(target),
+                None => drop(self.act(PageKey::Enter)),
             }
-        } else if self.holds.get(self.at).copied().unwrap_or(false) {
-            let first = self.rows().find(|(_, row)| row.within == Some(self.at));
+        } else if self.goes_in() {
+            let first = self
+                .rows()
+                .find(|(_, row)| row.within == Some(self.at) && row.kind != BrowserRowKind::Label);
             if let Some((first, _)) = first {
                 self.go_in(Some(self.at), first);
             }
-        } else if self.row(self.at).is_some() {
+        } else if self.opens() {
             self.open = true;
-            self.laid.borrow_mut().take();
+            self.turn_whole();
+        } else {
+            self.act(PageKey::Enter);
+        }
+    }
+
+    fn goes_in(&self) -> bool {
+        self.holds.get(self.at).copied().unwrap_or(false)
+    }
+
+    /// Whether `Enter` gives what is behind the row the whole page. What it does to the
+    /// row comes first, but not before the person has seen what that is.
+    fn opens(&self) -> bool {
+        let does = self
+            .actions()
+            .iter()
+            .any(|action| action.key == Some(PageKey::Enter));
+        let row = self.row(self.at).filter(|_| !self.open);
+        row.is_some_and(|row| !row.sheets.is_empty()) && (self.shape.get().narrow || !does)
+    }
+
+    /// The row has the whole page now, or no longer does.
+    fn turn_whole(&mut self) {
+        match self.has(Sheet::Whole) {
+            true => self.turned(),
+            false => drop(self.laid.borrow_mut().take()),
         }
     }
 
@@ -815,6 +1117,7 @@ impl Browser {
         if self.open {
             self.open = false;
             self.focus = None;
+            self.turn_whole();
         } else if self.sent.is_some() || self.raw != Raw::No {
             self.sent = None;
             self.raw = Raw::No;
@@ -866,7 +1169,7 @@ impl Browser {
         };
         let head = match row.kind {
             BrowserRowKind::Head => Some(self.at),
-            _ => row.under,
+            _ => self.head(row),
         };
         let Some(head) = head else {
             return;
@@ -899,7 +1202,7 @@ impl Browser {
             (Some(now), false) => (now + count - 1) % count,
             // The first one on the screen, or below it.
             (None, true) => {
-                let from = self.scroll.get();
+                let from = self.scroll.get().min(shape.furthest);
                 let below = layout.targets.iter().position(|target| target.line >= from);
                 below.unwrap_or(0)
             }
@@ -907,7 +1210,7 @@ impl Browser {
         };
         let line = layout.targets[next].line;
         self.focus = Some(next);
-        let first = self.scroll.get();
+        let first = self.scroll.get().min(shape.furthest);
         if line < first {
             self.scroll.set(line);
         } else if line >= first + shape.rows {
@@ -977,9 +1280,10 @@ impl Browser {
     }
 
     /// The keys worth teaching now, the most useful first, with what each does.
-    pub(crate) fn hints(&self) -> Vec<(&'static str, &'static str)> {
+    pub(crate) fn hints(&self) -> Vec<(String, String)> {
+        let hint = |key: &str, verb: &str| (key.to_owned(), verb.to_owned());
         if self.typing {
-            return vec![("Enter", "Keep"), ("Esc", "Clear")];
+            return vec![hint("Enter", "Keep"), hint("Esc", "Clear")];
         }
         let raw = match (self.sent, self.raw) {
             (Some(Sent::Model), Raw::No) => "Exact body",
@@ -990,47 +1294,72 @@ impl Browser {
         };
         let mut hints = Vec::new();
         if self.open {
-            hints.push(("↑↓", "Scroll"));
-            hints.push(("←→", "Step"));
+            hints.push(hint("↑↓", "Scroll"));
+            if self.stops().len() > 1 {
+                hints.push(hint("←→", "Step"));
+            }
         } else {
-            hints.push(("↑↓", "Move"));
-            hints.push(match self.holds.get(self.at) {
-                Some(true) => ("Enter", "Go in"),
-                _ => ("Enter", "Open"),
-            });
-            hints.push(("Tab", "View"));
-            hints.push(("/", "Find"));
+            hints.push(hint("↑↓", "Move"));
+        }
+        let actions = self.actions();
+        let enter = actions
+            .iter()
+            .find(|action| action.key == Some(PageKey::Enter));
+        if !self.open && self.goes_in() {
+            hints.push(hint("Enter", "Go in"));
+        } else if self.opens() {
+            hints.push(hint("Enter", "Open"));
+        } else if let Some(enter) = enter {
+            hints.push(hint("Enter", &enter.label));
+        }
+        let keyed = |action: &&&PageAction| !matches!(action.key, None | Some(PageKey::Enter));
+        for action in actions.iter().filter(keyed).take(TAUGHT) {
+            let key = action.key.map(key_name).unwrap_or_default();
+            hints.push(hint(&key, &action.label));
+        }
+        if actions.iter().filter(keyed).count() > TAUGHT
+            || actions.iter().any(|action| action.key.is_none())
+        {
+            hints.push(hint("Ctrl+K", "More"));
+        }
+        if !self.open {
+            if self.page.views.len() > 1 {
+                hints.push(hint("Tab", "View"));
+            }
+            hints.push(hint("/", "Find"));
         }
         if self.raw != Raw::No {
-            hints.push(("c", "Copy"));
+            hints.push(hint("c", "Copy"));
         }
         match (self.sent, self.next_sent()) {
             (None, None) => {}
-            (Some(_), None) => hints.push(("m", "Step")),
-            (Some(_), Some(_)) => hints.push(("m", "Sent to reviewer")),
-            (None, Some(_)) => hints.push(("m", "Sent")),
+            (Some(_), None) => hints.push(hint("m", "Step")),
+            (Some(_), Some(_)) => hints.push(hint("m", "Sent to reviewer")),
+            (None, Some(_)) => hints.push(hint("m", "Sent")),
         }
         if let (Some(sent), Raw::No) = (self.sent, self.raw) {
             hints.push(match (self.all, sent) {
-                (false, _) => ("e", "Expand"),
-                (true, Sent::Model) => ("e", "Only new"),
-                (true, Sent::Reviewer) => ("e", "Fold"),
+                (false, _) => hint("e", "Expand"),
+                (true, Sent::Model) => hint("e", "Only new"),
+                (true, Sent::Reviewer) => hint("e", "Fold"),
             });
         }
-        hints.push(("r", raw));
+        if self.raw != Raw::No || self.has(self.raw_sheet()) {
+            hints.push(hint("r", raw));
+        }
         if self.sorts() && !self.open {
-            hints.push(("o", "Sort"));
+            hints.push(hint("o", "Sort"));
         }
         let level = self.row(self.at).and_then(|row| row.within);
         if level != self.within {
-            hints.push(("g", "Go in"));
+            hints.push(hint("g", "Go in"));
         }
         let back = self.open
             || self.sent.is_some()
             || self.raw != Raw::No
             || self.finding()
             || self.within.is_some();
-        hints.push(("Esc", if back { "Back" } else { "Close" }));
+        hints.push(hint("Esc", if back { "Back" } else { "Close" }));
         hints
     }
 
@@ -1044,6 +1373,7 @@ impl Browser {
 
 /// Everything a row says with what a terminal would act on spelled out, on one line.
 fn spell_row(row: &mut BrowserRow) {
+    row.actions.iter_mut().for_each(spell_action);
     let some = |text: &mut Option<String>| *text = text.as_deref().map(one_line);
     row.text = one_line(&row.text);
     row.at = one_line(&row.at);
@@ -1053,6 +1383,32 @@ fn spell_row(row: &mut BrowserRow) {
     let cells = row.cells.iter_mut().chain(&mut row.facts);
     for cell in cells.chain(std::iter::once(&mut row.mark)) {
         cell.text = one_line(&cell.text);
+    }
+}
+
+/// An action as it is shown, without a key that is the surface's own.
+fn spell_action(action: &mut PageAction) {
+    action.label = one_line(&action.label);
+    if let Some(PageKey::Ctrl(ch)) = &mut action.key {
+        *ch = ch.to_ascii_lowercase();
+    }
+    let own = match action.key {
+        Some(PageKey::Letter(ch)) => matches!(ch, 'j' | 'k' | 'g' | '/'),
+        Some(PageKey::Ctrl(ch)) => matches!(ch, 'c' | 'k'),
+        _ => false,
+    };
+    if own {
+        action.key = None;
+    }
+}
+
+/// `key` as the keys of the page are taught.
+pub(crate) fn key_name(key: PageKey) -> String {
+    match key {
+        PageKey::Enter => "Enter".to_owned(),
+        PageKey::Letter(ch) => ch.to_string(),
+        PageKey::Ctrl(ch) => format!("Ctrl+{}", ch.to_ascii_uppercase()),
+        _ => String::new(),
     }
 }
 

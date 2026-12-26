@@ -2,21 +2,24 @@
 
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{
-    Aside, Call, Print, Progress, ShowPage, SlashEnded, SlashOutcome,
+    Aside, AskOnPage, Call, ChangePage, Print, Progress, SayOnPage, ShowPage, SlashEnded,
+    SlashOutcome,
 };
 use servo_agent_sdk::{
-    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, Page, PickItem,
-    PickParams, PluginAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
-    SubmitParams, SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
+    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, OpenPage, Page,
+    PageAct, PageAnswer, PageQuestion, PickItem, PickParams, PluginAdmin, Result, SessionControl,
+    SessionSurfaces, Sessions, StorageAdmin, SubmitParams, SwitchTo, Switched, WarnParams, Warning,
+    WorktreeAdmin,
 };
+use tokio::sync::mpsc;
 
-use super::link::{Link, Unanswered};
+use super::link::{Act, Link, Unanswered};
 use super::placing::Ready;
 use super::server::Shared;
 
@@ -25,10 +28,7 @@ pub(super) struct Services {
     link: Arc<Link>,
     /// The host of the session it runs in.
     host: Arc<Shared>,
-    /// The one its client is connected to, which can be another.
-    typed_at: Arc<Shared>,
-    /// Held while it is at work, so that no other session takes the place of its own.
-    stays: tokio::sync::Mutex<Option<Ready>>,
+    person: Arc<Person>,
     /// Turns the command asked for, which are sent only if it succeeds.
     submitted: Mutex<Vec<String>>,
     /// Whether the command said that it did what was asked of it.
@@ -40,23 +40,21 @@ impl Services {
         Self {
             link,
             host: Arc::clone(&ready.host),
-            typed_at,
-            stays: tokio::sync::Mutex::new(Some(ready)),
+            person: Arc::new(Person {
+                host: Arc::clone(&ready.host),
+                typed_at,
+                stays: tokio::sync::Mutex::new(Some(ready)),
+            }),
             submitted: Mutex::default(),
             done: AtomicBool::new(false),
         }
     }
 
-    /// Ask the person, who may take for ever, so what others send does not wait for that.
-    /// If another session took the place of this one meanwhile, nobody answered.
+    /// Ask the person. If another session took the place of this one meanwhile, nobody
+    /// answered.
     async fn ask_person<C: Call>(&self, call: &C) -> std::result::Result<C::Reply, Unanswered> {
-        let mut stays = self.stays.lock().await;
-        *stays = None;
-        let answer = self.link.ask(call).await;
-        let ready = self.typed_at.ready().await;
-        let same = Arc::ptr_eq(&ready.host, &self.host);
-        *stays = Some(ready);
-        if same { answer } else { Err(Unanswered::Left) }
+        let answer = self.person.wait(self.link.ask(call)).await;
+        answer.unwrap_or(Err(Unanswered::Left))
     }
 
     /// How the command ended, now that it has succeeded.
@@ -75,6 +73,97 @@ impl Services {
         for text in submitted {
             self.link
                 .tell(&SubmitParams::new(self.link.session(), text));
+        }
+    }
+}
+
+/// The person a command waits for.
+struct Person {
+    /// The host of the session the command runs in.
+    host: Arc<Shared>,
+    /// The one its client is connected to, which can be another.
+    typed_at: Arc<Shared>,
+    /// Held while the command is at work, so that no other session takes the place of its
+    /// own.
+    stays: tokio::sync::Mutex<Option<Ready>>,
+}
+
+impl Person {
+    /// Wait for `answer`. They may take for ever, so what others send does not wait for
+    /// that. Nothing when another session took the place of the command's meanwhile.
+    async fn wait<T>(&self, answer: impl Future<Output = T>) -> Option<T> {
+        *self.stays.lock().await = None;
+        let answer = answer.await;
+        let mut stays = self.stays.lock().await;
+        // Another wait of the command can have ended before this one did.
+        let ready = match stays.take() {
+            Some(ready) => ready,
+            None => self.typed_at.ready().await,
+        };
+        let same = Arc::ptr_eq(&ready.host, &self.host);
+        *stays = Some(ready);
+        same.then_some(answer)
+    }
+}
+
+/// A page that the client shows while the command goes on.
+struct Opened {
+    link: Arc<Link>,
+    person: Arc<Person>,
+    page_id: u64,
+    acts: tokio::sync::Mutex<mpsc::UnboundedReceiver<Act>>,
+    /// What came for a [`next`](OpenPage::next) that was dropped before it could say so.
+    came: Mutex<Option<Act>>,
+    /// What the command does now, until it asks for the next.
+    doing: Mutex<Option<Act>>,
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[async_trait]
+impl OpenPage for Opened {
+    async fn next(&self) -> Option<PageAct> {
+        lock(&self.doing).take();
+        let came = async {
+            let mut acts = self.acts.lock().await;
+            if lock(&self.came).is_none() {
+                let act = acts.recv().await;
+                *lock(&self.came) = act;
+            }
+        };
+        self.person.wait(came).await?;
+        let act = lock(&self.came).take()?;
+        let said = act.act.clone();
+        *lock(&self.doing) = Some(act);
+        Some(said)
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        let field = question.field.as_ref();
+        let preview = field.and_then(|field| field.preview.clone());
+        self.link.previews(self.page_id, preview);
+        let asked = AskOnPage::new(self.page_id, question);
+        self.person.wait(self.link.ask(&asked)).await?.ok()?.answer
+    }
+
+    fn show(&self, page: Page) {
+        let change = ChangePage::new(self.page_id, &page);
+        if self.link.change(self.page_id, page) {
+            self.link.tell(&change);
+        }
+    }
+
+    fn say(&self, text: &str) {
+        self.link.tell(&SayOnPage::new(self.page_id, text));
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        if self.link.hide(self.page_id) {
+            self.link.tell(&ChangePage::close(self.page_id));
         }
     }
 }
@@ -156,13 +245,34 @@ impl FrontendServices for Services {
     async fn page(&self, page: Page) -> Result<()> {
         let page_id = self.link.number();
         let shown = ShowPage::new(page_id, &page);
-        self.link.show(page_id, page);
+        self.link.show(page_id, page, None);
         let closed = self.ask_person(&shown).await;
         self.link.hide(page_id);
         match closed {
             Ok(_) | Err(Unanswered::Left) => Ok(()),
             Err(Unanswered::Refused(error)) => Err(error),
         }
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        let page_id = self.link.number();
+        let shown = ShowPage::new(page_id, &page).with_open(true);
+        let (tell, acts) = mpsc::unbounded_channel();
+        self.link.show(page_id, page, Some(tell));
+        let link = Arc::clone(&self.link);
+        // The client answers once the page is closed, which is all there is to hear.
+        tokio::spawn(async move {
+            let _ = link.ask(&shown).await;
+            link.hide(page_id);
+        });
+        Ok(Box::new(Opened {
+            link: Arc::clone(&self.link),
+            person: Arc::clone(&self.person),
+            page_id,
+            acts: tokio::sync::Mutex::new(acts),
+            came: Mutex::default(),
+            doing: Mutex::default(),
+        }))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {

@@ -212,6 +212,7 @@ impl Desk {
                     let rows = sheets.find(&text);
                     Got::Found(text, rows)
                 }
+                Ask::Preview(..) => panic!("nothing is typed in answer to a question"),
             };
             asks.extend(self.browser.got(got));
         }
@@ -242,6 +243,12 @@ impl Desk {
         for key in keys.chars() {
             self.press(KeyCode::Char(key));
         }
+    }
+
+    /// Whether the bottom row teaches that `key` does `verb` now.
+    fn teaches(&self, key: &str, verb: &str) -> bool {
+        let hints = self.browser.hints();
+        hints.contains(&(key.to_owned(), verb.to_owned()))
     }
 
     fn screen(&self) -> Vec<String> {
@@ -412,7 +419,7 @@ fn an_agent_is_gone_into_and_out_of() {
     let mut desk = Desk::wide();
     desk.click("Agent reader");
     assert_eq!(desk.browser.at, AGENT);
-    assert!(desk.browser.hints().contains(&("Enter", "Go in")));
+    assert!(desk.teaches("Enter", "Go in"));
     desk.press(KeyCode::Enter);
     assert_eq!(desk.browser.within, Some(AGENT));
     desk.shows(&["facts of Whole agent", "Peek"]);
@@ -435,7 +442,7 @@ fn a_row_seen_from_outside_leads_in() {
     let mut desk = Desk::wide();
     desk.press(KeyCode::Tab);
     desk.shows(&["In Agent reader. Go into it"]);
-    assert!(desk.browser.hints().contains(&("g", "Go in")));
+    assert!(desk.teaches("g", "Go in"));
     desk.types("g");
     assert_eq!((desk.browser.within, desk.browser.at), (Some(AGENT), PEEK));
     desk.press(KeyCode::Esc);
@@ -451,7 +458,10 @@ fn a_search_leaves_the_rows_that_say_it() {
     let mut desk = Desk::wide();
     desk.source.asked();
     desk.types("/");
-    assert_eq!(desk.browser.hints(), [("Enter", "Keep"), ("Esc", "Clear")]);
+    assert_eq!(
+        desk.browser.hints(),
+        [("Enter", "Keep"), ("Esc", "Clear")].map(|(key, verb)| (key.to_owned(), verb.to_owned()))
+    );
     desk.types("teq");
     desk.press(KeyCode::Backspace);
     assert_eq!(desk.source.asked()[..2], ["find t", "Details of 7"]);
@@ -537,7 +547,7 @@ fn an_open_row_has_the_whole_page() {
 fn records_are_laid_out_and_then_exact() {
     let mut desk = Desk::wide();
     desk.click("Build it");
-    assert!(desk.browser.hints().contains(&("r", "Records")));
+    assert!(desk.teaches("r", "Records"));
     desk.types("r");
     assert!(desk.path().ends_with("› Build it › Records"));
     desk.shows(&[
@@ -574,7 +584,7 @@ fn a_request_has_what_is_new_in_it_open() {
     desk.types("m");
     assert_eq!(desk.browser.sheet(), Sheet::Details, "the row has none");
     desk.click("Build it");
-    assert!(desk.browser.hints().contains(&("m", "Sent")));
+    assert!(desk.teaches("m", "Sent"));
     desk.types("m");
     assert!(desk.path().ends_with("› Sent to the model"));
     desk.shows(&[
@@ -590,7 +600,7 @@ fn a_request_has_what_is_new_in_it_open() {
     desk.shows(&["▾ old", "inside old"]);
     desk.types("e");
     desk.shows(&["inside old", "inside fresh"]);
-    assert!(desk.browser.hints().contains(&("e", "Only new")));
+    assert!(desk.teaches("e", "Only new"));
     desk.types("e");
     desk.hides("inside old");
 
@@ -630,7 +640,7 @@ fn what_the_reviewer_was_sent_comes_after_what_the_model_was() {
         }
         desk.types("m");
         assert_eq!(desk.browser.sheet(), Sheet::Request);
-        assert!(desk.browser.hints().contains(&("m", "Sent to reviewer")));
+        assert!(desk.teaches("m", "Sent to reviewer"));
         desk.types("m");
         assert_eq!(desk.browser.sheet(), Sheet::Review);
         assert!(desk.path().ends_with("› Sent to the reviewer"));
@@ -721,7 +731,7 @@ fn every_size_draws() {
 #[test]
 fn a_page_that_says_nothing_is_drawn() {
     let mut desk = Desk::of(sdk::Browser::default(), 120, 20);
-    desk.shows(&["Nothing matches"]);
+    desk.shows(&["There is nothing here"]);
     desk.press(KeyCode::Enter);
     desk.press(KeyCode::Down);
     desk.press(KeyCode::Left);
