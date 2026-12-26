@@ -240,7 +240,7 @@ fn a_failure_has_what_the_server_wrote_apart() {
     let listing = listing(vec![shown("db", State::Failed(error))]);
     let details = behind(&listing, "server db");
     assert!(
-        details.contains("it exited with 1\nIt wrote:\nno route\nto host"),
+        details.contains("Did not start\nIt exited with 1\nIt wrote:\nno route\nto host"),
         "{details}"
     );
     assert!(!details.contains("servo mcp"), "{details}");

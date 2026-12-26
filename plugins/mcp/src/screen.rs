@@ -211,7 +211,10 @@ impl<'a> Screen<'a> {
         for (name, entry) in &setup.resolved.servers {
             let server = setup.connections.get(name);
             let was = before.remove(name);
-            let group = was.as_ref().map_or(Group::Ready, |was| was.group);
+            // One that is turned on leaves the group of those that are off at once.
+            let group = was.as_ref().map(|was| was.group);
+            let group = group.filter(|group| *group != Group::Off);
+            let group = group.unwrap_or(Group::Ready);
             let state = match (&server, was) {
                 (None, _) => State::Off,
                 (Some(server), _) if !server.entry().approved => State::NeedsApproval,

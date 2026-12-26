@@ -505,7 +505,7 @@ impl Shown {
                 PagePart::text(""),
             ]),
             State::Failed(error) => {
-                parts.extend(failure(error));
+                parts.extend(failure(self.name(), error));
                 parts.push(PagePart::text(""));
             }
         }
@@ -648,13 +648,19 @@ pub(super) fn place(file: &Path) -> String {
 }
 
 /// All that is known of why a server did not start, with what it wrote.
-fn failure(error: &McpError) -> Vec<PagePart> {
+fn failure(server: &str, error: &McpError) -> Vec<PagePart> {
     let (problem, wrote) = match error.problem().split_once("it wrote:\n") {
         Some((problem, wrote)) => (problem.trim_end_matches([';', ' ']), Some(wrote)),
         None => (error.problem(), None),
     };
     let mut parts = vec![field("State", "Did not start", Role::Alert)];
-    parts.push(PagePart::text(problem));
+    // The page says already which server it is and that it did not start.
+    let known = format!("mcp server {server} could not be reached: ");
+    let why = problem.strip_prefix(&known).unwrap_or(problem);
+    let mut letters = why.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    let why = first.unwrap_or_default() + letters.as_str();
+    parts.push(PagePart::text(why));
     if let Some(wrote) = wrote {
         parts.extend([
             PagePart::note("It wrote:"),

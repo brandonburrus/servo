@@ -394,6 +394,25 @@ async fn turning_a_server_off_leaves_the_others_running() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_server_that_is_turned_on_starts() {
+    let resolved = testing::resolved(&["one"]);
+    let desk = Desk::new(off(resolved.clone(), "one"), Fake::serving());
+    desk.then(resolved);
+    desk.run(async {
+        desk.until("one", "Off").await;
+        desk.person.does(act::TURN_ON, "server one");
+        desk.says("one is on.").await;
+        eventually("it is up", || async {
+            desk.person.state("one").ends_with("tools")
+        })
+        .await;
+    })
+    .await;
+    let edits = desk.said.manager.recorded();
+    assert_eq!(edits[0].change, SettingChange::Remove);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_change_during_a_turn_applies_when_it_ends() {
     let resolved = testing::resolved(&["one"]);
     let turn = Arc::new(Notify::new());
