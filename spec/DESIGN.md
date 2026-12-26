@@ -1318,6 +1318,9 @@ its rules hold here, with these of its own:
   puts what is behind the row in its place, as it does on a wide page.
 - **A message is bold with a blank row before it**, and its steps are two cells in. An
   agent's name is in the paste tone, which no other words on the page have.
+- **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
+  it, so that the steps one summary replaced read as one stretch. Its mark and how it came
+  out keep their tone. A compaction is `▰` in the steer tone, and `▲` when it failed.
 - **The status row has the keys**, since the top edge has the totals. When they do not all
   fit, `Enter`, `Tab`, `/` and `Esc` stay the longest.
 - **A heading in the details is never in the ink of what it heads.** It is bold in the steer

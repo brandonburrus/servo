@@ -8,6 +8,9 @@
   and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
   now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
   `tool.started` records as `allowed`.
+- The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
+  and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
+  ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.

@@ -46,6 +46,7 @@ it.
 | Message | The text, and the time and cost of everything that answered it. |
 | Command | The command line, how it ended, its output, what let it run or why it was refused, and its time and cost. |
 | Thinking, reply | The text, and the time, tokens, and cost of the request it came from. |
+| Compaction | The summary the model gets now, the steps it replaced, how much smaller that is, and its time and cost. |
 | Agent | Its task, its answer, its problems, and its time and cost. |
 
 In the [`auto` mode](/docs/use/sandbox-and-permissions/), a command that was
@@ -54,12 +55,24 @@ and what the review cost. `Held back` means that the reviewer flagged it and the
 agent was told to find another way. A command that ran without a review says why.
 Sessions from older versions of Servo don't have the reason, and the step says so.
 
-Servo's own requests, such as summaries and `/btw`, are listed with their model,
-tokens, and cost. Their text is not in the log.
+Servo's own requests, such as `/btw`, are listed with their model, tokens, and
+cost. Their text is not in the log.
 
 When one request made several steps, its tokens and cost are on the first of
 them. A model with no known price shows `Unknown`, and a total that leaves one
 out says so.
+
+## Compactions
+
+A [compaction](/reference/slash-commands/compact/) is one step, such as
+`Compacted 8 steps`, with its size before and after. The steps it replaced stay
+in the list, dimmed and joined by a dotted line, because the log still has all of
+them. The details of each say that the model is no longer sent it, and link to
+the compaction.
+
+A compaction that failed changed nothing. It is listed under Problems, with the
+reason and what to do about it. Sessions from older versions of Servo don't have
+the reason when `/compact` failed, so the step says `Nothing changed`.
 
 ## Agents
 
@@ -72,7 +85,9 @@ include agents too.
 
 Press `m` on a step to see the request it came from: the system prompt, the
 tools, and every message. What the request before it did not have is marked `New`
-and is open. `e` opens everything.
+and is open. `e` opens everything. After a compaction, a summary is named
+`Summary in place of 8 steps`, and the messages that only moved are not marked as
+new.
 
 Press `r` there for the exact body. Servo builds it again from the log and checks
 it against the hash recorded when it was sent. When they differ, the page says so

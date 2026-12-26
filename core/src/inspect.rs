@@ -173,30 +173,7 @@ fn damage(damaged: &[usize]) -> Option<String> {
 /// What is listed is what the transcript holds: a message the fold dropped is not here,
 /// and the records of its calls are not attributed to anyone.
 pub(crate) fn inspect(events: &[Event]) -> Inspection {
-    let snapshot = fold(events.iter().cloned());
-    // The endpoint that was last asked says how much of the reasoning is sent back.
-    let (api, echo) = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.payload {
-            EventPayload::ModelRequest { api, dialect, .. } => {
-                Some((api.as_str(), dialect.reasoning_echo))
-            }
-            _ => None,
-        })
-        .unwrap_or_default();
-    let held: HashMap<MsgId, (&'static str, usize)> = sized(
-        snapshot
-            .messages
-            .iter()
-            .enumerate()
-            .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
-        api,
-        echo,
-    )
-    .into_iter()
-    .map(|size| (size.id, (size.role, size.bytes)))
-    .collect();
+    let held = sizes(events);
 
     let mut ledger = Ledger::default();
     for event in events {
@@ -302,6 +279,34 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
     let mut inspection = Inspection::default();
     inspection.messages = ledger.messages;
     inspection
+}
+
+/// What each message the transcript holds adds to a request: its role, and how many bytes.
+fn sizes(events: &[Event]) -> HashMap<MsgId, (&'static str, usize)> {
+    let snapshot = fold(events.iter().cloned());
+    // The endpoint that was last asked says how much of the reasoning is sent back.
+    let (api, echo) = events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::ModelRequest { api, dialect, .. } => {
+                Some((api.as_str(), dialect.reasoning_echo))
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    sized(
+        snapshot
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
+        api,
+        echo,
+    )
+    .into_iter()
+    .map(|size| (size.id, (size.role, size.bytes)))
+    .collect()
 }
 
 /// Where each record went, as the events are read in log order.

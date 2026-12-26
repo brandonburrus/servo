@@ -187,6 +187,10 @@ pub struct BrowserRow {
     /// Whether what it says is in the background.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// Whether it is a thing of the past, such as a step the model is no longer sent. The
+    /// text is in the background, and a line beside it joins it to the others like it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faded: bool,
     /// When it was, as text beside its title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub at: String,
@@ -221,6 +225,7 @@ impl BrowserRow {
             title: None,
             mark,
             quiet: false,
+            faded: false,
             at: String::new(),
             cells: Vec::new(),
             views,
@@ -237,6 +242,7 @@ impl BrowserRow {
         with_name => name: Option<String>,
         with_title => title: Option<String>,
         with_quiet => quiet: bool,
+        with_faded => faded: bool,
         with_at => at: String,
         with_cells => cells: Vec<BrowserCell>,
         with_under => under: Option<usize>,

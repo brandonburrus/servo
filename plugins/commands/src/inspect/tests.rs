@@ -915,6 +915,156 @@ fn servos_own_request_has_its_cost() {
     );
 }
 
+fn summarized(at: u64, messages: &[&str], text: &str) -> (u64, Value) {
+    let edit = json!({"type": "context.edit", "op": "summarize", "msg_ids": messages,
+        "text": text});
+    (at, edit)
+}
+
+fn summarizer(at: u64) -> (u64, Value) {
+    let asked = json!({"type": "model.side_request", "req_id": format!("side_{at}"),
+        "purpose": "compaction", "provider": "acme", "model": "large",
+        "finish_reason": "stop", "latency_ms": 700,
+        "usage": {"input_tokens": 1_000, "output_tokens": 0}});
+    (at, asked)
+}
+
+/// The session with one compaction that failed, and one that put two summaries in place of
+/// the first message and the command after it.
+fn compacted() -> Inspection {
+    let warned = json!({"type": "session.warning", "code": "compaction",
+        "message": "compaction failed and changed nothing: no route", "hint": "retry it"});
+    let mut inspection = inspection();
+    let said = json!({"type": "user.message", "msg_id": "m_2", "content": []});
+    inspection.steps[3] = step(StepKind::Message, "Fix the build", vec![(2, said)]);
+    let failed = step(StepKind::Compaction, "", vec![summarizer(35), (36, warned)]);
+    let mut done = step(
+        StepKind::Compaction,
+        "",
+        vec![
+            summarizer(37),
+            summarizer(38),
+            summarized(39, &["m_2"], "They want a build."),
+            summarized(40, &["m_4"], "It was built."),
+        ],
+    );
+    done.replaced_bytes = 8_000;
+    inspection.steps.extend([under(failed, 8), under(done, 8)]);
+    inspection.steps[3].replaced_by = Some(11);
+    inspection.steps[4].replaced_by = Some(11);
+    inspection
+}
+
+/// A compaction says what the model gets now, what it stood in for, and what that came to,
+/// and what it replaced says so and leads to it.
+#[test]
+fn a_compaction_says_what_it_replaced() {
+    let book = Book::new(compacted(), &prices(), None);
+    let browser = book.browser();
+    let all = listed(&browser, "Everything");
+    let (text, cells) = &all[11];
+    assert_eq!(text, "Compacted 2 steps");
+    assert_eq!(cells.last().unwrap(), "~2.0k → ~7 tokens");
+    says(
+        &book.read(11, Sheet::Details),
+        &[
+            "# Summary 1 of 2\nThey want a build.",
+            "# Summary 2 of 2\nIt was built.",
+            "# What it replaced: no longer sent, but still here\n◆ Fix the build\n$ Build it",
+            "Before = ~2.0k",
+            "After = ~7",
+            "Model = large, 2 requests in 1.4s",
+            "Cost = $0.0040",
+        ],
+    );
+    assert!(browser.rows[3].faded && browser.rows[4].faded);
+    assert!(!browser.rows[5].faded && !browser.rows[11].faded);
+    says(
+        &book.read(4, Sheet::Details),
+        &["No longer sent to the model.\nA summary took its place at 10:00:37 ›\nmake"],
+    );
+    says(
+        &book.read(0, Sheet::Details),
+        &["Compacting = 2.1s", "Compacting = $0.0060 for 3 requests"],
+    );
+}
+
+/// A compaction between two turns is work too, and the summaries it waited for at the same
+/// time are counted once.
+#[test]
+fn a_compaction_after_a_turn_counts_as_time() {
+    let book = Book::new(compacted(), &prices(), None);
+    // Its turn took 4 seconds, and the summaries came after it.
+    says(&book.read(8, Sheet::Details), &["# Time: 6.1s"]);
+    let mut together = compacted();
+    let ended = together.steps[11].records[0].at_ms;
+    together.steps[11].records[1].at_ms = ended;
+    let book = Book::new(together, &prices(), None);
+    says(
+        &book.read(8, Sheet::Details),
+        &["# Time: 5.4s", "Compacting = 1.4s"],
+    );
+}
+
+/// One that changed nothing says why, and is a problem.
+#[test]
+fn a_compaction_that_failed_says_why() {
+    let book = Book::new(compacted(), &prices(), None);
+    let browser = book.browser();
+    let row = row_of(&browser, "Compaction");
+    let bad = listed(&browser, "Problems");
+    let (_, cells) = bad.iter().find(|(text, _)| text == "Compaction").unwrap();
+    assert_eq!(cells.last().unwrap(), "Failed");
+    says(
+        &book.read(row, Sheet::Details),
+        &[
+            "Nothing changed. The model still gets every message.\n# Why\nno route\n",
+            "Fix: retry it",
+            "Model = large, answered in 700ms",
+        ],
+    );
+    let failed = |inspection| {
+        let book = Book::new(inspection, &prices(), None);
+        let facts = book.browser().rows[0].facts.clone();
+        facts.iter().any(|fact| fact.text == "2 failed")
+    };
+    assert!(failed(compacted()));
+    assert!(!failed(inspection()));
+}
+
+/// In a request after a compaction, a summary is not something the person said, and what
+/// follows it is not new because it moved.
+#[test]
+fn a_request_after_a_compaction_says_what_moved() {
+    let mut inspection = compacted();
+    inspection.sent = SentRequests::new(|seq| {
+        let mut sent = SentRequest::new(seq, "acme", "large");
+        let summary = "[summary of earlier context]\nThey want a build.";
+        sent.messages = ["before", summary, "old one", "old two", "Thanks"]
+            .map(Message::user)
+            .to_vec();
+        sent.earlier = 1;
+        sent.again = vec![2, 3];
+        Ok(sent)
+    });
+    let book = Book::new(inspection, &prices(), None);
+    let read = book.read(9, Sheet::Request);
+    says(
+        &read,
+        &[
+            "> 1 earlier message\n> 1 You\nbefore",
+            "v 2 Summary in place of 1 step\n",
+            "> 2 earlier messages\n> 3 You\nold one\n\n> 4 You\nold two",
+            "v 5 You\nThanks",
+        ],
+    );
+    let after = read.iter().find_map(|part| match part {
+        PagePart::Fold { name, preview, .. } if name == "2 earlier messages" => Some(preview),
+        _ => None,
+    });
+    assert!(after.unwrap().contains("now after the summary"));
+}
+
 /// A search reads what a row says, what a command printed, and the prompt, whatever the
 /// case, and not what the page itself says about them.
 #[test]

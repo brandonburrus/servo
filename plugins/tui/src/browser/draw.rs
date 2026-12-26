@@ -479,6 +479,7 @@ impl Pen<'_> {
         }
         let taken: usize = after.iter().map(Span::width).sum();
         let indent = match row.under.is_some() && browser.sort.is_none() {
+            true if row.faded => "┊ ",
             true => "  ",
             false => "",
         };
@@ -488,7 +489,7 @@ impl Pen<'_> {
         };
         let mut room = width.saturating_sub(taken + cells(indent) + cells(&mark.text) + 1);
         let mut line = vec![
-            Span::raw(indent),
+            self.span(indent.to_owned(), Role::Faint),
             self.span(mark.text, mark.tone),
             Span::raw(" "),
         ];
@@ -503,7 +504,11 @@ impl Pen<'_> {
             line.push(self.span(whose, whose_tone()));
         }
         let text = self.says(row, view.other);
-        let tone = if row.quiet { Role::Dim } else { Role::Prose };
+        let tone = if row.quiet || row.faded {
+            Role::Dim
+        } else {
+            Role::Prose
+        };
         let mut style = self.palette.style(tone);
         if head {
             style = style.add_modifier(Modifier::BOLD);

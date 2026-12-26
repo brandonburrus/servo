@@ -8721,6 +8721,30 @@ fn a_commands_warning_leaves_the_sessions_compaction_running() {
     assert!(matches!(app.blocks[1], Block::Warning { .. }));
 }
 
+/// The log keeps why a compaction a command ran failed. A person who was told so is not told
+/// again, and one that another surface ran is news.
+#[test]
+fn a_failed_compaction_is_said_once() {
+    let logged = || {
+        event(CommittedPayload::Warning {
+            code: "compaction".to_owned(),
+            message: "no route".to_owned(),
+            hint: Some("retry".to_owned()),
+        })
+    };
+    let mut app = app();
+    app.compaction_running(Compactor::Command, "Compaction is running...");
+    app.compaction_failed(
+        Compactor::Command,
+        "no route".to_owned(),
+        "retry".to_owned(),
+    );
+    app.apply(logged());
+    assert_eq!(app.blocks.len(), 1);
+    app.apply(logged());
+    assert_eq!(app.blocks.len(), 2);
+}
+
 #[test]
 fn a_block_removed_above_a_running_compaction_moves_its_line() {
     let mut app = app();

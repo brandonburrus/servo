@@ -469,6 +469,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot edit its context".to_owned(),
         ))
     }
+    /// Keep `warning` in the log as a `session.warning` under `code`, which is the id of
+    /// the plugin that warns.
+    ///
+    /// It is for what a person has to be able to look up later, such as why something
+    /// they asked for did not happen. A handle that cannot answers with an error.
+    async fn log_warning(&self, _code: &str, _warning: &Warning) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep a warning".to_owned(),
+        ))
+    }
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -1401,6 +1411,9 @@ pub enum ReplyEnd {
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }
+
+/// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
+pub const COMPACTION_PURPOSE: &str = "compaction";
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

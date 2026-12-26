@@ -922,6 +922,10 @@
           },
           "type": "array"
         },
+        "faded": {
+          "description": "Whether it is a thing of the past, such as a step the model is no longer sent. The\ntext is in the background, and a line beside it joins it to the others like it.",
+          "type": "boolean"
+        },
         "kind": {
           "$ref": "#/$defs/BrowserRowKind",
           "default": "item"

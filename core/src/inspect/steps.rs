@@ -4,14 +4,15 @@
 //! about, by the ids it names, and one that names nothing goes on the step before it, so
 //! that whoever reads all the steps has read the whole log.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ApprovalId, AssistantBlock, BlobRef, CallId, ContentPart, Event, EventPayload, InspectedAgent,
-    InspectedStep, InvocationId, PermissionId, REVIEW_PURPOSE, ReqId, SentRequests, SentReview,
-    SessionId, Sha256Hex, StepKind, StoredRecord, ToolDefinition, WakeTrigger,
+    ApprovalId, AssistantBlock, BlobRef, COMPACTION_PURPOSE, CallId, ContentPart, ContextOp, Event,
+    EventPayload, InspectedAgent, InspectedStep, InvocationId, MsgId, NoticeKind, PermissionId,
+    REVIEW_PURPOSE, ReqId, SentRequests, SentReview, SessionId, Sha256Hex, StepKind, StoredRecord,
+    ToolDefinition, WakeTrigger,
 };
 
 use crate::clock::{local_clock, millis_of};
@@ -62,6 +63,7 @@ impl Log<'_> {
             prompt: None,
             tools: None,
             asked: HashMap::new(),
+            compacting: None,
             ids: HashMap::new(),
         };
         let first = self.events.iter().find_map(|event| match &event.payload {
@@ -71,7 +73,91 @@ impl Log<'_> {
         for event in self.events.iter() {
             reader.read(event, first.as_ref());
         }
-        reader.steps
+        let mut steps = reader.steps;
+        replaced(&mut steps, self.events);
+        steps
+    }
+}
+
+/// Say of each step that a summary took the place of which compaction that was, and of
+/// each compaction how much it took out.
+///
+/// It reads the edits the way [`EditContextPolicy`](servo_agent_sdk::EditContextPolicy)
+/// applies them, so what is said to be gone is what the model is not sent.
+fn replaced(steps: &mut [InspectedStep], events: &[Event]) {
+    let mut edits: Vec<(u64, usize)> = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        for (event, record) in step.events.iter().zip(&step.records) {
+            if matches!(event.payload, EventPayload::ContextEdit { .. }) {
+                edits.push((record.seq, at));
+            }
+        }
+    }
+    if edits.is_empty() {
+        return;
+    }
+    edits.sort_unstable();
+    let sizes = super::sizes(events);
+    let by_seq: HashMap<u64, &Event> = events
+        .iter()
+        .filter_map(|event| Some((event.seq()?, event)))
+        .collect();
+    let mut pinned: HashSet<&MsgId> = HashSet::new();
+    // Which edit has a message, as its place in `edits`.
+    let mut taken: HashMap<&MsgId, usize> = HashMap::new();
+    let mut first: HashMap<&MsgId, usize> = HashMap::new();
+    let mut bytes = vec![0; steps.len()];
+    for (place, (seq, at)) in edits.iter().enumerate() {
+        let Some(EventPayload::ContextEdit { edit }) = by_seq.get(seq).map(|event| &event.payload)
+        else {
+            continue;
+        };
+        match (edit.op, &edit.text) {
+            (ContextOp::Pin, _) => pinned.extend(&edit.msg_ids),
+            (ContextOp::Unpin, _) => {
+                for id in &edit.msg_ids {
+                    pinned.remove(id);
+                }
+            }
+            (ContextOp::Summarize, Some(_)) => {
+                let mut folded = HashSet::new();
+                for id in edit.msg_ids.iter().filter(|id| !pinned.contains(id)) {
+                    match taken.insert(id, place) {
+                        Some(before) => {
+                            folded.insert(before);
+                        }
+                        None => {
+                            first.insert(id, *at);
+                            bytes[*at] += sizes.get(id).map_or(0, |(_, bytes)| *bytes);
+                        }
+                    }
+                }
+                // A summary that this one took in was all that was sent of what it had.
+                for before in folded {
+                    let (seq, summary) = edits[before];
+                    if let Some(EventPayload::ContextEdit { edit }) =
+                        by_seq.get(&seq).map(|event| &event.payload)
+                    {
+                        bytes[*at] += edit.text.as_ref().map_or(0, String::len);
+                    }
+                    let still = taken.values().any(|has| edits[*has].1 == summary);
+                    if !still && steps[summary].replaced_by.is_none() {
+                        steps[summary].replaced_by = Some(*at);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (step, bytes) in steps.iter_mut().zip(bytes) {
+        step.replaced_bytes = bytes;
+        let by = step
+            .messages()
+            .map(|id| first.get(id).copied())
+            .collect::<Option<Vec<usize>>>();
+        if let Some(by) = by.and_then(|by| by.last().copied()) {
+            step.replaced_by = Some(by);
+        }
     }
 }
 
@@ -99,12 +185,29 @@ struct Reader<'a> {
     tools: Option<(Option<BlobRef>, usize)>,
     /// The tries at each request that has no reply yet.
     asked: HashMap<ReqId, Vec<Arc<Event>>>,
+    /// The compaction that is not over, and whether a summary took a place in it.
+    compacting: Option<(usize, bool)>,
     ids: HashMap<Named, usize>,
 }
 
 impl Reader<'_> {
     fn read(&mut self, event: &Event, first_tools: Option<&Option<BlobRef>>) {
         let event = Arc::new(event.clone());
+        let over = match &event.payload {
+            EventPayload::TurnStarted { .. } | EventPayload::SessionResumed { .. } => true,
+            // One that has its summaries ends with whatever is done next. Until then, a
+            // compaction and a turn can go on side by side.
+            EventPayload::ModelRequest { .. }
+            | EventPayload::ModelResponse { .. }
+            | EventPayload::ToolStarted { .. }
+            | EventPayload::CommandInvoked { .. } => {
+                self.compacting.is_some_and(|(_, edited)| edited)
+            }
+            _ => false,
+        };
+        if over {
+            self.compacting = None;
+        }
         match &event.payload {
             EventPayload::SessionCreated {
                 system_prompt_sha256,
@@ -283,6 +386,26 @@ impl Reader<'_> {
                 let step = self.open(StepKind::Event, "", &event);
                 self.ids.insert(asked_as(req_id), step);
             }
+            EventPayload::ModelSideRequest { purpose, .. } if purpose == COMPACTION_PURPOSE => {
+                // Every summary is asked for before the first is put in place.
+                self.compacting = self.compacting.filter(|(_, edited)| !edited);
+                self.compaction(&event);
+            }
+            EventPayload::ContextEdit { edit } if edit.op == ContextOp::Summarize => {
+                let step = self.compaction(&event);
+                self.compacting = Some((step, true));
+            }
+            EventPayload::Warning { code, .. } if code == NoticeKind::Compaction.as_str() => {
+                self.compaction(&event);
+                self.compacting = None;
+            }
+            EventPayload::Notice {
+                kind: NoticeKind::Compaction,
+                ..
+            } if self.compacting.is_some() => {
+                self.compaction(&event);
+                self.compacting = None;
+            }
             EventPayload::PermissionReviewed {
                 call_id,
                 line,
@@ -431,6 +554,17 @@ impl Reader<'_> {
         at
     }
 
+    /// Put `event` on the compaction that goes on, or on one that begins with it.
+    fn compaction(&mut self, event: &Arc<Event>) -> usize {
+        if let Some((step, _)) = self.compacting {
+            self.note(step, event);
+            return step;
+        }
+        let step = self.open(StepKind::Compaction, "", event);
+        self.compacting = Some((step, false));
+        step
+    }
+
     /// Begin a step that the ones after it answer to.
     fn head(&mut self, text: &str, event: &Arc<Event>) -> usize {
         let step = self.open(StepKind::Message, text, event);
@@ -505,6 +639,7 @@ impl Reader<'_> {
         }
         self.head = self.head.map(shift);
         self.turn = self.turn.map(shift);
+        self.compacting = self.compacting.map(|(at, edited)| (shift(at), edited));
         for at in self.ids.values_mut() {
             *at = shift(*at);
         }

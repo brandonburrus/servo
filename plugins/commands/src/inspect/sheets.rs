@@ -2,12 +2,13 @@
 
 use serde_json::Value;
 use servo_agent_sdk::{
-    ApprovalDecision, AssistantBlock, ContentPart, EventPayload, InspectedStep, Message,
-    PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role, SentRequest,
-    Sheet, StepKind, ToolDefinition, TurnReason, protocol::ExecOutcome,
+    ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
+    Message, PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role,
+    SentRequest, Sheet, StepKind, ToolDefinition, TurnReason, protocol::ExecOutcome,
 };
 
 use super::book::{AGENT, Book, Log, leads};
+use super::compaction;
 use super::figures::{Figures, Span, Spent, covered, many, money, share, time, tokens};
 use super::permissions::{asked_because, decided, ran_because, reviewed, who};
 use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
@@ -23,6 +24,13 @@ impl Book {
         let Some((log, step)) = self.step(row) else {
             return Vec::new();
         };
+        let mut parts = self.gone(log, step).unwrap_or_default();
+        parts.extend(self.kept(row, log, step));
+        parts
+    }
+
+    /// What there is to say of the step, whether or not the model still gets it.
+    fn kept(&self, row: usize, log: &Log, step: &InspectedStep) -> Vec<PagePart> {
         match step.kind {
             StepKind::Session => self.whole_details(row, log, step),
             StepKind::SystemPrompt => self.prompt_details(step),
@@ -31,6 +39,11 @@ impl Book {
             StepKind::Agent => self.agent_details(step),
             StepKind::Command | StepKind::Shell => {
                 let mut parts = self.command_details(row, step);
+                self.costs(&mut parts, row, log, step);
+                parts
+            }
+            StepKind::Compaction => {
+                let mut parts = self.compaction_details(row, step);
                 self.costs(&mut parts, row, log, step);
                 parts
             }
@@ -98,6 +111,12 @@ impl Book {
             }
             if sum.review.requests > 0 {
                 parts.push(PagePart::field("Reviews in it", for_requests(&sum.review)));
+            }
+            if sum.compact.requests > 0 {
+                parts.push(PagePart::field(
+                    "Compacting in it",
+                    for_requests(&sum.compact),
+                ));
             }
             token_fields(&mut parts, &sum.spent());
         }
@@ -232,6 +251,7 @@ impl Book {
             ),
             StepKind::Message => said(step, false, |id| self.called(log, id)).text,
             StepKind::Event => told(step).text,
+            StepKind::Compaction => self.compacted(row, step),
             _ => first(&step.text),
         }
     }
@@ -283,7 +303,7 @@ impl Book {
         }
         let rows = self.turn(row);
         let sum = self.sum(&rows);
-        let took = self.spans[row].map_or(0, |(from, to)| to - from);
+        let took = self.took(row);
         parts.push(PagePart::heading_with("Time", time(took), Role::Prose));
         time_bars(&mut parts, &sum, took, took);
         parts.push(cost_heading(&sum));
@@ -590,7 +610,7 @@ impl Book {
                     }
                 }
                 EventPayload::ModelSideRequest { purpose, model, .. }
-                    if purpose != REVIEW_PURPOSE =>
+                    if ![REVIEW_PURPOSE, COMPACTION_PURPOSE].contains(&purpose.as_str()) =>
                 {
                     lines.push(PagePart::field(
                         "Model",
@@ -608,6 +628,11 @@ impl Book {
                 EventPayload::ShellFinished { outcome, .. } => ran(&mut lines, step, outcome),
                 _ => {}
             }
+        }
+        if let Some(asked) = compaction::asked(step, own.compact_ms) {
+            lines.push(asked);
+            token_fields(&mut lines, &own.compact);
+            lines.push(PagePart::field("Cost", money_or_unknown(&own.compact)));
         }
         if own.review.requests > 0 {
             let mut said = format!(
@@ -766,13 +791,20 @@ impl Book {
         }
 
         let sizes: Vec<usize> = sent.messages.iter().map(size).collect();
-        let (earlier, new) = sizes.split_at(sent.earlier.min(sizes.len()));
+        let known = |at: usize| at < sent.earlier || sent.again.contains(&at);
+        let sum = |has: bool| -> usize {
+            let sizes = sizes.iter().enumerate();
+            sizes
+                .filter(|(at, _)| known(*at) == has)
+                .map(|(_, size)| size)
+                .sum()
+        };
         let tools: usize = sent.tools.iter().map(tool_size).sum();
         let shares = [
             ("System prompt", sent.system_prompt.len(), Role::Steer),
             ("Tool definitions", tools, Role::Steer),
-            ("Earlier messages", earlier.iter().sum(), Role::Faint),
-            ("New messages", new.iter().sum(), Role::Accent),
+            ("Earlier messages", sum(true), Role::Faint),
+            ("New messages", sum(false), Role::Accent),
         ];
         let whole: usize = shares.iter().map(|(_, size, _)| size).sum();
         parts.push(PagePart::heading_with("Size", tokens(whole), Role::Prose));
@@ -807,23 +839,39 @@ impl Book {
                 tool_parts(tool),
             ));
         }
-        let mut messages = sent
-            .messages
-            .iter()
-            .enumerate()
-            .map(|(at, message)| self.message(log, at + 1, message, at >= sent.earlier));
-        let known: Vec<PagePart> = messages.by_ref().take(sent.earlier).collect();
-        if !known.is_empty() {
-            parts.push(PagePart::Fold {
-                name: many(known.len() as u64, "earlier message"),
-                preview: "the same as in the request before".to_owned(),
-                size: tokens(earlier.iter().sum()),
-                new: false,
-                open: false,
-                parts: known,
-            });
+        // Those that the request before had, in a row, are behind one line.
+        let mut at = 0;
+        while at < sent.messages.len() {
+            let same =
+                |other: &usize| known(*other) && (*other < sent.earlier) == (at < sent.earlier);
+            let run = match known(at) {
+                true => (at..sent.messages.len()).take_while(same).count(),
+                false => 1,
+            };
+            let mut messages: Vec<PagePart> = (at..at + run)
+                .map(|at| self.message(log, at + 1, &sent.messages[at], !known(at)))
+                .collect();
+            if known(at) {
+                let after = at
+                    .checked_sub(1)
+                    .and_then(|at| self.summary_of(log, &sent.messages[at]));
+                let preview = match (at < sent.earlier, after) {
+                    (true, _) => "the same as in the request before",
+                    (_, Some(_)) => "sent before too, and now after the summary",
+                    _ => "sent before too, and now after what changed",
+                };
+                messages = vec![PagePart::Fold {
+                    name: many(run as u64, "earlier message"),
+                    preview: preview.to_owned(),
+                    size: tokens(sizes[at..at + run].iter().sum()),
+                    new: false,
+                    open: false,
+                    parts: messages,
+                }];
+            }
+            parts.append(&mut messages);
+            at += run;
         }
-        parts.extend(messages);
         parts
     }
 
@@ -834,7 +882,8 @@ impl Book {
         let who = match message {
             Message::User { content, .. } => {
                 contents(&mut parts, content);
-                "You".to_owned()
+                self.summary_of(log, message)
+                    .unwrap_or_else(|| "You".to_owned())
             }
             Message::Outside { content, from, .. } => {
                 contents(&mut parts, content);
@@ -1113,7 +1162,7 @@ pub(super) fn toned(text: impl Into<String>, tone: Role) -> PagePart {
     }
 }
 
-fn link(text: String, row: usize) -> PagePart {
+pub(super) fn link(text: String, row: usize) -> PagePart {
     PagePart::Link {
         text,
         row: Some(row),
@@ -1136,6 +1185,7 @@ fn time_bars(parts: &mut Vec<PagePart>, sum: &Figures, own: u64, whole: u64) {
     for (name, part, tone) in [
         ("Model", sum.model_ms, Role::Accent),
         ("Reviews", sum.review_ms, Role::Steer),
+        ("Compacting", sum.compact_ms, Role::Steer),
         ("Commands", sum.run_ms, Role::User),
         ("Waiting for you", sum.wait_ms, Role::Warn),
         ("Servo and the rest", rest, Role::Faint),
@@ -1164,6 +1214,9 @@ fn cost_fields(parts: &mut Vec<PagePart>, name: &str, sum: &Figures) {
     parts.push(PagePart::field(name, for_requests(&sum.model)));
     if sum.review.requests > 0 {
         parts.push(PagePart::field("Reviews", for_requests(&sum.review)));
+    }
+    if sum.compact.requests > 0 {
+        parts.push(PagePart::field("Compacting", for_requests(&sum.compact)));
     }
     token_fields(parts, &sum.spent());
 }

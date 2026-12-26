@@ -11,7 +11,9 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::Result;
-use crate::protocol::{AgentState, Event, Message, ReqId, SessionId, ToolDefinition};
+use crate::protocol::{
+    AgentState, Event, EventPayload, Message, MsgId, ReqId, SessionId, ToolDefinition,
+};
 use crate::session::StoredRecord;
 
 /// What a step of a session is.
@@ -37,6 +39,9 @@ pub enum StepKind {
     Shell,
     /// An agent this session started.
     Agent,
+    /// A summary put in place of older messages, with what was asked for it. One that
+    /// changed nothing is one too, when the log says that it was tried.
+    Compaction,
     /// Anything else the log holds a record of: a change of model, a warning, an edit.
     Event,
 }
@@ -68,6 +73,12 @@ pub struct InspectedStep {
     pub agent: Option<usize>,
     /// How many requests carried it, for a system prompt or a list of tools.
     pub requests: usize,
+    /// The [`Compaction`](StepKind::Compaction) whose summary the model gets instead of
+    /// this step, as its place among the steps.
+    pub replaced_by: Option<usize>,
+    /// For a [`Compaction`](StepKind::Compaction), how many bytes the messages it took the
+    /// place of added to a request.
+    pub replaced_bytes: usize,
 }
 
 impl InspectedStep {
@@ -85,7 +96,31 @@ impl InspectedStep {
             request: None,
             agent: None,
             requests: 0,
+            replaced_by: None,
+            replaced_bytes: 0,
         }
+    }
+
+    /// The messages of the transcript that the step is of, which is what an edit of the
+    /// context names. The steps of one reply are of the same message.
+    pub fn messages(&self) -> impl Iterator<Item = &MsgId> {
+        self.events
+            .iter()
+            .filter_map(|event| match (&event.payload, self.kind) {
+                (
+                    EventPayload::UserMessage { msg_id, .. }
+                    | EventPayload::OutsideMessage { msg_id, .. }
+                    | EventPayload::DeveloperMessage { msg_id, .. }
+                    | EventPayload::AgentReport { msg_id, .. },
+                    StepKind::Message,
+                )
+                | (EventPayload::ShellFinished { msg_id, .. }, StepKind::Shell)
+                | (
+                    EventPayload::ModelResponse { msg_id, .. },
+                    StepKind::Thinking | StepKind::Reply | StepKind::Command,
+                ) => Some(msg_id),
+                _ => None,
+            })
     }
 }
 
@@ -145,6 +180,9 @@ pub struct SentRequest {
     pub messages: Vec<Message>,
     /// How many of `messages`, from the first, the request before this one had too.
     pub earlier: usize,
+    /// The others of `messages` that the request before had, by their place. They follow
+    /// something that changed, such as a summary, so the model reads them again.
+    pub again: Vec<usize>,
     /// Whether a hook changed the messages before they were sent.
     pub rewritten: bool,
     /// The body, byte for byte as it was sent, when it could be encoded again and is what
@@ -169,6 +207,7 @@ impl SentRequest {
             tools: Vec::new(),
             messages: Vec::new(),
             earlier: 0,
+            again: Vec::new(),
             rewritten: false,
             body: None,
             unverified: None,

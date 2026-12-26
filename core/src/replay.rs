@@ -368,7 +368,7 @@ pub(crate) fn sent(
     sent.system_prompt.clone_from(&request.system_prompt);
     sent.tools.clone_from(&request.tools);
     sent.messages.clone_from(&request.messages);
-    sent.earlier = shared(dir, events, position, &recipe, &sent.messages);
+    (sent.earlier, sent.again) = shared(dir, events, position, &recipe, &sent.messages);
     match recipe.encode(&events[..position], &mut request, seq) {
         Ok((body, _)) => sent.body = Some(String::from_utf8_lossy(&body).into_owned()),
         Err(error) => sent.unverified = Some(error.to_string()),
@@ -377,14 +377,14 @@ pub(crate) fn sent(
 }
 
 /// How many of `messages`, from the first, the request before the one at `position` had
-/// too. A try at the same request is not the one before it.
+/// too, and which of the rest it had. A try at the same request is not the one before it.
 fn shared(
     dir: &std::path::Path,
     events: &[Event],
     position: usize,
     recipe: &Recipe<'_>,
     messages: &[Message],
-) -> usize {
+) -> (usize, Vec<usize>) {
     let before = events[..position]
         .iter()
         .enumerate()
@@ -395,16 +395,26 @@ fn shared(
             (before.req_id != recipe.req_id).then_some((at, seq, before))
         });
     let Some((at, seq, before)) = before else {
-        return 0;
+        return (0, Vec::new());
     };
-    match before.messages(dir, &events[..at], seq) {
-        Ok(before) => before
-            .iter()
-            .zip(messages)
-            .take_while(|(before, now)| before == now)
-            .count(),
-        Err(_) => 0,
+    let Ok(before) = before.messages(dir, &events[..at], seq) else {
+        return (0, Vec::new());
+    };
+    let earlier = before
+        .iter()
+        .zip(messages)
+        .take_while(|(before, now)| before == now)
+        .count();
+    // An edit takes messages out and puts summaries in. What is left keeps its order.
+    let mut left = &before[earlier..];
+    let mut again = Vec::new();
+    for (at, message) in messages.iter().enumerate().skip(earlier) {
+        if let Some(found) = left.iter().position(|before| before == message) {
+            again.push(at);
+            left = &left[found + 1..];
+        }
     }
+    (earlier, again)
 }
 
 fn position_of(events: &[Event], seq: u64) -> Option<usize> {

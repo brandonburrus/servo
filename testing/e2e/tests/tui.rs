@@ -5516,12 +5516,24 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
         !surface.screen.text().contains("Compaction is running"),
         "the warning took the running line's place"
     );
+    surface.type_at("/inspect\r");
+    surface.wait_for("▲ Compaction");
+    surface.type_at("\r");
+    surface.wait_for("Nothing changed. The model still gets every message.");
+    let shown = surface.screen.text();
+    assert!(shown.contains("the summarizer failed"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Nothing changed. The model");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("▲ Compaction");
 
     turn(&mut surface, "third question", "third answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
-    assert!(!session_log(scratch.path()).contains("context.edit"));
+    let log = session_log(scratch.path());
+    assert!(!log.contains("context.edit"));
+    assert_eq!(log.matches("compaction failed").count(), 1, "{log}");
 }
 
 /// A scripted reply that runs a command whose output is long enough to be worth

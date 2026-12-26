@@ -131,6 +131,11 @@ impl Layout {
                 .min((width / 2).max(1))
         };
         for (at, part) in parts.iter().enumerate() {
+            // A way to somewhere else is not the start of what is said here.
+            let link = |part: &PagePart| matches!(part, PagePart::Link { .. });
+            if !link(part) && parts[..at].last().is_some_and(link) {
+                self.blank();
+            }
             match part {
                 PagePart::Text { text, marker } => {
                     if let Some(marker) = marker {

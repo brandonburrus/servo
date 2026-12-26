@@ -898,6 +898,10 @@ impl SessionOps for Driven {
         self.hosted.edit_context(edit).await
     }
 
+    async fn log_warning(&self, code: &str, warning: &servo_agent_sdk::Warning) -> Result<()> {
+        self.hosted.log_warning(code, warning).await
+    }
+
     // The same hosted handle: a name is a record in the log, not a call the turn
     // that is running has to answer.
     async fn rename(&self, title: &str) -> Result<()> {

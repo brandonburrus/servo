@@ -8,7 +8,8 @@ use servo_agent_sdk::{
     SentRequests, Sheet, StepKind,
 };
 
-use super::figures::{self, Figures, Span, count, covered, many, time};
+use super::compaction::Came;
+use super::figures::{self, Figures, Span, count, covered, many, summarizing, time};
 use super::words::{Outcome, Told, asked_reviewer, ended, first, line, said, told};
 
 /// The views, in the order the page has them.
@@ -127,6 +128,7 @@ impl Book {
             }
             let worked = figures::spans(&log.steps);
             log.spans = worked.iter().flatten().copied().collect();
+            log.spans.extend(log.steps.iter().flat_map(summarizing));
             spans.extend(worked);
         }
         let places = logs
@@ -175,6 +177,14 @@ impl Book {
                     .map(|(step, _)| log.from + step),
             )
             .collect()
+    }
+
+    /// How long the message at `row` was worked on, a compaction after its turn included.
+    pub(super) fn took(&self, row: usize) -> u64 {
+        let rows = self.turn(row);
+        let steps = rows.iter().filter_map(|row| self.step(*row));
+        let compacting = steps.flat_map(|(_, step)| summarizing(step));
+        covered(self.spans[row].into_iter().chain(compacting).collect())
     }
 
     /// What `rows` took and cost together.
@@ -237,6 +247,9 @@ impl Book {
                         _ => {}
                     }
                 }
+                StepKind::Compaction if matches!(Came::of(step), Came::Failed(..)) => {
+                    tally.compactions += 1;
+                }
                 StepKind::Event if told(step).problem => tally.other += 1,
                 _ => {}
             }
@@ -284,7 +297,7 @@ impl Book {
         Browser::new(views, columns, rows).with_start(start)
     }
 
-    fn row(&self, row: usize) -> BrowserRow {
+    pub(super) fn row(&self, row: usize) -> BrowserRow {
         let (index, at) = self.places[row];
         let (log, step) = (&self.logs[index], &self.logs[index].steps[at]);
         let mut cells = vec![BrowserCell::default(); CELLS];
@@ -301,7 +314,7 @@ impl Book {
             }
             StepKind::Message => {
                 let sum = self.sum(&self.turn(row));
-                let took = self.spans[row].map_or(0, |(from, to)| to - from);
+                let took = self.took(row);
                 figure_cells(&mut cells, &sum, took);
                 cells[STATUS] = BrowserCell::new(summary(took, &sum), Role::Faint);
                 let said = said(step, self.is_task(index, at), |id| self.called(log, id));
@@ -326,6 +339,13 @@ impl Book {
             }
             StepKind::Command | StepKind::Shell => self.command(row, step, &mut cells),
             StepKind::Agent => self.agent_row(step, &mut cells),
+            StepKind::Compaction => {
+                let views = match Came::of(step) {
+                    Came::Failed(..) => vec![EVERYTHING, PROBLEMS],
+                    _ => vec![EVERYTHING],
+                };
+                self.compaction_row(row, step, views, &mut cells[STATUS])
+            }
             _ => {
                 let told = told(step);
                 event(told)
@@ -334,7 +354,8 @@ impl Book {
         let mut made = made
             .with_at(step.clock.clone())
             .with_under(step.under.map(|under| log.from + under))
-            .with_within(log.opener);
+            .with_within(log.opener)
+            .with_faded(step.replaced_by.is_some());
         if matches!(
             step.kind,
             StepKind::Thinking
@@ -342,6 +363,7 @@ impl Book {
                 | StepKind::Command
                 | StepKind::Shell
                 | StepKind::Event
+                | StepKind::Compaction
         ) && (own.spent().requests > 0 || own.ms() > 0)
         {
             figure_cells(&mut cells, own, own.ms());
@@ -386,7 +408,10 @@ impl Book {
                 facts.push(BrowserCell::new(format!("{many} {what}"), Role::Warn));
             }
         }
-        for (many, what) in [(tally.refused, "refused"), (tally.failed, "failed")] {
+        for (many, what) in [
+            (tally.refused, "refused"),
+            (tally.failed + tally.compactions, "failed"),
+        ] {
             if many > 0 {
                 facts.push(BrowserCell::new(format!("{many} {what}"), Role::Alert));
             }
@@ -528,13 +553,15 @@ pub(super) struct Tally {
     pub(super) blocked: u64,
     /// Those that the reviewer flagged.
     pub(super) held: u64,
-    /// Problems of something other than a command.
+    /// Compactions that changed nothing.
+    pub(super) compactions: u64,
+    /// Problems of something else.
     pub(super) other: u64,
 }
 
 impl Tally {
     pub(super) fn problems(&self) -> u64 {
-        self.failed + self.refused + self.blocked + self.held + self.other
+        self.failed + self.refused + self.blocked + self.held + self.compactions + self.other
     }
 }
 

@@ -321,6 +321,15 @@ fn it_opens_on_the_last_row_with_what_is_behind_it() {
     assert_eq!(desk.source.asked(), ["Details of 9"]);
 }
 
+/// A row of the past has a line beside it that joins it to the others like it.
+#[test]
+fn a_faded_row_is_marked() {
+    let mut page = page();
+    page.rows[TEST].faded = true;
+    let desk = Desk::of(page, 120, 24);
+    desk.shows(&["┊ · Test it", "  · Build it"]);
+}
+
 /// Up and down go through the list and around its ends, and what was read is not asked
 /// for again.
 #[test]

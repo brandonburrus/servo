@@ -400,3 +400,108 @@ async fn a_review_is_on_the_command_it_was_about() {
         assert!(why.contains("not here"), "{gone}: {why}");
     }
 }
+
+fn aside(req: &str, purpose: &str) -> Value {
+    json!({"type": "model.side_request", "req_id": req, "purpose": purpose,
+        "provider": "p", "model": "small", "finish_reason": "stop",
+        "usage": {"input_tokens": 9, "output_tokens": 1}, "latency_ms": 4})
+}
+
+fn edit(op: &str, messages: &[&str], text: Option<&str>) -> Value {
+    let mut edit = json!({"type": "context.edit", "op": op, "msg_ids": messages});
+    if let Some(text) = text {
+        edit["text"] = json!(text);
+    }
+    edit
+}
+
+fn warned(message: &str) -> Value {
+    json!({"type": "session.warning", "code": "compaction", "message": message, "hint": "retry"})
+}
+
+/// Everything one compaction logged is one step, whether it asked for one summary or many,
+/// and one that failed is a step of its own.
+#[tokio::test]
+async fn a_compaction_is_one_step() {
+    let spoke = |text: &str| json!([{"type": "text", "text": text}]);
+    let steps = inspected(
+        log(vec![
+            created("s"),
+            said("m1", "one"),
+            request("r1", 1),
+            response("r1", "m2", spoke("first")),
+            aside("side_1", "compaction"),
+            warned("compaction failed and changed nothing: no route"),
+            aside("side_2", "compaction"),
+            json!({"type": "message.queued", "queue_id": "q1", "text": "two"}),
+            aside("side_3", "compaction"),
+            edit("summarize", &["m1"], Some("A")),
+            edit("summarize", &["m2"], Some("B")),
+            json!({"type": "session.notice", "kind": "compaction", "message": "complete"}),
+            warned("the window is unknown"),
+            aside("side_4", "compaction"),
+            json!({"type": "turn.started", "turn_id": "t2"}),
+            aside("side_5", "compaction"),
+        ]),
+        None,
+    )
+    .await
+    .steps;
+    let compactions: Vec<Vec<u64>> = of(&steps, StepKind::Compaction)
+        .iter()
+        .map(|step| step.records.iter().map(|record| record.seq).collect())
+        .collect();
+    assert_eq!(
+        compactions,
+        [
+            vec![5, 6],
+            vec![7, 9, 10, 11, 12],
+            vec![13],
+            vec![14],
+            vec![16]
+        ]
+    );
+}
+
+/// A step says which summary took its place, and a pinned one that none did. What a
+/// compaction says it took out has the earlier summary it folded in, and not the messages
+/// that one stood for.
+#[tokio::test]
+async fn a_step_says_which_summary_took_its_place() {
+    let events = log(vec![
+        created("s"),
+        said("m1", "one!"),
+        request("r1", 1),
+        response("r1", "m2", json!([call("c1", "c", "Make it")])),
+        started("c1"),
+        finished("c1"),
+        said("m3", "keep"),
+        said("m4", "four"),
+        edit("pin", &["m3"], None),
+        edit("summarize", &["m1", "m2", "m3"], Some("first summary")),
+        json!({"type": "turn.started", "turn_id": "t2"}),
+        aside("side_1", "compaction"),
+        edit("summarize", &["m1", "m2", "m4"], Some("second")),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let at = |seq: u64| {
+        let has = |step: &InspectedStep| step.records.last().is_some_and(|last| last.seq == seq);
+        steps.iter().rposition(has).expect("a step")
+    };
+    let (first, second) = (at(10), at(13));
+    let by = |text: &str| {
+        let step = steps.iter().find(|step| step.text == text);
+        step.expect("a step").replaced_by
+    };
+    assert_eq!(by("one!"), Some(first));
+    assert_eq!(by("Make it"), Some(first));
+    assert_eq!(by("keep"), None);
+    assert_eq!(by("four"), Some(second));
+    assert_eq!(steps[first].replaced_by, Some(second));
+    assert_eq!(steps[second].replaced_by, None);
+    assert!(steps[first].replaced_bytes >= "one!".len());
+    assert_eq!(
+        steps[second].replaced_bytes,
+        "four".len() + "first summary".len()
+    );
+}

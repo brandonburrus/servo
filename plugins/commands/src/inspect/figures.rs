@@ -1,8 +1,8 @@
 //! What each step took and cost, and what they come to together.
 
 use servo_agent_sdk::{
-    COST_UNITS_PER_USD, EventPayload, InspectedStep, PriceTable, REVIEW_PURPOSE, StepKind,
-    StoredRecord, Usage,
+    COMPACTION_PURPOSE, COST_UNITS_PER_USD, EventPayload, InspectedStep, PriceTable,
+    REVIEW_PURPOSE, StepKind, StoredRecord, Usage,
 };
 
 /// Time and money.
@@ -16,10 +16,14 @@ pub(super) struct Figures {
     pub(super) wait_ms: u64,
     /// What reviews of commands took.
     pub(super) review_ms: u64,
+    /// What the summaries of compactions took.
+    pub(super) compact_ms: u64,
     /// What the working model was sent and answered, and Servo's own requests.
     pub(super) model: Spent,
     /// The same of the reviewer.
     pub(super) review: Spent,
+    /// The same of the summaries of compactions.
+    pub(super) compact: Spent,
 }
 
 /// What requests used.
@@ -65,6 +69,15 @@ impl Figures {
                 } if purpose == REVIEW_PURPOSE => {
                     figures.review.bill(prices, provider, model, *usage);
                 }
+                EventPayload::ModelSideRequest {
+                    purpose,
+                    provider,
+                    model,
+                    usage,
+                    ..
+                } if purpose == COMPACTION_PURPOSE => {
+                    figures.compact.bill(prices, provider, model, *usage);
+                }
                 EventPayload::PermissionReviewed { latency_ms, .. } => {
                     figures.review_ms += latency_ms;
                 }
@@ -96,6 +109,7 @@ impl Figures {
                 _ => {}
             }
         }
+        figures.compact_ms = covered(summarizing(step).collect());
         // A command that asked while it ran, as `ask-user` does, was running all that time.
         figures.run_ms = figures.run_ms.saturating_sub(asked_within(step));
         figures
@@ -106,19 +120,22 @@ impl Figures {
         self.run_ms += other.run_ms;
         self.wait_ms += other.wait_ms;
         self.review_ms += other.review_ms;
+        self.compact_ms += other.compact_ms;
         self.model.add(&other.model);
         self.review.add(&other.review);
+        self.compact.add(&other.compact);
     }
 
     /// How long the step took, whatever it was spent on.
     pub(super) fn ms(&self) -> u64 {
-        self.model_ms + self.run_ms + self.wait_ms + self.review_ms
+        self.model_ms + self.run_ms + self.wait_ms + self.review_ms + self.compact_ms
     }
 
     /// What every request of it used, whatever it was for.
     pub(super) fn spent(&self) -> Spent {
         let mut spent = self.model;
         spent.add(&self.review);
+        spent.add(&self.compact);
         spent
     }
 }
@@ -232,6 +249,23 @@ pub(super) fn spans(steps: &[InspectedStep]) -> Vec<Option<Span>> {
         spans[at] = Some((from, to.max(from)));
     }
     spans
+}
+
+/// When each summary of a compaction was waited for. Several are at once, and one that the
+/// person asked for between two turns is in the span of neither.
+pub(super) fn summarizing(step: &InspectedStep) -> impl Iterator<Item = Span> {
+    let pairs = step.events.iter().zip(&step.records);
+    pairs.filter_map(|(event, record)| match &event.payload {
+        EventPayload::ModelSideRequest {
+            purpose,
+            latency_ms,
+            ..
+        } if purpose == COMPACTION_PURPOSE => {
+            let ended = record.at_ms?;
+            Some((ended.saturating_sub(*latency_ms), ended))
+        }
+        _ => None,
+    })
 }
 
 fn when(step: &InspectedStep, is: impl Fn(&EventPayload) -> bool) -> Option<u64> {

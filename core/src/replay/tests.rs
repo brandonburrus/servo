@@ -797,6 +797,33 @@ fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() 
     );
 }
 
+/// What moved because something before it was replaced is told from what is new.
+#[test]
+fn a_request_after_an_edit_says_what_it_sends_again() {
+    let seeded = Seeded::new();
+    for (id, text) in [("msg_1", "one"), ("msg_2", "two"), ("msg_3", "three")] {
+        seeded.say(id, text);
+    }
+    let messages = vec![user("one"), user("two"), user("three")];
+    seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2", "msg_3"]));
+    seeded.say("msg_4", "four");
+    let summary = user("[summary of earlier context]\nshort");
+    let messages = vec![user("one"), summary, user("three"), user("four")];
+    let second = seeded.record(Recipe {
+        messages_blob: true,
+        ..Recipe::new(PROMPT, messages, &["msg_1", "msg_3", "msg_4"])
+    });
+
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let sent = sent(&dir, &events, second).expect("the request is read");
+    assert_eq!(sent.messages.len(), 4);
+    assert_eq!((sent.earlier, sent.again), (1, vec![2]));
+}
+
 /// A request whose body cannot be verified is read all the same, and says why there is no
 /// body, because what it was made of is still what the person came to see.
 #[test]

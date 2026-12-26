@@ -6,6 +6,7 @@ use servo_agent_sdk::{
 };
 
 mod book;
+mod compaction;
 mod figures;
 mod permissions;
 mod sheets;
