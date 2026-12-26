@@ -1,3 +1,4 @@
+use serde_json::json;
 use servo_agent_sdk::ResumeTarget;
 
 use super::*;
@@ -199,4 +200,84 @@ async fn a_fork_that_was_not_made_is_not_work_done() {
         );
         assert!(surface.switched().is_empty(), "/fork {args}");
     }
+}
+
+/// A session with four turns: one that was steered, one that failed, one that nobody
+/// typed, and one that still runs.
+fn with_turns() -> Arc<Fake> {
+    let events = [
+        json!({"type": "user.message", "msg_id": "m1", "typed": "\n Fix the login\nplease",
+            "content": [{"type": "text", "text": "<file>"}]}),
+        json!({"type": "turn.started", "turn_id": "t1"}),
+        json!({"type": "user.message", "msg_id": "m2", "steered": true,
+            "content": [{"type": "text", "text": "and the logout"}]}),
+        json!({"type": "turn.finished", "turn_id": "t1", "reason": "completed"}),
+        json!({"type": "outside.message", "msg_id": "m3", "from": "Mail",
+            "content": [{"type": "text", "text": "<"}, {"type": "text", "text": "Add docs"},
+                {"type": "text", "text": ">"}]}),
+        json!({"type": "turn.started", "turn_id": "t2"}),
+        json!({"type": "turn.finished", "turn_id": "t2", "reason": "error"}),
+        json!({"type": "developer.message", "msg_id": "m4", "content": "a job ended"}),
+        json!({"type": "turn.started", "turn_id": "t3"}),
+        json!({"type": "turn.finished", "turn_id": "t3", "reason": "completed"}),
+        json!({"type": "user.message", "msg_id": "m5",
+            "content": [{"type": "text", "text": "Fix the rest"}]}),
+        json!({"type": "turn.started", "turn_id": "t4"}),
+    ];
+    let log = events
+        .into_iter()
+        .zip(1..)
+        .map(|(mut event, seq)| {
+            event["seq"] = json!(seq);
+            event["ts"] = json!("2026-12-26T00:00:00Z");
+            serde_json::from_value(event).expect("an event")
+        })
+        .collect();
+    let session = Arc::into_inner(Fake::ready()).expect("nobody else has it");
+    Arc::new(Fake { log, ..session })
+}
+
+async fn offers(typed: &str) -> Vec<(String, String, String)> {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    Fork.completions(typed, &surface, with_turns())
+        .await
+        .into_iter()
+        .map(|row| (row.value, row.label.unwrap_or_default(), row.detail))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_finished_turns_are_offered_by_number_with_what_each_was_asked() {
+    let row = |value: &str, label: &str, detail: &str| {
+        (value.to_owned(), label.to_owned(), detail.to_owned())
+    };
+    assert_eq!(
+        offers("").await,
+        [
+            row("3", "3  Started without a message", ""),
+            row("2", "2  From Mail: Add docs", "ended in an error"),
+            row("1", "1  Fix the login", ""),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn turns_are_narrowed_by_number_or_by_the_words_of_the_message() {
+    for (typed, found) in [
+        ("2", "2"),
+        ("LOGIN", "1"),
+        ("logout", ""),
+        ("4", ""),
+        ("rest", ""),
+    ] {
+        let numbers: String = offers(typed).await.into_iter().map(|row| row.0).collect();
+        assert_eq!(numbers, found, "{typed:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_with_no_turns_offers_none() {
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
+    let rows = Fork.completions("", &surface, Fake::ready()).await;
+    assert!(rows.is_empty(), "{rows:?}");
 }
