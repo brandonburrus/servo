@@ -16,7 +16,8 @@ resume.
 
 - The model-facing [`job` command](#the-job-command).
 - The person-facing [`/jobs`](/reference/slash-commands/jobs/) slash command:
-  list jobs and agents, read a job's log, or stop one. It never starts a job.
+  look through the jobs and their logs, or stop one. It never starts a job, and
+  agents are in [`/agents`](/reference/slash-commands/agents/).
 - A `session_start` hook that applies the configured log cap, reconciles the
   plugin's records with the host, and warns about any unverified job the host
   has not already reported.
