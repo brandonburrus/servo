@@ -8,6 +8,8 @@
 mod command_glob;
 mod path_glob;
 
+use serde::{Deserialize, Serialize};
+
 use crate::protocol::{PermissionAccess, PermissionMode, PermissionPattern, PermissionVerdict};
 
 pub use command_glob::CommandGlob;
@@ -70,12 +72,17 @@ impl Default for FileAccess {
 }
 
 /// How the owner answered a permission question.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PermissionAnswer {
     /// Do not run it, and tell the model why when there is a reason.
     #[non_exhaustive]
-    Deny { reason: Option<String> },
+    Deny {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Run this line.
     Once,
     /// Run it, and remember these for the session.
@@ -93,7 +100,9 @@ impl PermissionAnswer {
 }
 
 /// Where a session's mode came from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PermissionModeSource {
     /// Nothing set one.
@@ -108,13 +117,15 @@ pub enum PermissionModeSource {
 }
 
 /// One entry in force, and where it was written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PermissionEntry {
     pub pattern: PermissionPattern,
     pub verdict: PermissionVerdict,
     /// The file that holds it, or `-c`. Absent when it is known only to this
     /// session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
 
@@ -133,20 +144,44 @@ impl PermissionEntry {
     }
 }
 
+/// The mode a project asks for, and where.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ProjectMode {
+    pub mode: PermissionMode,
+    /// The project's file that asks for it.
+    pub file: String,
+}
+
+impl ProjectMode {
+    #[must_use]
+    pub fn new(mode: PermissionMode, file: impl Into<String>) -> Self {
+        Self {
+            mode,
+            file: file.into(),
+        }
+    }
+}
+
 /// What decides a session's commands right now.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PermissionReport {
     pub mode: PermissionMode,
     pub mode_source: PermissionModeSource,
-    /// The mode a project file asks for and the file, when the owner chose
-    /// another.
-    pub project_mode: Option<(PermissionMode, String)>,
+    /// The mode a project file asks for, when the owner chose another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_mode: Option<ProjectMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<PermissionEntry>,
     /// What the owner allowed for this session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<PermissionPattern>,
     /// The built-in commands that run without a question in `manual`, with the
     /// options that only read. Empty when the list is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_only_commands: Vec<String>,
     /// Whether the sandbox also holds the file rules while a command runs.
     /// Without it they are checked only where a command names a path.

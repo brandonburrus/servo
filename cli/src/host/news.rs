@@ -1,0 +1,42 @@
+//! What the hosts of other sessions have for this terminal's owner to hear.
+
+use std::collections::BTreeMap;
+
+use servo_agent_core::host::HostRecord;
+use servo_agent_sdk::SessionId;
+
+/// What the owner has been told here, or could have seen before this terminal looked.
+#[derive(Default)]
+pub(super) struct Told {
+    /// When the last news of each session was from. There is none before the first look.
+    at: Option<BTreeMap<SessionId, String>>,
+}
+
+impl Told {
+    /// What is new in `hosts` since the last look, a line for each session that no surface
+    /// shows. The first look finds nothing new.
+    pub(super) fn look(&mut self, hosts: Vec<HostRecord>) -> Vec<String> {
+        let first = self.at.is_none();
+        let told = self.at.get_or_insert_default();
+        let mut lines = Vec::new();
+        for host in hosts {
+            let Some(news) = host.news.filter(|_| host.surfaces == 0) else {
+                continue;
+            };
+            if told.get(&host.session) == Some(&news.at) {
+                continue;
+            }
+            told.insert(host.session.clone(), news.at);
+            if !first {
+                let id = host.session;
+                let title = host.title.unwrap_or_else(|| id.to_string());
+                let line = news.line;
+                lines.push(format!("{title} · {line} · servo session resume {id}"));
+            }
+        }
+        lines
+    }
+}
+
+#[cfg(test)]
+mod tests;

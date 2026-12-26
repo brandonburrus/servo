@@ -141,6 +141,9 @@ pub(super) enum Node {
     Any(Form),
     /// An object with exactly these keys.
     Object(&'static [Entry]),
+    /// One of these strings, or a time such as `10m`. The extractor owns the check, as it
+    /// does for `OneOf`.
+    OneOfOrTime(&'static [&'static str]),
     /// One of these strings, or an object with exactly these keys. The extractor
     /// owns the check of the string, as it does for `OneOf`.
     OneOfOrObject(&'static [&'static str], &'static [Entry]),
@@ -208,8 +211,21 @@ const CACHING: Node = Node::Object(&[
         "mode",
         UserOnly,
         Reload,
-        doc(Text("`prefix`"), "How the endpoint's prompt cache is fed."),
+        doc(
+            Text("`markers` for the `messages` API, else `prefix`"),
+            "How the endpoint's prompt cache is fed.",
+        ),
         Node::OneOf(CACHE_MODES),
+    ),
+    entry(
+        "ttl",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`5m`"),
+            "How long the `messages` API keeps a cache entry: `5m` or `1h`.",
+        ),
+        Node::String,
     ),
     entry(
         "read_per_mtok",
@@ -536,6 +552,28 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["default", "vim"]),
     ),
     entry(
+        "notifications",
+        UserOnly,
+        NextSession,
+        doc(
+            Unset,
+            "How you are told that a session wants you while you look elsewhere.",
+        ),
+        Node::Object(&[entry(
+            "detached",
+            UserOnly,
+            NextSession,
+            doc(
+                Json(r#""system""#),
+                "What tells you that a session that no terminal shows needs you, stopped \
+                 with an error, or finished. `system` shows a notification of the \
+                 system, with `osascript` on macOS and `notify-send` on Linux; `off` \
+                 shows none.",
+            ),
+            Node::OneOf(&["system", "off"]),
+        )]),
+    ),
+    entry(
         "disabled",
         UserOnly,
         NextSession,
@@ -825,19 +863,118 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
-const SESSION: Node = Node::Object(&[entry(
-    "auto_title",
-    Project,
-    NextSession,
-    doc(
-        Json("true"),
-        "Title a new session from its first message. The message is sent once to the \
-         `summarizer` model role (the default model when none is set) for a title of a few \
-         words, which a listing shows instead of the first line of the message. `false` \
-         makes no request.",
+/// What a storage pass does over the limit, held to
+/// [`OverLimit`](super::OverLimit) by a test.
+pub(super) const OVER_LIMIT: &[&str] = &["trim", "warn"];
+
+const SESSION: Node = Node::Object(&[
+    entry(
+        "auto_title",
+        Project,
+        NextSession,
+        doc(
+            Json("true"),
+            "Title a new session from its first message. The message is sent once to the \
+             `summarizer` model role (the default model when none is set) for a title of a few \
+             words, which a listing shows instead of the first line of the message. `false` \
+             makes no request.",
+        ),
+        Node::Bool,
     ),
-    Node::Bool,
-)]);
+    entry(
+        "storage",
+        UserOnly,
+        Restart,
+        doc(
+            Unset,
+            "How much disk space stored sessions may take, and what Servo removes to stay \
+             under it. Conversations are never removed.",
+        ),
+        Node::Object(&[
+            entry(
+                "limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""16GiB""#),
+                    "The most that all stored sessions may take together, or `none`. A size is a \
+                     number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, \
+                     `GiB`, or `TiB` (powers of 1024).",
+                ),
+                Node::String,
+            ),
+            entry(
+                "over_limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""trim""#),
+                    "`trim` removes what `trim` lists, first by age and then from the least \
+                     recently used sessions until the total is under `limit`. `warn` removes \
+                     nothing by itself, whatever its age, and says when the total is over.",
+                ),
+                Node::OneOf(OVER_LIMIT),
+            ),
+            entry(
+                "trim",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#"["checkpoints", "outputs", "jobs"]"#),
+                    "What may be removed from a stored session, in this order. `checkpoints` is \
+                     what `/undo` goes back to, `outputs` is command output that was too long to \
+                     show the model, and `jobs` is the logs of background jobs. What is not \
+                     listed is never removed by itself.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "trim_after_days",
+                UserOnly,
+                Restart,
+                doc(
+                    Json("30"),
+                    "Remove what `trim` lists from every session unused for this many days, even \
+                     under the limit. `0` turns this off.",
+                ),
+                Node::Integer,
+            ),
+        ]),
+    ),
+    entry(
+        "on_disconnect",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""detach""#),
+            "What a session that runs in a process of its own does when its last terminal is \
+             lost: its window is closed, its connection drops, or it is killed. `detach` goes \
+             on without a terminal. `finish_turn` lets the turn that is running end, refuses \
+             whatever it asks you, then stops the jobs and agents and ends the session. `stop` \
+             ends it at once. The conversation is kept in every case.",
+        ),
+        Node::OneOf(&["detach", "finish_turn", "stop"]),
+    ),
+    entry(
+        "on_ask_detached",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""wait""#),
+            "What becomes of a question for you while no terminal shows its session, which then \
+             runs in a process of its own: permission to run a command, a rerun that the sandbox \
+             refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps \
+             it open until you answer. `refuse` refuses it at once, and also one that is open \
+             when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it \
+             open that long and then refuses it. It counts from when the last terminal went, or \
+             from the question if that came later. A terminal that comes back stops it, and it \
+             starts over when that one goes. The time a computer sleeps does not count. The \
+             model is told that nobody is there to answer, and goes on without it. A script that \
+             is connected is no terminal.",
+        ),
+        Node::OneOfOrTime(&["wait", "refuse"]),
+    ),
+]);
 
 const TRUST: Node = Node::Object(&[entry(
     "deny_behavior",
@@ -1221,6 +1358,7 @@ fn locate_in(
         Node::Map(inner) => inner,
         Node::String
         | Node::OneOf(_)
+        | Node::OneOfOrTime(_)
         | Node::Integer
         | Node::Number
         | Node::Bool
@@ -1530,7 +1668,9 @@ fn walk(
 ) -> Result<(), ConfigError> {
     match node {
         Node::Any(_) => Ok(()),
-        Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
+        Node::String | Node::OneOf(_) | Node::OneOfOrTime(_) => {
+            expect(value, path, source, "a string", Value::is_string)
+        }
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
@@ -1730,8 +1870,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              \"permissions\": { \"commands\": { \"git push\": \"ask\" } }",
         ),
         "session" => Some(
-            "session.auto_title is the only session setting this build reads; \
-             worktree settings are worktree.root and worktree.auto",
+            "the session settings this build reads are session.auto_title, \
+             session.on_disconnect, session.on_ask_detached, and session.storage; worktree \
+             settings are worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \
@@ -1765,7 +1906,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads default_reasoning_effort, context_window, \
-             capabilities, pricing, caching.mode, the cache rates \
+             capabilities, pricing, caching.mode, caching.ttl, the cache rates \
              caching.read_per_mtok and caching.write_per_mtok, and request \
              (tool_choice, parallel_tool_calls, response_format, strict_tools, \
              max_completion_tokens, seed)",

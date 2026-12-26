@@ -125,6 +125,10 @@ fn session_created(id: &str) -> CommittedPayload {
 
 fn model_request(req: &str) -> EventPayload {
     EventPayload::ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        thinking_digest: None,
         turn_id: TurnId::from("turn-1"),
         req_id: ReqId::from(req),
         attempt: 1,
@@ -312,6 +316,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
             text: format!("USER_{suffix}"),
         }],
         steered: false,
+        queue_id: None,
     });
     trace.observe(&EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg-dev"),
@@ -690,6 +695,7 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
             msg_id: MsgId::from(id),
             content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
             steered,
+            queue_id: None,
         };
         let turn = |id: &str| TurnId::from(id);
         trace.observe(&EventPayload::from(session_created("sess-1")));
@@ -749,6 +755,7 @@ async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
                 text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
             }],
             steered: false,
+            queue_id: None,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-late"),
@@ -807,6 +814,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
                 text: format!("USER_VISIBLE {message}"),
             }],
             steered: false,
+            queue_id: None,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),

@@ -9,16 +9,18 @@
 mod backend;
 mod redact;
 mod store;
+mod waits;
 
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, Registry, Result, SecretStore, StatusContribution,
+    Manifest, OwnerNeed, Plugin, PluginConfig, Registry, Result, SecretStore, StatusContribution,
 };
 
 use backend::OsBackend;
 use redact::{PatternRedactor, RedactionHook};
 use store::KeychainStore;
+use waits::Waits;
 
 /// The plugin handle for the composition root.
 ///
@@ -58,6 +60,13 @@ pub fn fixture_memory_plugin(index_path: impl Into<std::path::PathBuf>) -> Arc<d
     })
 }
 
+/// Run `ending`, the end of whatever read secrets in this process, and give up every read
+/// that waits for the keychain meanwhile: nobody is left who needs it, and whoever has the
+/// keychain can keep it for hours. A secret that is stored or removed is seen through.
+pub fn give_up_reads_during<T>(ending: impl FnOnce() -> T) -> T {
+    store::process_waits().give_up_during(ending)
+}
+
 #[derive(Clone, Debug)]
 enum Backend {
     Os,
@@ -86,7 +95,7 @@ struct Secrets {
 }
 
 /// Announces that a keychain read is blocked on the person unlocking it.
-struct KeychainStatus;
+struct KeychainStatus(Waits);
 
 impl StatusContribution for KeychainStatus {
     fn id(&self) -> &'static str {
@@ -94,8 +103,13 @@ impl StatusContribution for KeychainStatus {
     }
 
     fn status(&self) -> Option<String> {
-        (store::process_waiting().load(std::sync::atomic::Ordering::Acquire) > 0)
+        self.0
+            .any()
             .then(|| "Waiting for OS Keychain...".to_owned())
+    }
+
+    fn needs_owner(&self) -> Option<OwnerNeed> {
+        self.0.locked().then_some(OwnerNeed::Keychain)
     }
 }
 
@@ -116,12 +130,12 @@ impl Plugin for Secrets {
         let store = Arc::new(KeychainStore::lazy_with_waiting(
             move || backend.open(),
             self.index_path.clone(),
-            store::process_waiting(),
+            store::process_waits(),
         ));
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         registry.secret_store(secret_store);
         registry.redactor(Arc::new(PatternRedactor::new()));
-        registry.status(Arc::new(KeychainStatus));
+        registry.status(Arc::new(KeychainStatus(store::process_waits())));
 
         let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));
         registry.hook_session_start(hook.clone());

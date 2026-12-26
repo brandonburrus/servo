@@ -10,7 +10,7 @@ use std::cell::LazyCell;
 
 use servo_agent_sdk::{
     AssistantBlock, CallId, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
-    PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnReason,
+    PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnId, TurnReason,
 };
 
 use crate::config::LogLevel;
@@ -159,6 +159,10 @@ impl<'a> Observation<'a> {
             .log("plugin", plugin)
     }
 
+    pub(crate) fn panicked(at: &'a str) -> Self {
+        Self::new("process.panicked", LogLevel::Error, false).log("at", at)
+    }
+
     /// `boundary` is the hook point and plugin, which only the log repeats at
     /// the end of a hook: the span has carried both since it started.
     pub(crate) fn hook_finished(
@@ -277,15 +281,34 @@ impl<'a> Observation<'a> {
                 .log("msg_id", msg_id.as_str())
                 .log("parts", content.len() as u64)
                 .content(Some("content"), Some("servo.content.user"), || {
-                    content
-                        .iter()
-                        .filter_map(|part| match part {
-                            ContentPart::Text { text } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                    texts(content).join("\n")
                 }),
+            // Where it came from is in its text, so it is told only with that.
+            EventPayload::OutsideMessage {
+                msg_id, content, ..
+            } => new("outside.message", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("parts", content.len() as u64)
+                .content(Some("content"), Some("servo.content.outside"), || {
+                    texts(content).concat()
+                }),
+            EventPayload::MessageQueued {
+                queue_id,
+                text,
+                attachments,
+                steering,
+                ..
+            } => new("message.queued", LogLevel::Info)
+                .log("queue_id", queue_id.as_str())
+                .log("chars", text.chars().count() as u64)
+                .log("files", attachments.len() as u64)
+                .log("steering", steering.then_some(true))
+                .content(Some("text"), None, || text.as_str()),
+            EventPayload::MessageWithdrawn { queue_id, why } => {
+                new("message.withdrawn", LogLevel::Info)
+                    .log("queue_id", queue_id.as_str())
+                    .log("why", why.as_str())
+            }
             EventPayload::DeveloperMessage {
                 msg_id, content, ..
             } => new("developer.message", LogLevel::Info)
@@ -367,13 +390,7 @@ impl<'a> Observation<'a> {
                 reason,
                 stopped_by,
             } => {
-                let (level, outcome) = match reason {
-                    TurnReason::Completed => (LogLevel::Info, "completed"),
-                    TurnReason::Interrupted => (LogLevel::Warn, "interrupted"),
-                    TurnReason::Stopped => (LogLevel::Warn, "stopped"),
-                    TurnReason::Error => (LogLevel::Error, "error"),
-                    _ => (LogLevel::Warn, "unknown"),
-                };
+                let (level, outcome) = ending(*reason);
                 new("turn.finished", level)
                     .both("turn_id", "turn.id", turn_id.as_str())
                     .both("outcome", "turn.reason", outcome)
@@ -515,6 +532,11 @@ impl<'a> Observation<'a> {
                 .content(Some("message"), Some("servo.content.error_message"), || {
                     message.as_deref().unwrap_or_default()
                 }),
+            EventPayload::ThinkingDropped { req_id, through } => {
+                new("thinking.dropped", LogLevel::Warn)
+                    .log("req_id", req_id.as_str())
+                    .log("through", through.as_str())
+            }
             EventPayload::ToolStarted {
                 call_id,
                 description,
@@ -819,10 +841,55 @@ impl<'a> Observation<'a> {
             EventPayload::RunResult { result } => new("run.result", LogLevel::Info)
                 .log("valid", result.valid)
                 .log("error_count", result.errors.len() as u64),
+            EventPayload::RunStarted { terms } => new("run.started", LogLevel::Info)
+                .log("max_requests", terms.limits.requests)
+                .log("max_tokens", terms.limits.tokens)
+                .log("max_cost_micros", terms.limits.cost_micros)
+                .log("max_time_ms", terms.max_time_ms)
+                .log("output_schema", terms.output_schema.is_some()),
+            EventPayload::RunEnded {
+                turn_id,
+                reason,
+                stopped_by,
+                result,
+            } => {
+                let (level, outcome) = ending(*reason);
+                new("run.ended", level)
+                    .log("turn_id", turn_id.as_ref().map(TurnId::as_str))
+                    .log("outcome", outcome)
+                    .log(
+                        "plugin",
+                        stopped_by.as_ref().map(|stopped| stopped.plugin.as_str()),
+                    )
+                    .content(Some("reason"), None, || {
+                        stopped_by.as_ref().map(|stopped| stopped.reason.as_str())
+                    })
+                    .log("valid", result.as_ref().map(|result| result.valid))
+            }
             _ => return None,
         };
         Some(observation)
     }
+}
+
+/// How much the end of a turn or of a run matters, and what it is called.
+fn ending(reason: TurnReason) -> (LogLevel, &'static str) {
+    match reason {
+        TurnReason::Completed => (LogLevel::Info, "completed"),
+        TurnReason::Interrupted => (LogLevel::Warn, "interrupted"),
+        TurnReason::Stopped => (LogLevel::Warn, "stopped"),
+        TurnReason::Error => (LogLevel::Error, "error"),
+        _ => (LogLevel::Warn, "unknown"),
+    }
+}
+
+/// The texts of a message, without the files in it.
+fn texts(content: &[ContentPart]) -> Vec<&str> {
+    let texts = content.iter().filter_map(|part| match part {
+        ContentPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect()
 }
 
 /// An exit that did not succeed is an error.

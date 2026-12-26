@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use tokio_util::sync::CancellationToken;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -260,7 +261,75 @@ impl fmt::Debug for ProviderEndpoint {
     }
 }
 
+/// The shape an endpoint's model list comes in.
+///
+/// Gateways that speak the same API still publish different facts about their
+/// models, so the shape is chosen for the endpoint and not only for its API.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModelListFormat {
+    /// The list the endpoint's own API documents.
+    #[default]
+    Api,
+    /// OpenRouter's list, which adds token limits, input kinds, and effort levels.
+    OpenRouter,
+}
+
+/// One model an endpoint lists, with the facts the endpoint states about it.
+///
+/// A fact the endpoint does not state is `None`, which means unknown and never no.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct ListedModel {
+    /// The id a request names the model by.
+    pub id: String,
+    /// The most tokens a conversation may hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// The most tokens one reply may hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    /// The effort levels the model takes. An empty list says that it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<ReasoningEffort>>,
+    /// Whether the model reads images.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<bool>,
+    /// Whether the model reads PDF documents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_input: Option<bool>,
+    /// Whether the model hears audio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_input: Option<bool>,
+    /// Whether the model can be held to a JSON schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub structured_output: Option<bool>,
+}
+
+impl ListedModel {
+    /// A model known only by its id.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_context_window => context_window: Option<u64>,
+        with_max_output_tokens => max_output_tokens: Option<u64>,
+        with_efforts => efforts: Option<Vec<ReasoningEffort>>,
+        with_image_input => image_input: Option<bool>,
+        with_pdf_input => pdf_input: Option<bool>,
+        with_audio_input => audio_input: Option<bool>,
+        with_structured_output => structured_output: Option<bool>,
+    );
+}
+
 /// A plugin-supplied encoder implementation selected by `providers.*.api`.
+#[async_trait]
 pub trait ProviderFactory: Send + Sync {
     /// The `api` value this factory implements.
     fn api(&self) -> &str;
@@ -278,6 +347,25 @@ pub trait ProviderFactory: Send + Sync {
     /// answered without reading any secret or building a provider.
     fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
         Ok(())
+    }
+
+    /// List the models `endpoint` publishes, or `None` when it cannot say.
+    ///
+    /// The host calls this only when the owner does something that needs the list,
+    /// and never to start a session or to run a turn. It must not send a request
+    /// that costs money. The host bounds how much of the answer it keeps and
+    /// removes the endpoint's credentials from it. Dropping the future stops it.
+    ///
+    /// # Errors
+    ///
+    /// The endpoint could not be reached or refused the request, as the same
+    /// errors [`Provider::send`] reports.
+    async fn list_models(
+        &self,
+        _endpoint: &ProviderEndpoint,
+        _format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        Ok(None)
     }
 }
 

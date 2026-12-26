@@ -3753,12 +3753,13 @@ dependencies = [
 
 [[package]]
 name = "servo-agent"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "boon",
  "crossterm",
+ "futures",
  "insta",
  "jiff",
  "lexopt",
@@ -3770,6 +3771,7 @@ dependencies = [
  "servo-agent-plugin-btw",
  "servo-agent-plugin-budgeting",
  "servo-agent-plugin-checkpoints",
+ "servo-agent-plugin-commands",
  "servo-agent-plugin-compaction",
  "servo-agent-plugin-context",
  "servo-agent-plugin-context-files",
@@ -3790,7 +3792,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3798,6 +3800,7 @@ dependencies = [
  "criterion",
  "futures",
  "getrandom 0.4.4",
+ "ignore",
  "insta",
  "jiff",
  "jsonc-parser",
@@ -3820,7 +3823,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-e2e"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3843,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-fixture-plugin"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3853,11 +3856,11 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-acp"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "servo-agent-plugin-agents"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3873,15 +3876,15 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-auto-merge"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "servo-agent-plugin-automations"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "servo-agent-plugin-btw"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3892,7 +3895,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-budgeting"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3906,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-checkpoints"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3919,8 +3922,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-commands"
+version = "0.14.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "serde_json",
+ "servo-agent-sdk",
+ "tokio",
+]
+
+[[package]]
 name = "servo-agent-plugin-compaction"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3933,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-context"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3944,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-context-files"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3960,7 +3974,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-hooks"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3978,7 +3992,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-jobs"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3992,7 +4006,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-mcp"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4018,7 +4032,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-sandbox"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4035,7 +4049,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-secrets"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -4052,7 +4066,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-skills"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4067,7 +4081,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-voice"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4090,11 +4104,11 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-workflows"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "servo-agent-plugin-worktree"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4109,7 +4123,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-sdk"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4127,7 +4141,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-testkit"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4142,16 +4156,14 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-tui"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "crossterm",
  "futures",
- "ignore",
  "insta",
  "jsonc-parser",
- "nix 0.32.0",
  "pulldown-cmark",
  "ratatui",
  "serde_json",

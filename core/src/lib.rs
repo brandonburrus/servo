@@ -1,5 +1,5 @@
 //! The servo agent harness: the fixed loop, sessions, the command runtime, the
-//! system prompt, and the built-in OpenAI-compatible provider and local executor.
+//! system prompt, and the built-in providers and local executor.
 //!
 //! Nothing in this crate knows about a frontend. Surfaces (the terminal app, the
 //! future desktop app, the headless `run` subcommand) drive a session through a
@@ -7,15 +7,17 @@
 //!
 //! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
-//! local executor and shell manager, the `chat_completions` encoder, and the retry
-//! wrapper so far.
+//! local executor and shell manager, the `chat_completions`, `messages`, `responses`,
+//! `generate_content`, and `interactions` encoders, and the retry wrapper so far.
 
 mod actor;
 pub mod admin;
 mod agents;
 mod aside;
 mod ask_user;
+mod attached_env;
 mod attachment;
+mod attention;
 mod background;
 mod child;
 mod clock;
@@ -31,10 +33,13 @@ mod fold;
 mod fork;
 mod hash;
 mod hooks;
+pub mod host;
 mod id;
 mod inspect;
 mod logging;
+mod names;
 mod observation;
+mod outside;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -52,6 +57,7 @@ mod side_request;
 mod socket;
 mod spending;
 mod steer;
+pub mod storage;
 mod store;
 mod supervisor;
 mod telemetry;
@@ -63,8 +69,9 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
-pub use actor::{Closer, Started, start};
+pub use actor::{Closer, Held, LastTurn, Started, start};
 pub use agents::{AgentTable, AgentWork};
+pub use attached_env::AttachedEnv;
 pub use attachment::part as attachment_part;
 pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use child::{
@@ -77,16 +84,18 @@ pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
     Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
-    GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
-    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT, Part,
-    PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
-    ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
-    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis,
-    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig,
+    MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
+    ModelCapabilities, ModelCatalog, ModelFacts, ModelListing, ModelListings, ModelProfile,
+    ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
+    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate,
+    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
+    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
+    SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
+    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
     load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
     set_plugin_disabled,
 };
@@ -111,6 +120,8 @@ pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
+pub use names::FirstNames;
+pub use outside::check_outside_name;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
 };
@@ -124,7 +135,9 @@ pub use prompt::{
     render_with_blocks,
 };
 pub use provider::{
-    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
+    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
+    InteractionsFactory, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome, ProbeReport,
+    ProbeSubject, ResponsesFactory, create_provider, model_list_is_public, resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
@@ -135,13 +148,16 @@ pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, Identity, Ids, LastReply, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION,
-    Session, SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_read_only,
+    AnswerCheck, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice, Providers,
+    ResumeFindings, SCHEMA_VERSION, Session, SessionRefresh, SessionRefresher, SessionSettings,
+    Turn, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
     ShellError, ShellSettings, ShellState, Stop, Truncation, command_env, result_header,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use socket::Strangers;
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,
     NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError, UnsavedRun,
@@ -154,6 +170,6 @@ pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, RunTrust, Standing, TRUST_FILE,
-    TRUST_VERSION, TrustError, TrustReview, TrustStore,
+    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, Standing,
+    TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };

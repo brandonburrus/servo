@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, kinds, messages, printed, runs, says, stderr, text, to,
+    Terminal, Workspace, kinds, messages, printed, runs, says, stderr, text, to, wait_until,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -270,6 +270,9 @@ fn the_sandbox_keeps_a_read_only_session_from_writing_to_the_project() {
 #[test]
 fn a_fork_goes_on_in_a_copy_also_of_a_session_that_is_running() {
     let work = Workspace::repo();
+    work.configure(&json!({"providers": {"mock": {"capabilities": {
+        "reasoning": {"efforts": ["low", "high"]},
+    }}}}));
     let mock = Mock::start(vec![
         to("first", says("one")),
         to("on the copy", says("two")),
@@ -506,14 +509,6 @@ fn command_rules_of_a_run_hold_for_it_and_no_deny_of_the_projects_gives_way() {
     }
     let mock = Mock::start(script);
     work.succeeds(&mock, &["trust", "grant"]);
-    let ran = |task: &str| -> Vec<bool> {
-        let last = mock.requests_to(task).pop().expect("a request");
-        messages(&last)
-            .iter()
-            .filter(|message| message["role"] == "tool")
-            .map(|message| text(message).contains(" 1\n"))
-            .collect()
-    };
     work.succeeds(
         &mock,
         &[
@@ -525,9 +520,9 @@ fn command_rules_of_a_run_hold_for_it_and_no_deny_of_the_projects_gives_way() {
             "allowed",
         ],
     );
-    assert_eq!(ran("allowed"), [true, false, false, true]);
+    assert_eq!(ran(&mock, "allowed"), [true, false, false, true]);
     work.succeeds(&mock, &["run", "--deny", "echo extra*", "denied"]);
-    assert_eq!(ran("denied"), [false, false, false, false]);
+    assert_eq!(ran(&mock, "denied"), [false, false, false, false]);
 
     let both = ["run", "--allow", "echo a*", "--deny", "echo a*", "x"];
     refused(&work.servo(&mock, &both), &["both --allow and --deny"]);
@@ -620,4 +615,190 @@ fn a_simple_terminal_says_so_for_as_long_as_it_is_open() {
     assert!(terminal.text().contains("Simple start: skills"));
     terminal.enter("/new");
     terminal.wait_for("Simple start: skills");
+}
+
+/// Start `servo run -d <args>` with `input` piped in, wait for it to be done, and say which
+/// session it is.
+fn detached(work: &Workspace, mock: &Mock, args: &[&str], input: &str) -> String {
+    let from = work.home.join("piped");
+    std::fs::write(&from, input).expect("the input");
+    let mut run = holding(work, mock, &[&["run", "-d"], args].concat());
+    run.stdin(std::fs::File::open(from).expect("the input"));
+    let started = ends(run);
+    let id = String::from_utf8(started.stdout).expect("text");
+    let id = id.trim_end().to_owned();
+    ends(holding(work, mock, &["session", "wait", &id]));
+    id
+}
+
+/// The processes that the runs of `work` leave behind.
+fn hosts(work: &Workspace, mock: &Mock) -> harness::Hosts {
+    let command = work.command(mock);
+    harness::Hosts::of(|name| {
+        let mut set = command.get_envs().filter(|(set, _)| *set == name);
+        set.next().and_then(|(_, value)| value.map(Into::into))
+    })
+}
+
+#[test]
+fn a_detached_run_begins_with_what_the_command_line_says() {
+    let work = furnished();
+    work.git(&["add", "."]);
+    work.git(&["commit", "--quiet", "-m", "config"]);
+    work.git(&["branch", "old"]);
+    work.write("README", "changed\n");
+    work.git(&["commit", "--quiet", "-am", "second"]);
+    let commands = "echo theirs 1; echo extra 1; cat README";
+    let mock = Mock::start(vec![
+        to("left alone", runs(commands)),
+        to("left alone", says("one")),
+        to("on the copy", says("two")),
+    ]);
+    let _hosts = hosts(&work, &mock);
+    let options = ["--trust", "--simple", "--deny", "echo extra*"];
+    let place = ["--worktree=shed", "--base", "old", "left alone"];
+    let id = detached(&work, &mock, &[options, place].concat(), "a diff\n");
+
+    let asked = mock.requests_to("left alone");
+    let first = serde_json::to_string(messages(&asked[0])).expect("messages");
+    assert!(first.contains("<stdin>\\na diff\\n</stdin>"), "{first}");
+    assert!(!first.contains("rhyme"), "it is a simple start: {first}");
+    let result = printed(&mock, "left alone");
+    // The rule of the trusted project, and the one of this run.
+    assert!(!result.contains(" 1\n"), "{result}");
+    assert!(!work.home.join("trust.json").exists());
+    let made = work.git(&["rev-parse", "agents/shed"]);
+    assert_eq!(made, work.git(&["rev-parse", "old"]));
+
+    let copy = detached(
+        &work,
+        &mock,
+        &["--trust", "-r", &id, "--fork", "on the copy"],
+        "",
+    );
+    assert_ne!(copy, id);
+    let asked = mock.requests_to("on the copy");
+    let mut before = messages(&asked[0]).iter().map(text);
+    assert!(before.any(|said| said == "one"), "{:?}", asked[0]);
+}
+
+#[test]
+fn a_detached_run_can_be_read_only() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "sandbox": { "mode": "holding" } }));
+    let mock = Mock::start(vec![says("one")]);
+    let _hosts = hosts(&work, &mock);
+    detached(&work, &mock, &["--read-only", "look around"], "");
+    let log = work.log_of("look around");
+    assert_eq!(kinds(&log)[..2], ["session.created", "session.read_only"]);
+}
+
+/// What came of each command that `asked` for: whether it wrote what it echoes.
+fn ran(mock: &Mock, asked: &str) -> Vec<bool> {
+    let last = mock.requests_to(asked).pop().expect("a request");
+    let results = messages(&last).iter();
+    results
+        .filter(|message| message["role"] == "tool")
+        .map(|message| text(message).contains(" 1\n"))
+        .collect()
+}
+
+/// Its session goes on without what was only said of the run, whether or not the config can be
+/// read when the run ends.
+#[test]
+fn command_rules_of_a_detached_run_end_with_it() {
+    let config = json!({
+        "sandbox": { "mode": "none" }, "session": { "on_ask_detached": "refuse" },
+        "permissions": { "commands": { "echo mine*": "deny", "echo other*": "deny" } }
+    });
+    let echoes = || ["echo mine 1", "echo other 1", "echo extra 1"].map(runs);
+    for (broken, afterwards) in [(false, [false, false, true]), (true, [false; 3])] {
+        let work = Workspace::repo();
+        work.configure(&config);
+        let gate = work.home.join("gate");
+        let gated = format!("until [ -e '{}' ]; do sleep 0.05; done", gate.display());
+        let mut script = Vec::from(echoes());
+        script.extend([runs(&gated), says("ok")]);
+        script.extend(echoes());
+        script.push(says("ok"));
+        let mock = Mock::start(script);
+        let _hosts = hosts(&work, &mock);
+        let rules = ["--allow", "echo mine*", "--deny", "echo extra*"];
+        let args = [
+            &["run", "-d", "--approve", "always"],
+            &rules[..],
+            &["begin"],
+        ];
+        let started = ends(holding(&work, &mock, &args.concat()));
+        let id = String::from_utf8(started.stdout).expect("text");
+
+        wait_until("it is at the gate", || mock.received() == 4);
+        assert_eq!(ran(&mock, "begin"), [true, false, false]);
+        if broken {
+            std::fs::write(work.home.join("config.json"), "{").expect("no config");
+        }
+        std::fs::write(gate, "").expect("the gate opens");
+        let ended = |log: &[Value]| kinds(log).contains(&"run.ended");
+        wait_until("the run ended", || ended(&work.log_of("begin")));
+        work.configure(&config);
+        let more = ["session", "send", id.trim_end(), "--wait", "go on"];
+        ends(holding(&work, &mock, &more));
+        assert_eq!(ran(&mock, "go on")[4..], afterwards, "broken: {broken}");
+
+        // Nobody could tell from the log what kept it from doing everything it was approved for.
+        let log = work.log_of("begin");
+        let begun = log.iter().find(|record| record["type"] == "run.started");
+        assert_eq!(begun.expect("a run")["approve"], Value::Null);
+    }
+}
+
+#[test]
+fn a_session_goes_on_with_a_definition_of_its_own_project() {
+    let work = Workspace::repo();
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
+    let define = |care: &str| {
+        let text = format!("---\nname: local\ndescription: It is here.\n---\n{care}\n");
+        work.write(".servo/agents/local.md", &text);
+    };
+    define("Be careful.");
+    let mock = Mock::start(["one", "two", "three", "it is done"].map(says).into());
+    let _hosts = hosts(&work, &mock);
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["run", "begin"]);
+    let id = work.session_of("begin");
+    let elsewhere = |mut command: Command| {
+        command.current_dir(&work.home);
+        command
+    };
+
+    let args = ["run", "-r", &id, "--agent", "local", "second"];
+    ends(elsewhere(holding(&work, &mock, &args)));
+    let args = ["run", "-d", "-r", &id, "--agent", "local", "third"];
+    ends(elsewhere(holding(&work, &mock, &args)));
+    ends(holding(&work, &mock, &["session", "wait", &id]));
+    ends(holding(&work, &mock, &["session", "stop", &id]));
+    let mut servo = elsewhere(work.command(&mock));
+    servo.args(["session", "resume", &id, "--agent", "local"]);
+    let mut terminal = Terminal::start(&servo);
+    terminal.wait_for("three");
+    terminal.enter("fourth");
+    terminal.wait_for("it is done");
+
+    let told: Vec<bool> = mock
+        .requests()
+        .iter()
+        .map(told)
+        .map(|prompt| prompt.contains("Be careful."))
+        .collect();
+    assert_eq!(told, [false, true, true, true]);
+
+    drop(terminal);
+    ends(holding(&work, &mock, &["session", "stop", &id]));
+    let args = ["run", "-r", &id, "--agent", "absent", "fifth"];
+    refused(
+        &elsewhere(holding(&work, &mock, &args))
+            .output()
+            .expect("it runs"),
+        &["absent"],
+    );
 }

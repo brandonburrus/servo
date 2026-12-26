@@ -6,7 +6,7 @@ order: 54
 
 `/reload` rebuilds the session from the current configuration without starting a
 new session. It re-reads user and trusted project config (any `-c` overrides
-Servo was started with still apply), reloads the plugin set and re-renders the
+the session was started with still apply), reloads the plugin set and re-renders the
 system prompt, then swaps in rebuilt hook chains, commands, provider, executor,
 context policy, slash commands, prompt, and redaction.
 
@@ -32,7 +32,7 @@ reload, when:
 
 - the sandbox executor or network policy differs from what the session was
   running, with the old and new values;
-- a setting is ignored, as `extra_body.reasoning_effort` is;
+- a setting is ignored, as an effort set in `extra_body` is;
 - the reasoning effort you chose with `/effort` was cleared.
 
 A reload that changes the system prompt starts a new cached prefix on the next

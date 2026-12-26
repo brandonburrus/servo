@@ -12,9 +12,10 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use futures::{FutureExt as _, StreamExt as _};
-use servo_agent_sdk::{EventPayload, EventStream, StreamItem};
+use servo_agent_sdk::{Error, Event, EventPayload, Message, SessionHandle, WatchFrom, Watched};
 use tokio::io::AsyncWriteExt;
+
+use crate::app::{LONG_PAGE, PAGE};
 
 /// How long a clipboard tool has to finish. A tool that forks to keep serving the
 /// selection returns at once; one that does not is not worth waiting on.
@@ -238,63 +239,46 @@ pub(crate) fn plain(text: &str) -> (String, usize) {
     (kept, left_out)
 }
 
-/// What each turn said last, oldest first, from what a fresh subscription already
-/// has in hand: the whole of the session's log.
-pub(crate) fn said(stream: &mut EventStream) -> Vec<String> {
-    let mut items = Vec::new();
-    while let Some(item) = stream.next().now_or_never().flatten() {
-        if let StreamItem::Event { event, .. } = item {
-            items.push(event.payload);
-        }
-    }
-    replies(&items)
-}
-
-/// The reply of each turn the log records, oldest first.
+/// The reply `back` replies from the newest of `session`, counting from one.
 ///
 /// A reply is what the model said last in a turn, so a turn that wrote a few words
-/// before a command and the answer after it has one reply, the answer. A turn ends
-/// where the next one starts, and a message the person steered into it is part of
-/// it: it is not told apart from the turn's own by the transcript, which is why this
-/// reads the log.
-pub(crate) fn replies(payloads: &[EventPayload]) -> Vec<String> {
-    let mut replies = Vec::new();
-    let mut last: Option<String> = None;
-    for payload in payloads {
-        match payload {
-            EventPayload::TurnStarted { .. } => {
-                replies.extend(last.take());
-            }
-            EventPayload::ModelResponse { blocks, .. } => {
-                let text = servo_agent_sdk::Message::assistant_blocks(blocks.clone()).text();
-                if !text.trim().is_empty() {
-                    last = Some(text);
+/// before a command and the answer after it has one reply, the answer. A turn begins
+/// where the log says so: a message the person steered into it is part of it, which the
+/// transcript does not tell apart. The log is read from its end, and only as far back as
+/// the reply is.
+pub(crate) async fn reply(session: &dyn SessionHandle, back: usize) -> Result<String, Error> {
+    let Watched { moment, .. } = session.watch(WatchFrom::Newest(PAGE)).await?;
+    let mut page = moment.page;
+    let mut found = 0;
+    // Whether the reply of the turn that is being read was found already.
+    let mut answered = false;
+    loop {
+        for event in page.events.iter().rev() {
+            match &event.payload {
+                EventPayload::TurnStarted { .. } => answered = false,
+                EventPayload::ModelResponse { blocks, .. } if !answered => {
+                    let text = Message::assistant_blocks(blocks.clone()).text();
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    answered = true;
+                    found += 1;
+                    if found == back {
+                        return Ok(text);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
-    }
-    replies.extend(last);
-    replies
-}
-
-/// The reply `back` replies from the newest, counting from one.
-pub(crate) fn reply(replies: &[String], back: usize) -> Result<String, String> {
-    match replies
-        .len()
-        .checked_sub(back)
-        .and_then(|at| replies.get(at))
-    {
-        Some(text) => Ok(text.clone()),
-        None if replies.is_empty() => Err("there is no reply to copy yet".to_owned()),
-        None => Err(format!(
-            "there {} only {} to copy",
-            if replies.len() == 1 { "is" } else { "are" },
-            match replies.len() {
-                1 => "1 reply".to_owned(),
-                count => format!("{count} replies"),
-            }
-        )),
+        let first = page.events.first().and_then(Event::seq);
+        let Some(before) = first.filter(|_| page.more) else {
+            return Err(Error::Invalid(match found {
+                0 => "there is no reply to copy yet".to_owned(),
+                1 => "there is only 1 reply to copy".to_owned(),
+                found => format!("there are only {found} replies to copy"),
+            }));
+        };
+        page = session.history(before, LONG_PAGE).await?;
     }
 }
 

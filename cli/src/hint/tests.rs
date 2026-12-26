@@ -22,6 +22,33 @@ fn a_wrong_path_points_at_the_base_url_that_decided_it() {
     assert!(hint.contains("https://gw.example/openai/v1"), "{hint}");
 }
 
+/// Each API has its own path, and a missing model is a 404 on some of them.
+#[test]
+fn a_wrong_path_names_the_path_of_the_api_in_use() {
+    for (api, path) in [
+        ("chat_completions", "/chat/completions"),
+        ("messages", "/messages"),
+        ("responses", "/responses"),
+        ("generate_content", "/models"),
+        ("interactions", "/interactions"),
+    ] {
+        let context = Context {
+            api: api.to_owned(),
+            ..context()
+        };
+        let hint = model_error("invalid_request", Some(404), &context).expect("a hint");
+        assert!(hint.contains(&format!("own {path} begins")), "{hint}");
+        assert!(hint.contains("model"), "{hint}");
+    }
+    let plugin = Context {
+        api: "acme".to_owned(),
+        ..context()
+    };
+    let hint = model_error("invalid_request", Some(404), &plugin).expect("a hint");
+    assert!(hint.contains("providers.gw.base_url"), "{hint}");
+    assert!(!hint.contains("/chat/completions"), "{hint}");
+}
+
 #[test]
 fn a_rejected_key_names_the_variable_and_not_the_key() {
     let hint = hint("http_status", Some(401));
@@ -125,4 +152,42 @@ fn an_unexplained_failure_gets_no_hint_rather_than_a_wrong_one() {
     assert_eq!(model_error("http_permanent", Some(418), &context()), None);
     assert_eq!(model_error("other", None, &context()), None);
     assert_eq!(model_error("process", None, &context()), None);
+}
+
+/// A log written before the kinds were told apart has `http_status` for them all,
+/// and gets the same advice.
+#[test]
+fn a_kind_gets_the_advice_its_status_got() {
+    for (kind, status) in [
+        (ErrorKind::INVALID_KEY, 401),
+        (ErrorKind::INVALID_KEY, 403),
+        (ErrorKind::INVALID_REQUEST, 403),
+        (ErrorKind::INVALID_REQUEST, 404),
+        (ErrorKind::INVALID_REQUEST, 400),
+        (ErrorKind::INVALID_REQUEST, 422),
+        (ErrorKind::RATE_LIMIT, 429),
+        (ErrorKind::SERVER, 502),
+    ] {
+        assert_eq!(
+            hint(kind, Some(status)),
+            hint(ErrorKind::HTTP_STATUS, Some(status)),
+            "{kind} {status}"
+        );
+    }
+    assert_eq!(
+        model_error(ErrorKind::INVALID_REQUEST, Some(418), &context()),
+        None
+    );
+}
+
+/// The kind says what the status does not: a gateway can answer either with 400.
+#[test]
+fn a_kind_gets_its_advice_whatever_the_status() {
+    let key = hint(ErrorKind::INVALID_KEY, Some(400));
+    assert!(key.contains("$GW_API_KEY"), "{key}");
+    let limited = hint(ErrorKind::RATE_LIMIT, Some(503));
+    assert!(limited.contains("limit to reset"), "{limited}");
+    let busy = hint(ErrorKind::OVERLOADED, Some(529));
+    assert!(busy.contains("try again later"), "{busy}");
+    assert!(busy.contains("-m"), "{busy}");
 }

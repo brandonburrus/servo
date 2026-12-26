@@ -8,7 +8,9 @@ Servo does not include a model. Connect it to a provider you already have
 access to, then choose the model Servo uses by default. You should have finished
 [Installing Servo](/docs/install/) first.
 
-This page sets up an OpenAI-compatible Chat Completions endpoint. For every
+This page sets up an OpenAI-compatible Chat Completions endpoint first, then
+[OpenAI's Responses API](#use-openais-responses-api),
+[Anthropic](#connect-to-anthropic), and [Google](#connect-to-google). For every
 provider option, see the
 [config.json reference](/reference/configuration/config-json/).
 
@@ -72,9 +74,87 @@ provider, endpoint, and key all work. If Servo reports a missing key or an
 unknown provider, check that the environment variable is set in this terminal
 and that `model.default` uses the same provider key as your config.
 
+To check the endpoint and key without sending a prompt, run `servo provider test openai`
+with your provider's name. It asks for the provider's list of models, which costs nothing,
+and shows what Servo knows about the ones you configured.
+
 If it still fails, run `servo doctor`. It checks your install, config, plugins,
 key source, and project trust, and changes nothing. It never reads a stored
 secret, so it cannot tell you whether a key in the keychain is correct.
+
+## Use OpenAI's Responses API
+
+OpenAI's reasoning models keep their thinking from one step to the next only on its
+Responses API. Add `"api": "responses"` to the provider to use it:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  },
+  "providers": {
+    "openai": {
+      "api": "responses",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    }
+  }
+}
+```
+
+Run the same check as above. If OpenAI answers that your organization must be verified
+to see reasoning summaries, verify it, or go without them by adding
+`"extra_body": { "reasoning": { "summary": null } }` to the provider.
+
+## Connect to Anthropic
+
+Anthropic has its own API, so its provider entry names it with `"api": "messages"`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6"
+  },
+  "providers": {
+    "anthropic": {
+      "api": "messages",
+      "base_url": "https://api.anthropic.com/v1",
+      "api_key_env": "ANTHROPIC_API_KEY"
+    }
+  }
+}
+```
+
+Set `ANTHROPIC_API_KEY`, then run the same check as above. Claude's thinking and
+prompt caching are on without further settings.
+
+## Connect to Google
+
+Google has its own API for Gemini models, so its provider entry names it with
+`"api": "interactions"`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "google/gemini-4-neon"
+  },
+  "providers": {
+    "google": {
+      "api": "interactions",
+      "base_url": "https://generativelanguage.googleapis.com/v1",
+      "api_key_env": "GEMINI_API_KEY"
+    }
+  }
+}
+```
+
+Set `GEMINI_API_KEY`, then run the same check as above. Servo asks Google not to store
+your conversation. Gemini's thinking and prompt caching are on without further
+settings.
+
+A gateway may serve Gemini through Google's Generate Content API instead. For one, set
+`"api": "generate_content"` and make `base_url` the gateway's address up to the part
+before `/models`.
 
 ## Set up with environment variables only
 

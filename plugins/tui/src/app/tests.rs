@@ -531,6 +531,12 @@ impl App {
         }
         self.approval.is_some() || self.question.is_some() || !self.permissions.is_empty()
     }
+
+    /// Whether what a command has up takes the next key, which a frame that shows it is not
+    /// enough for.
+    pub(crate) fn modal_takes_keys(&self) -> bool {
+        self.modal_seen() == Some(true)
+    }
 }
 
 /// What the startup question makes of a key with nothing held.
@@ -1194,14 +1200,14 @@ fn a_turn_that_ended_without_saying_so_settles_what_it_left_open() {
     let mut app = app();
     app.apply(started("c1"));
     app.apply(delta("half a reply"));
-    app.sent("a queued line".to_owned());
+    app.sent(&"a queued line".into());
     app.unreported();
     assert!(
         matches!(app.status, Status::Idle),
         "the surface leaves explaining a turn it could not report"
     );
     assert!(
-        app.queued.is_empty(),
+        app.queue.queued().is_empty(),
         "a turn nothing will start is not owed"
     );
     let tool = &tools(&app)[0];
@@ -1354,6 +1360,7 @@ fn user_said(text: &str) -> StreamItem {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     })
 }
 
@@ -1486,14 +1493,9 @@ fn an_embedded_closing_tag_does_not_end_a_skill_turn_early() {
 /// keeps the whole turn as written.
 #[test]
 fn an_inline_prompt_loads_every_skill_then_its_arguments() {
-    let turns = vec![
-        "<skill name=\"fix\">\nDo the fix.\n</skill>".to_owned(),
-        "<skill name=\"review\">\nReview it.\n</skill>".to_owned(),
-    ];
-    let combined = inline_skill_turn(&turns, "  fix and review this  ");
-    assert_eq!(
-        combined,
-        "<skill name=\"fix\">\nDo the fix.\n</skill>\n\n<skill name=\"review\">\nReview it.\n</skill>\n\nARGUMENTS: fix and review this"
+    let first = "<skill name=\"fix\">\nDo the fix.\n</skill>";
+    let combined = format!(
+        "{first}\n\n<skill name=\"review\">\nReview it.\n</skill>\n\nARGUMENTS: fix and review this"
     );
     assert_eq!(skill_turns(&combined), ["fix", "review"]);
     assert_eq!(
@@ -1504,11 +1506,7 @@ fn an_inline_prompt_loads_every_skill_then_its_arguments() {
         "the mention suffix follows the arguments, not the skill tag"
     );
     assert!(
-        skill_turns(&format!(
-            "{turns0}\n\n<skill name=\"review\">\nunclosed",
-            turns0 = turns[0]
-        ))
-        .is_empty(),
+        skill_turns(&format!("{first}\n\n<skill name=\"review\">\nunclosed")).is_empty(),
         "a malformed second block keeps the first from being read as a skill"
     );
 
@@ -1519,7 +1517,7 @@ fn an_inline_prompt_loads_every_skill_then_its_arguments() {
         "what the session redacts still names the line that became the turn"
     );
     assert!(!skill_accepted(&redacted, "fix and review that"));
-    assert!(!skill_accepted(&turns[0], "fix and review this"));
+    assert!(!skill_accepted(first, "fix and review this"));
 }
 /// The model loads a skill by running `skill <name>`; only that whole command is
 /// read as one, and only once it has finished being written.
@@ -1771,6 +1769,7 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -1919,6 +1918,7 @@ fn what_a_command_says_is_a_new_revision() {
             follow: true,
             height: 0,
             command: None,
+            near_first: false,
             frozen: None,
             unseen: 0,
             high: 0,
@@ -2199,6 +2199,7 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -2284,19 +2285,19 @@ fn the_status_previews_the_call_when_there_is_no_text_yet() {
 #[test]
 fn finishing_a_turn_leaves_the_turns_still_queued() {
     let mut app = app();
-    app.sent("second".to_owned());
-    app.sent("third".to_owned());
+    app.sent(&"second".into());
+    app.sent(&"third".into());
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("t1".to_owned()),
     }));
-    assert_eq!(app.queued, ["third"]);
+    assert_eq!(app.queue.queued(), ["third"]);
     app.apply(event(CommittedPayload::TurnFinished {
         turn_id: TurnId::from("t1".to_owned()),
         reason: TurnReason::Completed,
         stopped_by: None,
     }));
     assert_eq!(
-        app.queued,
+        app.queue.queued(),
         ["third"],
         "the turn that has not started is still queued"
     );
@@ -2323,8 +2324,8 @@ fn output_belongs_to_the_newest_running_call_with_that_id() {
 fn a_turn_sent_by_a_command_is_docked_as_its_line_and_not_recalled_twice() {
     let mut app = app();
     app.slashed("/review the diff");
-    app.sent_by_command("/review the diff".to_owned());
-    assert_eq!(app.queued, ["/review the diff"]);
+    app.sent_by_command("/review the diff", &"/review the diff".into());
+    assert_eq!(app.queue.queued(), ["/review the diff"]);
     assert!(
         matches!(app.status, Status::Thinking),
         "the session owes a turn from the moment it is sent"
@@ -2341,16 +2342,16 @@ fn a_turn_sent_by_a_command_while_one_runs_leaves_the_status_alone() {
     let mut app = app();
     app.apply(started("t1"));
     let before = app.status.busy();
-    app.sent_by_command("/review".to_owned());
+    app.sent_by_command("/review", &"/review".into());
     assert!(before && app.status.busy());
-    assert_eq!(app.queued, ["/review"]);
+    assert_eq!(app.queue.queued(), ["/review"]);
 }
 
 #[test]
 fn a_line_sent_mid_reply_does_not_split_it() {
     let mut app = app();
     app.apply(delta("half an answer"));
-    app.sent("queued".to_owned());
+    app.sent(&"queued".into());
     app.apply(delta(", and the rest"));
     assert_eq!(replies(&app), vec!["half an answer, and the rest"]);
 }
@@ -2588,6 +2589,7 @@ fn user_message(text: &str, steered: bool) -> StreamItem {
             text: text.to_owned(),
         }],
         steered,
+        queue_id: None,
     })
 }
 
@@ -2608,7 +2610,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
         })));
         assert_eq!(notes(&app), [caption]);
         assert!(matches!(
-            app.blocks.as_slice(),
+            &app.blocks[..],
             [Block::Note {
                 kind: NoteKind::Wake,
                 ..
@@ -2634,7 +2636,7 @@ fn an_unknown_wake_trigger_is_shown_generically() {
     })));
     assert_eq!(notes(&app), ["Servo activated"]);
     assert!(matches!(
-        app.blocks.as_slice(),
+        &app.blocks[..],
         [Block::Note {
             kind: NoteKind::Wake,
             ..
@@ -2658,7 +2660,13 @@ fn turn_id(id: &str) -> TurnId {
 
 /// The words of the lines waiting in the steering dock, oldest first.
 fn waiting(app: &App) -> Vec<&str> {
-    app.steering.iter().map(|line| line.text.as_str()).collect()
+    app.queue.steering()
+}
+
+/// Steer `line` into the turn `id`, which takes it.
+fn steered(app: &mut App, line: &str, id: &str) {
+    let ticket = app.handing(line);
+    app.delivered(ticket, &Delivery::Steered(turn_id(id)));
 }
 
 fn started_turn(app: &mut App, id: &str) {
@@ -2679,9 +2687,12 @@ fn finished_turn(app: &mut App, id: &str, reason: TurnReason) {
 fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
     let mut app = app();
     app.status = Status::Working;
-    app.steered("use the v2 api".to_owned(), turn_id("t1"));
+    steered(&mut app, "use the v2 api", "t1");
     assert_eq!(waiting(&app), ["use the v2 api"]);
-    assert!(app.queued.is_empty(), "it is not a turn waiting to run");
+    assert!(
+        app.queue.queued().is_empty(),
+        "it is not a turn waiting to run"
+    );
     assert!(
         matches!(app.status, Status::Working),
         "the running turn's own state is untouched"
@@ -2694,11 +2705,11 @@ fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
 #[test]
 fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
     let mut app = app();
-    app.delivered("steered".to_owned(), &Delivery::Steered(turn_id("t1")));
-    app.delivered("queued".to_owned(), &Delivery::Queued(turn_id("t2")));
+    steered(&mut app, "steered", "t1");
+    let late = app.handing("queued");
+    app.delivered(late, &Delivery::Queued(turn_id("t2")));
     assert_eq!(waiting(&app), ["steered"]);
-    assert_eq!(app.steering[0].turn, turn_id("t1"));
-    assert_eq!(app.queued, ["queued"]);
+    assert_eq!(app.queue.queued(), ["queued"]);
 }
 
 /// A line leaves the dock when the turn that took it commits a steered message,
@@ -2709,8 +2720,8 @@ fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
 fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("first".to_owned(), turn_id("t1"));
-    app.steered("second".to_owned(), turn_id("t1"));
+    steered(&mut app, "first", "t1");
+    steered(&mut app, "second", "t1");
     app.apply(user_message("second", true));
     assert_eq!(
         waiting(&app),
@@ -2731,25 +2742,47 @@ fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
 fn a_steered_message_does_not_clear_a_line_another_turn_took() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("for the next turn".to_owned(), turn_id("t2"));
+    steered(&mut app, "for the next turn", "t2");
     app.apply(user_message("something else", true));
     assert_eq!(waiting(&app), ["for the next turn"]);
     assert_eq!(user_blocks(&app), ["something else"]);
+}
+
+/// The person can quit before the session answers, and the line is not lost with that.
+#[test]
+fn a_steered_line_is_recalled_from_when_it_is_sent_and_only_once() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    let steered = app.handing("use tabs");
+    assert_eq!(app.history.entries(), ["use tabs"]);
+
+    app.sent(&"then the tests".into());
+    app.delivered(steered, &Delivery::Steered(turn_id("t1")));
+    assert_eq!(app.history.entries(), ["use tabs", "then the tests"]);
+
+    let refused = app.handing("and the docs");
+    let refused = app.queue.taken_back(refused).into_iter().collect();
+    app.come_back_together(refused, ERROR_ABOVE);
+    assert_eq!(app.input.text(), "and the docs");
+    assert_eq!(
+        app.history.entries(),
+        ["use tabs", "then the tests", "and the docs"]
+    );
 }
 
 #[test]
 fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.sent("queued before".to_owned());
-    app.steered("refused".to_owned(), turn_id("t1"));
-    app.steered("after".to_owned(), turn_id("t1"));
+    app.sent(&"queued before".into());
+    steered(&mut app, "refused", "t1");
+    steered(&mut app, "after", "t1");
     app.apply(event(CommittedPayload::SteerRefused {
         turn_id: turn_id("t1"),
     }));
     assert_eq!(waiting(&app), ["after"]);
     finished_turn(&mut app, "t1", TurnReason::Stopped);
-    assert_eq!(app.queued, ["after", "queued before"]);
+    assert_eq!(app.queue.queued(), ["after", "queued before"]);
     assert!(matches!(app.status, Status::Working));
 }
 
@@ -2757,7 +2790,7 @@ fn a_refused_steered_line_leaves_the_dock_and_keeps_the_one_behind_it() {
 fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("waiting".to_owned(), turn_id("t1"));
+    steered(&mut app, "waiting", "t1");
     app.apply(user_message("a new turn", false));
     assert_eq!(waiting(&app), ["waiting"]);
     assert_eq!(user_blocks(&app), ["a new turn"]);
@@ -2770,6 +2803,7 @@ fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
         msg_id: MsgId::from("m3".to_owned()),
         content,
         steered,
+        queue_id: None,
     })
 }
 
@@ -2924,8 +2958,8 @@ fn an_audio_file_is_a_file_the_turn_carried() {
 fn a_steered_message_with_files_leaves_the_dock_by_its_words() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("first".to_owned(), turn_id("t1"));
-    app.steered("second".to_owned(), turn_id("t1"));
+    steered(&mut app, "first", "t1");
+    steered(&mut app, "second", "t1");
     app.apply(user_message_of(
         vec![image(Some("shot.png")), words("second")],
         true,
@@ -2946,13 +2980,13 @@ fn a_steered_message_with_files_leaves_the_dock_by_its_words() {
 fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.sent("queued before".to_owned());
-    app.steered("never read".to_owned(), turn_id("t1"));
-    app.steered("also never read".to_owned(), turn_id("t1"));
+    app.sent(&"queued before".into());
+    steered(&mut app, "never read", "t1");
+    steered(&mut app, "also never read", "t1");
     finished_turn(&mut app, "t1", TurnReason::Interrupted);
-    assert!(app.steering.is_empty());
+    assert!(app.queue.steering().is_empty());
     assert_eq!(
-        app.queued,
+        app.queue.queued(),
         ["never read", "also never read", "queued before"],
         "the steered lines run first, in the order they were typed"
     );
@@ -2968,10 +3002,10 @@ fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
 fn only_the_lines_of_the_turn_that_ended_are_queued() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("for the turn ending".to_owned(), turn_id("t1"));
-    app.steered("for the turn already running".to_owned(), turn_id("t2"));
+    steered(&mut app, "for the turn ending", "t1");
+    steered(&mut app, "for the turn already running", "t2");
     finished_turn(&mut app, "t1", TurnReason::Completed);
-    assert_eq!(app.queued, ["for the turn ending"]);
+    assert_eq!(app.queue.queued(), ["for the turn ending"]);
     assert_eq!(waiting(&app), ["for the turn already running"]);
 }
 
@@ -2979,20 +3013,20 @@ fn only_the_lines_of_the_turn_that_ended_are_queued() {
 fn a_turn_that_read_every_steered_line_leaves_nothing_to_requeue() {
     let mut app = app();
     started_turn(&mut app, "t1");
-    app.steered("read".to_owned(), turn_id("t1"));
+    steered(&mut app, "read", "t1");
     app.apply(user_message("read", true));
     finished_turn(&mut app, "t1", TurnReason::Completed);
-    assert!(app.steering.is_empty());
-    assert!(app.queued.is_empty());
+    assert!(app.queue.steering().is_empty());
+    assert!(app.queue.queued().is_empty());
     assert!(matches!(app.status, Status::Idle));
 }
 
 #[test]
 fn a_turn_nothing_will_start_is_not_owed_a_steered_line_either() {
     let mut app = app();
-    app.steered("waiting".to_owned(), turn_id("t1"));
+    steered(&mut app, "waiting", "t1");
     app.unreported();
-    assert!(app.steering.is_empty());
+    assert!(app.queue.steering().is_empty());
 }
 
 #[test]
@@ -3054,7 +3088,7 @@ fn a_retry_with_no_text_clears_what_the_attempt_before_it_streamed() {
 #[test]
 fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
     let mut app = app();
-    app.sent("a question".to_owned());
+    app.sent(&"a question".into());
     app.apply(delta("the reply begins"));
     app.settle(crate::view::Settled {
         top: 30,
@@ -3063,6 +3097,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         follow: false,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3082,6 +3117,7 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3105,6 +3141,7 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3143,6 +3180,7 @@ fn a_wheel_notch_moves_two_rows() {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3192,6 +3230,7 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -3536,7 +3575,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
 #[test]
 fn an_accepted_turn_is_busy_before_it_starts() {
     let mut app = app();
-    app.sent("go".to_owned());
+    app.sent(&"go".into());
     assert!(
         app.status.busy(),
         "a turn accepted but not started still stops ctrl-c from quitting"
@@ -3546,7 +3585,7 @@ fn an_accepted_turn_is_busy_before_it_starts() {
 #[test]
 fn a_turn_the_session_could_not_report_on_does_not_exit_clean() {
     let mut app = app();
-    app.sent("go".to_owned());
+    app.sent(&"go".into());
     app.unreported();
     assert!(
         !app.status.busy(),
@@ -3562,8 +3601,8 @@ fn a_turn_the_session_could_not_report_on_does_not_exit_clean() {
 #[test]
 fn a_turn_finishing_keeps_the_surface_busy_for_the_one_behind_it() {
     let mut app = app();
-    app.sent("first".to_owned());
-    app.sent("second".to_owned());
+    app.sent(&"first".into());
+    app.sent(&"second".into());
     let turn = TurnId::from("t1".to_owned());
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: turn.clone(),
@@ -3745,9 +3784,16 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
     );
 }
 
-/// A skill named after the lead of a prompt is loaded and sent as the
-/// arguments of that prompt, by canonical name and once, whichever alias was
-/// typed.
+/// The names in the line just sent, as the session is told of them.
+fn named_in(app: &mut App, line: &str) -> Vec<String> {
+    let input = app.wire(line);
+    assert_eq!(input.text, line);
+    let names = input.expand.into_iter();
+    names.map(|range| line[range].to_owned()).collect()
+}
+
+/// A skill named after the lead of a prompt is loaded by the session, which is told
+/// where the line names it, whichever alias was typed.
 #[test]
 fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
     let mut app = skills();
@@ -3756,22 +3802,19 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
         pressed(&mut app, KeyCode::Enter),
         Action::InlineSkills {
             line: "What is /okf ?".to_owned(),
-            skills: vec!["okf".to_owned()],
             steer: false,
         }
     );
+    assert_eq!(named_in(&mut app, "What is /okf ?"), ["/okf"]);
 
-    app.input
-        .replace("please /REFERENCE and /review and /okf and /review now");
-    assert_eq!(
-        pressed(&mut app, KeyCode::Enter),
-        Action::InlineSkills {
-            line: "please /REFERENCE and /review and /okf and /review now".to_owned(),
-            skills: vec!["okf".to_owned(), "review".to_owned()],
-            steer: false,
-        },
-        "aliases resolve to the canonical name and a repeated name loads once"
-    );
+    let line = "please /REFERENCE and /review now";
+    app.input.replace(line);
+    let loads = Action::InlineSkills {
+        line: line.to_owned(),
+        steer: false,
+    };
+    assert_eq!(pressed(&mut app, KeyCode::Enter), loads, "an alias");
+    assert_eq!(named_in(&mut app, line), ["/REFERENCE", "/review"]);
 
     for text in [
         "What is /missing ?",
@@ -3785,6 +3828,7 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
             matches!(action, Action::Send(ref line) if line == text),
             "{text}: {action:?}"
         );
+        assert!(named_in(&mut app, text).is_empty(), "{text}");
     }
 
     app.input.replace("What is ");
@@ -3808,57 +3852,156 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
     );
 }
 
-/// Files named in a line that loads skills mid-prompt follow it as files,
-/// and what could not be read stays beside the line when the skill turn
-/// comes back, just as it does for a prompt with no skill.
+/// A line that names a skill is shown as it is sent. What it carries comes back with the
+/// turn that the session makes of it: a row for each file under the line, the skill, and
+/// what could not be read.
 #[test]
-fn an_inline_skill_turn_keeps_its_file_and_its_mention_note() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
-    app.candidates = skills().candidates;
-    chars(&mut app, "What is /okf about @notes.txt and @missing.txt");
-    let Action::InlineSkills { line, skills, .. } = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a prompt naming a skill loads it");
+fn the_files_of_a_line_that_names_a_skill_are_shown_once_they_were_read() {
+    let mut app = skills();
+    let line = "What is /okf about @notes.txt and @missing.txt";
+    app.slashed("/help");
+    chars(&mut app, line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert!(matches!(sent, Action::InlineSkills { .. }), "{sent:?}");
+    let input = app.wire(line);
+    assert_eq!(input.expand, [8..12, 19..29, 34..46]);
+    app.echoed(&input);
+    let shown = |app: &App| match app.blocks.get(1) {
+        Some(Block::User { text, files, .. }) => (text.clone(), files.clone()),
+        _ => panic!("the line is shown as it is sent"),
     };
-    let wire = app.wire(&line);
-    let suffix = wire
-        .strip_prefix(&line)
-        .expect("the line leads the wire text")
-        .to_owned();
-    let files = crate::mention::split(&wire)
-        .map(|(_, files)| files)
-        .unwrap_or_default();
-    app.slashed_with(&line, files);
+    assert_eq!(shown(&app), (line.to_owned(), Vec::new()));
 
-    let turns = vec!["<skill name=\"okf\">\nUse OKF.\n</skill>".to_owned()];
-    let sent = format!("{}{suffix}", inline_skill_turn(&turns, &line));
-    app.apply(user_said(&sent));
-
-    let loaded: Vec<&str> = app
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::Skill { name } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        loaded,
-        skills.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    let Some(Block::User { files, .. }) = app.blocks.first() else {
-        panic!("the typed line is shown first");
-    };
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "notes.txt");
+    app.apply(user_said(&format!(
+        "<skill name=\"okf\">\nUse OKF.\n</skill>\n\nARGUMENTS: {line}\
+         \n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
+    )));
+    app.apply(unread(
+        "@missing.txt was sent as typed: there is no such file",
+    ));
+    let files = vec![servo_agent_sdk::MentionedFile::new("notes.txt", 2)];
+    assert_eq!(shown(&app), (line.to_owned(), files));
+    assert!(matches!(&app.blocks[2], Block::Skill { name } if name == "okf"));
     assert!(
         matches!(
-            app.blocks.last(),
-            Some(Block::Warning { message, .. })
-                if message.contains("@missing.txt was sent as typed")
+            &app.blocks[3],
+            Block::Warning { message, hint }
+                if message.contains("@missing.txt was sent as typed") && hint == "check the path"
         ),
-        "the note waited for the skill turn its line became"
+        "what could not be read is said under it"
     );
-    assert!(app.mention_notes.is_empty());
+    assert_eq!(app.blocks.len(), 4, "the line is shown once");
+}
+
+fn unread(message: &str) -> StreamItem {
+    warned("mention_unread", message, "check the path")
+}
+
+fn warned(code: &str, message: &str, hint: &str) -> StreamItem {
+    event(CommittedPayload::Warning {
+        code: code.to_owned(),
+        message: message.to_owned(),
+        hint: Some(hint.to_owned()),
+    })
+}
+
+/// Whether the row that shows `line` still has the mark of having gone well.
+fn went_well(app: &App, line: &str) -> bool {
+    let mut blocks = app.blocks.iter();
+    let ran = blocks.find_map(|block| match block {
+        Block::User { text, ran, .. } if text == line => Some(*ran),
+        _ => None,
+    });
+    ran.expect("the line is shown")
+}
+
+fn problems(app: &App) -> Vec<&str> {
+    let blocks = app.blocks.iter();
+    let problems = blocks.filter_map(|block| match block {
+        Block::Failure { problem, .. } => Some(problem.as_str()),
+        _ => None,
+    });
+    problems.collect()
+}
+
+/// The turn is over before it asked the model anything, so the line that asked for it is
+/// the one that failed, and what waits behind it comes back.
+#[test]
+fn a_line_whose_skill_cannot_be_loaded_failed() {
+    let mut app = skills();
+    let line = "use /okf now";
+    chars(&mut app, line);
+    pressed(&mut app, KeyCode::Enter);
+    let input = app.wire(line);
+    app.echoed(&input);
+    app.sent_by_command(line, &line.into());
+    app.waiting.bar(Ahead::Work(Work::Turn));
+    chars(&mut app, "and this");
+    pressed(&mut app, KeyCode::Enter);
+    app.waiting.unbar();
+
+    app.apply(warned(
+        "skill_not_loaded",
+        "/okf could not be loaded",
+        "fix it",
+    ));
+    app.apply(turn_started("t1"));
+    app.apply(event(CommittedPayload::TurnFinished {
+        turn_id: turn_id("t1"),
+        reason: TurnReason::Stopped,
+        stopped_by: None,
+    }));
+    assert!(!went_well(&app, line));
+    assert_eq!(problems(&app), ["/okf could not be loaded"]);
+    assert!(app.queue.queued().is_empty());
+    assert!(!app.status.busy());
+
+    app.finished(&TurnOutcome::new(turn_id("t1"), TurnReason::Stopped, ""));
+    assert_eq!(app.release(true), Some(Action::None));
+    assert_eq!(app.input.text(), "and this");
+    let said = app.blocks.last();
+    let said = matches!(said, Some(Block::Note { text, .. }) if text.contains(ERROR_ABOVE));
+    assert!(said, "for what the line came to");
+}
+
+/// The turn it was handed to goes on without it.
+#[test]
+fn a_steered_line_whose_skill_cannot_be_loaded_leaves_the_turn_running() {
+    let mut app = skills();
+    let line = "use /okf now";
+    app.apply(user_said("fix it"));
+    started_turn(&mut app, "t1");
+    app.echoed(&servo_agent_sdk::Input::new(line));
+    steered(&mut app, line, "t1");
+    steered(&mut app, "and tabs", "t1");
+
+    app.apply(warned(
+        "skill_not_loaded",
+        "/okf could not be loaded",
+        "fix it",
+    ));
+    app.apply(event(CommittedPayload::SteerRefused {
+        turn_id: turn_id("t1"),
+    }));
+    assert!(!went_well(&app, line));
+    assert!(went_well(&app, "fix it"));
+    assert_eq!(problems(&app), ["/okf could not be loaded"]);
+    assert_eq!(waiting(&app), ["and tabs"]);
+    assert!(app.status.busy());
+}
+
+/// A log says it again, and the line it is about is not in there.
+#[test]
+fn a_skill_that_was_not_loaded_blames_no_other_line_when_it_is_read_again() {
+    let mut app = skills();
+    app.apply(user_said("fix it"));
+    app.apply(warned(
+        "skill_not_loaded",
+        "/okf could not be loaded",
+        "fix it",
+    ));
+    assert!(went_well(&app, "fix it"));
+    assert_eq!(problems(&app), ["/okf could not be loaded"]);
 }
 
 /// A line naming a skill steers while a turn runs, under the same setting
@@ -3879,7 +4022,6 @@ fn an_inline_skill_line_steers_while_a_turn_runs_when_its_submit_mode_steers() {
             app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
             Action::InlineSkills {
                 line: "use /okf now".to_owned(),
-                skills: vec!["okf".to_owned()],
                 steer: steers,
             },
             "{mode} with {modifiers:?}"
@@ -3911,6 +4053,7 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -4198,15 +4341,10 @@ fn a_paste_while_the_approval_box_is_up_is_dropped() {
 
 fn mentions() -> App {
     let mut app = app();
-    app.files = crate::files::Index::new(
-        [
-            ("README.md", false),
-            ("src", true),
-            ("src/main.rs", false),
-            ("src/menu.rs", false),
-        ]
-        .map(|(path, dir)| (path.to_owned(), dir)),
-    );
+    let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
+        .map(|path| servo_agent_sdk::Completion::new(path, ""));
+    app.files
+        .offer(servo_agent_sdk::Completions::new(rows.to_vec()));
     app
 }
 
@@ -4322,72 +4460,25 @@ fn a_pasted_at_and_a_command_line_offer_no_files() {
     );
 }
 
-/// The workspace is read when a mention opens and not before, on its own thread,
-/// and the list says it is reading until the answer lands.
+/// Files are asked for while a mention is being typed and for nothing else: not for a
+/// command, a shell line, or a paste.
 #[test]
-fn a_mention_reads_the_workspace_and_the_list_waits_for_it() {
-    let root = tempfile::tempdir().expect("a workspace");
-    std::fs::write(root.path().join("notes.txt"), "").expect("a file");
+fn only_a_typed_mention_asks_for_files() {
     let mut app = app();
-    app.opened(&root.path().display().to_string());
-
     chars(&mut app, "no mention yet ");
-    assert!(app.scan.is_none(), "words that name nothing read nothing");
+    assert_eq!(app.naming(), None);
     chars(&mut app, "@no");
-    assert!(app.scan.is_some(), "a mention starts the read");
-    let menu = app.list().expect("the mention's list is open");
-    assert!(
-        menu.rows.is_empty() && menu.scanning,
-        "and says it is waiting"
-    );
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !app.collect_files() {
-        assert!(Instant::now() < deadline, "the scan never finished");
-        std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(app.naming().as_deref(), Some("no"));
+    chars(&mut app, " and");
+    assert_eq!(app.naming(), None, "past the mention");
+    for line in ["/model @no", "!ls @no"] {
+        app.input.clear();
+        chars(&mut app, line);
+        assert_eq!(app.naming(), None, "{line}");
     }
-    assert_eq!(named(&app).as_deref(), Some(&["notes.txt".to_owned()][..]));
-    assert!(app.scan.is_none());
-
-    // What was read a moment ago is offered again without reading it again, and
-    // the next mention after it has gone stale reads again.
-    chars(&mut app, " @n");
-    assert!(app.scan.is_none(), "fresh enough");
-    app.scanned = Some(Instant::now() - FILES_FRESH);
-    chars(&mut app, "o");
-    assert!(app.scan.is_some(), "stale, so it reads again");
-}
-
-/// A line that names no file reads none: a command, a shell line, a paste, and
-/// a session that has not said where it runs.
-#[test]
-fn only_a_typed_mention_in_a_workspace_reads_it() {
-    let root = tempfile::tempdir().expect("a workspace");
-    let mut app = app();
-    chars(&mut app, "@no");
-    assert!(app.scan.is_none(), "no workspace, nothing to read");
-
-    app.opened(&root.path().display().to_string());
-    app.input.clear();
-    chars(&mut app, "/model @no");
-    assert!(app.scan.is_none(), "a command's arguments");
-    app.input.clear();
-    chars(&mut app, "!ls @no");
-    assert!(app.scan.is_none(), "a shell line");
     app.input.clear();
     app.paste("@no");
-    key(&mut app, KeyCode::Right);
-    assert!(app.scan.is_none(), "a pasted mention");
-}
-
-fn workspace_with(files: &[(&str, &str)]) -> (tempfile::TempDir, App) {
-    let root = tempfile::tempdir().expect("a workspace");
-    for (name, text) in files {
-        std::fs::write(root.path().join(name), text).expect("a file");
-    }
-    let mut app = app();
-    app.opened(&root.path().display().to_string());
-    (root, app)
+    assert_eq!(app.naming(), None, "a pasted mention");
 }
 
 fn over() -> TurnOutcome {
@@ -4434,7 +4525,7 @@ fn a_line_sent_before_there_is_a_session_waits_in_the_dock() {
     assert_eq!(app.release(true), None, "there is nothing to send it to");
 
     app.waiting.unbar();
-    app.sent("already queued".to_owned());
+    app.sent(&"already queued".into());
     assert_eq!(
         docked(&app),
         ["already queued", "fix it", "then test it"],
@@ -4451,30 +4542,21 @@ fn a_line_sent_before_there_is_a_session_waits_in_the_dock() {
     assert!(docked(&app).is_empty());
 }
 
-/// What a line names is read when it goes and not when it was typed: the workspace and
-/// what the sandbox protects are not known before the session is open. Each line takes
-/// its own files.
+/// What a line names goes with that line, however long it waited and whatever went
+/// before it.
 #[test]
-fn each_held_line_takes_its_own_files_from_the_session_it_goes_to() {
-    let (root, ready) =
-        workspace_with(&[("a.txt", "alpha"), ("b.txt", "beta"), ("c.txt", "gamma")]);
-    let mut app = holding(&["read @a.txt", "read @b.txt", "read @c.txt"]);
-    assert!(app.mention_notes.is_empty(), "nothing was looked up");
-
-    app.opened(&ready.workspace.display().to_string());
-    app.protected = vec![root.path().join("c.txt")];
+fn each_held_line_keeps_the_names_typed_in_it() {
+    let mut app = holding(&["read @a.txt", "and that", "now read @b.txt"]);
     app.waiting.unbar();
-    for (line, words) in [("read @a.txt", "alpha"), ("read @b.txt", "beta")] {
+    for (line, names) in [
+        ("read @a.txt", vec!["@a.txt"]),
+        ("and that", Vec::new()),
+        ("now read @b.txt", vec!["@b.txt"]),
+    ] {
         assert_eq!(app.release(true), Some(Action::Send(line.to_owned())));
-        let wire = app.wire(line);
-        assert!(wire.contains(words), "{wire}");
+        assert_eq!(named_in(&mut app, line), names, "{line}");
         app.ended(Work::Turn, Ending::Done);
     }
-    assert_eq!(
-        app.release(true),
-        Some(Action::Send("read @c.txt".to_owned()))
-    );
-    assert_eq!(app.wire("read @c.txt"), "read @c.txt", "it is protected");
 }
 
 /// A held line is still what it was typed as: a skill is known by the commands of the
@@ -4491,7 +4573,6 @@ fn a_held_line_is_read_as_the_session_it_goes_to_reads_it() {
         app.release(true),
         Some(Action::InlineSkills {
             line: "use /okf on it".to_owned(),
-            skills: vec!["okf".to_owned()],
             steer: false,
         })
     );
@@ -4512,7 +4593,7 @@ fn a_held_command_waits_for_the_turn_before_it() {
     app.waiting.unbar();
 
     assert_eq!(app.release(true), Some(Action::Send("fix it".to_owned())));
-    app.sent("fix it".to_owned());
+    app.sent(&"fix it".into());
     assert_eq!(app.release(false), None, "the turn is running");
     app.finished(&over());
     assert_eq!(app.release(true), Some(Action::Shell("make".to_owned())));
@@ -4532,7 +4613,7 @@ fn a_held_line_released_into_a_running_turn_joins_it_as_its_key_says() {
         chars(&mut app, "and this");
         app.key(KeyEvent::new(KeyCode::Enter, held));
         app.waiting.unbar();
-        app.sent("another".to_owned());
+        app.sent(&"another".into());
         assert_eq!(app.release(false), Some(said));
     }
 }
@@ -4550,6 +4631,36 @@ fn the_command_that_leaves_is_never_held() {
     app.paste("/quit");
     assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
     assert_eq!(docked(&app), ["/quit"], "a paste is text");
+}
+
+/// `/detach` waits for nothing where the session can go on, and is offered only there.
+/// Elsewhere it is a command like any other, which is told why it cannot.
+#[test]
+fn the_command_that_leaves_a_session_running_is_never_held() {
+    for line in ["/detach", "/DETACH "] {
+        let mut app = holding(&["fix it"]);
+        app.surfaces = Some(1);
+        chars(&mut app, line);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::Detach, "{line}");
+        assert_eq!(docked(&app), ["fix it"], "{line}");
+    }
+    let mut app = holding(&["fix it"]);
+    chars(&mut app, "/detach");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(docked(&app), ["fix it", "/detach"]);
+
+    for (surfaces, offered) in [(Some(1), vec!["detach"]), (None, vec![])] {
+        let mut app = holding(&[]);
+        app.surfaces = surfaces;
+        app.candidates = vec![Candidate {
+            name: "detach".to_owned(),
+            ..Candidate::default()
+        }];
+        chars(&mut app, "/det");
+        let rows = app.list().map(|menu| menu.rows).unwrap_or_default();
+        let names: Vec<_> = rows.iter().map(|row| &*row.name).collect();
+        assert_eq!(names, offered);
+    }
 }
 
 /// A command with text behind a placeholder comes back in full when it is sent, held or
@@ -4572,7 +4683,7 @@ fn a_command_with_a_hidden_paste_is_shown_rather_than_held() {
 fn a_line_sent_behind_a_waiting_one_waits_too() {
     let mut app = holding(&["!make"]);
     app.waiting.unbar();
-    app.sent("busy".to_owned());
+    app.sent(&"busy".into());
     chars(&mut app, "fix it");
     assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
     assert_eq!(docked(&app), ["busy", "!make", "fix it"]);
@@ -4616,28 +4727,20 @@ fn a_line_that_comes_back_goes_ahead_of_the_draft_with_what_waited_behind_it() {
     );
 }
 
-/// A line that names a file is handed over as typed, and the file follows it to
-/// the session exactly once: the history, the docks and the transcript are the
-/// typed words, and only the session is sent the file.
+/// A line that names a file is handed over as typed, and the session is told once where
+/// it names it: the history, the docks and the transcript are the typed words.
 #[test]
-fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
-    chars(&mut app, "explain @notes.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(
-        line, "explain @notes.txt",
-        "what is handed over is what was typed"
-    );
-    assert_eq!(
-        app.wire(&line),
-        "explain @notes.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
-    );
-    assert_eq!(app.wire(&line), line, "the files went once");
-    app.sent(line);
-    assert_eq!(app.history.entries(), ["explain @notes.txt"]);
-    assert_eq!(app.queued, ["explain @notes.txt"]);
+fn the_session_is_told_where_a_line_names_a_file() {
+    let mut app = app();
+    let line = "explain @notes.txt, please";
+    chars(&mut app, line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send(line.to_owned()));
+    assert_eq!(named_in(&mut app, line), ["@notes.txt,"]);
+    assert!(named_in(&mut app, line).is_empty(), "the names went once");
+    app.sent(&line.into());
+    assert_eq!(app.history.entries(), [line]);
+    assert_eq!(app.queue.queued(), [line]);
 }
 
 /// What the session committed is what the transcript is built from: the typed
@@ -4645,23 +4748,20 @@ fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
 /// is said under the line it was in.
 #[test]
 fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
-    chars(&mut app, "see @notes.txt and @missing.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    let wire = app.wire(&line);
-    app.apply(user_said(&wire));
+    let mut app = app();
+    app.apply(user_said(
+        "see @notes.txt and @missing.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>",
+    ));
+    app.apply(unread(
+        "@missing.txt was sent as typed: there is no such file",
+    ));
     let Some(Block::User { text, files, .. }) = app.blocks.first() else {
         panic!("the line is a turn: {}", app.blocks.len());
     };
     assert_eq!(text, "see @notes.txt and @missing.txt");
     assert_eq!(
         files,
-        &[crate::mention::Mentioned {
-            path: "notes.txt".to_owned(),
-            lines: 2
-        }]
+        &[servo_agent_sdk::MentionedFile::new("notes.txt", 2)]
     );
     assert!(
         matches!(
@@ -4672,37 +4772,6 @@ fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
         "the warning is under the line it is about"
     );
     assert_eq!(app.blocks.len(), 2);
-}
-
-/// The session redacts a line before it commits it, so the message that comes
-/// back is not the words that were typed. What was said about the typed line is
-/// still said under the message it became.
-#[test]
-fn a_warning_follows_a_line_the_session_redacted() {
-    let (_root, mut app) = workspace_with(&[]);
-    chars(&mut app, "use hunter2 and then @missing.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    let wire = app.wire(&line);
-    app.sent(wire);
-    app.apply(user_said(
-        "use [redacted] and then @missing.txt\n[redacted 1 secret(s)]",
-    ));
-    assert_eq!(
-        user_blocks(&app),
-        ["use [redacted] and then @missing.txt\n[redacted 1 secret(s)]"]
-    );
-    assert!(
-        matches!(
-            app.blocks.last(),
-            Some(Block::Warning { message, .. })
-                if message.contains("@missing.txt was sent as typed")
-        ),
-        "the warning is under the line it is about: {:?}",
-        app.blocks.len()
-    );
-    assert!(app.mention_notes.is_empty(), "and said once");
 }
 
 /// What decides that a message is a line is that the rest of it is the same
@@ -4728,62 +4797,6 @@ fn a_line_is_known_by_its_words_around_what_was_redacted() {
     assert!(!accepted("a", "a b"));
 }
 
-/// A line the session never took is back in the field, and what was said about
-/// it goes with it rather than being said again with the next Enter.
-#[test]
-fn the_warnings_of_a_line_put_back_are_not_kept() {
-    let (_root, mut app) = workspace_with(&[]);
-    chars(&mut app, "see @missing.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(app.mention_notes.len(), 1);
-    app.unsent(
-        line,
-        "the worktree could not be made",
-        "resolve the worktree error and retry the message",
-    );
-    assert!(app.mention_notes.is_empty());
-    assert_eq!(app.input.text(), "see @missing.txt");
-}
-
-/// What was said about a line's mentions goes under that line, whenever its turn
-/// starts: a line that queued behind a turn shows after the one sent next to it.
-#[test]
-fn the_warnings_of_a_queued_line_wait_for_its_own_turn() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
-    app.submit_while_running = SubmitWhileRunning::Queue;
-    for line in ["see @first.txt", "see @second.txt"] {
-        chars(&mut app, line);
-        let Action::Send(sent) = pressed(&mut app, KeyCode::Enter) else {
-            panic!("a line is sent");
-        };
-        let wire = app.wire(&sent);
-        app.sent(sent);
-        assert_eq!(wire, line, "nothing was read");
-    }
-    app.apply(user_said("see @second.txt"));
-    let notes = |app: &App| -> Vec<String> {
-        app.blocks
-            .iter()
-            .filter_map(|block| match block {
-                Block::Warning { message, .. } => Some(message.clone()),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(notes(&app).len(), 1);
-    assert!(notes(&app)[0].contains("@second.txt"), "{:?}", notes(&app));
-    app.apply(user_said("see @first.txt"));
-    assert_eq!(
-        notes(&app).len(),
-        2,
-        "each line has the note that is its own"
-    );
-    assert!(notes(&app)[1].contains("@first.txt"), "{:?}", notes(&app));
-    assert!(app.mention_notes.is_empty());
-}
-
 /// The status row says `Enter` runs a line only when the `!` was typed.
 #[test]
 fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
@@ -4802,39 +4815,30 @@ fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
 /// when the session commits it with its files after it.
 #[test]
 fn a_steered_line_with_a_file_leaves_the_dock_when_it_is_committed() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+    let mut app = app();
     started_turn(&mut app, "t1");
-    chars(&mut app, "use @notes.txt");
-    let Action::Steer(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is steered while a turn runs");
-    };
-    let wire = app.wire(&line);
-    app.steered(line, turn_id("t1"));
-    assert_eq!(waiting(&app), ["use @notes.txt"]);
-    app.apply(user_message(&wire, true));
+    let line = "use @notes.txt";
+    chars(&mut app, line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Steer(line.to_owned()));
+    assert_eq!(named_in(&mut app, line), ["@notes.txt"]);
+    steered(&mut app, line, "t1");
+    assert_eq!(waiting(&app), [line]);
+    let read = format!("{line}\n\n<file path=\"notes.txt\">\nx\n</file>");
+    app.apply(user_message(&read, true));
     assert!(waiting(&app).is_empty());
-    assert_eq!(user_blocks(&app), ["use @notes.txt"]);
+    assert_eq!(user_blocks(&app), [line]);
 }
 
-/// A pasted `@` is read by nothing, and a line without a workspace is sent as
-/// typed and says nothing.
+/// What was pasted is what someone else wrote, and names nothing whatever it holds.
 #[test]
-fn a_pasted_mention_and_an_unknown_workspace_attach_nothing() {
-    let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
-    app.paste("@notes.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(app.wire(&line), "@notes.txt");
-    assert!(app.mention_notes.is_empty());
-
-    let mut app = super::tests::app();
-    chars(&mut app, "@notes.txt");
-    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line is sent");
-    };
-    assert_eq!(app.wire(&line), "@notes.txt");
-    assert!(app.mention_notes.is_empty());
+fn a_pasted_line_names_nothing() {
+    let mut app = skills();
+    let line = "@notes.txt and /okf";
+    app.paste(line);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send(line.to_owned()));
+    assert!(named_in(&mut app, line).is_empty());
 }
 
 fn shell_started(id: &str, command: &str) -> StreamItem {
@@ -5088,7 +5092,7 @@ fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
 fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
     let mut app = app();
     app.apply(shell_started("shell_1", "sleep 1"));
-    app.queued.push("then fix it".to_owned());
+    app.sent(&"then fix it".into());
     app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
     assert_eq!(app.status, Status::Thinking);
 
@@ -5375,6 +5379,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         follow: false,
         height: 10,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -5389,7 +5394,7 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
     assert_eq!(app.scroll, 35);
     assert!(!app.follow, "paging down is still not following");
 
-    app.sent("cargo test".to_owned());
+    app.sent(&"cargo test".into());
     assert!(
         !app.follow,
         "a sent prompt leaves a reader where they were reading"
@@ -5508,7 +5513,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
     app.blocks = vec![
         Block::Tool(tool("read", false, Some(path.display().to_string()))),
         Block::Tool(tool("whole", true, None)),
-    ];
+    ]
+    .into();
     assert!(
         tools(&app).iter().all(|tool| !tool.expanded),
         "every command starts closed"
@@ -5534,7 +5540,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
         "read",
         false,
         Some(path.display().to_string()),
-    ))];
+    ))]
+    .into();
     app.command = Some(0);
     ctrl(&mut app, 'o');
     let opened = tools(&app);
@@ -5617,7 +5624,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         agents_completed: 0,
     };
     let mut app = app();
-    app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
+    app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))].into();
 
     // The reader scrolled back to the older command, which is what the
     // draw last said the transcript holds.
@@ -5673,7 +5680,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     };
 
     let mut moved = app();
-    moved.blocks = vec![Block::Tool(tool("old"))];
+    moved.blocks = vec![Block::Tool(tool("old"))].into();
     moved.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     moved.blocks.push(Block::Tool(tool("below")));
     moved.command = Some(2);
@@ -5685,7 +5692,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     assert!(opened[1].expanded, "the block that was on screen opens");
 
     let mut restarted = app();
-    restarted.blocks = vec![Block::Tool(tool("old"))];
+    restarted.blocks = vec![Block::Tool(tool("old"))].into();
     restarted.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     restarted.command = Some(1);
     restarted.apply(finish());
@@ -5758,7 +5765,8 @@ fn opening_a_reply_or_command_closes_the_other_one() {
             reasoning_tokens: None,
         },
         Block::Tool(tool("ls")),
-    ];
+    ]
+    .into();
 
     app.command = Some(0);
     ctrl(&mut app, 'o');
@@ -5790,7 +5798,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
     use ratatui::backend::TestBackend;
 
     let mut app = app();
-    app.blocks = (0..6)
+    let blocks: Vec<Block> = (0..6)
         .map(|at| Block::User {
             text: format!("line {at}"),
             ran: true,
@@ -5807,6 +5815,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             reasoning_tokens: None,
         }))
         .collect();
+    app.blocks = blocks.into();
     let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");
     let mut draw = |app: &mut App| {
         let mut settled = crate::view::Settled {
@@ -5816,6 +5825,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             follow: app.follow,
             height: app.viewport,
             command: app.command,
+            near_first: false,
             frozen: app.frozen.clone(),
             unseen: app.unseen,
             high: app.frozen_high,
@@ -5958,7 +5968,7 @@ fn condensed_units_group_only_working_blocks() {
     app.apply(started("c2"));
     app.apply(finished("c2", Some(1), "bad\n"));
     assert_eq!(
-        units(&app.blocks, app.transcript),
+        units(app.blocks.all(), app.transcript),
         vec![
             Unit::Group { start: 0, end: 2 },
             Unit::Block(2),
@@ -5976,45 +5986,57 @@ fn only_the_turn_in_flight_has_a_current_action() {
     let mut app = condensed();
     app.apply(turn_started("t1"));
     app.apply(reply_event(Some("think"), "", Some(1_200)));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "a settled thought folds at once rather than staying current"
     );
     app.apply(started("c1"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "the thought folded when the command arrived"
     );
     app.apply(finished("c1", Some(0), "ok\n"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "the settled command is still the current action of the turn"
     );
     app.apply(turn_finished("t1"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "a closed turn folds its whole group"
     );
 
     app.apply(turn_started("t2"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "the prior turn is history before the next action arrives"
     );
     app.apply(started("c2"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "the new action is current; the prior group is its summary"
     );
@@ -6085,22 +6107,26 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
         app.apply(finished(&id, Some(0), "ok\n"));
     }
     app.apply(thought("check the result"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         app.blocks.len() - 1,
         "a streaming thought is the current action"
     );
 
     app.apply(reply_event(Some("check the result"), "", Some(576)));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         app.blocks.len(),
         "a settled tail thought folds into the summary"
     );
     assert_eq!(
-        group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
             thought: Some(Duration::from_millis(6_576)),
             commands: 5,
@@ -6179,9 +6205,11 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     ));
     app.apply(finished("call_q", Some(0), "both answers\n"));
     app.apply(turn_finished("t1"));
-    let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+    let unit = *units(app.blocks.all(), app.transcript)
+        .last()
+        .expect("a unit");
     assert_eq!(
-        group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+        group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
             thought: Some(Duration::from_millis(6_600)),
             commands: 6,
@@ -6341,7 +6369,7 @@ fn a_tool_call_only_response_without_a_thought_opens_no_reply_block() {
     assert_eq!(app.reply, None);
 
     app.apply(started("c1"));
-    assert!(matches!(app.blocks.as_slice(), [Block::Tool(_)]));
+    assert!(matches!(&app.blocks[..], [Block::Tool(_)]));
 }
 
 /// A live event bypasses the core fold, so the text it carries is cleaned
@@ -6478,9 +6506,8 @@ fn a_retry_names_the_next_attempt_and_the_endpoints_own_reason() {
     assert!(at >= before + Duration::from_secs(43), "{at:?}");
 }
 
-/// A log says how long the wait was and not how much of it is left, one written
-/// before the reason was recorded has none, and a wait no clock can hold does not
-/// take the surface down.
+/// A wait read back from a log can be long over, one written before the reason was
+/// recorded has none, and a wait no clock can hold does not take the surface down.
 #[test]
 fn a_retry_with_nothing_to_count_or_say_is_only_named() {
     let mut opened = app();
@@ -6516,7 +6543,7 @@ fn a_failed_request_is_said_once() {
     for app in [live, opened] {
         assert!(
             matches!(
-                app.blocks.as_slice(),
+                &app.blocks[..],
                 [Block::Failure { problem, .. }]
                     if problem == "the model failed: HTTP 429: usage limit reached"
             ),
@@ -6721,7 +6748,8 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
             message: "a block after the reply keeps it from being removed".to_owned(),
             hint: "resolve the condition and retry the request".to_owned(),
         },
-    ];
+    ]
+    .into();
     app.reply = Some(0);
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
@@ -6988,7 +7016,7 @@ fn a_modified_arrow_leaves_the_list_and_walks_the_history() {
 #[test]
 fn floating_an_aside_adds_no_block_to_the_transcript() {
     let mut app = app();
-    app.sent("what is a mutex".to_owned());
+    app.sent(&"what is a mutex".into());
     let before = app.blocks.len();
 
     app.float("btw");
@@ -7062,7 +7090,7 @@ fn typing_while_the_box_is_up_does_not_reach_the_field() {
 #[test]
 fn closing_the_box_leaves_the_view_as_it_was() {
     let mut app = app();
-    app.sent("what is a mutex".to_owned());
+    app.sent(&"what is a mutex".into());
     let before = app.blocks.len();
     app.float("btw");
     app.landed(Ok("because".to_owned()));
@@ -7197,6 +7225,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -7218,6 +7247,7 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         follow: true,
         height: 0,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -8066,7 +8096,8 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             trigger: Some(trigger),
             steered,
         }));
-        app.blocks.pop().map(|block| match block {
+        let last = app.blocks.end().checked_sub(1)?;
+        Some(match app.blocks.remove(last) {
             Block::Note { kind, text } => (kind, text),
             _ => panic!("a note"),
         })
@@ -8267,6 +8298,55 @@ fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
     let (_, stays) = summary(AgentState::Failed);
     assert!(stays.contains("Ran 1 command"), "{stays}");
     assert!(stays.contains("ping agent failed"), "{stays}");
+}
+
+fn from_elsewhere(from: &str, words: &str, file: Option<&str>) -> StreamItem {
+    let text = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let mut content = vec![text("Not the owner's.\n\n[k3 text from it begins]\n")];
+    content.extend(file.map(|name| ContentPart::Image {
+        media_type: "image/png".to_owned(),
+        blob: servo_agent_sdk::BlobRef::new("sha256:0"),
+        name: Some(name.to_owned()),
+    }));
+    content.extend([text(words), text("\n[k3 text from it ends]")]);
+    event(CommittedPayload::OutsideMessage {
+        msg_id: MsgId::from("msg_1"),
+        content,
+        from: from.to_owned(),
+        steered: false,
+        queue_id: None,
+    })
+}
+
+/// It names where it came from, has none of the lines that are there for the model, and
+/// does not look like a line the person typed.
+#[test]
+fn text_from_elsewhere_is_shown_under_where_it_came_from() {
+    let mut app = condensed();
+    app.apply(from_elsewhere(
+        "acme/app#7",
+        "it crashes\n/undo @a.txt\n",
+        None,
+    ));
+    app.apply(from_elsewhere("mail", "see", Some("shot.png")));
+    app.apply(from_elsewhere("ma\u{1b}[31mil", "a\u{202e}b", None));
+    let shown = |title: &str, words: &str| (title.to_owned(), words.to_owned());
+    assert_eq!(
+        reports(&app),
+        [
+            shown("From acme/app#7", "it crashes\n/undo @a.txt"),
+            shown("From mail, with shot.png", "see"),
+            shown("From mail", "ab"),
+        ]
+    );
+    let typed = |block: &Block| matches!(block, Block::User { .. });
+    assert!(!app.blocks.iter().any(typed));
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("From acme/app#7"), "{screen}");
+    assert!(screen.contains("it crashes"), "{screen}");
+    assert!(!screen.contains("k3"), "{screen}");
 }
 
 /// Each agent's words are a block of their own under its name, and none of them is a
@@ -8709,6 +8789,7 @@ fn answering(app: &mut App) {
         follow: false,
         height: 20,
         command: None,
+        near_first: false,
         frozen: None,
         unseen: 0,
         high: 0,
@@ -8852,17 +8933,13 @@ fn a_sent_line_marks_the_skills_it_typed_and_none_it_pasted() {
     let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
         panic!("a typed skill loads");
     };
-    app.slashed_with(&line, Vec::new());
+    let input = app.wire(&line);
+    app.echoed(&input);
     assert_eq!(
         newest_marks(&app),
         [std::ops::Range { start: 4, end: 8 }],
         "{line}"
     );
-
-    app.input.replace("no skill here");
-    pressed(&mut app, KeyCode::Enter);
-    app.slashed("other words");
-    assert!(newest_marks(&app).is_empty(), "nothing is left over");
 }
 
 /// A hosted command of `name`, as [`command_started`] is one of `job`.
@@ -9127,7 +9204,7 @@ fn a_recalled_line_that_is_sent_ends_the_walk() {
         pressed(&mut app, KeyCode::Enter),
         Action::Send("older".to_owned())
     );
-    app.sent("older".to_owned());
+    app.sent(&"older".into());
     key(&mut app, KeyCode::Down);
 
     assert_eq!(app.input.text(), "");
@@ -9560,17 +9637,17 @@ fn a_refused_steer_comes_back_as_it_was_typed_whatever_was_read_since() {
         pressed(&mut app, KeyCode::Enter),
         Action::Steer("!ls prints nothing".to_owned())
     );
-    app.handing();
+    let refused = app.handing("!ls prints nothing");
     chars(&mut app, "use tabs");
     pressed(&mut app, KeyCode::Enter);
-    app.handing();
+    app.handing("use tabs");
 
-    app.refused("!ls prints nothing".to_owned(), "no more room", "try again");
+    let refused = app.queue.taken_back(refused).into_iter().collect();
+    app.come_back_together(refused, ERROR_ABOVE);
 
     assert_eq!(app.input.text(), "!ls prints nothing");
     assert!(!app.input.typed_at(0), "a paste is still a paste");
-    let handed = app.handed.iter().map(|line| line.draft.text.as_str());
-    assert_eq!(handed.collect::<Vec<_>>(), ["use tabs"]);
+    assert_eq!(waiting(&app), ["use tabs"]);
     assert_eq!(
         notes(&app),
         ["1 message was not sent because of the error above; it is back in the prompt"]
@@ -9590,12 +9667,12 @@ fn a_message_takes_its_files_and_the_history_keeps_its_words() {
         panic!("a line with a file is a message");
     };
     assert_eq!(line, "[Image: shot.png] what is this");
-    assert_eq!(app.wire(&line), "what is this");
-    let files = app.carried();
-    assert_eq!(files, [png("shot.png")]);
-    assert!(app.carried().is_empty(), "they go once");
-    app.sent(line);
-    assert_eq!(app.queued, ["[Image: shot.png] what is this"]);
+    let input = app.wire(&line);
+    assert_eq!(input.text, "what is this");
+    assert_eq!(input.attachments, [png("shot.png")]);
+    app.sent(&input);
+    // As the session lists it later.
+    assert_eq!(app.queue.queued(), ["what is this"]);
     pressed(&mut app, KeyCode::Up);
     assert_eq!(app.input.text(), "what is this");
 }
@@ -9603,6 +9680,33 @@ fn a_message_takes_its_files_and_the_history_keeps_its_words() {
 /// A session refuses a file its model does not take, and the line comes back whole.
 #[test]
 fn a_refused_message_comes_back_with_its_files() {
+    let mut app = app();
+    for steers in [false, true] {
+        if steers {
+            started_turn(&mut app, "t1");
+        }
+        app.input.attach(png("shot.png"));
+        chars(&mut app, "look");
+        let line = match pressed(&mut app, KeyCode::Enter) {
+            Action::Send(line) | Action::Steer(line) => line,
+            other => panic!("a message, not {other:?}"),
+        };
+        let input = app.wire(&line);
+        let ticket = match steers {
+            false => app.sent(&input),
+            true => app.handing(&line),
+        };
+        let refused = app.queue.taken_back(ticket).into_iter().collect();
+        app.come_back_together(refused, ERROR_ABOVE);
+        assert_eq!(app.input.text(), "[Image: shot.png] look");
+        assert_eq!(app.input.draft().attachments(), [png("shot.png")]);
+        app.input.clear();
+    }
+}
+
+/// So does one that no session was asked to take.
+#[test]
+fn a_message_that_could_not_be_placed_comes_back_with_its_files() {
     let mut app = app();
     app.input.attach(png("shot.png"));
     chars(&mut app, "look");
@@ -9621,8 +9725,46 @@ fn a_file_alone_is_a_message() {
     let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
         panic!("a message of a file");
     };
-    assert_eq!(app.wire(&line), "");
-    assert_eq!(app.carried().len(), 1);
+    let input = app.wire(&line);
+    assert_eq!((input.text.as_str(), input.attachments.len()), ("", 1));
+    app.sent(&input);
+    assert_eq!(app.queue.queued(), ["shot.png"]);
+}
+
+/// What a line names is read by the session, which gets its words without the labels.
+#[test]
+fn a_line_with_a_file_says_where_its_words_name_a_skill() {
+    let mut app = app();
+    app.candidates = skills().candidates;
+    app.input.attach(png("shot.png"));
+    chars(&mut app, "é /okf on @a.md");
+    let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a line that names a skill");
+    };
+    let input = app.wire(&line);
+    assert_eq!(input.text, "é /okf on @a.md");
+    let named: Vec<&str> = input
+        .expand
+        .iter()
+        .map(|name| &input.text[name.clone()])
+        .collect();
+    assert_eq!(named, ["/okf", "@a.md"]);
+    assert_eq!(input.attachments, [png("shot.png")]);
+    // It is on screen as the session will say it, and gets its file when that does.
+    app.echoed(&input);
+    app.sent_by_command(&input.text, &input);
+    assert_eq!(app.queue.queued(), ["é /okf on @a.md"]);
+    assert_eq!(turns(&app), [("é /okf on @a.md", [].as_slice())]);
+    let said = format!(
+        "<skill name=\"okf\">\nUse OKF.\n</skill>\n\nARGUMENTS: {}",
+        input.text
+    );
+    app.apply(user_message_of(
+        vec![image(Some("shot.png")), words(&said)],
+        false,
+    ));
+    let shown = attachment(AttachmentKind::Image, Some("shot.png"));
+    assert_eq!(turns(&app), [("é /okf on @a.md", [shown].as_slice())]);
 }
 
 #[test]
@@ -9637,11 +9779,6 @@ fn a_command_line_keeps_the_file_in_the_field_and_says_so() {
         assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{typed}");
         assert_eq!(app.input.draft().attachments().len(), 1, "{typed}");
     }
-    app.input.clear();
-    app.input.attach(png("shot.png"));
-    chars(&mut app, "what is /okf about");
-    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
-    assert_eq!(app.input.draft().attachments().len(), 1);
     assert!(app.blocks.iter().any(|block| matches!(
         block,
         Block::Warning { message, .. } if message == "A command line cannot carry a file"

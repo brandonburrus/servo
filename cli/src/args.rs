@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lexopt::prelude::*;
-use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, chosen_title};
+use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name, chosen_title};
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
+use servo_agent_sdk::protocol::OnAsk;
 use servo_agent_sdk::{CommandGlob, CommandLevel, ReasoningEffort, SpendLimits};
 
 use crate::answer::SchemaSource;
@@ -54,18 +55,20 @@ impl Line<'_> {
 pub(crate) enum Command {
     /// Bare `servo`: the terminal frontend.
     Tui(TerminalArgs),
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     Session(SessionArgs),
     Secret(SecretArgs),
     Trust(TrustArgs),
     Worktree(WorktreeArgs),
     Permissions(PermissionsArgs),
+    Provider(ProviderArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     Doctor(DoctorArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
     Usage(UsageArgs),
+    Storage(StorageArgs),
     Docs(DocsArgs),
     Config(ConfigArgs),
     VoiceRm,
@@ -144,6 +147,11 @@ impl Invocation {
                 }
             }
             Command::Tui(args) => {
+                for path in &mut args.attach {
+                    absolute(path)?;
+                }
+            }
+            Command::Session(SessionArgs::Send(args)) => {
                 for path in &mut args.attach {
                     absolute(path)?;
                 }
@@ -309,6 +317,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             "--worktree is not available from a bash tool call",
             "drop the flag; the run works in this directory",
         )),
+        // It would leave the limits and the permissions of the session behind.
+        RunArgs { detach: true, .. } => Some(Fail::new(
+            "--detach is not available from a bash tool call",
+            "drop the flag, or start an agent for work that is to go on by itself",
+        )),
         // It turns off the hooks, one that blocks commands among them.
         RunArgs { simple: true, .. } => Some(Fail::new(
             "--simple is not available from a bash tool call",
@@ -329,6 +342,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
+    /// Keep a session's files out of the storage limit's reach, or stop.
+    Keep {
+        id: String,
+        off: bool,
+    },
     /// Give a stored session another folder.
     Move {
         id: String,
@@ -336,12 +354,23 @@ pub(crate) enum SessionArgs {
     },
     Ls {
         all: bool,
+        /// `--running`: only the sessions that run now, wherever they work.
+        running: bool,
         json: bool,
         /// `--limit`: only this many of the newest.
         limit: Option<usize>,
     },
     /// Bring a stored session back in the terminal, as `servo --resume` does.
     Resume(TerminalArgs),
+    /// End the running sessions that `ids` name, or with `all` every one.
+    Stop {
+        ids: Vec<String>,
+        all: bool,
+    },
+    /// Give a session one more message.
+    Send(SendArgs),
+    /// Wait until a session is finished.
+    Wait(WaitArgs),
     /// Copy a session up to a finished turn into a new one.
     Fork {
         id: String,
@@ -357,6 +386,31 @@ pub(crate) enum SessionArgs {
         name: String,
     },
     Inspect(InspectArgs),
+}
+
+/// `servo session send`: one message for one session.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SendArgs {
+    pub id: String,
+    pub message: Task,
+    /// Whether the turn that runs reads it, in place of the next one.
+    pub steer: bool,
+    /// As for a run.
+    pub attach: Vec<PathBuf>,
+    /// As for a run.
+    pub from: Option<String>,
+    /// Whether to wait until the session is finished with it.
+    pub wait: bool,
+}
+
+/// `servo session wait`: which session, and how to say what it came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WaitArgs {
+    pub id: String,
+    pub timeout: Option<Duration>,
+    /// Whether to say what the session does while it is waited for.
+    pub progress: bool,
+    pub json: bool,
 }
 
 /// What a command line says about the session the terminal opens.
@@ -490,6 +544,15 @@ pub(crate) struct PermissionsArgs {
     pub json: bool,
 }
 
+/// `servo provider test`: what an endpoint says about its models.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProviderArgs {
+    /// The provider's name in the config.
+    pub name: String,
+    /// Also send paid requests to find out what a model rejects.
+    pub probe: bool,
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
@@ -558,6 +621,24 @@ pub(crate) struct UsageArgs {
     pub(crate) json: bool,
 }
 
+/// `servo storage`: what stored sessions take on disk, and removing some of it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StorageArgs {
+    Show { json: bool },
+    Trim(StorageTrimArgs),
+}
+
+/// `servo storage trim`: what to remove, and from which sessions.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct StorageTrimArgs {
+    pub(crate) dry_run: bool,
+    pub(crate) yes: bool,
+    pub(crate) older_than: Option<u64>,
+    pub(crate) session: Option<String>,
+    /// Empty for the kinds the settings list.
+    pub(crate) kinds: Vec<String>,
+}
+
 /// `servo sandbox`: what so far confines a session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SandboxArgs {
@@ -610,9 +691,13 @@ pub(crate) enum HelpTopic {
     Session,
     SessionLs,
     SessionResume,
+    SessionStop,
+    SessionSend,
+    SessionWait,
     SessionFork,
     SessionRename,
     SessionMove,
+    SessionKeep,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -631,6 +716,8 @@ pub(crate) enum HelpTopic {
     WorktreeRm,
     Permissions,
     PermissionsCheck,
+    Provider,
+    ProviderTest,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -653,6 +740,8 @@ pub(crate) enum HelpTopic {
     SkillLs,
     SkillLoad,
     Usage,
+    Storage,
+    StorageTrim,
     Completions,
     Docs,
     Config,
@@ -695,15 +784,17 @@ pub(crate) struct RunArgs {
     pub approve: Option<ApprovalPolicy>,
     /// `--permissions`: what happens to a command no entry decides.
     pub permissions: Option<PermissionMode>,
-    /// `--on-ask fail`: end the run at the first command that needs an answer,
-    /// in place of refusing it and going on.
-    pub end_on_ask: bool,
+    /// `--on-ask`: whether a command that needs an answer ends the run, or is refused
+    /// and the run goes on, which is what happens without the flag.
+    pub on_ask: Option<OnAsk>,
     /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
     /// to decide.
     pub worktree: WorktreeChoice,
     /// `--attach <path>`, repeatable: files that go to the model ahead of the
     /// task, in the order given.
     pub attach: Vec<PathBuf>,
+    /// `--from`: where the task came from, when that is not the owner.
+    pub from: Option<String>,
     /// `--output-schema`: the JSON Schema the answer has to fit.
     pub output_schema: Option<SchemaSource>,
     /// `--max-requests`, `--max-tokens`, and `--max-cost`: what this run may spend.
@@ -712,6 +803,10 @@ pub(crate) struct RunArgs {
     pub max_time: Option<TimeLimit>,
     /// `--no-session`: nothing of the session is kept once the run ends.
     pub no_session: bool,
+    /// `--name`: what the session is called.
+    pub name: Option<String>,
+    /// `-d/--detach`: the run goes on in a process of its own once it has begun.
+    pub detach: bool,
     /// `--base`: the commit the new worktree's branch starts at.
     pub base: Option<String>,
     /// `--fork`: go on in a copy of the session, which stays as it is.
@@ -789,6 +884,7 @@ pub(crate) enum InspectArgs {
 pub(crate) struct Fail {
     problem: String,
     hint: String,
+    code: u8,
 }
 
 impl Fail {
@@ -796,7 +892,18 @@ impl Fail {
         Self {
             problem: problem.into(),
             hint: hint.into(),
+            code: 2,
         }
+    }
+
+    /// The same for what is no problem of usage or of config, which exits `2`.
+    pub(crate) fn exiting(self, code: u8) -> Self {
+        Self { code, ..self }
+    }
+
+    /// What a command that failed by it exits with.
+    pub(crate) fn code(&self) -> u8 {
+        self.code
     }
 
     /// Both lines, for a caller that has to hand the failure to someone else — a
@@ -805,9 +912,13 @@ impl Fail {
         format!("{} ({})", self.problem, self.hint)
     }
 
+    pub(crate) fn hint(&self) -> &str {
+        &self.hint
+    }
+
     pub(crate) fn print(&self) {
-        eprintln!("{}", style::error(&self.problem));
-        eprintln!("{}", style::hint(&self.hint));
+        style::say(style::error(&self.problem));
+        style::say(style::hint(&self.hint));
     }
 }
 
@@ -1180,6 +1291,68 @@ pub(crate) fn voice(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
 }
 
+/// `servo storage [--json]`, or one of its sub-commands.
+pub(crate) fn storage(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut json = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("json") => json = true,
+            Value(value) if !json => {
+                let sub = value.to_string_lossy();
+                let Some(verb) = verbs::resolve(line.verb.topic, &sub) else {
+                    return Err(Fail::new(
+                        format!("storage {sub} is not a sub-command"),
+                        "servo storage shows what is stored, and servo storage trim removes some \
+                         of it",
+                    ));
+                };
+                return line.run(verb);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Storage(StorageArgs::Show { json }))
+}
+
+/// `servo storage trim [--dry-run] [--yes] [--older-than DAYS] [--session ID] [KIND...]`.
+pub(crate) fn storage_trim(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut args = StorageTrimArgs::default();
+    let parser = &mut *line.parser;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("dry-run") => args.dry_run = true,
+            Long("yes") => args.yes = true,
+            Long("older-than") => {
+                let days = parser.value()?;
+                let days = days.to_string_lossy();
+                args.older_than = Some(days.parse().map_err(|_| {
+                    Fail::new(
+                        format!("--older-than {days} is not a number of days"),
+                        "write a whole number, such as --older-than 14",
+                    )
+                })?);
+            }
+            Long("session") => args.session = Some(session_id(parser.value()?)?),
+            Value(kind) => {
+                let kind = kind.to_string_lossy().into_owned();
+                if !args.kinds.contains(&kind) {
+                    args.kinds.push(kind);
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if args.session.is_some() && args.older_than.is_some() {
+        return Err(Fail::new(
+            "--session and --older-than cannot be used together",
+            "--session trims that session whatever its age",
+        ));
+    }
+    Ok(Command::Storage(StorageArgs::Trim(args)))
+}
+
 /// A verb that takes nothing but `--help`.
 pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Command, Fail> {
     match line.parser.next()? {
@@ -1268,6 +1441,33 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
     }))
 }
 
+/// `servo provider test <name> [--probe]`.
+pub(crate) fn provider_test(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let example = "such as servo provider test openai; a provider is named under providers in \
+                   the config";
+    let mut name = None;
+    let mut probe = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("probe") => probe = true,
+            Value(value) if name.is_none() => {
+                name = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider's name has to be text", example))?,
+                );
+            }
+            Value(_) => return Err(Fail::new("provider test takes one provider", example)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| Fail::new("provider test needs a provider's name", example))?;
+    Ok(Command::Provider(ProviderArgs { name, probe }))
+}
+
 /// The value of the limit `name`, as `parse` reads it.
 fn limit(
     parser: &mut lexopt::Parser,
@@ -1317,6 +1517,23 @@ fn set_limit(limit: &mut Option<u64>, name: &str, value: u64) -> Result<(), Fail
     Ok(())
 }
 
+/// Where a `--from` says that the text came from.
+fn set_from(from: &mut Option<String>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    const HINT: &str = "name it in a word, such as --from mail or --from acme/app#7";
+    let value = parser
+        .value()
+        .map_err(|_| Fail::new("--from takes the name of where the text came from", HINT))?;
+    let name = value.to_string_lossy().into_owned();
+    check_outside_name(&name).map_err(|error| Fail::new(error.message(), HINT))?;
+    if from.replace(name).is_some() {
+        return Err(Fail::new(
+            "text comes from one place",
+            "pass --from only once",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut args = RunArgs {
@@ -1331,13 +1548,16 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         resume: None,
         approve: None,
         permissions: None,
-        end_on_ask: false,
+        on_ask: None,
         worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
+        from: None,
         output_schema: None,
         limits: SpendLimits::default(),
         max_time: None,
         no_session: false,
+        name: None,
+        detach: false,
         base: None,
         fork: false,
         read_only: false,
@@ -1354,8 +1574,11 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
+            Short('d') | Long("detach") => args.detach = true,
+            Long("name") => session_name(&mut args.name, parser)?,
             Long("cwd") => set_cwd(&mut line.cwd, parser)?,
             Long("attach") => args.attach.push(attached_file(parser)?),
+            Long("from") => set_from(&mut args.from, parser)?,
             Long("output-schema") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
@@ -1426,17 +1649,14 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("permissions") => args.permissions = Some(permission_mode(parser)?),
             Long("on-ask") => {
                 let value = parser.value()?.into_string().ok();
-                args.end_on_ask = match value.as_deref() {
-                    Some("refuse") => false,
-                    Some("fail") => true,
-                    _ => {
-                        return Err(Fail::new(
-                            "--on-ask takes refuse or fail",
-                            "refuse lets the model go on without the command, and fail ends the \
-                             run",
-                        ));
-                    }
-                };
+                let on_ask = value.as_deref().and_then(OnAsk::parse).ok_or_else(|| {
+                    Fail::new(
+                        "--on-ask takes refuse, fail, or wait",
+                        "refuse lets the model go on without the command, fail ends the run, and \
+                         wait keeps a run with --detach waiting for you",
+                    )
+                })?;
+                args.on_ask = Some(on_ask);
             }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
@@ -1513,13 +1733,31 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             "a resumed session is already saved; drop one of the two",
         ));
     }
+    if args.no_session && args.detach {
+        return Err(Fail::new(
+            "--no-session cannot be used with --detach",
+            "the session is where the answer is read later; drop one of the two",
+        ));
+    }
+    if args.on_ask == Some(OnAsk::Wait) && !args.detach {
+        return Err(Fail::new(
+            "--on-ask wait needs --detach",
+            "nobody could ever answer here; add --detach, or use --on-ask refuse",
+        ));
+    }
+    if args.no_session && args.name.is_some() {
+        return Err(Fail::new(
+            "--no-session cannot be used with --name",
+            "a session that is deleted is never listed; drop one of the two",
+        ));
+    }
     if args.task == Task::Stdin && args.output_schema == Some(SchemaSource::Stdin) {
         return Err(Fail::new(
             "the task and the schema cannot both come from stdin",
             "pass the task as an argument, or the schema as a file",
         ));
     }
-    Ok(Command::Run(args))
+    Ok(Command::Run(Box::new(args)))
 }
 
 /// Take `value` as the task of a run that has none yet.
@@ -1767,6 +2005,7 @@ fn worktree_conflict() -> Fail {
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
+    let mut running = line.lead == Some("running");
     let mut json = line.lead == Some("json");
     let mut limit = None;
     if line.lead == Some("limit") {
@@ -1775,13 +2014,19 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Long("all") => all = true,
+            Long("running") => running = true,
             Long("json") => json = true,
             Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
     }
-    Ok(Command::Session(SessionArgs::Ls { all, json, limit }))
+    Ok(Command::Session(SessionArgs::Ls {
+        all,
+        running,
+        json,
+        limit,
+    }))
 }
 
 /// Read the number after `--limit`, which is given once.
@@ -1865,6 +2110,139 @@ fn first_prompt(prompt: &mut Option<String>, parser: &mut lexopt::Parser) -> Res
     }
 }
 
+/// `servo session stop <id>... | --all`.
+pub(crate) fn session_stop(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut ids = Vec::new();
+    let mut all = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("all") => all = true,
+            Value(value) => ids.push(value.into_string().map_err(|_| {
+                Fail::new(
+                    "a session id has to be text",
+                    "see servo session ls --running",
+                )
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if all && !ids.is_empty() {
+        return Err(Fail::new(
+            "--all stops every running session, so it takes no session id",
+            "pass the ids or --all",
+        ));
+    }
+    if !all && (ids.is_empty() || ids.iter().any(String::is_empty)) {
+        return Err(Fail::new(
+            "session stop needs the sessions to stop",
+            "servo session ls --running prints their ids, and --all stops every one",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Stop { ids, all }))
+}
+
+/// `servo session send <id> <message|-> [options]`.
+pub(crate) fn session_send(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut id = None;
+    let mut message = None;
+    let (mut steer, mut wait) = (false, false);
+    let (mut attach, mut from) = (Vec::new(), None);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionSend)),
+            Long("steer") => steer = true,
+            Long("wait") => wait = true,
+            Long("attach") => attach.push(attached_file(parser)?),
+            Long("from") => set_from(&mut from, parser)?,
+            Value(value) if id.is_none() => id = Some(session_id(value)?),
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new(
+                        "the message has to be text",
+                        "pass it as UTF-8 text, or - to read it from stdin",
+                    )
+                })?;
+                let given = match text.as_str() {
+                    "-" => Task::Stdin,
+                    _ => Task::Text(text),
+                };
+                if message.replace(given).is_some() {
+                    return Err(Fail::new(
+                        "send takes one message",
+                        "quote a message of several words",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let (Some(id), Some(message)) = (id.filter(|id| !id.is_empty()), message) else {
+        return Err(Fail::new(
+            "session send needs a session and a message",
+            "for example: servo session send 01HX \"now fix the tests\"",
+        ));
+    };
+    Ok(Command::Session(SessionArgs::Send(SendArgs {
+        id,
+        message,
+        steer,
+        attach,
+        from,
+        wait,
+    })))
+}
+
+/// `servo session wait <id> [options]`.
+pub(crate) fn session_wait(line: &mut Line<'_>) -> Result<Command, Fail> {
+    const SECONDS: &str = "pass a whole number of seconds, such as --timeout 600";
+    let parser = &mut *line.parser;
+    let mut id = None;
+    let (mut timeout, mut progress, mut json) = (None, false, false);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionWait)),
+            Long("timeout") => {
+                let value = parser
+                    .value()
+                    .map_err(|_| Fail::new("--timeout takes a number of seconds", SECONDS))?;
+                let typed = value.to_string_lossy();
+                // `parse` would take a sign.
+                let digits = typed.bytes().all(|byte| byte.is_ascii_digit());
+                let seconds = typed.parse().ok().filter(|seconds| digits && *seconds > 0);
+                let seconds = seconds.ok_or_else(|| {
+                    let problem = format!("--timeout {typed} is not a number of at least 1");
+                    Fail::new(problem, SECONDS)
+                })?;
+                timeout = Some(Duration::from_secs(seconds));
+            }
+            Long("progress") => progress = true,
+            Long("json") => json = true,
+            Value(value) if id.is_none() => id = Some(session_id(value)?),
+            Value(_) => {
+                return Err(Fail::new(
+                    "wait takes one session",
+                    "wait for each session with a command of its own",
+                ));
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let Some(id) = id.filter(|id| !id.is_empty()) else {
+        return Err(Fail::new(
+            "session wait needs a session",
+            "servo session ls prints their ids",
+        ));
+    };
+    Ok(Command::Session(SessionArgs::Wait(WaitArgs {
+        id,
+        timeout,
+        progress,
+        json,
+    })))
+}
+
 /// `servo session fork <id> [--at <turn>]`.
 pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
@@ -1934,6 +2312,26 @@ pub(crate) fn session_move(line: &mut Line<'_>) -> Result<Command, Fail> {
         _ => Err(Fail::new(
             "session move takes a session id and a folder",
             needs,
+        )),
+    }
+}
+
+/// `servo session keep <id> [--off]`.
+pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut id, mut off) = (None, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("off") => off = true,
+            Value(value) if id.is_none() => id = Some(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    match id {
+        Some(id) if !id.is_empty() => Ok(Command::Session(SessionArgs::Keep { id, off })),
+        _ => Err(Fail::new(
+            "session keep takes a session id",
+            "such as servo session keep 01MAN5; see servo session ls",
         )),
     }
 }
@@ -2833,7 +3231,7 @@ const ROOT_FOR_A_PERSON: [&str; 16] = [
 ];
 
 /// The options of `servo run` that only a person can use.
-const RUN_FOR_A_PERSON: [&str; 7] = [
+const RUN_FOR_A_PERSON: [&str; 8] = [
     "--cwd",
     "--worktree",
     "--no-worktree",
@@ -2841,6 +3239,7 @@ const RUN_FOR_A_PERSON: [&str; 7] = [
     "--simple",
     "--trust",
     "--allow",
+    "-d, --detach",
 ];
 
 /// Where a help page puts an option that has no short form.
@@ -2884,7 +3283,9 @@ Commands:
   skill <cmd>            List the skills a session here can load, or print one
   mcp <cmd>              List, add, or remove MCP servers, or log in to one
   usage [options]        Report the tokens and cost stored sessions used
+  storage [options]      Show what stored sessions take on disk, or free some of it
   permissions <cmd>      Say what would decide a command here
+  provider <cmd>         Check a model provider and what its models can do
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
@@ -3011,6 +3412,46 @@ rate, so that nothing the model reads depends on a cache hit. Needs the
 `budgeting` plugin, which `servo plugin enable budgeting` turns on.
 ";
 
+pub(crate) const STORAGE_HELP: &str = "\
+Usage: servo storage [--json]
+       servo storage <cmd>
+
+Show the disk space that stored sessions take, by kind, against the limit in
+`session.storage.limit`, and what the next cleanup removes. Servo cleans up by
+itself after a start, at most once a day, and never removes a conversation.
+
+Sub-commands:
+  trim [options] [<kind>...]
+                 Remove old checkpoints, saved output, and job logs now
+
+Options:
+  --json         Write one JSON object instead of the report
+";
+
+pub(crate) const STORAGE_TRIM_HELP: &str = "\
+Usage: servo storage trim [options] [<kind>...]
+
+Remove files that stored sessions can do without. With no arguments it does what
+the daily cleanup does: the kinds in `session.storage.trim` go from every session
+unused for `session.storage.trim_after_days`, and then from the least recently used
+sessions until the total is under `session.storage.limit`. It says what goes and
+asks first.
+
+Arguments:
+  <kind>              Remove only this: `checkpoints`, `outputs`, or `jobs`; one
+                      that the setting leaves out is allowed here. Repeatable
+
+Options:
+  --dry-run           Say what would go, and remove nothing
+  --yes               Do not ask
+  --older-than <days> Trim the sessions unused for this many days, whatever the
+                      settings say about age and size
+  --session <id>      Trim this session and its agents, however recent it is
+
+A session that is open, kept with `servo session keep`, or was cut off with commands
+that may still run is left alone. A trimmed session still resumes and forks.
+";
+
 pub(crate) const RUN_HELP: &str = "\
 Usage: servo run <task|-> [options]
 
@@ -3028,6 +3469,10 @@ Options:
   --attach <path>       Send a file with the task: a PNG, JPEG, GIF, or WebP
                         image, a PDF, or a WAV or MP3 audio recording. Repeat
                         it for more than one
+      --from <name>     Say where the task came from when it is not your own words,
+                        such as an issue or an email: `acme/app#7`, `mail`. The
+                        model is told that it is not from you. At most 40 letters,
+                        digits, and -_./#:
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
@@ -3059,6 +3504,14 @@ Options:
                         latest one started in this checkout by a person, not a
                         child session (a child resumes by its id while the
                         session that started it is still stored)
+  -d, --detach          Print the ID of the session and return once the run has
+                        begun. It goes on by itself: `servo session wait` waits
+                        for its answer, and `servo session stop` ends it. What
+                        it asks waits for you for as long as
+                        session.on_ask_detached says, and with `--on-ask wait`
+                        for as long as it takes
+      --name <name>     Call the session this in place of a generated title. With
+                        --resume it renames the session
       --fork            With -r: go on in a copy of the session, up to its last
                         finished turn, and leave the original as it is
       --no-session      Delete the session and those of its agents when the run
@@ -3098,23 +3551,29 @@ Options:
 The answer goes on stdout and progress on stderr. Commands refused for want of
 permission are listed on stderr at the end. Exits 0 when the turn completed, 1
 on a model or tool failure, 2 on a usage or config problem, 3 when interrupted,
-4 when a budget limit stopped the turn, 5 when `--on-ask fail` did, and 6 when
+4 when a budget or time limit stopped it, 5 when `--on-ask fail` did, and 6 when
 the answer does not fit --output-schema.
 ";
 
 pub(crate) const SESSION_HELP: &str = "\
 Usage: servo session <cmd>
 
-Work with stored sessions. Without a command, list them.
+Work with sessions, those that are running and those that are stored. Without a
+command, list them.
 
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)
-  resume [session]   Resume a session in the terminal, keeping its transcript
+  resume [session]   Open a session in the terminal, running or stored
+  stop <id>...       End running sessions
+  send <id> <message|->
+                     Send a session a message, and go on without it
+  wait <id>          Wait until a session is finished, and print its last answer
   fork <id> [--at <turn>]
                      Copy a session up to a finished turn into a new one
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
+  keep <id> [--off]  Never remove this session's files to free disk space
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -3128,6 +3587,7 @@ Aliases: `list`.
 
 Options:
   --all        List sessions from every directory
+  --running    List only the sessions that are running, from every directory
   --limit N    List only the N newest of them
   --json       Print one JSON object per session
 ";
@@ -3135,14 +3595,15 @@ Options:
 pub(crate) const SESSION_RESUME_HELP: &str = "\
 Usage: servo session resume [options] [<session>]
 
-Resume a session in the terminal, keeping its transcript. `servo --resume` is the
-same operation.
+Open a session in the terminal: join it where it is while it runs, or go on from its
+transcript once it has ended. `servo --resume` is the same operation.
 
 Arguments:
   <session>    A session id, or enough of one to name it, as `servo session ls`
                prints it; or words from the title of a session in this repository,
-               its worktrees included. Without it, the latest session a person
-               started in this checkout, or in this directory outside git
+               its worktrees included. Without it, the session that is running
+               in this checkout, or in this directory outside git; it asks when
+               there are several. When none is, the latest a person started there
 
 Options:
   -m, --model <model>     Continue on this model instead of the stored one
@@ -3161,6 +3622,81 @@ Options:
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.
+";
+
+pub(crate) const SESSION_STOP_HELP: &str = "\
+Usage: servo session stop <id>...
+       servo session stop --all
+
+End running sessions. What each works on is interrupted, its jobs and agents are
+stopped, and the session is saved. One that has not ended after 10 seconds is
+killed.
+
+Arguments:
+  <id>    A session id, or enough of one to name it, as
+          `servo session ls --running` prints it
+
+Options:
+  --all   End every running session, from every directory
+
+A session that another command has open, such as `servo run`, is named and goes on:
+end it where it runs. Exits 2 when a session could not be ended.
+";
+
+pub(crate) const SESSION_SEND_HELP: &str = "\
+Usage: servo session send <id> <message|-> [options]
+
+Send a session a message, and go on without it. A session that is working reads it
+after its current turn, and a session that is not running is started for it.
+
+Arguments:
+  <id>              A session id, or enough of one to name it, as
+                    `servo session ls` prints it
+  <message>         What to say, as plain text: `@` names, skills, and slash
+                    commands do nothing in it. `-` reads it from stdin
+
+Options:
+      --steer          Give it to the turn that runs now, which reads it before its
+                       next request to the model
+      --attach <path>  Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF,
+                       or a WAV or MP3 audio recording. Repeat it for more than one
+      --from <name>    Say where the message came from when it is not your own words,
+                       such as an issue or an email: `acme/app#7`, `mail`. The model
+                       is told that it is not from you. At most 40 letters, digits,
+                       and -_./#:
+      --wait           Then wait until the session is finished, and print its last
+                       answer, as `servo session wait` does
+
+The message is in the session's log when this exits 0. It answers no question: a
+session that asks you something reads it after your answer. `servo session resume`
+opens the session.
+
+A session that another command has open, such as `servo run`, is refused with exit 2,
+and nothing is sent.
+";
+
+pub(crate) const SESSION_WAIT_HELP: &str = "\
+Usage: servo session wait <id> [options]
+
+Wait until a session is finished, and print its last answer. It is finished when no
+turn runs, no message waits, and no agent or background job is still to report. One
+that needs an answer from you is named on stderr, and is waited for all the same.
+
+Arguments:
+  <id>    A session id, or enough of one to name it, as `servo session ls` prints it
+
+Options:
+      --timeout <seconds>  Give up after this long and exit 124. The session goes on
+      --progress           Write what the session does from now on to stderr, as
+                           `servo run` does
+      --json               Print one JSON object: session_id, reason, exit_code,
+                           answer, and result when the answer was held to a schema
+
+Exits as `servo run` would have: 0 when the last turn completed, 1 on a model or
+tool failure or when the session's process crashed, 3 when it was interrupted, 4
+when a budget or time limit stopped it, 5 when a command without permission did, and
+6 when the answer does not fit its schema. Exits 2 when the session cannot be waited
+for.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\
@@ -3195,6 +3731,19 @@ Arguments:
 A session another servo process is running cannot be renamed by its id. Inside a
 session, `--current` names that session, as `/rename` does. Prints the name as it
 is stored.
+";
+
+pub(crate) const SESSION_KEEP_HELP: &str = "\
+Usage: servo session keep <id> [--off]
+
+Keep every file of a session and its agents: neither the daily cleanup nor `servo
+storage trim` removes anything from it. The session can be open.
+
+Arguments:
+  <id>     A session id, or enough of one to name it
+
+Options:
+  --off    Stop keeping it
 ";
 
 pub(crate) const SESSION_MOVE_HELP: &str = "\
@@ -3479,6 +4028,33 @@ MCP server is not asked what it does, so `manual` shows its command as asked.
 Options:
   --mode <mode>   Decide in all or manual mode, over the configured one
   --json          Print one JSON object
+";
+
+pub(crate) const PROVIDER_HELP: &str = "\
+Usage: servo provider <cmd>
+
+Model providers. Without a command, test one.
+
+Sub-commands:
+  test <name> [options]    Ask a provider for its models and show what is known of yours
+";
+
+pub(crate) const PROVIDER_TEST_HELP: &str = "\
+Usage: servo provider test <name> [--probe]
+
+Ask the provider for its list of models, which costs nothing, and keep the list.
+Then show what is known about each model your config names for it, and who says so:
+your config, the provider's list, a probe, or the models.dev catalog. Starting a
+session never asks for the list.
+
+With --probe, also send short requests that the provider bills, to find out which
+effort levels and parameters a model rejects. Servo says how many before it sends
+them. What is rejected is kept and refused from then on. What is accepted is only
+shown, because a provider can accept something and ignore it. The model is the
+default one when this provider serves it, else the only one configured for it.
+
+Options:
+  --probe    Send the billed requests too
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\

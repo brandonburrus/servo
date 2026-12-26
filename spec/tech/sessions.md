@@ -20,8 +20,8 @@ The `SessionHandle` trait is the only way to drive a session. The TUI, the headl
 
 `SessionHandle` itself declares nothing: it is the name for three traits, each built on the one before. `SessionRef` is what a session is
 (`id`, `depth`, `model`, `cwd`, `dir`, `plugin_dir`, `title`, `activity`, `reasoning`, `approval_report`). `SessionOps` is what a command in a
-session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`). `SessionDriver` is what a
-frontend drives with (`ask`, `send`, `steer`, `take_queued`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
+session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`, `complete`). `SessionDriver` is what a
+frontend drives with (`ask`, `send`, `steer`, `take_queued`, `drop_queued`, `send_unsent`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
 `resolve_approval`, `resolve_question`), plus two read-only reports of a session as it is: `system_prompt` and `inspect`. `resolve_question` drives the separate question
 plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
@@ -35,7 +35,7 @@ methods on today's handle; a person's fork goes through `Sessions::fork`
 in-memory copy for a question that must leave nothing behind ([Ephemeral
 forks](#ephemeral-forks)).
 
-`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and
+`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`, `leave`) is handed to frontends and
 to plugins that need top-level sessions. A host may add `SessionControl` (`startup`, the answer to what it asks,
 `before_first_send`, `holder`), `SessionSurfaces` (what a surface reads back), and the admin
 traits, `WorktreeAdmin::remove_worktree` among them ([plugin system](plugin-system.md#session-api)).
@@ -80,7 +80,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook ask the summarizer through the session's handle and commit a `context.edit` for each summary; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | A client of the [session connection](protocols.md#session-connection), which maps JSON-RPC over a private Unix socket to `SessionHandle` |
-| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt, and the old one is discarded. The model, the effort, the permission mode, and the name its owner gave it go along, and so does every message that waits, which the new session reads before any other. One that is sent meanwhile waits for the move too, and stays with the old session if that fails. A session that has done something (a turn, a `!` command, an agent) is not moved. One that was moved leaves no log, not even of the hook that was asked. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
 
@@ -95,6 +95,11 @@ How later features map onto the API (validation of "zero loop changes"):
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
                                   # commands, or a session connection's; dir 0700,
                                   # socket 0600
+  run/hosts/<ulid>.json           # what the process of a running session is and does,
+                                  # locked while it lives (detached-sessions.md)
+  run/programs/<version>-<key>.lock  # held by whoever uses that copy of the program
+  programs/<version>-<key>/       # the copies of the program that hosts run from,
+                                  # removed once nothing uses them
   deleted/<ulid>/                 # a session on its way out, which nothing lists
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
@@ -106,6 +111,8 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # a resume records them
     reaped                        # what a resume found running in run/, until it
                                   # records it (ADR-0009)
+    storage.json                  # what was trimmed, and whether the session is kept
+                                  # (storage.md)
     unsaved                       # only in a run that is not saved: the id of its top
                                   # session (visibility.md)
     blobs/<sha256>                # system prompts, persisted parsed replies, and the
@@ -186,11 +193,11 @@ Renaming stays `servo session rename` and `/rename`.
 - **Committed events** are appended one at a time, before they are broadcast, through one log descriptor shared by the session's writers. Streaming deltas are broadcast only, never persisted. An append is not synced by itself: the log and `meta.json` are synced at each turn boundary, before the frontend is told the turn finished, and when the session ends, and a failure to sync there is latched before that notification, so a reported turn cannot be lost to a crash. Blobs, sidecars and spills are installed atomically and synced before the event that cites them commits. `meta.json` is a cache, replaced atomically without a sync after an event that changes it and synced at those same points. The `dropped` and `reaped` sidecars hold facts not yet in the log, so each is deleted only after the log records it and has been synced; a sync that fails keeps the sidecar. The sync is the Rust standard library's `File::sync_all`, with no setting to change it: on macOS it also flushes the drive's own cache, and on Linux it is `fsync`.
 - **Single writer:** an exclusive `flock` on `lock`, which holds the holder's pid while the lock is held. Releasing the lock truncates the pid before unlocking; a crashed holder can leave its pid behind, but the unlocked file names no holder and the next holder overwrites it. A second writer gets `SessionLocked{pid}` and does not touch the log. `SERVO_HOME` and its sessions must be on a local filesystem with reliable `flock`; a network mount that treats the lock as advisory, or shares no lock across clients, does not provide single-writer exclusion. The request inspector reads committed records and blobs without a writer lock: a session another process is running is the one most worth inspecting, and the log is append-only with one record per line, so what is on disk is what was committed — a torn tail is left alone rather than repaired, because repairing it would be a write to a session the reader does not own.
 - **Conversation state** is the SDK's pure incremental reducer (`servo_agent_sdk::Transcript`): `Transcript::apply(&EventPayload) -> Change` runs on every live event, and `Transcript::from_events` replays a log (including unnumbered recovery repairs) through the same `apply`, so the live and resumed transcripts cannot diverge. The core exposes the materialized result through `fold(events) -> SessionSnapshot`; frontends read the same `Transcript` rather than folding events a second time.
-- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_count`, `message_ids_hash`, `context_policy`, `context_edits`, `messages_blob`, `tools_blob`, `params`, `reasoning_effort`, `cache_markers`, `system_prompt_sha256`, `body_sha256`, and `body_len`. The recipe describes the request that was sent, not the one the turn meant to send: a `ModelRequest` hook that rewrote the prompt, the messages, the tools, the params, or the reasoning effort is what `system_prompt_sha256`, `messages_blob`, `tools_blob`, `params`, and `reasoning_effort` record. `message_count`, `message_ids_hash`, `context_policy`, and `context_edits` describe the transcript the round was built from whatever a hook did to the request; schema v1-v3 stored the full `message_ids` list instead.
-- **Replay** (`servo session inspect request <session> <seq>`): the body is never stored, so the request is rebuilt from the record and encoded again. The prompt is read from the blob `system_prompt_sha256` names — content-addressed, so a hook-rewritten prompt is the blob the record cites rather than `session.created`'s — the messages are the list `messages_blob` holds when the record cites one and otherwise the fold of the events before the request checked against `message_count` and `message_ids_hash` (or the full `message_ids` list an older record carries), with the recorded built-in `context_policy` recomputed from that snapshot and `context_edits` checked against the log, the bytes behind each attachment those messages cite are read from `blobs/` by hash (a blob that is missing, not an address, or no longer hashing to its name is refused as the `attachment` field), the tool list is the list `tools_blob` holds or else `bash`, `params` is the record's, `reasoning_effort` is the record's when present, and `cache_markers` is the record's when present (both rebuilt into the request and encoded again under the recorded `encoder_version`). The recorded count and hash name every message the log held when the request was built and none it did not, so a count, hash, or policy view that disagrees with the log is refused rather than guessed at. Auth headers are transport and never part of the bytes, so nothing about a credential is needed or checked.
-  - **An unverified body is never shown.** The replay either reproduces the recorded `body_sha256` and `body_len` or it is an error naming which check failed: no event at that `seq`, an event that is not a `model.request` (named by its type), an `api` other than the built-in `chat_completions` (replay does not load plugin providers), an `encoder_version` this build has no frozen encoder for (the recorded version and the versions it supports are named), a blob the record cites that is missing, does not hash to its own name, or does not hold the list or text its field recorded (the field named in each case), a transcript the log no longer holds, or bytes whose fingerprint or length differs from the record (both fingerprints and both lengths named). The command prints the body only when the check passed, and exits 2 with no body when it did not.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_count`, `message_ids_hash`, `context_policy`, `context_edits`, `messages_blob`, `tools_blob`, `params`, `reasoning_effort`, `cache_markers`, `cache_ttl`, `cache_key`, `max_output_tokens`, `thinking_digest`, `dialect`, `system_prompt_sha256`, `body_sha256`, and `body_len`. The recipe describes the request that was sent, not the one the turn meant to send: a `ModelRequest` hook that rewrote the prompt, the messages, the tools, the params, or the reasoning effort is what `system_prompt_sha256`, `messages_blob`, `tools_blob`, `params`, and `reasoning_effort` record. `message_count`, `message_ids_hash`, `context_policy`, and `context_edits` describe the transcript the round was built from whatever a hook did to the request; schema v1-v3 stored the full `message_ids` list instead.
+- **Replay** (`servo session inspect request <session> <seq>`): the body is never stored, so the request is rebuilt from the record and encoded again. The prompt is read from the blob `system_prompt_sha256` names — content-addressed, so a hook-rewritten prompt is the blob the record cites rather than `session.created`'s — the messages are the list `messages_blob` holds when the record cites one and otherwise the fold of the events before the request checked against `message_count` and `message_ids_hash` (or the full `message_ids` list an older record carries), with the recorded built-in `context_policy` recomputed from that snapshot and `context_edits` checked against the log, the bytes behind each attachment those messages cite are read from `blobs/` by hash (a blob that is missing, not an address, or no longer hashing to its name is refused as the `attachment` field), the tool list is the list `tools_blob` holds or else `bash`, `params` is the record's, `reasoning_effort` is the record's when present, and `cache_markers`, `cache_ttl`, `cache_key`, `max_output_tokens`, and `dialect` are the record's when present (all rebuilt into the request and encoded again under the recorded `encoder_version`). The recorded count and hash name every message the log held when the request was built and none it did not, so a count, hash, or policy view that disagrees with the log is refused rather than guessed at. Auth headers are transport and never part of the bytes, so nothing about a credential is needed or checked.
+  - **An unverified body is never shown.** The replay either reproduces the recorded `body_sha256` and `body_len` or it is an error naming which check failed: no event at that `seq`, an event that is not a `model.request` (named by its type), an `api` other than the built-in `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` (replay does not load plugin providers), an `encoder_version` this build has no frozen encoder for (the recorded version and the versions it supports are named), a blob the record cites that is missing, does not hash to its own name, or does not hold the list or text its field recorded (the field named in each case), a transcript the log no longer holds, or bytes whose fingerprint or length differs from the record (both fingerprints and both lengths named). The command prints the body only when the check passed, and exits 2 with no body when it did not.
   - **A rewritten list is recorded, or it cannot be replayed.** The loop stores the post-hook `messages` or `tools` as a blob and cites it, the way it stores a rewritten prompt, and a store that cannot take one fails the round rather than citing bytes that were never written. A session with no blob store — an in-process test session — keeps no copy and cites none, so a replay of a request such a session sent rebuilt from the transcript reports the fingerprint mismatch rather than a verified body.
-  - **The one input the recipe does not carry** is the endpoint's `extra_body`, which the encoder merges into every request body: an endpoint that sets it encodes to bytes no replay can reproduce from the record, and that shows up as the fingerprint mismatch rather than as a verified body. `params` wins over `extra_body` for the same key, so a request that set a key in `params` replays that key exactly. Canonical `reasoning_effort` likewise overrides `extra_body`/`params` for that key, and when absent the encoder removes any configured `reasoning_effort`, so a request either way replays exactly. Versions 1 through 7 each replay through their own frozen encoder, reproducing the bytes and refusals that version wrote; an unsupported version is refused rather than encoded with today's rules. Version 5 refuses a request that asks for more than one choice (`n` above 1), and version 6 writes a tool result's text parts as one flattened string while ignoring its `is_error` flag, since Chat Completions has no field for either. Version 7 sends what agents answered (`agent.report`) in the `user` role; earlier versions refuse such a message.
+  - **The one input the recipe does not carry** is the endpoint's `extra_body`, which the encoder merges into every request body: an endpoint that sets it encodes to bytes no replay can reproduce from the record, and that shows up as the fingerprint mismatch rather than as a verified body. `params` wins over `extra_body` for the same key, so a request that set a key in `params` replays that key exactly. Canonical `reasoning_effort` likewise overrides `extra_body`/`params` for that key, and when absent the encoder removes any configured `reasoning_effort`, so a request either way replays exactly. `chat_completions` versions 1 through 7 and version 1 of each other built-in API replay through their own frozen encoder, reproducing the bytes and refusals that version wrote; an unsupported version is refused rather than encoded with today's rules. In `chat_completions`, version 5 refuses a request that asks for more than one choice (`n` above 1), and version 6 writes a tool result's text parts as one flattened string while ignoring its `is_error` flag, since Chat Completions has no field for either. Version 7 sends what agents answered (`agent.report`) in the `user` role; earlier versions refuse such a message.
 - **Response:** schema v4 records the parsed reply inline on `model.response` (`blocks`, `reasoning_details` and `reasoning_field` when present, `finish_reason`, and `usage`) and carries `reply_sha256`, the SHA-256 of the canonical parsed-reply JSON, instead of writing the same reply a second time as a blob. Schema v1 through v3 wrote the parsed reply to the blob store and the event cited it as `reply_blob` (schema v1 and v2 called the key `raw_blob`, which still reads); a reply that could not be stored then ended the turn with an error rather than leaving a reference nothing resolves. The parsed-reply shape is ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls), `reasoning_details` and `reasoning_field` when the reply had them, effective `finish_reason`, and `usage` including `reasoning_tokens` when the provider reported the split. An older blob that serialized `text`, `reasoning`, and `tool_calls` instead of `blocks` is still read and canonicalized to reasoning, text, and tool-call blocks in that order. Neither the inline reply, the hash, nor the old blob means provider wire bytes or SSE frames were kept.
 - **Message inspection** (`/inspect`, `SessionHandle::inspect`): the committed events are listed as messages, and the line behind each record is read from `events.jsonl` verbatim (`raw_records`), without the writer lock and through the same no-follow open the store reads its own files with. A line with no newline is a write cut off mid-record and was never committed, so it is not returned and is not damage. A complete line that is not a record is damage and is named by its line number: text that is not a JSON object, not UTF-8, with no `seq`, or repeating a `seq` an earlier line had (the first is kept, as a fold reads it). The store's own reader refuses such a log at open, so it can only have been damaged while the session ran; `inspect` says so in `unread` (`line 12 of the log is not a record, so a record may be missing or misread`, naming the first five) and still returns the lines it could read. A log that is not there is an error and not an empty log, because the caller already holds committed events. A seq the log does not hold is reported missing, not drawn empty. The read is of the whole file each time. A fanout is told where its log is once, by the session that owns it, so a surface can read the lines behind the events it was sent.
 - **Response inspection** (`servo session inspect response <session> <seq> [--json]`): read the committed `model.response` without the writer lock. A schema v4 record carries `reply_sha256`: rebuild the canonical parsed reply from the event's inline blocks, `reasoning_details`, `reasoning_field`, finish reason, and usage, hash it, and require the recorded hash; no blob is read or cited. An older record carries `reply_blob`: require a `sha256:` blob reference with 64 lowercase hex characters before touching the filesystem, read the blob, verify its SHA-256 and parsed-reply shape, and reconcile blocks (and their text, reasoning, and tool calls), `reasoning_details`, `reasoning_field`, finish reason, and usage against the event; an older blob without reasoning is accepted only when the event records no reasoning, and a missing finish is accepted only when the event normalized an interrupted reply to `stop`. Every refusal — no event at that `seq`, a different event type, an invalid reference, a missing or altered or malformed blob, a missing payload hash, a hash mismatch, or a field mismatch — names the check that failed with no response printed, and `--json` prints the report only after verification succeeds. The report states parsed-reply fidelity, that raw wire bytes are not stored, the verified reply reference (the blob ref for old records, or the derived `sha256:` reply address for new ones) and length, the ordered blocks, and the recorded content and accounting including `usage.reasoning_tokens` when reported.
@@ -229,6 +236,92 @@ The prompt blob goes out before the first request of the run, so the hash the lo
 
 Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. Recovery tests exercise this invariant; broader property coverage is tracked on the roadmap.
 
+## Messages that wait
+
+A message that has to wait is in the log from the moment its sender is told that it was taken
+([`message.queued`](protocols.md#event-schema)), and what becomes of it is there too. `core/src/queue.rs` keeps the
+list and writes the records.
+
+- **The provider's key is known before the record is written.** Redaction keeps a key out of the log only when
+  it knows the key, so the message first waits for [`Provider::prepare`](providers.md), as a turn does. The
+  session goes on with everything else meanwhile, and messages that wait together keep their order.
+  An interrupt gives them back: each sender gets an error, and nothing is in the log. When the key is missing
+  or refused, they are recorded, and their turns fail with the reason without asking for it again. A message
+  sent after that asks again.
+- **What still waited when a session ended is unsent.** Reading the log finds each `message.queued`
+  that no `user.message`, no `outside.message`, and no `message.withdrawn` names. `resume` lists them apart from the queue, in
+  the order they would have been read, and starts none. They are in `Moment.unsent` and in
+  `queue.changed`, and `SessionRef::standing()` does not count them as queued.
+- **What the owner sees waiting has the same order in the log, at any moment.** What is steered into a turn
+  comes before that turn's `turn.finished`, because its inbox shuts first, and waits ahead of the queue. A
+  message sent to the front after that record goes ahead of what the turn left unread. A message whose own
+  turn is starting is no longer among them. After a crash at that moment it waits behind what was steered into
+  that turn or sent to the front since.
+- **A person decides about each one.** `take_queued` gives it back with its files, `drop_queued` drops it, and
+  `send_unsent` sends it, behind the running turn if there is one. All three name it by its ID, and
+  `take_queued` and `drop_queued` work on a queued message as well. A message whose file can no longer be
+  read stays unsent and can still be dropped. One that [came from somewhere else](detached-sessions.md#sending-from-a-script)
+  can be sent and dropped, and not taken back. Its text is the redacted text of the log, and what it
+  [names](#names-in-a-message) comes back as ranges of that text.
+- **Interrupting is a decision, and ending is not.** A turn that the owner interrupts before its message is
+  recorded, while the session starts, the provider's key is fetched, or its hooks run, withdraws the message.
+  A session that ends at that moment leaves it unsent.
+- **An [ephemeral fork](#ephemeral-forks) has none.** They belong to the session it was made from.
+
+## Names in a message
+
+A person can name a file (`@src/main.rs`) or a skill (`/okf`) in the words of a message. The session
+reads both, so a surface in another process sends the same as one in the session's own.
+`core/src/names.rs` has the code.
+
+- **Whoever sends the message says where the names are**, as byte ranges of its text (`Input::expand`). The
+  session looks for no others. An `@` in pasted text names nothing, and only the surface knows what was
+  pasted. A message from a program names nothing either, so `servo run` reads no file for the words of its
+  task.
+- **A range is checked before the message is taken.** One that is out of bounds, splits a character, overlaps
+  another, holds no name, or names a skill the session does not have refuses the message. Ranges read back
+  from a log are checked again, and one that no longer fits is left out.
+- **What is named is read when the turn that carries the message starts**, not when it is sent. A message that waits
+  is in the log as it was typed, with its ranges, so one that was not sent can be edited. A file that changed in
+  between is read as it is then, and one that is gone is reported as missing. Nothing is read before the
+  provider's key is known, because what is read goes to the log and redaction has to know the key first.
+- **`user.message` holds the text with what was read**: the message as typed, then
+  `\n\n<file path="rel/path">\nBODY\n</file>` for each file in the order it was first named, once each. Any `<file` or
+  `</file` in a body, in any letter case and whatever follows it, is written `<\file` and `<\/file`, so a file cannot
+  close or forge its own block. A message that names skills is what each skill's command sends, in the order they
+  were first named, then `ARGUMENTS:` and the message with its files. All of it is one string, so it is redacted
+  as any message is, and hooks see it whole. `servo_agent_sdk` has both ways, `mention_block` and
+  `split_mentions`, because stored logs depend on the spelling.
+- **A file has to be inside the session's folder** once links are followed, outside the
+  [sandbox's protected paths](executors.md#macos-containment), and a regular file of UTF-8 text with no NUL in its
+  first 8 KiB. It can have 256 KiB, and all files of one message together 1 MiB. A name that holds a `"`, a `<`,
+  a `>`, or a line break is refused, because the block could not carry it. Of `.,;:!?)]}'"` after a path, what the
+  path does not have is taken for the sentence's.
+- **What is checked is what is read.** The file is opened once, from the root one folder at a time and through no
+  link (`O_NOFOLLOW`), without waiting on a pipe (`O_NONBLOCK`). Its type and size are asked of what was opened,
+  and afterwards the path must still lead to the same file inside the folder. Otherwise a process that can write in
+  the folder could swap the file for a link to a credential in between.
+- **A file that cannot be read does not stop the message.** It is sent as typed, and one `session.warning`
+  (`mention_unread`) after it says which names were left as they are and why. It is in the log, so it reaches whoever
+  sent the message over a connection, also after the message waited, and shows again when the session is
+  opened. The model is not told.
+- **A skill that cannot be loaded does stop it**, since the message would ask for something else without it. The
+  message is withdrawn as `refused`, a `session.warning` (`skill_not_loaded`) says why, and the turn ends as
+  `stopped` before the model is asked. In a turn that is running, only the steered message is left out. The skill's command runs
+  with nothing to draw on: one that asks something or opens a session is told no.
+- **The first message of a session that [moves to a worktree](surfaces.md) for it is read where it was typed**, with
+  the commands and the protected paths of that session. The new checkout has neither untracked files nor changes that were not
+  committed. This holds while the session is open. When it is opened again before that message was
+  read, the worktree is the only folder there is.
+- **`SessionOps::complete` finishes the name of a file** from an index of the folder. There is one for each
+  session, however many surfaces ask. The first question starts reading, one that comes 5 seconds or more after the last
+  reading starts it again, and no answer waits for it. A file the sandbox protects is not offered.
+
+- **Planned (`F95`): `#<number>` names an issue or PR** of the project's GitHub repository, marked and read as a
+  file is ([GitHub references](github.md)). Its `<github-reference>` block comes after the file blocks. Every block
+  body then writes every reserved block tag (`file`, `skill`, `shell`, `github-reference`, opening and closing, in any
+  letter case) with a backslash after the `<`, so no body can forge a block of another kind.
+
 ## Forks
 
 Today a fork shares its source's folder. [Fork worktrees](fork-worktrees.md) plans one of its own
@@ -263,7 +356,7 @@ a resume resolves one.
   rewrites are the copied `session.created` and `tool.finished.output_path` (and
   `shell.finished.output_path`): a path into the source's `outputs/` names the
   fork's copy instead. Every blob a kept
-  record cites (including each file a kept `user.message` attached, which only that message cites; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
+  record cites (including each file a kept `user.message` or `message.queued` attached, which only they cite; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
   (a hook can have replaced the prompt the session opened with), and every saved
   output a kept record names is copied into the fork,
   owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
@@ -275,7 +368,10 @@ a resume resolves one.
   Question history is copied as records, and a question the copied prefix left
   pending gets a `question.resolved{outcome: "cancelled"}` in the fork's log after the
   copied records, so a fork never reopens a question its source was still waiting on;
-  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)).
+  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)). A
+  [message that waited](#messages-that-wait) at the cut gets a
+  `message.withdrawn{why: "dropped"}` there for the same reason, also when its source
+  has read it since: the fork has neither it nor its turn.
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the

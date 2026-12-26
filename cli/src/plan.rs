@@ -26,8 +26,8 @@ use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
-    CliRefresher, Installed, effective_approval, effective_hook_timeouts, ignored_effort_warnings,
-    store_prompt, validate_reasoning,
+    CliRefresher, Installed, effective_approval, effective_hook_timeouts, held::RunApproval,
+    ignored_effort_warnings, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
 
@@ -75,10 +75,6 @@ impl Role {
 
     pub(crate) fn no_tools(&self) -> bool {
         matches!(self, Self::Child { no_tools: true, .. })
-    }
-
-    pub(crate) fn is_top(&self) -> bool {
-        matches!(self, Self::Top { .. })
     }
 
     /// Whether it can be held to limits its own config does not have.
@@ -199,7 +195,7 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) socket: Socket,
     pub(crate) emitter: Emitter,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -244,7 +240,7 @@ pub(crate) struct SessionPlan {
     pub(crate) role: Role,
     pub(crate) approval: ApprovalReport,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) host: Arc<dyn ChildHost>,
     pub(crate) children: Children,
     pub(crate) emitter: Emitter,
@@ -304,6 +300,11 @@ impl SessionPlan {
         let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
         if let Some(effort) = &effort {
             validate_reasoning(prepared, &reasoning, effort)?;
+        } else {
+            let model = &prepared.config.model;
+            reasoning
+                .check_default(&model.provider, &model.id)
+                .map_err(|(problem, hint)| Fail::new(problem, hint))?;
         }
         let reasoning_selector = ReasoningSelector::new(
             ReasoningInfo::default()
@@ -319,6 +320,11 @@ impl SessionPlan {
                         .iter()
                         .map(|effort| effort.as_str().to_owned())
                         .collect(),
+                )
+                .with_source(
+                    reasoning
+                        .efforts_source
+                        .map(|source| source.as_str().to_owned()),
                 ),
         );
         let identity = Identity::pending();
@@ -326,7 +332,7 @@ impl SessionPlan {
         let faults = HookFaults::default();
 
         let approval = approval
-            .unwrap_or_else(|| effective_approval(asks, approve, &prepared.config.permissions));
+            .unwrap_or_else(|| effective_approval(asks, None, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
@@ -519,6 +525,18 @@ impl SessionPlan {
 
     pub(crate) fn install(&self, session: &mut Session) {
         session.join(self.place.clone());
+        {
+            let installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.set_slash_commands(installed.slash_commands.clone());
+            // Not by its role: the owner can open a session that another one started.
+            if self.permissions.own {
+                let statuses = installed.statuses.clone();
+                self.place.tree.watch_statuses(statuses);
+            }
+        }
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
         if self.role.owner() {
@@ -548,7 +566,7 @@ impl SessionPlan {
             emitter: self.emitter.clone(),
             role: self.role.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: self.approve.clone(),
             headless: Arc::clone(&self.headless),
             permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),
@@ -671,7 +689,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         .as_ref()
         .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
     let shell = prepared.shell_over(executor, Path::new(workspace), Some(open), &extra_env);
-    let approval = if role.is_top() {
+    let approval = if permissions.own {
         effective_approval(asks, approve, &prepared.config.permissions)
     } else {
         let mut approval = headless

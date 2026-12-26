@@ -33,6 +33,7 @@ mod plugin_host;
 mod prompt;
 mod question;
 mod queue;
+mod run;
 mod session;
 mod snapshot;
 mod text;
@@ -62,9 +63,10 @@ pub use event::{
 pub use hook::{HookPoint, ModelRef, SessionView};
 pub use log::{LogReadError, visit_committed};
 pub use message::{
-    AssistantBlock, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta, ModelReply,
-    ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho, ReasoningEffort,
-    ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage, WireRequest,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
+    ModelReply, ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho,
+    ReasoningEffort, ReasoningField, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall, Usage,
+    WireRequest, outside_words,
 };
 pub use permission::{
     AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess,
@@ -81,14 +83,15 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
-pub use queue::{QueueId, QueuedInput};
+pub use queue::{QueueId, QueuedInput, UnsentInput, Withdrawal};
+pub use run::{OnAsk, RunTerms};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,
 };
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };
-pub use text::{display_safe, without_escapes};
+pub use text::{display_safe, is_hidden, is_invisible, without_escapes};
 pub use tool::{
     BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, OutputAnnotation,
     ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema, resolve_dir,

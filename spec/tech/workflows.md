@@ -780,7 +780,7 @@ A report that a run made would be lost if the next run replaced it, so each sess
   one, with the path of each file. The session's commands can read those files, and copy one into the project.
 - **Files go first when there is too much**: the oldest, once a session's runs hold more than 1 GiB. The steps and results stay, and say that a file is gone. Those of the
   current run are never removed.
-- **They go with the session.** What should last longer belongs in the project, where a step can write it.
+- **They go with the session, or before it**: the files of finished runs are the last thing that [storage](storage.md#what-can-be-trimmed) trims from a session that is not open. What should last longer belongs in the project, where a step can write it.
 
 ## Performance targets
 

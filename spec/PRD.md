@@ -78,4 +78,3 @@ or automated-testing tracing, never for product analytics.
 - A background service that owns sessions: each session runs in a process of its own, which can outlive its terminal ([ADR-0062](adr/0062-a-session-has-its-own-host.md)). A small service for schedules and triggers may come with automations. It starts sessions and never holds one.
 - A sandbox as a Terminal MVP requirement: local commands run with the owner's permissions, as in FreeHand. Containment is a separate delivery goal.
 - Homebrew distribution and a plugin marketplace: no audience yet. Reopen when other users appear.
-- Providers other than OpenAI-compatible Chat Completions in the core: they are plugins.

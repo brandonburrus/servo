@@ -41,9 +41,9 @@ servo session move 01MAN5 ~/code/new-name
 
 ## Resuming
 
-**There is one operation with three spellings.** `servo -r`, `servo session resume`, and
-[`servo session attach`](detached-sessions.md#leaving-and-coming-back) take the same argument, find the
-same session, and take the same flags. `resume` is the documented name, and `attach`, planned, is its alias.
+**There is one operation with two spellings.** `servo -r` and `servo session resume` take the same argument,
+find the same session, and take the same flags. `resume` is the documented name. Joining a session that is
+running is [a part of it](detached-sessions.md#leaving-and-coming-back) and has no command of its own.
 
 - **An ID or the start of one matches in either case**, here and in every other command that takes one.
 - **On plain `servo`** the word after `-r` is always the session, since no command can follow it. It is
@@ -85,9 +85,9 @@ Trust finds a project's root the same way.
 - `servo session ls` covers the same folders, and lists agents' sessions too, which are never taken
   without an ID.
 - An [archived](session-library.md#archiving) session, once sessions can be archived, is passed over.
-- **Once sessions are [detached](detached-sessions.md#leaving-and-coming-back)**, a running one in this
-  checkout comes first in the terminal, which asks when there are several. `servo run -r` never asks. It
-  takes the latest, and is refused when that one is running, naming `servo session send`.
+- **A [running](detached-sessions.md#leaving-and-coming-back) session in this checkout comes first** in the
+  terminal, which asks when there are several. `servo run -r` never asks. It takes the latest, and is refused
+  when that one is running, naming `servo session resume` and `servo session stop`.
 - The session runs in its own stored folder, not in the one the command was typed in.
 
 ### When the folder is gone
@@ -288,7 +288,7 @@ CI job or a one-time look at a repository does not want.
 
 - **On `servo run` only**, for that run and the agents it starts. Nothing is written to the trust store, also not for a
   worktree that the run makes. A line on stderr says that the project is trusted for this run. Plain `servo` asks.
-- On a resume it covers the folder of the session.
+- On a resume it covers the folder of the session. In a detached run it lasts as long as the host.
 - It covers the project's content as it is when the run starts, and such a worktree while its trusted files are the same.
 - **It does not approve the project's MCP servers.** Each still needs `servo mcp approve`.
 - **Refused from a `bash` call**, as `servo trust` is.
@@ -300,7 +300,9 @@ CI job or a one-time look at a repository does not want.
 - **Any other `deny` still wins.** `--allow` replaces only the owner's own entry for exactly the same glob, a `deny`
   included, since the owner typed both. A project's entries stay.
 - The same glob in both exits `2`, and so does an invalid one.
-- They are not stored, so a resume does not have them.
+- They are not stored, so a resume does not have them. In a
+  [detached run](detached-sessions.md#servo-run---detach) they end with the run, and the owner's own
+  entries are read again.
 - **From a `bash` call** `--deny` is taken and `--allow` is refused, because a nested run gets no more than its
   parent.
 

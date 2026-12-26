@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0099: A GitHub reference is resolved through gh by a plugin, and its text is data"
-description: A removable github plugin turns a typed #<number> into an issue or PR's title and bounded body at send, through the owner's gh login from a trusted project, and sends it as untrusted reference text.
+description: A removable github plugin turns a typed #<number> into an issue or PR's title and bounded body when the turn starts, through the owner's gh login from a trusted project, and sends it as untrusted reference text.
 tags: [spec, adr, plugins, security, config]
 status: draft
 generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
@@ -19,8 +19,8 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 The owner wants to name a repository issue or pull request in the prompt field the way
 people write them on GitHub, `#123`, and have the model read what it points at. Two
-things already exist: `gh` holds the owner's GitHub login, and the composer expands typed
-`@path` mentions into a file's text in the surface's send path.
+things already exist: `gh` holds the owner's GitHub login, and the session reads the
+`@path` mentions that a surface marked as typed when the turn that carries them starts.
 
 `gh`'s login is not readable by sandboxed commands: `~/.config/gh` is in the default read
 deny list. So a plugin that runs `gh` on the host reaches a credential path the model's own
@@ -48,10 +48,11 @@ clone controls it; an untrusted project or a declined trust leaves the plugin si
 inactive, as no repository does. The host check is a `gh auth status` call beside the loop,
 cached for the session, never part of a prompt render.
 
-**Resolution happens in the surface, at send, bounded.** Each distinct number is asked
-once, concurrently and with a timeout. A reference that cannot be resolved is sent as
-typed with a warning under the line, as a failed `@` mention is; a turn waits no longer
-than the cap and never on GitHub itself.
+**The session resolves, when the turn starts, bounded.** The surface marks where a reference
+was typed, as it does a mention, so one works from a terminal in another process too. Each
+distinct number is asked once, concurrently and with a timeout. A reference that cannot be
+resolved is sent as typed with a warning under the line, as a failed `@` mention is; a turn
+waits no longer than the cap and never on GitHub itself.
 
 **Reference text is untrusted data.** A resolved reference is appended to the typed line
 as a `<github-reference>` block, in the `user.message` text and no new event. Every block
@@ -82,9 +83,13 @@ promises a project may only tighten what reaches the model.
 
 ### Resolve in a `UserMessage` hook
 - **Pros**: one place for every surface, and no new SDK contribution.
-- **Why rejected**: a hook also sees model-written messages and headless prompts, and a
-  per-line warning on a line that still goes as typed belongs to the surface, as `@`
-  does.
+- **Why rejected**: a hook also sees model-written messages and headless prompts, and
+  cannot tell what the owner typed from what was pasted. `@` is not read in one either.
+
+### Resolve in the surface, at send
+- **Pros**: the wait and its warning stay with the line that was typed.
+- **Why rejected**: a session can outlive its terminal and be attached to from another
+  process, where the plugin is not. Mentions moved into the session for the same reason.
 
 ### Use the workspace's remote in any project, trusted or not
 - **Pros**: `#123` works in a clone the owner has not trusted.
@@ -122,7 +127,7 @@ promises a project may only tighten what reaches the model.
 - **Harder**: a logged-out `gh`, an offline network, or a rate limit leaves the
   reference as typed with a warning rather than its text.
 - **Harder**: trust's narrowing gains a variant, and the SDK gains a `ReferenceSource`
-  contribution with install and replace plumbing on the frontend.
+  contribution and a kind of completion on the session connection.
 - **Harder**: a fetched body can argue for a command. The reviewer sees only the typed
   text, as it does for a mention, so that boundary is no stronger than before.
 

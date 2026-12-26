@@ -1,4 +1,5 @@
 use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -7,10 +8,15 @@ use tokio::net::TcpListener;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use reqwest::header::{HeaderName, RETRY_AFTER};
 use serde_json::json;
 
 use super::*;
 use crate::config::Endpoint;
+use crate::provider::http::{
+    ERROR_BODY_BYTES, MAX_EVENT_BYTES, api_error_of, data_of, event_end, redact_error,
+    retry_after_ms,
+};
 use servo_agent_sdk::{BlobRef, ContentPart, Message, ToolCall, ToolDefinition};
 
 fn endpoint(extra_body: Map<String, Value>) -> Endpoint {
@@ -2075,20 +2081,19 @@ async fn no_field_of_the_error_envelope_carries_the_key() {
 }
 
 #[tokio::test]
-async fn a_body_that_is_not_json_leaves_the_message_as_it_was_and_no_envelope() {
+async fn a_body_that_is_not_json_leaves_the_message_as_it_was_and_only_a_kind() {
     let (base_url, server) =
         serve_once(failing("502 Bad Gateway", "<html>bad gateway</html>")).await;
     let provider = served(&base_url);
     let wire = provider.encode(&request()).expect("encodes");
     let error = expect_error(provider.send(wire, CancellationToken::new()).await);
 
-    let Error::Status {
-        message, api_error, ..
-    } = &error
-    else {
+    let Error::Status { message, .. } = &error else {
         panic!("a status error: {error:?}");
     };
-    assert_eq!(*api_error, None);
+    let said = (error.error_type(), error.code(), error.param());
+    assert_eq!(said, (None, None, None));
+    assert_eq!(crate::retry::error_kind(&error).as_str(), "server");
     assert_eq!(
         *message,
         format!("{base_url}/chat/completions: <html>bad gateway</html>")
@@ -2191,7 +2196,7 @@ async fn a_plain_rate_limit_still_spends_every_attempt() {
 
     let error = outcome.expect_err("every attempt was refused");
     assert_eq!(seen.load(Ordering::SeqCst), 3);
-    assert_eq!(error_kind(&error).as_str(), "http_status");
+    assert_eq!(error_kind(&error).as_str(), "rate_limit");
 }
 #[tokio::test]
 async fn a_streamed_endpoint_error_does_not_echo_the_key_back() {
@@ -2353,6 +2358,69 @@ async fn an_in_band_numeric_code_is_its_http_status() {
             assert_eq!(found.is_retryable(), retryable, "{error}");
         }
     }
+}
+
+#[tokio::test]
+async fn an_error_is_logged_as_the_kind_the_endpoint_said_it_is() {
+    for (status, error, kind) in [
+        (
+            "429 Too Many Requests",
+            r#"{"code":"rate_limit_exceeded"}"#,
+            "rate_limit",
+        ),
+        (
+            "429 Too Many Requests",
+            r#"{"type":"insufficient_quota"}"#,
+            "quota",
+        ),
+        (
+            "400 Bad Request",
+            r#"{"code":"context_length_exceeded"}"#,
+            "context_length",
+        ),
+        // The words decide where a gateway answers with a status of its own.
+        (
+            "500 Internal Server Error",
+            r#"{"type":"overloaded_error"}"#,
+            "overloaded",
+        ),
+        (
+            "400 Bad Request",
+            r#"{"type":"authentication_error"}"#,
+            "invalid_key",
+        ),
+        ("502 Bad Gateway", r#"{"code":502}"#, "server"),
+        (
+            "400 Bad Request",
+            r#"{"type":"invalid_request_error"}"#,
+            "invalid_request",
+        ),
+    ] {
+        let (base_url, _server) =
+            serve_once(failing(status, &format!(r#"{{"error":{error}}}"#))).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let refused = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let (streamed, _) = in_band(error).await;
+        for found in [refused, streamed] {
+            assert_eq!(crate::retry::error_kind(&found).as_str(), kind, "{error}");
+        }
+    }
+}
+
+/// An endpoint that answers `200` with an error in a body that is not streamed.
+#[tokio::test]
+async fn an_error_in_a_whole_reply_is_logged_as_its_kind() {
+    let body = r#"{"error":{"type":"overloaded_error","message":"busy"}}"#;
+    let (base_url, _server) = serve_once(failing("200 OK", body)).await;
+    let provider = served(&base_url);
+    let mut request = request();
+    request
+        .params
+        .insert("stream".to_owned(), Value::Bool(false));
+    let wire = provider.encode(&request).expect("encodes");
+    let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+    assert_eq!(crate::retry::error_kind(&error).as_str(), "overloaded");
 }
 
 /// A type or code that is named and not one this build knows, and a number that
@@ -2981,6 +3049,22 @@ fn a_marked_developer_message_is_a_markable_text_part() {
     assert_eq!(
         body["messages"][3]["content"],
         json!([{"cache_control": {"type": "ephemeral"}, "text": "a job settled", "type": "text"}])
+    );
+}
+
+#[test]
+fn a_marked_message_from_elsewhere_is_one_markable_text_part() {
+    let text = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let body = body(&marked(vec![Message::outside(
+        "acme/app#7",
+        vec![text("[t begins]\n"), text("it crashes"), text("\n[t ends]")],
+    )]));
+    assert_eq!(breakpoints_in(&body), [0, 1]);
+    assert_eq!(
+        body["messages"][1]["content"],
+        json!([{"cache_control": {"type": "ephemeral"}, "text": "[t begins]\nit crashes\n[t ends]", "type": "text"}])
     );
 }
 
@@ -3939,12 +4023,16 @@ mod dialect {
 
     /// A thought the endpoint sent as `reasoning`, as the transcript holds it.
     fn from_reasoning(text: &str) -> Message {
+        arrived(text, servo_agent_sdk::ReasoningField::Reasoning)
+    }
+
+    fn arrived(text: &str, field: servo_agent_sdk::ReasoningField) -> Message {
         let mut message = assistant(Some(text), None);
         if let Message::Assistant {
             reasoning_field, ..
         } = &mut message
         {
-            *reasoning_field = Some(servo_agent_sdk::ReasoningField::Reasoning);
+            *reasoning_field = Some(field);
         }
         message
     }
@@ -3963,6 +4051,27 @@ mod dialect {
         }
     }
 
+    /// Thinking from another API goes only to an endpoint that names a shape for it.
+    #[test]
+    fn a_thought_from_another_api_needs_a_declared_echo() {
+        let thought = || arrived("counting", servo_agent_sdk::ReasoningField::Native);
+        let echo_of = |echo| {
+            let mut dialect = Dialect::default();
+            dialect.reasoning_echo = echo;
+            let body = body(&with_assistant(thought(), dialect));
+            let message = &body["messages"][2];
+            ["reasoning_content", "reasoning", "reasoning_details"]
+                .map(|field| message.get(field).cloned())
+        };
+        let counting = Some(json!("counting"));
+        assert_eq!(echo_of(ReasoningEcho::Undeclared), [None, None, None]);
+        assert_eq!(
+            echo_of(ReasoningEcho::ReasoningContent),
+            [counting, None, None]
+        );
+        assert_eq!(echo_of(ReasoningEcho::None), [None, None, None]);
+    }
+
     /// What a message costs is what the encoder sends of it, so the rule that sizes
     /// reasoning has to answer as this one does for every shape and every origin.
     #[test]
@@ -3973,6 +4082,7 @@ mod dialect {
             assistant(None, Some(details())),
             assistant(None, None),
             from_reasoning("counting"),
+            arrived("counting", servo_agent_sdk::ReasoningField::Native),
         ];
         for echo in [
             ReasoningEcho::Undeclared,
@@ -3995,7 +4105,7 @@ mod dialect {
                     other => panic!("one shape at most: {other:?}"),
                 };
                 assert_eq!(
-                    crate::fold::echoed_len(message, echo),
+                    crate::fold::echoed_len(message, "chat_completions", echo),
                     sent,
                     "{echo:?} {message:?}"
                 );

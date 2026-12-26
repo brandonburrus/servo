@@ -29,7 +29,8 @@ executor and the [command permissions](permissions.md) as any command is.
 ## Constraints
 
 - One model-facing tool: the plugin adds no command.
-- The loop is fixed. A reference resolves while a line is composed, before the turn starts.
+- The loop is fixed. A reference resolves as a turn starts, before the message is recorded, where the
+  session [reads the files a message names](sessions.md#names-in-a-message).
 - **Auth is `gh`'s, used from the host.** Servo stores no GitHub token and reads no keychain
   entry for GitHub. The plugin runs `gh` from the host, outside the executor, with the login
   `gh` already holds. That login is not readable by sandboxed commands, so the plugin is the
@@ -50,7 +51,7 @@ for the composer and the `github.references` prompt block, and nothing else: no 
 hook, no slash command, no CLI verb.
 
 **With `github.disabled: true`, or in a build that does not link the crate**, `#123` is
-plain words: no list opens, nothing is resolved at send, and the prompt says nothing about
+plain words: no list opens, nothing is resolved, and the prompt says nothing about
 references. A build without the crate has no `github` entry at all; naming one is the error
 for an unknown plugin.
 
@@ -114,6 +115,8 @@ only when no letter, digit, or `_` follows them (`#123abc` names nothing), when 
 has no leading zero and is not `0` (`#0`, `#0123` name nothing), and when it fits in a `u32`
 (at most 10 digits, value at most 4294967295). As with `@` mentions:
 
+- The surface marks where a reference was typed (`Input::expand`), and the session looks for no
+  others.
 - The `#` must be typed: a `#` that came from a paste names no reference and opens no list.
   Digits after a typed `#` count however they arrived, and what the editor returns or the
   history recalls is typed text.
@@ -124,7 +127,7 @@ has no leading zero and is not `0` (`#0`, `#0123` name nothing), and when it fit
 ### Completion list
 
 A typed `#` that begins a word and is followed by nothing or by ASCII digits asks the
-reference sources for rows; `# `, `#include`, and `#123abc` ask for nothing. When a source
+session for rows, which asks its reference sources; `# `, `#include`, and `#123abc` ask for nothing. When a source
 is active for the session the one completion list opens, headed `Issues and PRs`
 ([surfaces](surfaces.md#frontends)). As with `@`, the token under the cursor decides, so a
 reference in the middle of a line or a second one opens the list for its own word.
@@ -134,7 +137,7 @@ reference in the middle of a line or a second one opens the list for its own wor
   requests, `repos/<owner>/<name>/issues` with `state=open` and `state=closed`,
   `sort=updated`, `direction=desc`, and `per_page=100`, keeping only each one's number,
   title, state, and whether it is a pull request. The answer is cached 5 minutes in memory
-  for the session and never on disk.
+  for the session, however many surfaces ask, and never on disk.
 - **A row** reads `#123: Crash on startup` with the kind at the right edge: `issue` or `PR`,
   with `closed` in front of a closed one (`closed issue`). The list's five rows show open
   rows before closed ones whatever their recency. The digits typed filter by number prefix;
@@ -142,36 +145,36 @@ reference in the middle of a line or a second one opens the list for its own wor
 - **Taking a row** replaces the token with `#123` and closes the list.
 - **While the first read runs** the list's one row reads `reading issues and PRs`, and the
   field keeps taking keys. A failed read puts its reason on that row — one of the fixed
-  lines under [Resolving at send](#resolving-at-send) — and `Enter` still sends the line as
+  lines under [Resolving when the turn starts](#resolving-when-the-turn-starts) — and `Enter` still sends the line as
   typed.
-- **A number outside the cached pages** is not offered but still resolves at send: a
+- **A number outside the cached pages** is not offered but still resolves: a
   reference is looked up by its number, not by what the list holds.
 
-## Resolving at send
+## Resolving when the turn starts
 
-A line's references resolve once, where the line is wired for its session: after a
-[placement](surfaces.md#worktree-commands), before the turn starts or before the line waits
-in the queued or steered dock, as `@` files are attached. The surface asks the active
-reference source, beside its loop, and keys keep working meanwhile. A surface that closes
-or switches to another session while a line waits drops the wait, and the line is not
-sent:
+The session resolves a message's references when the turn that carries it starts, as it reads
+`@` files ([names in a message](sessions.md#names-in-a-message)), so a terminal in another
+process sends the same as one in the session's own. A message that waits is in the log as
+typed, with the places of its references, and is resolved once, when it is read. An interrupt
+stops the wait:
 
 - **One request per distinct number**: `gh api --method GET --hostname <host>
   repos/<owner>/<name>/issues/<number>`, which answers for both issues and PRs (the
   `pull_request` field tells which). `gh` runs directly, with no shell, in the workspace,
   with `GH_HOST` and `GH_REPO` removed from its environment so nothing redirects the
   request, with a 5-second timeout per request and its output read up to 1 MiB. It is killed
-  when the timeout passes or the line's wait is dropped.
-- At most four requests run at once, and a line's whole resolution stops after 10 seconds.
-- **While it waits** the surface shows `Resolving #123` on its activity line once the wait
+  when the timeout passes or the turn is interrupted.
+- At most four requests run at once, and a message's whole resolution stops after 10 seconds.
+- **While it waits** the surface that sent the message shows `Resolving #123` on its activity line once the wait
   passes 200 ms, as it does for its other waits ([surfaces](surfaces.md#frontends)).
 - **A reference that cannot be resolved is sent as typed**, with
-  `#123 was sent as typed: <reason>` as the warning under the line and its hint, as a failed
-  `@` mention is. The reasons are fixed lines the plugin words, never `gh`'s own output:
+  `#123 was sent as typed: <reason>` as the warning under the line and its hint. That is one
+  `session.warning` in the log after the message, as for a failed `@` mention, so it reaches the
+  sender over a connection too. The reasons are fixed lines the plugin words, never `gh`'s own output:
   `no such issue or PR, or no access to this repository`, `GitHub rate limit reached`,
   `gh is not installed`, `gh is not signed in to <host>`, `couldn't reach GitHub` (a failed
-  connection, or an answer that cannot be read), and `timed out`. The line is sent either
-  way, and nothing about the turn waits past the cap.
+  connection, or an answer that cannot be read), and `timed out`. The message is sent
+  either way, and the turn waits no longer than the cap.
 
 ### Limits
 
@@ -209,7 +212,7 @@ The app exits at startup when ...
   issue or PR's `html_url`, and `title` is its title. A `&`, `<`, `>`, or `"` in an attribute
   is written `&amp;`, `&lt;`, `&gt;`, or `&quot;`.
 - **The body is raw**, except that its reserved block tags are written with a backslash
-  after the `<` as every block body writes them ([surfaces](surfaces.md#frontends)), so a body
+  after the `<` as every block body will write them ([names in a message](sessions.md#names-in-a-message)), so a body
   cannot close its block or forge another.
 - **With `include_body: false`** the block is `<github-reference … />` with no body; a
   reference whose issue or PR has an empty body is self-closed the same way.
@@ -236,10 +239,12 @@ project, or change the instructions.
 ## What the SDK needs
 
 - **`ReferenceSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
-  plugin's answer to the composer's `#` list and to a send, installed on an in-process
-  frontend and replaced on reload or a session switch as statuses are. Only the terminal
-  frontend receives sources; the planned remote surfaces have none until the connection
-  carries one.
+  plugin's answer to the composer's `#` list and to a message that names a reference. The
+  session holds the sources and a reload replaces them, so no frontend installs any.
+- **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
+  no active source takes it and leaves it as typed.
+- **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),
+  so a surface in another process has the list too.
 - **`NarrowCheck::ProjectOnly`** in `Manifest::narrow` ([configuration](config.md#configuration)),
   so that `github.repo` can be refused in a user layer, and the existing `UserOnly` for
   `github.include_body`.
@@ -263,7 +268,8 @@ project, or change the instructions.
   typed with its warning and hint; a disabled plugin, an untrusted project, or no
   repository sends plain words; a line with `@`, an inline skill, and `#` orders the blocks
   as specified; the reviewer sees only typed text; search and export leave the block out;
-  a resumed session shows the row; a line, queued, steered, or placed in a worktree first,
-  resolves once; `servo run` does not resolve.
+  a resumed session shows the row; a message, queued, steered, or placed in a worktree first,
+  resolves once; a terminal attached to a session in another process has the list, the block,
+  and the warning; an interrupt while a reference resolves stops the turn; `servo run` does not resolve.
 - **By hand**: real `gh`, signed in, signed out, and rate-limited, on github.com and an
   Enterprise host.

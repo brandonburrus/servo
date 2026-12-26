@@ -401,6 +401,19 @@ struct RowSpec<'a> {
 /// The file in the plugin's directory that names the checkout a history is of.
 const CHECKOUT_FILE: &str = "checkout";
 
+/// The file in the plugin's directory that says an earlier history was removed to free
+/// disk space. It outlives the removal, which a new history would otherwise hide.
+const REMOVED_FILE: &str = "history-removed";
+
+/// Whether restore points that this session had were removed to free disk space.
+///
+/// Servo removes the repository of a session that is closed, and nothing else here, so a
+/// checkout that is named beside no repository had one.
+pub(crate) fn history_was_removed(plugin_dir: &Path) -> bool {
+    plugin_dir.join(REMOVED_FILE).exists()
+        || (plugin_dir.join(CHECKOUT_FILE).exists() && !plugin_dir.join("repo").is_dir())
+}
+
 /// Drop the history under `plugin_dir` when it is of another checkout than
 /// `root`: a session that was moved must not have an undo write the old folder's
 /// files over the new ones. A history that names none is taken to be of `root`,
@@ -411,7 +424,13 @@ fn start_over_in_another_checkout(plugin_dir: &Path, root: &Path) -> Result<(), 
     let marker = plugin_dir.join(CHECKOUT_FILE);
     let named = root.as_os_str().as_encoded_bytes();
     match fs::read(&marker) {
-        Ok(of) if of == named => return Ok(()),
+        Ok(of) if of == named => {
+            if history_was_removed(plugin_dir) {
+                let removed = plugin_dir.join(REMOVED_FILE);
+                fs::write(&removed, "").map_err(|error| io_refusal("write", &removed, &error))?;
+            }
+            return Ok(());
+        }
         Ok(_) => {
             let repo = plugin_dir.join("repo");
             match fs::remove_dir_all(&repo) {
@@ -420,12 +439,14 @@ fn start_over_in_another_checkout(plugin_dir: &Path, root: &Path) -> Result<(), 
                 }
                 _ => {}
             }
-            let index = plugin_dir.join("index");
-            match fs::remove_file(&index) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(io_refusal("remove", &index, &error));
+            for file in ["index", REMOVED_FILE] {
+                let file = plugin_dir.join(file);
+                match fs::remove_file(&file) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(io_refusal("remove", &file, &error));
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

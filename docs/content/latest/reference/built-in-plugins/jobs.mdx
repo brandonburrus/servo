@@ -121,7 +121,9 @@ own bytes.
 
 ## Session lifetime
 
-- **End:** closing a session sends `TERM`, then `KILL` if needed, to every running
+- **Leaving:** jobs go on while their session runs, with or without a terminal, and a
+  running job keeps its session from ending by itself.
+- **End:** ending a session sends `TERM`, then `KILL` if needed, to every running
   job. `/reload` keeps live jobs running.
 - **Resume:** each job recorded as running is checked. One that has stopped is
   recorded as `killed`. One that cannot be confirmed is left alone and reported as

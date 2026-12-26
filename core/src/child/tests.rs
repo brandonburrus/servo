@@ -2055,6 +2055,41 @@ fn lineage(cwd: &Path) -> Lineage {
     }
 }
 
+/// A whole tree of agents shares the prompt cache of the session at its top, and a
+/// parent that was itself forked passes on the cache it was cut from.
+#[tokio::test]
+async fn a_child_shares_the_prompt_cache_of_the_session_at_the_top() {
+    let dir = tempdir("child-cache-key");
+    let spec = servo_agent_sdk::ChildSpec::new("go");
+    let parent = lineage(&dir);
+    let child = super::build_child(&parent, &spec, 2, super::Place::default())
+        .await
+        .expect("built");
+    assert_eq!(child.identity().cache_key().as_deref(), Some("sess_parent"));
+
+    let below = Lineage {
+        hosting: super::child_hosting(&child, 2, Vec::new()),
+        ..lineage(&dir)
+    };
+    let grandchild = super::build_child(&below, &spec, 3, super::Place::default())
+        .await
+        .expect("built");
+    assert_eq!(
+        grandchild.identity().cache_key().as_deref(),
+        Some("sess_parent")
+    );
+
+    parent
+        .hosting
+        .identity
+        .share_cache(Some("sess_source".to_owned()));
+    let child = super::build_child(&parent, &spec, 2, super::Place::default())
+        .await
+        .expect("built");
+    assert_eq!(child.identity().cache_key().as_deref(), Some("sess_source"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A record is what a session hands on rather than reads back: the id it is,
 /// how deep it sits, the commands it hosts, and the model a switch landed on.
 #[test]
@@ -2604,6 +2639,37 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A summarizer reads it, so it is told whose words these are not.
+#[tokio::test]
+async fn reading_context_says_where_a_message_from_elsewhere_came_from() {
+    let dir = tempdir("child-context-text-outside");
+    let shared = super::SharedContext::default();
+    let part = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let message = Message::outside(
+        "acme/app#7",
+        vec![
+            part("Not the owner's.\n"),
+            part("it crashes"),
+            part("\n[ends]"),
+        ],
+    );
+    shared.sync_transcript(&[TranscriptEntry::new(Some("msg_2".into()), message)]);
+    let current = CurrentSession {
+        lineage: Lineage {
+            hosting: Hosting::new("sess_parent".into(), 0, &dir).with_context(shared),
+            ..lineage(&dir)
+        },
+    };
+    let text = current.context_text(&["msg_2".into()]).await;
+    assert_eq!(
+        text.expect("readable"),
+        "[msg_2 outside, from acme/app#7]\nNot the owner's.\nit crashes\n[ends]\n"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn only_text_over_the_limit_loses_its_middle() {
     let fits = "x".repeat(super::READ_LIMIT);
@@ -2917,4 +2983,11 @@ fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
         &RedactionBoundary::default(),
     );
     assert_eq!(default.model_role, None);
+}
+
+#[test]
+fn an_answer_to_text_from_elsewhere_is_not_taken_from_before_it() {
+    let asked = Message::outside("acme/app#7", Vec::new());
+    let messages = [Message::user("one"), Message::assistant("first"), asked];
+    assert_eq!(since(&messages, 0), None);
 }

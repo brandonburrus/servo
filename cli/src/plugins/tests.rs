@@ -90,6 +90,81 @@ fn the_build_links_the_btw_plugin() {
     assert!(ids().contains(&servo_agent_plugin_btw::ID), "{:?}", ids());
 }
 
+/// The session's slash commands are linked like the other shipped plugins, whatever
+/// surface is, so `/model` exists in a build that links no terminal. They load right
+/// after the terminal, whose completions put the two sets in one order.
+#[test]
+fn the_build_links_the_commands_plugin_after_the_terminal() {
+    let ids = ids();
+    let commands = ids
+        .iter()
+        .position(|id| *id == servo_agent_plugin_commands::ID)
+        .unwrap_or_else(|| panic!("the plugin is linked: {ids:?}"));
+    assert_eq!(ids[commands - 1], "tui", "{ids:?}");
+}
+
+/// What the terminal registers is its own, and so is what needs its microphone. Every other
+/// command in the build is for the session.
+#[test]
+fn only_the_terminals_own_commands_are_for_the_surface() {
+    let tui = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
+    let named = |for_surface: bool| -> Vec<&str> {
+        tui.commands
+            .iter()
+            .filter(|command| command.is_for_surface() == for_surface)
+            .map(|command| command.name())
+            .collect()
+    };
+    assert_eq!(
+        named(true),
+        [
+            "voice",
+            "new",
+            "resume",
+            "copy",
+            "theme",
+            "keybinds",
+            "changelog",
+            "help",
+            "detach",
+            "quit"
+        ]
+    );
+    for name in [
+        "fork",
+        "rename",
+        "model",
+        "effort",
+        "reload",
+        "config",
+        "plugin",
+        "permissions",
+        "sandbox",
+        "system-prompt",
+        "inspect",
+        "compact",
+        "agents",
+    ] {
+        assert!(named(false).contains(&name), "/{name}: {:?}", named(false));
+    }
+}
+
+/// Turning the plugin off takes the session's commands away and leaves the terminal's.
+#[test]
+fn the_sessions_commands_can_be_turned_off() {
+    let off = PluginSettings::from([(
+        servo_agent_plugin_commands::ID.to_owned(),
+        serde_json::json!({ "disabled": true })
+            .as_object()
+            .cloned()
+            .expect("a settings object"),
+    )]);
+    let tui = surface("tui", &loaded(&off)).expect("the surface starts");
+    let has = |name: &str| tui.commands.iter().any(|command| command.name() == name);
+    assert!(!has("model") && !has("reload"), "the plugin is off");
+    assert!(has("help") && has("quit"), "the terminal keeps its own");
+}
+
 #[test]
 fn the_static_list_leads_with_core() {
     assert_eq!(ids().first(), Some(&"core"), "core sets the prompt base");
@@ -137,7 +212,7 @@ fn a_disabled_plugin_contributes_no_commands_to_a_surface() {
     let on = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
     assert!(
         on.commands.iter().any(|command| command.name() == "model"),
-        "the terminal surface brings `/model`"
+        "a surface has `/model`"
     );
     let off = PluginSettings::from([(
         "tui".to_owned(),

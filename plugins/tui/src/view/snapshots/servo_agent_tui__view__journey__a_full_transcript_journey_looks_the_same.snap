@@ -2,7 +2,7 @@
 source: plugins/tui/src/view/journey.rs
 expression: "journey_frames(TranscriptVerbosity::Full)"
 ---
-== 1 resumed [72x20 top=152 bottom=152 follow=true opens=Some(23) unseen=0 styles=3d37e7bab1552364]
+== 1 resumed [72x20 top=152 bottom=152 follow=true opens=Some(23) unseen=0 styles=70a35bdf679e3421]
 /work/project                                          1.2k in · 300 out
   ⋯
    │ quoted
@@ -23,7 +23,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 2 idle [72x20 top=152 bottom=152 follow=true opens=Some(23) unseen=0 styles=3d37e7bab1552364]
+== 2 idle [72x20 top=152 bottom=152 follow=true opens=Some(23) unseen=0 styles=70a35bdf679e3421]
 /work/project                                          1.2k in · 300 out
   ⋯
    │ quoted
@@ -44,7 +44,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 3 expand at the end [72x20 top=153 bottom=153 follow=true opens=Some(23) unseen=0 styles=3d37e7bab1552364]
+== 3 expand at the end [72x20 top=153 bottom=153 follow=true opens=Some(23) unseen=0 styles=70a35bdf679e3421]
 /work/project                                          1.2k in · 300 out
   ⋯
    │ quoted
@@ -65,7 +65,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 4 collapse at the end [72x20 top=153 bottom=152 follow=true opens=None unseen=0 styles=58f2423fcac3edcd]
+== 4 collapse at the end [72x20 top=153 bottom=152 follow=true opens=None unseen=0 styles=8183b5c02adff874]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -86,7 +86,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 5 page up [72x20 top=140 bottom=152 follow=false opens=Some(23) unseen=0 styles=d7c0d779b54563f1]
+== 5 page up [72x20 top=140 bottom=152 follow=false opens=Some(23) unseen=0 styles=259797a1d3c899f0]
 /work/project                                          1.2k in · 300 out
   ⋯
    │ fn main() {                                                       │
@@ -107,7 +107,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 6 page up again [72x20 top=128 bottom=152 follow=false opens=Some(23) unseen=0 styles=57c59caa8a4a7029]
+== 6 page up again [72x20 top=128 bottom=152 follow=false opens=Some(23) unseen=0 styles=c7c68ac9bba9e8d2]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -128,7 +128,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 7 expand while scrolled [72x20 top=128 bottom=153 follow=false opens=Some(23) unseen=0 styles=05e488a0a7ebcde9]
+== 7 expand while scrolled [72x20 top=128 bottom=153 follow=false opens=Some(23) unseen=0 styles=167c36247c30f499]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -149,7 +149,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 8 page down in the expanded block [72x20 top=140 bottom=153 follow=false opens=Some(23) unseen=0 styles=d1b2848a3a91fb4b]
+== 8 page down in the expanded block [72x20 top=140 bottom=153 follow=false opens=Some(23) unseen=0 styles=6a9a8710b2efef85]
 /work/project                                          1.2k in · 300 out
   ⋯
    ╭──────────────────────────────────────────────────────────── rust ─╮
@@ -170,7 +170,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 9 collapse while scrolled [72x20 top=140 bottom=152 follow=false opens=Some(23) unseen=0 styles=d7c0d779b54563f1]
+== 9 collapse while scrolled [72x20 top=140 bottom=152 follow=false opens=Some(23) unseen=0 styles=259797a1d3c899f0]
 /work/project                                          1.2k in · 300 out
   ⋯
    │ fn main() {                                                       │
@@ -191,7 +191,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 10 page up to older [72x20 top=128 bottom=152 follow=false opens=Some(23) unseen=0 styles=57c59caa8a4a7029]
+== 10 page up to older [72x20 top=128 bottom=152 follow=false opens=Some(23) unseen=0 styles=c7c68ac9bba9e8d2]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -212,7 +212,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 11 page up to older still [72x20 top=116 bottom=152 follow=false opens=Some(22) unseen=0 styles=bce0e2247806b288]
+== 11 page up to older still [72x20 top=116 bottom=152 follow=false opens=Some(22) unseen=0 styles=fc1c7bb6fe0bff9f]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -233,7 +233,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 12 expand an older block [72x20 top=116 bottom=154 follow=false opens=Some(22) unseen=0 styles=bce0e2247806b288]
+== 12 expand an older block [72x20 top=116 bottom=154 follow=false opens=Some(22) unseen=0 styles=fc1c7bb6fe0bff9f]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -254,7 +254,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 13 narrower while scrolled [48x20 top=122 bottom=167 follow=false opens=Some(22) unseen=0 styles=846faaf691db30c2]
+== 13 narrower while scrolled [48x20 top=122 bottom=167 follow=false opens=Some(22) unseen=0 styles=c5a81d516d1dafc8]
 /work/project                  1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -275,7 +275,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────╯
 
 a/model <key hints>
-== 14 taller while scrolled [48x32 top=122 bottom=155 follow=false opens=Some(23) unseen=0 styles=b619185d072655e8]
+== 14 taller while scrolled [48x32 top=122 bottom=155 follow=false opens=Some(23) unseen=0 styles=2650192875947af8]
 /work/project                  1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -308,7 +308,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────╯
 
 a/model <key hints>
-== 15 back to the first size [72x20 top=116 bottom=154 follow=false opens=Some(22) unseen=0 styles=bce0e2247806b288]
+== 15 back to the first size [72x20 top=116 bottom=154 follow=false opens=Some(22) unseen=0 styles=fc1c7bb6fe0bff9f]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -329,7 +329,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 16 turn started behind a frozen view [72x20 top=116 bottom=156 follow=false opens=Some(22) unseen=1 styles=bf76a48cb9c359dd]
+== 16 turn started behind a frozen view [72x20 top=116 bottom=156 follow=false opens=Some(22) unseen=1 styles=3e60ad245d171c00]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -350,7 +350,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 17 thought behind [72x20 top=116 bottom=159 follow=false opens=Some(22) unseen=3 styles=db3804ae8ef66e00]
+== 17 thought behind [72x20 top=116 bottom=159 follow=false opens=Some(22) unseen=3 styles=8cf46c48e84b2128]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -371,7 +371,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 18 reply behind [72x20 top=116 bottom=160 follow=false opens=Some(22) unseen=5 styles=83a49fc502513381]
+== 18 reply behind [72x20 top=116 bottom=160 follow=false opens=Some(22) unseen=5 styles=d690d925f60e0448]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ question 4
@@ -392,7 +392,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 19 jump to top [72x20 top=0 bottom=160 follow=false opens=Some(4) unseen=5 styles=57cfc1bca7a902d2]
+== 19 jump to top [72x20 top=0 bottom=160 follow=false opens=Some(4) unseen=5 styles=1dc195ffcfc2d7f3]
 /work/project                                          1.2k in · 300 out
 
  ◆ question 1
@@ -413,7 +413,7 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 20 page down from top [72x20 top=13 bottom=160 follow=false opens=Some(5) unseen=5 styles=85abbce50d658ee0]
+== 20 page down from top [72x20 top=13 bottom=160 follow=false opens=Some(5) unseen=5 styles=48e8f6ccdcfe82f5]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -434,7 +434,7 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 21 follow [72x20 top=160 bottom=160 follow=true opens=Some(28) unseen=0 styles=96462e0542bc512b]
+== 21 follow [72x20 top=160 bottom=160 follow=true opens=Some(28) unseen=0 styles=aa58f5fa844e6e82]
 /work/project                                          1.2k in · 300 out
   ⋯
  ▲ Error: sandbox refused a command: not allowed
@@ -455,7 +455,7 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … fn live() { <key hints>
-== 22 reply grows while following [72x20 top=162 bottom=162 follow=true opens=Some(28) unseen=0 styles=f1e5164c20d0a43c]
+== 22 reply grows while following [72x20 top=162 bottom=162 follow=true opens=Some(28) unseen=0 styles=c9b1e27c416f57ed]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -476,7 +476,7 @@ a/model  … fn live() { <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … two(); <key hints>
-== 23 resize while following [60x16 top=171 bottom=171 follow=true opens=Some(28) unseen=0 styles=ae1d2e531bfe3e1e]
+== 23 resize while following [60x16 top=171 bottom=171 follow=true opens=Some(28) unseen=0 styles=1887acde6e1b395b]
 /work/project                              1.2k in · 300 out
   ⋯
  ◆ a live question
@@ -493,7 +493,7 @@ a/model  … two(); <key hints>
 ╰──────────────────────────────────────────────────────────╯
 
 a/model  … two(); <key hints>
-== 24 resize back [72x20 top=162 bottom=162 follow=true opens=Some(28) unseen=0 styles=f1e5164c20d0a43c]
+== 24 resize back [72x20 top=162 bottom=162 follow=true opens=Some(28) unseen=0 styles=c9b1e27c416f57ed]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -514,7 +514,7 @@ a/model  … two(); <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … two(); <key hints>
-== 25 reply settled [72x20 top=163 bottom=163 follow=true opens=Some(28) unseen=0 styles=6379af1a6304749b]
+== 25 reply settled [72x20 top=163 bottom=163 follow=true opens=Some(28) unseen=0 styles=3339bd8e683718f3]
 /work/project                                          1.2k in · 300 out
   ⋯
  ▲ Warning: an opening warning
@@ -535,7 +535,7 @@ a/model  … two(); <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 26 call being written [72x20 top=166 bottom=166 follow=true opens=Some(29) unseen=0 styles=459bd77020cbccf7]
+== 26 call being written [72x20 top=166 bottom=166 follow=true opens=Some(29) unseen=0 styles=dd345156b115418e]
 /work/project                                          1.2k in · 300 out
   ⋯
  ◆ a live question
@@ -556,7 +556,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model  … cargo <key hints>
-== 27 call finished [72x20 top=167 bottom=167 follow=true opens=Some(29) unseen=0 styles=09a92e2588052288]
+== 27 call finished [72x20 top=167 bottom=167 follow=true opens=Some(29) unseen=0 styles=170f53840fcc9ceb]
 /work/project                                          1.2k in · 300 out
   ⋯
 
@@ -577,7 +577,7 @@ a/model  … cargo <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 28 expand the live call [72x20 top=204 bottom=204 follow=true opens=Some(29) unseen=0 styles=31f4865775e83314]
+== 28 expand the live call [72x20 top=204 bottom=204 follow=true opens=Some(29) unseen=0 styles=6a854046f32084d9]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 30 with a tail long enough to wrap
@@ -598,7 +598,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 29 page up in it [72x20 top=192 bottom=204 follow=false opens=Some(29) unseen=0 styles=2c9d47b687170da7]
+== 29 page up in it [72x20 top=192 bottom=204 follow=false opens=Some(29) unseen=0 styles=2af0e532e5c89717]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 18 with a tail long enough to wrap
@@ -619,7 +619,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 30 page up in it again [72x20 top=180 bottom=204 follow=false opens=Some(29) unseen=0 styles=ce274c5f17da4919]
+== 30 page up in it again [72x20 top=180 bottom=204 follow=false opens=Some(29) unseen=0 styles=31e69e85dde9ec71]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 6 with a tail long enough to wrap
@@ -640,7 +640,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 31 another call behind the frozen view [72x20 top=180 bottom=207 follow=false opens=Some(29) unseen=3 styles=d0c62e4925cf02fd]
+== 31 another call behind the frozen view [72x20 top=180 bottom=207 follow=false opens=Some(29) unseen=3 styles=dfb4efcf8e15329b]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 6 with a tail long enough to wrap
@@ -661,7 +661,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 32 follow again [72x20 top=207 bottom=207 follow=true opens=Some(30) unseen=0 styles=6351e4c27d8ecb01]
+== 32 follow again [72x20 top=207 bottom=207 follow=true opens=Some(30) unseen=0 styles=721716690722a99b]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 33 with a tail long enough to wrap
@@ -682,7 +682,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 33 turn finished [72x20 top=207 bottom=207 follow=true opens=Some(30) unseen=0 styles=e104ec99f89f7d77]
+== 33 turn finished [72x20 top=207 bottom=207 follow=true opens=Some(30) unseen=0 styles=2361083d5b7bf149]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo test output line 33 with a tail long enough to wrap
@@ -703,7 +703,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 34 expand after the turn [72x20 top=181 bottom=171 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
+== 34 expand after the turn [72x20 top=181 bottom=171 follow=true opens=Some(30) unseen=0 styles=f8b3a58cd8360270]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo clippy output line 3 with a tail long enough to wrap
@@ -724,7 +724,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 35 descriptions only [72x20 top=159 bottom=149 follow=true opens=Some(30) unseen=0 styles=cc8509d863bc4bb9]
+== 35 descriptions only [72x20 top=159 bottom=149 follow=true opens=Some(30) unseen=0 styles=f8b3a58cd8360270]
 /work/project                                          1.2k in · 300 out
   ⋯
      cargo clippy output line 3 with a tail long enough to wrap
@@ -745,7 +745,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 36 page up before switching verbosity [72x20 top=137 bottom=171 follow=false opens=Some(23) unseen=0 styles=374a0cc167286feb]
+== 36 page up before switching verbosity [72x20 top=137 bottom=171 follow=false opens=Some(23) unseen=0 styles=8f51372e82c464e5]
 /work/project                                          1.2k in · 300 out
   ⋯
    • second item
@@ -766,7 +766,7 @@ a/model <key hints>
 ╰──────────────────────────────────────────────────────────────────────╯
 
 a/model <key hints>
-== 37 very narrow [30x12 top=153 bottom=215 follow=false opens=Some(23) unseen=0 styles=c9d3cbc81d5c1fe4]
+== 37 very narrow [30x12 top=153 bottom=215 follow=false opens=Some(23) unseen=0 styles=1ebe67d570fb7d41]
 /work/project
   ⋯
 
@@ -779,7 +779,7 @@ a/model <key hints>
 ╰────────────────────────────╯
 
 a/model <key hints>
-== 38 very tall [72x40 top=137 bottom=151 follow=false opens=Some(28) unseen=0 styles=ed97e5f0dd3cb340]
+== 38 very tall [72x40 top=137 bottom=151 follow=false opens=Some(28) unseen=0 styles=7817d59e54825e72]
 /work/project                                          1.2k in · 300 out
   ⋯
    • second item

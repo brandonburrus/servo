@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F139`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Once sessions run without a terminal, the owner needs one place that says what is running, what needs
+Sessions run without a terminal, so the owner needs one place that says what is running, what needs
 them, and what is done. `/sessions` is that place. It replaces `/resume`, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
@@ -68,7 +68,7 @@ Sessions                                              4 running · 1 needs you
 | A session | `/sessions`, or `Ctrl+G` |
 | The shell | `servo -s`, or `servo --sessions`. It always opens this screen, whatever `tui.start` says and whether anything is running |
 | The shell | `servo session` on a terminal. In a pipe, and from a `bash` call, it lists sessions as today |
-| Plain `servo` | A new session as today, with a line such as `4 sessions running, 1 needs you: /sessions` |
+| Plain `servo` | A new session. The line that says what else runs names this screen: `4 other sessions are running, 1 needs you: /sessions` |
 
 `Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
 first, and then does the same.
@@ -78,7 +78,8 @@ first, and then does the same.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
 user-only. `/resume` stays as a second name for `/sessions`, and `/sessions <id>` opens that session at
-once, as `/resume <id>` does today.
+once, as `/resume <id>` does today. The words that act on a session, such as [`keep`](storage.md#everything-else),
+come first.
 
 ## Opening and switching
 
@@ -86,14 +87,15 @@ once, as `/resume <id>` does today.
 project is not trusted, or its config has changed since, that is asked first, as when Servo starts
 there. The check has to take any folder, where today it covers only the one Servo was started in.
 
-**Switching never stops anything and never asks.** The session that was left goes on, as after
-`/detach`, and an empty one ends by itself after 10 minutes, as
-[detached sessions](detached-sessions.md#leaving-and-coming-back) says of `/sessions`. `/new` and `/fork` leave a session the same way, also during a turn.
+**Switching never stops anything and never asks.** It follows the rules that `/new`, `/resume`, and `/fork`
+[have already](detached-sessions.md#leaving-and-coming-back): the session that was left goes on, an empty one
+ends by itself after 10 minutes, and one that was never used ends at once and leaves nothing.
 
-- **A line says what was left running**, such as `Rate limiter goes on: 1 turn, 1 job. /sessions`.
+- **The line that says what was left running** names this screen, such as
+  `Rate limiter goes on: 1 turn, 1 job. /sessions`.
 - **Unsent text and attachments stay with their session** for as long as the terminal is open, and are
-  there again when it comes back.
-- A session that was never used ends at once and leaves nothing.
+  there again when it comes back. This comes with the screen and holds for every switch. Without it, what
+  was not sent goes along to the session that is opened.
 
 ## Preview
 

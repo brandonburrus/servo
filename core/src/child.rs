@@ -566,6 +566,7 @@ impl SharedContext {
                     }
                 }
                 Message::User { .. }
+                | Message::Outside { .. }
                 | Message::Developer { .. }
                 | Message::Report { .. }
                 | Message::Assistant { .. } => {
@@ -583,6 +584,10 @@ impl SharedContext {
                     match message {
                         Message::User { .. } => {
                             let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Outside { from, .. } => {
+                            let said = shortened(&message.text());
+                            let _ = writeln!(text, "[{id} outside, from {from}]\n{said}");
                         }
                         Message::Developer { .. } => {
                             let _ =
@@ -1585,6 +1590,11 @@ async fn build_child(
     if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
         session.omit_response_format();
     }
+    let hosting = &lineage.hosting;
+    let cache = hosting.identity.cache_key();
+    session
+        .identity()
+        .share_cache(Some(cache.unwrap_or_else(|| hosting.id.to_string())));
     Ok(session)
 }
 
@@ -1809,14 +1819,17 @@ pub(crate) fn answered(
 /// what a caller waiting on a session wants.
 ///
 /// Sliced at the length the transcript had before the turn was sent, and then at
-/// the message the turn asked: a user message or a developer wake, since both
+/// the message the turn asked: whoever wrote it, or a developer wake, since both
 /// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
 /// one it does not have must not be taken from an earlier turn.
 pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option<String> {
     let asked = entries.get(before..)?.iter().rposition(|entry| {
         matches!(
             entry.message,
-            Message::User { .. } | Message::Developer { .. } | Message::Report { .. }
+            Message::User { .. }
+                | Message::Outside { .. }
+                | Message::Developer { .. }
+                | Message::Report { .. }
         )
     })?;
     entries[before + asked + 1..]

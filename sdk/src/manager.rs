@@ -732,10 +732,19 @@ pub trait Sessions: Send + Sync + 'static {
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
-    /// calls this for the session it is replacing, after the replacement is open.
+    /// calls this for the session it is replacing, after the replacement is open, or
+    /// [`leave`](Self::leave) for one that goes on without it.
     /// Closing a handle that was already closed does nothing, so a command may
     /// close the session it leaves before the surface that shows it does.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Take the surface away from a session nobody asked to end: its terminal closed, or
+    /// it failed.
+    ///
+    /// A session that can go on without its surface does. One that cannot is closed with
+    /// `reason`, which is the default.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.close(session, reason).await
+    }
 }
 
 /// The optional lifecycle hooks a manager may add to a session.
@@ -795,6 +804,16 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         let _ = id;
         Ok(None)
+    }
+    /// What the sessions that no surface shows have to tell their owner: that one needs
+    /// them, stopped with an error, or has finished, each as a line to put on screen.
+    ///
+    /// Only what has happened since it was last asked, so the first answer is empty. A
+    /// frontend asks every few seconds, beside its loop, and shows each line once. The
+    /// answer of a call that is dropped may be lost. The default is of a manager whose
+    /// sessions all end with their surface, which has nothing to tell.
+    async fn news(&self) -> Vec<String> {
+        Vec::new()
     }
 }
 

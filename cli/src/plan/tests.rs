@@ -1,5 +1,5 @@
 use super::*;
-use servo_agent_core::DiscardEvents;
+use servo_agent_core::{DiscardEvents, SessionStore};
 use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation};
 
 /// `servo` run inside the session asks it over the socket, whatever it hosts.
@@ -75,4 +75,46 @@ fn a_copy_of_a_session_with_an_owner_is_refused_what_only_an_owner_answers() {
     let fresh = role(None);
     assert!(!fresh.lists_owner_commands());
     assert!(fresh.commands(vec![offered], false).is_empty());
+}
+
+/// A reload settles again who is asked. An agent's session can be the one the owner has
+/// open, and is asked about like any other then.
+#[tokio::test]
+async fn a_reload_goes_on_asking_in_a_session_that_a_surface_has_open() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let prepared = crate::assemble::tests::prepared(dir.path());
+    let store = SessionStore::new(dir.path().join("store"));
+    let cwd = dir.path().to_str().expect("a plain path");
+    let open = store.create(crate::assemble::tests::new_session(cwd));
+    let open = open.expect("a session");
+    let role = Role::Child {
+        base: None,
+        scope: Scope::Names(Vec::new()),
+        no_tools: false,
+        agent: None,
+    };
+    let asks = |open_in_a_surface: bool| {
+        let wired = wire(WireInput {
+            prepared: &prepared,
+            open: &open,
+            workspace: cwd,
+            emitter: &Emitter::new(Arc::new(DiscardEvents)),
+            role: &role,
+            handle: Arc::new(crate::manager::tests::Named(open.meta().id.clone())),
+            existing: None,
+            asks: open_in_a_surface,
+            approve: None,
+            headless: &Arc::new(Mutex::new(
+                ApprovalReport::new(ApprovalPolicy::Never).with_asks(true),
+            )),
+            permissions: &SharedPermissions {
+                held: Arc::new(Permissions::new(&prepared.config.permissions)),
+                own: open_in_a_surface,
+            },
+            read_only: false,
+        });
+        wired.expect("it is wired again").approval.asks
+    };
+    assert!(asks(true));
+    assert!(!asks(false), "an agent asks through the session above it");
 }

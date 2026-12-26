@@ -16,32 +16,19 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out, written in the sandbox to a store only that spawn may write (after `F125`).
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
   - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
-- [ ] **F136 — Detached sessions** (M9) (P1) (after `F65`, `F38`, `F91`, `F154`) ([ADR-0062](../../adr/0062-a-session-has-its-own-host.md), [spec](../../tech/detached-sessions.md))
-  - [ ] **S570** — Run each interactive session in a process of its own that has no terminal, found from files and locks with no central service, and undisturbed by an update of Servo.
-  - [ ] **S571** — Leave a session with `/detach` and come back with `servo session attach`, an alias of `resume`, find running ones with `servo session ls`, end one with `servo session stop`, ask on `/quit` when work is running, and offer to stop and open again a session whose host is too old.
-  - [ ] **S572** — Keep a session working when its terminal is lost, unless the owner sets otherwise.
-  - [ ] **S573** — Let several terminals use one session at once, each able to type and to answer, with a queued message in the log and shown as not sent when its host ended first.
-  - [ ] **S574** — Let questions wait while nobody is attached, or refuse them at once or after a time with `session.on_ask_detached`, and tell the owner with a system notification.
-  - [ ] **S575** — Start a session and leave it with `servo run -d|--detach`, and wait for its result with `servo session wait`, with its limits and outcome in the log. Name it with `--name`, and follow it with `wait --progress`.
-  - [ ] **S576** — Send a message to a running or saved session with `servo session send`, marking text from elsewhere with `--from`, also on `servo run`, so that it never counts as the owner speaking.
-  - [ ] **S579** — Move the slash commands that act on a session out of the terminal's crate into a plugin of their own.
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
 - [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
 - [ ] **F9 — Alternate providers** (M11) (P2) (after `S129`) ([ADR-0063](../../adr/0063-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
-  - [ ] **S23** — Run a session through an Anthropic Messages provider plugin (`messages`).
-  - [ ] **S24** — Run a session through an OpenAI Responses provider plugin (`responses`), sending the whole conversation each time and storing nothing on the server.
-  - [ ] **S553** — Run a session through a Google Interactions provider plugin (`interactions`), storing nothing on the server.
-  - [ ] **S529** — Run a session through the same plugin's Generate Content API (`generate_content`), which gateways serve.
-  - [ ] **S554** — Send a model's thinking back only to one that can read it, and on `messages` only while the conversation before it is what was sent, by a digest in the log.
+  - [x] **S23** — Run a session through a built-in Anthropic Messages provider (`messages`), sending a model's thinking back only while the conversation before it is what was sent, by a digest in the log.
+  - [x] **S24** — Run a session through a built-in OpenAI Responses provider (`responses`), sending the whole conversation each time and storing nothing on the server, and send a model's thinking back on every API only to one that can read it.
+  - [x] **S553** — Run a session through a built-in Google Interactions provider (`interactions`), storing nothing on the server.
+  - [x] **S529** — Run a session through Google's Generate Content API (`generate_content`), also built in, which gateways serve.
+  - [x] **S796** — Record what kind of failure a provider's error is, `rate_limit`, `overloaded`, `server`, `invalid_key`, or `invalid_request`, in `model.error` and `model.retry` on all five APIs, for an error status and an error inside a stream, and give advice by kind.
+  - [x] **S797** — Refuse a `tool_choice` that forces a call for a Claude model that rejects it, on `messages`, when a session starts or changes model and before a request is sent, naming the setting to change.
+  - [ ] **S554** — Say once per switch of model that earlier thinking is not being sent.
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
-  - [ ] **S555** — Check each API against its real provider with `task test:live`, on request and never in CI.
-- [ ] **F126 — Model and capability discovery** (M11) (P2) (after `F112`, `F9`) ([ADR-0053](../../adr/0053-discover-models-and-capabilities.md))
-  - [ ] **S524** — Read undeclared effort levels and image and PDF input from the models.dev catalog. Refuse a level that a source rules out, and send one with a warning when no source lists any.
-  - [ ] **S525** — List the models an endpoint publishes, through each API's provider, and keep the list for a day, so that adding or testing a provider and the model picker (`F103`) can show it and ask for a new one.
-  - [ ] **S526** — Settle each value by its own rule when a declaration, the endpoint, and the catalog disagree, and name the source wherever a value is shown.
-  - [ ] **S527** — Probe an endpoint with paid requests only on an explicit owner command, and record only what a rejection proves.
 - [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
   - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.
   - [ ] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume.

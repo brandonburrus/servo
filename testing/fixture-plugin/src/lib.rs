@@ -229,6 +229,10 @@ const LIMIT_TASK: &str = "fixture-limit";
 /// A task holding this makes the fixture's hook fault.
 const FAULT_TASK: &str = "fixture-fault";
 
+/// A task holding this makes the fixture stop the turn with a reason and advice that
+/// quote the endpoint's key, as a plugin that shows what it looked at could.
+const QUOTE_TASK: &str = "fixture-quote";
+
 /// A gate that stops or faults only when a task asks it to, which is how a test
 /// sees what a plugin that is not `budgeting` gets from a host.
 #[derive(Clone, Copy, Debug, Default)]
@@ -246,6 +250,14 @@ impl ModelRequestHook for Gate {
         };
         if asked(FAULT_TASK) {
             return Err(Error::Other("the fixture was asked to fault".to_owned()));
+        }
+        if asked(QUOTE_TASK) {
+            let key = std::env::var("MOCK_API_KEY").unwrap_or_default();
+            return Ok(ModelRequestAnswer::stop_for(
+                StopKind::new(StopKind::LIMIT),
+                format!("the request holds {key}"),
+                format!("take {key} out"),
+            ));
         }
         if asked(LIMIT_TASK) {
             return Ok(ModelRequestAnswer::stop_for(

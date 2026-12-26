@@ -83,11 +83,13 @@ fn damage(damaged: &[usize]) -> Option<String> {
 pub(crate) fn inspect(events: &[Event]) -> Inspection {
     let snapshot = fold(events.iter().cloned());
     // The endpoint that was last asked says how much of the reasoning is sent back.
-    let echo = events
+    let (api, echo) = events
         .iter()
         .rev()
         .find_map(|event| match &event.payload {
-            EventPayload::ModelRequest { dialect, .. } => Some(dialect.reasoning_echo),
+            EventPayload::ModelRequest { api, dialect, .. } => {
+                Some((api.as_str(), dialect.reasoning_echo))
+            }
             _ => None,
         })
         .unwrap_or_default();
@@ -97,6 +99,7 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
             .iter()
             .enumerate()
             .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
+        api,
         echo,
     )
     .into_iter()
@@ -110,6 +113,7 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
         };
         match &event.payload {
             EventPayload::UserMessage { msg_id, .. }
+            | EventPayload::OutsideMessage { msg_id, .. }
             | EventPayload::DeveloperMessage { msg_id, .. }
             | EventPayload::AgentReport { msg_id, .. } => {
                 ledger.open(&held, msg_id, event, seq);

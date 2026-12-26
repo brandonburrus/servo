@@ -17,9 +17,9 @@ use crate::args::{
 };
 use crate::completions;
 use crate::takes::{
-    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, JSON, MODEL, NO_WORDS, NO_WORKTREE, ONLY_JSON,
-    PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME, SCOPE, SIMPLE, Takes, Value, always,
-    switch, takes,
+    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, FROM, JSON, LISTS_SESSIONS, MODEL, NAME,
+    NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME,
+    SCOPE, SIMPLE, Takes, Value, always, switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -37,11 +37,17 @@ pub(crate) enum AgentAccess {
 pub(crate) enum Denial {
     Interactive,
     SessionResume,
+    SessionStop,
+    SessionSend,
+    SessionWait,
     Secret,
     Trust,
     WorktreeRm,
     PermissionsCheck,
+    Provider,
     SessionMove,
+    SessionKeep,
+    StorageTrim,
     Config,
     PluginToggle,
     McpAdmin,
@@ -70,6 +76,18 @@ impl Denial {
                  bash tool call",
                 "use servo run --resume to continue a session headlessly",
             ),
+            Self::SessionStop => Fail::new(
+                "servo session stop is not available from a bash tool call",
+                "ask a person to stop the session; servo session ls --running lists what runs",
+            ),
+            Self::SessionSend => Fail::new(
+                "servo session send is not available from a bash tool call",
+                "ask a person to write to the session; an agent of yours reads agent send",
+            ),
+            Self::SessionWait => Fail::new(
+                "servo session wait is not available from a bash tool call",
+                "servo session ls --running lists what runs",
+            ),
             Self::Secret => Fail::new(
                 "servo secret is not available from a bash tool call",
                 "ask a person to manage secrets, or use servo run <task>",
@@ -86,9 +104,21 @@ impl Denial {
                 "servo permissions is not available from a bash tool call",
                 "ask a person what the permission rules would decide",
             ),
+            Self::Provider => Fail::new(
+                "servo provider is not available from a bash tool call",
+                "ask a person to test a provider; it can send requests that cost money",
+            ),
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
                 "ask a person to move the session; it decides which files the session gets",
+            ),
+            Self::SessionKeep => Fail::new(
+                "servo session keep is not available from a bash tool call",
+                "ask a person which sessions to keep",
+            ),
+            Self::StorageTrim => Fail::new(
+                "servo storage trim is not available from a bash tool call",
+                "ask a person to free the space; servo storage shows what takes it",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
@@ -244,6 +274,11 @@ const SKILL_COMMAND: Needs = Needs {
 /// A report reads stored records and the user's prices, so a project that is not
 /// trusted is left out rather than refused: there is nothing in it to ask about.
 const USAGE_REPORT: Needs = under(ProjectConfigPolicy::IgnoreUntrusted, Load::Listing);
+/// The storage settings are the person's alone, so nothing of a project is asked about.
+const STORAGE: Needs = Needs {
+    trust: Trust::Under(ProjectConfigPolicy::IgnoreUntrusted),
+    ..NOTHING
+};
 /// `servo mcp` skips and reports an untrusted project's servers.
 const MCP_APPROVE: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
 const MCP_CONNECT: Needs = Needs {
@@ -265,6 +300,12 @@ const WORKTREE_ADMIN: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Li
 const PERMISSION_CHECK: Needs = Needs {
     runtime: true,
     ..under(ProjectConfigPolicy::SkipUntrusted, Load::Listing)
+};
+/// Testing a provider needs the plugins that implement its API and hold its key.
+/// None of what it reads can come from a project, so an untrusted one is left out.
+const PROVIDER_TEST: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::SkipUntrusted, Load::Full)
 };
 /// `servo doctor` collects every plugin problem itself instead of loading a set.
 const DIAGNOSIS: Needs = Needs {
@@ -383,7 +424,7 @@ pub(crate) static BARE: Verb = Verb {
             FORK,
             AGENT,
             ATTACH,
-            always(&["--name"], Value::Text),
+            NAME,
             READ_ONLY,
             SIMPLE,
             switch(&["--version", "-V"]),
@@ -436,7 +477,10 @@ pub(crate) const VERBS: &[Verb] = &[
                 always(&["--deny"], Value::Text),
                 always(&["--approve"], Value::OneOf(&["never", "always"])),
                 PERMISSIONS,
-                always(&["--on-ask"], Value::OneOf(&["refuse", "fail"])),
+                always(&["--on-ask"], Value::OneOf(&["refuse", "fail", "wait"])),
+                FROM,
+                NAME,
+                switch(&["--detach", "-d"]),
             ],
         ),
     },
@@ -446,14 +490,11 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "json", "limit"]),
+        parse: |line| args::group(line, "ls", &["all", "running", "json", "limit"]),
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(
-            &[],
-            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
-        ),
+        takes: LISTS_SESSIONS,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -544,6 +585,30 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "provider",
+        aliases: &[],
+        topic: HelpTopic::Provider,
+        access: denied(Denial::Provider),
+        parse: |line| args::group(line, "test", &[]),
+        help: args::PROVIDER_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: NO_WORDS,
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "test",
+        aliases: &[],
+        topic: HelpTopic::ProviderTest,
+        access: denied(Denial::Provider),
+        parse: args::provider_test,
+        help: args::PROVIDER_TEST_HELP,
+        needs: PROVIDER_TEST,
+        plugin: None,
+        takes: takes(&[Value::Provider], &[switch(&["--probe"])]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "plugin",
         aliases: &[],
         topic: HelpTopic::Plugin,
@@ -607,6 +672,38 @@ pub(crate) const VERBS: &[Verb] = &[
                 switch(&["--here"]),
                 always(&["--since"], Value::Text),
                 JSON,
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "storage",
+        aliases: &[],
+        topic: HelpTopic::Storage,
+        access: ALLOWED,
+        parse: args::storage,
+        help: args::STORAGE_HELP,
+        needs: STORAGE,
+        plugin: None,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Storage,
+        name: "trim",
+        aliases: &[],
+        topic: HelpTopic::StorageTrim,
+        access: denied(Denial::StorageTrim),
+        parse: args::storage_trim,
+        help: args::STORAGE_TRIM_HELP,
+        needs: STORAGE,
+        plugin: None,
+        takes: takes(
+            &[Value::OneOf(crate::storage::KINDS)],
+            &[
+                switch(&["--dry-run"]),
+                switch(&["--yes"]),
+                always(&["--older-than"], Value::Text),
+                always(&["--session"], Value::Session),
             ],
         ),
     },
@@ -704,10 +801,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_LS_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(
-            &[],
-            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
-        ),
+        takes: LISTS_SESSIONS,
     },
     Verb {
         parent: HelpTopic::Session,
@@ -736,6 +830,52 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Session,
+        name: "stop",
+        aliases: &[],
+        topic: HelpTopic::SessionStop,
+        access: denied(Denial::SessionStop),
+        parse: args::session_stop,
+        help: args::SESSION_STOP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Session], &[switch(&["--all"])]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "send",
+        aliases: &[],
+        topic: HelpTopic::SessionSend,
+        access: denied(Denial::SessionSend),
+        parse: args::session_send,
+        help: args::SESSION_SEND_HELP,
+        needs: RUN,
+        plugin: None,
+        takes: takes(
+            &[Value::Session, Value::Text],
+            &[switch(&["--steer"]), ATTACH, FROM, switch(&["--wait"])],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "wait",
+        aliases: &[],
+        topic: HelpTopic::SessionWait,
+        access: denied(Denial::SessionWait),
+        parse: args::session_wait,
+        help: args::SESSION_WAIT_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[Value::Session],
+            &[
+                always(&["--timeout"], Value::Text),
+                switch(&["--progress"]),
+                JSON,
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
         name: "fork",
         aliases: &[],
         topic: HelpTopic::SessionFork,
@@ -757,6 +897,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[Value::Session, Value::Dir], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "keep",
+        aliases: &[],
+        topic: HelpTopic::SessionKeep,
+        access: denied(Denial::SessionKeep),
+        parse: args::session_keep,
+        help: args::SESSION_KEEP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Session], &[switch(&["--off"])]),
     },
     Verb {
         parent: HelpTopic::Session,

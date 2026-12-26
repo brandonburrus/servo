@@ -1,0 +1,30 @@
+# What the commands plugin installs, through the real binary: the slash commands
+# that act on a session, and nothing for the model or the loop. Running them needs
+# a surface; those scenarios are in `tests/tui.rs` and `tests/connection.rs`.
+#
+# Each listing line is one plugin with its keys in order, so a substring that
+# runs from the id to the slash commands can only be this plugin's.
+reply: []
+actions:
+  - run: ["plugin", "ls", "--json"]
+  # Turned off, the build runs without it and none of them is left. The verb of the
+  # shell turns it on again, because `/plugin` went with it.
+  - run: ["plugin", "disable", "commands", "--json"]
+  - run: ["plugin", "ls", "--json"]
+  - run: ["plugin", "enable", "commands", "--json"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"enabled":true,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","prompt_adornments":[],"prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":["fork","rename","sessions","model","system-prompt","inspect","effort","plugin","permissions","sandbox","storage","config","reload"]'
+    - exit: 0
+      stdout_contains:
+        - '"changed":true'
+        - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands"'
+    - exit: 0
+      stdout_contains:
+        - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","prompt_adornments":[],"prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":[]'
+    - exit: 0
+      stdout_contains:
+        - '"changed":true'

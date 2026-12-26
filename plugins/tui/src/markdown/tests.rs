@@ -176,7 +176,7 @@ fn a_block_on_paper_is_drawn_in_ink() {
         }
         other => panic!("a snippet is drawn in 24-bit colour, not {other:?}"),
     };
-    // `#201d26` is the dark page's ink, so a tone that reads on paper is far
+    // `#201d26` is the dark ink on paper, so a tone that reads on paper is far
     // above it: the defect was a near-white landing here instead.
     assert!(
         luminance > 0.05,

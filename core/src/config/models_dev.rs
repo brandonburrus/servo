@@ -1,7 +1,8 @@
 //! What Servo reads from the models.dev catalog, as a fallback behind config: a
 //! model's context window, what it costs, and a few facts about it (the field its
-//! reasoning arrives in, tool calling, structured output, audio input) that fill a
-//! capability the config leaves undeclared (ADR-0041).
+//! reasoning arrives in, its effort levels, tool calling, structured output, and
+//! image, PDF, and audio input) that fill a capability the config leaves undeclared
+//! (ADR-0041, ADR-0053).
 //!
 //! A price is the input and output rates, the cache read and write rates, and the
 //! rates a longer prompt pays instead. The catalog is fetched at most once a day
@@ -11,17 +12,18 @@
 //! an unknown fact means the config's default applies.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, Tier};
+use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, ReasoningEffort, Tier};
+
+use super::files::replace_cache;
+use super::source::published_level;
 
 /// Where the catalog is fetched from unless `SERVO_MODELS_DEV_URL` says otherwise.
 pub const DEFAULT_URL: &str = "https://models.dev/api.json";
@@ -40,12 +42,17 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// leaves it a little over twice that to grow into.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
+/// Which facts a cache holds. One written with a lower number lacks some, and is
+/// stale until a refresh writes them: 2 added the effort levels and the image and
+/// PDF inputs.
+const FACTS_VERSION: u64 = 2;
+
 /// The cache's file name under the servo home.
 const CACHE_FILE: &str = "models-dev.json";
 
 /// What the catalog says about one model beyond its window. A field the catalog
 /// does not state, or that the consulted listings disagree about, is `None`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelFacts {
     /// The field the model's reasoning arrives and is echoed in: only
     /// `reasoning_content` and `reasoning_details` are published, so only those
@@ -60,10 +67,24 @@ pub struct ModelFacts {
     /// itself, and never sends a `response_format` nobody asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structured_output: Option<bool>,
-    /// Whether audio is among the model's input modalities: true when listed,
-    /// false when other inputs are listed without it, unknown when none are.
+    /// The effort levels the model takes, in listed order. Empty is a model whose
+    /// thinking has other controls, a switch or a token budget, and so no levels;
+    /// one the catalog lists no control for is `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<ReasoningEffort>>,
+    /// Whether images are among the model's input modalities: true when listed,
+    /// false when other inputs are listed without them, unknown when none are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<bool>,
+    /// Whether PDFs are, by the same rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_input: Option<bool>,
+    /// Whether audio is, by the same rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_input: Option<bool>,
+    /// The most tokens the model can write in one reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
 }
 
 impl ModelFacts {
@@ -78,23 +99,29 @@ impl ModelFacts {
             Some("reasoning_details") => Some(ReasoningEcho::ReasoningDetails),
             _ => None,
         };
-        let audio_input = model
+        let inputs = model
             .get("modalities")
             .and_then(|modalities| modalities.get("input"))
             .and_then(Value::as_array)
-            .filter(|inputs| !inputs.is_empty())
-            .map(|inputs| inputs.iter().any(|input| input.as_str() == Some("audio")));
+            .filter(|inputs| !inputs.is_empty());
+        let takes = |kind: &str| {
+            inputs.map(|inputs| inputs.iter().any(|input| input.as_str() == Some(kind)))
+        };
         Self {
             reasoning_field,
             tool_call: model.get("tool_call").and_then(Value::as_bool),
             structured_output: model.get("structured_output").and_then(Value::as_bool),
-            audio_input,
+            efforts: efforts_from(model.get("reasoning_options")),
+            image_input: takes("image"),
+            pdf_input: takes("pdf"),
+            audio_input: takes("audio"),
+            max_output_tokens: None,
         }
     }
 
     /// The facts every one of `listings` agrees on, field by field.
     fn agreed(listings: &[&Self]) -> Self {
-        fn same<T: Copy + PartialEq>(
+        fn same<T: PartialEq>(
             listings: &[&ModelFacts],
             field: impl Fn(&ModelFacts) -> Option<T>,
         ) -> Option<T> {
@@ -109,9 +136,46 @@ impl ModelFacts {
             reasoning_field: same(listings, |facts| facts.reasoning_field),
             tool_call: same(listings, |facts| facts.tool_call),
             structured_output: same(listings, |facts| facts.structured_output),
+            efforts: same(listings, |facts| facts.efforts.clone()),
+            image_input: same(listings, |facts| facts.image_input),
+            pdf_input: same(listings, |facts| facts.pdf_input),
             audio_input: same(listings, |facts| facts.audio_input),
+            max_output_tokens: same(listings, |facts| facts.max_output_tokens),
         }
     }
+}
+
+/// The levels a `reasoning_options` list names: those of its `effort` entry, none
+/// when it has only other controls, and unknown when it is absent or empty. A
+/// `null` among the values says that thinking can be turned off, which is not a
+/// level.
+fn efforts_from(options: Option<&Value>) -> Option<Vec<ReasoningEffort>> {
+    let options = options?.as_array().filter(|options| !options.is_empty())?;
+    let kind = |option: &Value| {
+        option
+            .get("type")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let Some(effort) = options
+        .iter()
+        .find(|option| kind(option).as_deref() == Some("effort"))
+    else {
+        // Only a control this build knows is one it can say has no levels.
+        return options
+            .iter()
+            .all(|option| matches!(kind(option).as_deref(), Some("toggle" | "budget_tokens")))
+            .then(Vec::new);
+    };
+    let mut levels = Vec::new();
+    for value in effort.get("values")?.as_array()? {
+        if let Some(level) = value.as_str().and_then(published_level)
+            && !levels.contains(&level)
+        {
+            levels.push(level);
+        }
+    }
+    (!levels.is_empty()).then_some(levels)
 }
 
 /// What the cache knows: each provider's models, their context windows, what they
@@ -121,14 +185,16 @@ pub struct ModelCatalog {
     fetched_at: u64,
     /// When a refresh was last tried, which a failed one still records.
     attempted_at: u64,
+    /// The [`FACTS_VERSION`] of the build that last tried, or 0 when the file names none.
+    attempted_version: u64,
     /// Shared by clones, as the prices are: every config holds the catalog.
     windows: Arc<BTreeMap<String, BTreeMap<String, u64>>>,
     /// Every listed model, windowed or not, so a listing that says nothing about a
     /// field still counts when listings are compared.
     facts: Arc<BTreeMap<String, BTreeMap<String, ModelFacts>>>,
-    /// Whether the cache file carried a `facts` key at all. One written before the
-    /// facts existed did not, and is stale until a refresh writes them.
-    has_facts: bool,
+    /// The [`FACTS_VERSION`] of the build that wrote the facts, or 0 for a cache
+    /// file that carries none.
+    facts_version: u64,
     prices: PriceCatalog,
 }
 
@@ -178,7 +244,14 @@ impl ModelCatalog {
                 .filter(|(_, model)| model.is_object)
                 .map(|(id, model)| {
                     let stated = Value::Object(model.facts.clone());
-                    (id.clone(), ModelFacts::from_model(&stated))
+                    let mut facts = ModelFacts::from_model(&stated);
+                    facts.max_output_tokens = model
+                        .limit
+                        .0
+                        .as_ref()
+                        .and_then(|limit| limit.output.0)
+                        .filter(|limit| *limit > 0);
+                    (id.clone(), facts)
                 })
                 .collect();
             if !listed.is_empty() {
@@ -208,9 +281,10 @@ impl ModelCatalog {
         Ok(Self {
             fetched_at,
             attempted_at: fetched_at,
+            attempted_version: FACTS_VERSION,
             windows: Arc::new(windows),
             facts: Arc::new(facts),
-            has_facts: true,
+            facts_version: FACTS_VERSION,
             prices: PriceCatalog::new(prices),
         })
     }
@@ -231,8 +305,12 @@ impl ModelCatalog {
         Self {
             fetched_at: cache.fetched_at.0.unwrap_or(0),
             attempted_at: cache.attempted_at.0.unwrap_or(0),
+            attempted_version: cache.attempted_version.0.unwrap_or(0),
             windows: Arc::new(windows),
-            has_facts: facts.is_some(),
+            facts_version: match &facts {
+                Some(_) => cache.facts_version.0.unwrap_or(1),
+                None => 0,
+            },
             facts: Arc::new(facts.unwrap_or_default()),
             prices: cache.prices.0,
         }
@@ -244,43 +322,28 @@ impl ModelCatalog {
     ///
     /// The I/O error that stopped it; the old cache is then left as it was.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let mut cache = Map::new();
         cache.insert("fetched_at".to_owned(), Value::from(self.fetched_at));
         cache.insert("attempted_at".to_owned(), Value::from(self.attempted_at));
+        cache.insert(
+            "attempted_version".to_owned(),
+            Value::from(self.attempted_version),
+        );
         cache.insert(
             "windows".to_owned(),
             serde_json::to_value(self.windows.as_ref()).unwrap_or_default(),
         );
         // Written only when it was read or fetched: saving an old cache to record an
         // attempt must not make it look like one that already has the facts.
-        if self.has_facts {
+        if self.facts_version > 0 {
+            cache.insert("facts_version".to_owned(), Value::from(self.facts_version));
             cache.insert(
                 "facts".to_owned(),
                 serde_json::to_value(self.facts.as_ref()).unwrap_or_default(),
             );
         }
         cache.insert("prices".to_owned(), saved_prices_value(&self.prices));
-        // Every save writes a file of its own, so sessions saving at once cannot
-        // rename each other's half-written or already-renamed temp file.
-        static SAVES: AtomicU64 = AtomicU64::new(0);
-        let temporary = path.with_extension(format!(
-            "json.{}.{}.tmp",
-            std::process::id(),
-            SAVES.fetch_add(1, Ordering::Relaxed)
-        ));
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .and_then(|mut file| file.write_all(Value::Object(cache).to_string().as_bytes()))
-            .and_then(|()| std::fs::rename(&temporary, path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        written
+        replace_cache(path, Value::Object(cache).to_string().as_bytes())
     }
 
     /// The window of `model` served by the provider named `provider`.
@@ -316,7 +379,7 @@ impl ModelCatalog {
             .get(provider)
             .and_then(|models| models.get(model))
         {
-            return *own;
+            return own.clone();
         }
         let listings: Vec<&ModelFacts> = self
             .facts
@@ -324,6 +387,11 @@ impl ModelCatalog {
             .filter_map(|models| models.get(model))
             .collect();
         ModelFacts::agreed(&listings)
+    }
+
+    /// Whether it lists no model, as before the first refresh.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.facts.is_empty()
     }
 
     /// What the catalog says models charge, looked up by the same provider rule as
@@ -337,20 +405,22 @@ impl ModelCatalog {
     /// Whether a session should try to fetch a fresh catalog now: the cache is
     /// [stale](Self::is_stale) and no attempt, successful or not, was made within
     /// `max_age`. A catalog that cannot be reached is therefore tried once a day and
-    /// not by every session.
+    /// not by every session. An attempt of a build that reads fewer facts does not
+    /// count, so an update of Servo has them from its first session on.
     #[must_use]
     pub fn refresh_due(&self, now: SystemTime, max_age: Duration) -> bool {
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let tried_recently =
-            self.attempted_at <= now && now - self.attempted_at <= max_age.as_secs();
+        let tried_recently = self.attempted_version >= FACTS_VERSION
+            && self.attempted_at <= now
+            && now - self.attempted_at <= max_age.as_secs();
         self.is_stale(UNIX_EPOCH + Duration::from_secs(now), max_age) && !tried_recently
     }
 
     /// Whether a session should ask for a fresh catalog: there is none, or it
-    /// lacks windows, priced models, or facts (a cache written before prices or
-    /// facts were kept has none), or it is older than `max_age`, or it claims to
+    /// lacks windows, priced models, or facts (a cache an older build wrote has
+    /// fewer), or it is older than `max_age`, or it claims to
     /// come from the future.
     #[must_use]
     pub fn is_stale(&self, now: SystemTime, max_age: Duration) -> bool {
@@ -358,7 +428,7 @@ impl ModelCatalog {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         self.windows.is_empty()
-            || !self.has_facts
+            || self.facts_version < FACTS_VERSION
             || self.prices.is_empty()
             || self.fetched_at > now
             || now - self.fetched_at > max_age.as_secs()
@@ -465,7 +535,8 @@ impl<'de> Deserialize<'de> for RawModel {
                 };
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
-                        "interleaved" | "tool_call" | "structured_output" | "modalities" => {
+                        "interleaved" | "tool_call" | "structured_output" | "modalities"
+                        | "reasoning_options" => {
                             model.facts.insert(key, map.next_value::<Value>()?);
                         }
                         "limit" => {
@@ -588,6 +659,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalMap<T> {
 #[derive(Default)]
 struct RawLimit {
     context: LenientU64,
+    output: LenientU64,
 }
 
 impl<'de> Deserialize<'de> for RawLimit {
@@ -604,10 +676,12 @@ impl<'de> Deserialize<'de> for RawLimit {
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut limit = RawLimit::default();
                 while let Some(key) = map.next_key::<String>()? {
-                    if key == "context" {
-                        limit.context = map.next_value()?;
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
+                    match key.as_str() {
+                        "context" => limit.context = map.next_value()?,
+                        "output" => limit.output = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
                     }
                 }
                 Ok(limit)
@@ -991,8 +1065,10 @@ fn cost_from_catalog(cost: &RawCost) -> Option<Pricing> {
 struct RawCache {
     fetched_at: LenientU64,
     attempted_at: LenientU64,
+    attempted_version: LenientU64,
     windows: Value,
     facts: Option<Value>,
+    facts_version: LenientU64,
     prices: SavedPrices,
 }
 
@@ -1013,6 +1089,10 @@ impl<'de> Deserialize<'de> for RawCache {
                     match key.as_str() {
                         "fetched_at" => cache.fetched_at = map.next_value()?,
                         "attempted_at" => cache.attempted_at = map.next_value()?,
+                        "attempted_version" => {
+                            cache.attempted_version = map.next_value()?;
+                        }
+                        "facts_version" => cache.facts_version = map.next_value()?,
                         "windows" => cache.windows = map.next_value()?,
                         "facts" => cache.facts = Some(map.next_value()?),
                         "prices" => cache.prices = map.next_value()?,
@@ -1376,12 +1456,20 @@ async fn refresh_bounded(
     tokio::task::spawn_blocking(move || {
         let mut held = ModelCatalog::load(&cache_path);
         held.attempted_at = now_secs;
+        held.attempted_version = FACTS_VERSION;
         let _ = held.save(&cache_path);
     })
     .await
     .map_err(|error| format!("the catalog cache did not finish: {error}"))?;
 
-    let client = crate::provider::shared_http_client()?;
+    // Not the providers' client, which follows no redirect to another origin. This
+    // request carries no key, and a catalog may move.
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(
+            crate::provider::CONNECT_TIMEOUT_S,
+        ))
+        .build()
+        .map_err(|error| error.to_string())?;
     let mut response = client
         .get(url)
         .timeout(FETCH_TIMEOUT)

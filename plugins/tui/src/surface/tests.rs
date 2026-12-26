@@ -1,9 +1,12 @@
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use futures::FutureExt as _;
+
 use super::*;
+use crate::frontend::panicked;
 use crate::history::History;
-use servo_agent_sdk::{SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
+use servo_agent_sdk::{PageRow, SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
 
 struct Status(Option<&'static str>);
 
@@ -208,7 +211,7 @@ fn a_key_before_the_session_does_not_make_its_frame_ready() {
 /// models, daily drivers, security, then configuration and updates.
 #[test]
 fn completion_offers_the_commands_in_the_canonical_order() {
-    let names: Vec<String> = candidates(&crate::commands::builtins())
+    let names: Vec<String> = candidates(&crate::commands::testing::shipped())
         .into_iter()
         .map(|candidate| candidate.name)
         .collect();
@@ -219,6 +222,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "resume",
             "fork",
             "rename",
+            "sessions",
             "copy",
             "model",
             "effort",
@@ -227,12 +231,14 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "sandbox",
             "system-prompt",
             "inspect",
+            "storage",
             "theme",
             "keybinds",
             "config",
             "changelog",
             "reload",
             "help",
+            "detach",
             "quit",
         ]
     );
@@ -780,8 +786,7 @@ fn another_session_takes_over_what_the_person_was_writing() {
         app.waiting.push(crate::held::Line {
             draft: crate::input::Draft {
                 text: "held".to_owned(),
-                pasted: Vec::new(),
-                files: Vec::new(),
+                ..crate::input::Draft::default()
             },
             alternate: false,
         });
@@ -853,4 +858,18 @@ async fn a_command_that_asks_something_gives_the_draft_back() {
     )
     .await;
     assert_eq!(written(&shared), "draf|t", "after the keybindings screen");
+}
+
+/// The code behind a row is the command's, so the command fails and not the surface.
+#[tokio::test]
+async fn a_row_that_cannot_be_read_fails_the_command_that_shows_it() {
+    let shared = writing("draft");
+    let row = PageRow::new(["one"]).with_detail_lazy(|| panic!("no such record"));
+    let page = shared.page(Page::table("Title", ["Row"], vec![row]));
+    let shown = answered(&shared, &[KeyCode::Enter], page);
+    let failed = std::panic::AssertUnwindSafe(shown).catch_unwind().await;
+    let panic = failed.expect_err("the command does not go on");
+    assert_eq!(panicked(&*panic), "no such record");
+    assert!(shared.app().shown().is_none());
+    assert_eq!(written(&shared), "draf|t");
 }

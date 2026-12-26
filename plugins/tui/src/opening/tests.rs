@@ -8,18 +8,18 @@ use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
-    NoticeKind, Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
-    SlashCommand,
+    CommandLevel, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind, Page, PickItem,
+    Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
+    SessionId, SessionMeta, SessionSurfaces, Sessions, SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
 use super::*;
-use crate::agents::fake::{FakeTree, event};
+use crate::agents::fake::FakeTree;
 use crate::app::SETTLE;
 use crate::commands::tests::{ThemeManager, meta};
 use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
+use crate::queue::fake::FakeQueue;
 use crate::terminal::Keyboard;
 
 /// Something the host is asked for, which takes until the test says what it came to.
@@ -72,6 +72,8 @@ pub(crate) struct Host {
     unplaced: Mutex<Option<Error>>,
     session: OnceLock<Arc<FakeTree>>,
     closed: Mutex<Vec<(SessionId, EndReason)>>,
+    /// What it was told of each session a surface left, which it does not end.
+    left: Mutex<Vec<EndReason>>,
     /// The surface, and how many frames it had drawn when it asked for the project.
     shared: OnceLock<std::sync::Weak<Shared>>,
     frames: OnceLock<usize>,
@@ -94,6 +96,10 @@ impl Host {
 
     pub(crate) fn took(&self) -> Vec<String> {
         self.session().took.lock().expect("not poisoned").clone()
+    }
+
+    pub(crate) fn left(&self) -> Vec<EndReason> {
+        self.left.lock().expect("not poisoned").clone()
     }
 
     pub(crate) fn closed(&self) -> Vec<EndReason> {
@@ -150,6 +156,11 @@ impl Sessions for Host {
             Some(closes) => closes.ask().await,
             None => Ok(()),
         }
+    }
+
+    async fn leave(&self, _session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.left.lock().expect("not poisoned").push(reason);
+        Ok(())
     }
 
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -263,6 +274,11 @@ impl Desk {
         }
     }
 
+    pub(crate) fn pastes(&self, text: &str) {
+        let paste = Input::Paste(text.to_owned());
+        self.typed.send(Ok(paste)).expect("the surface reads keys");
+    }
+
     /// Type `text` and send it.
     pub(crate) fn sends(&self, text: &str) {
         self.writes(text);
@@ -345,6 +361,57 @@ async fn the_directory_is_blank_until_a_resumed_session_says_it() {
     assert_ne!(desk.shared.app().cwd, "");
 }
 
+/// The log says what was sent and not what still waits, so the session is asked for that.
+#[tokio::test(start_paused = true)]
+async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
+    let holds = |session: &FakeTree, unsent: &str, queued: &str| {
+        let mut queue = FakeQueue::default();
+        queue.left(unsent.into());
+        queue.waits(queued.into(), TurnId::new("t2"));
+        *session.queue.lock().expect("not poisoned") = Some(queue);
+    };
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let session = desk.host.session();
+    holds(session, "left over", "theirs");
+    session.turn.send_replace(true);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("theirs").await;
+    desk.shows("Not sent · left over").await;
+    assert!(desk.shared.app().status.busy());
+
+    // The same for one that is opened in its place.
+    session.turn.send_replace(false);
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    let other = FakeTree::of([]);
+    holds(&other, "left there", "another");
+    *desk.host.other.lock().expect("not poisoned") = Some(other);
+    desk.host.open.comes_to(Ok(()));
+    desk.sends("/new");
+    desk.shows("another").await;
+    desk.shows("Not sent · left there").await;
+    assert!(!desk.screen().contains("theirs"));
+}
+
+/// Nothing sends one but the person, so the surface is at rest with it and leaves without a
+/// question.
+#[tokio::test(start_paused = true)]
+async fn what_was_not_sent_is_no_work_to_ask_about_on_leaving() {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let mut queue = FakeQueue::default();
+    queue.left("left over".into());
+    *desk.host.session().queue.lock().expect("not poisoned") = Some(queue);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("Not sent · left over").await;
+    assert!(!desk.shared.app().status.busy());
+    desk.sends("/quit");
+    assert_eq!(desk.ends().await.expect("it leaves"), 0);
+}
+
 /// The values come in without moving anything that was on the screen.
 #[tokio::test(start_paused = true)]
 async fn the_model_and_effort_are_blank_until_the_session_has_them() {
@@ -405,7 +472,7 @@ async fn lines_sent_early_go_to_the_session_in_order() {
         .await;
     desk.host.session().turn.send_replace(false);
     desk.until("sent both", |desk| {
-        desk.host.took().len() + desk.shared.app().queued.len() > 1
+        desk.host.took().len() + desk.shared.app().queue.queued().len() > 1
     })
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -452,15 +519,11 @@ async fn the_mode_key_is_no_answer_to_the_startup_question() {
     assert!(!desk.host.answered.asked());
 }
 
-/// Files are the workspace's, and so is what a slash means: neither is known before the
-/// session, so nothing is read or looked up before then.
+/// What a slash means is the session's to say, so a line is looked at for names once there
+/// is one.
 #[tokio::test(start_paused = true)]
-async fn a_held_line_takes_its_files_from_the_session_and_pasted_text_stays_text() {
-    let workspace = tempfile::tempdir().expect("a workspace");
-    std::fs::write(workspace.path().join("a.txt"), "alpha").expect("write");
+async fn a_held_line_names_its_files_to_the_session_and_pasted_text_stays_text() {
     let desk = Desk::new();
-    *desk.host.session().log.lock().expect("not poisoned") =
-        vec![created(&workspace.path().display().to_string())];
     desk.sends("read @a.txt");
     desk.typed
         .send(Ok(Input::Paste("/x".to_owned())))
@@ -474,11 +537,10 @@ async fn a_held_line_takes_its_files_from_the_session_and_pasted_text_stays_text
     desk.until("sent both", |desk| desk.host.took().len() == 2)
         .await;
     let took = desk.host.took();
-    assert!(
-        took[0].starts_with("read @a.txt") && took[0].contains("alpha"),
-        "{took:?}"
-    );
-    assert_eq!(took[1], "/x", "it was pasted, so it runs nothing");
+    assert_eq!(took, ["read @a.txt", "/x"], "a pasted slash runs nothing");
+    let session = desk.host.session();
+    let named = session.named.lock().expect("not poisoned").clone();
+    assert_eq!(named, ["@a.txt"]);
 }
 
 /// A command runs between turns: one that was held is not refused for the turn ahead of
@@ -1035,9 +1097,7 @@ async fn the_first_line_of_all_takes_the_startup_warnings_down() {
 #[tokio::test(start_paused = true)]
 async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
     let desk = warned(&["fix it"]).await;
-    desk.host.session().commit(CommittedPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::new("turn"),
-    });
+    desk.host.session().begins();
     desk.until("running", |desk| desk.shared.app().turn.is_some())
         .await;
     assert!(desk.still_warns());
@@ -1053,7 +1113,7 @@ async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
 #[tokio::test(start_paused = true)]
 async fn a_command_behind_early_lines_leaves_the_startup_warnings_up() {
     let desk = warned(&["fix it", "then test it"]).await;
-    desk.sends("/permissions");
+    desk.sends("/help");
     desk.host.session().finish_turn(TurnReason::Completed);
     desk.until("the second is sent", |desk| desk.host.took().len() == 2)
         .await;
@@ -1352,9 +1412,12 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
     desk.until("given back", |desk| desk.waiting() == 0).await;
     settled().await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    desk.draft_is("fix it").await;
+    assert!(desk.recall().contains(&"!make".to_owned()));
+    let why = "of the error above";
     assert_eq!(
         desk.notices(),
-        ["1 command was not run because of the error above; it is back in the prompt"],
+        [unsent(why), unrun(why)],
         "no turn failed, for there was none"
     );
 }
@@ -1458,6 +1521,7 @@ async fn words_sent_after_a_failed_command_are_held_to_their_own_turn() {
 enum Did {
     Nothing,
     Says,
+    SaysDone,
     Warns,
     Prints,
     WarnsAndPrints,
@@ -1492,6 +1556,10 @@ impl SlashCommand for Does {
         match self.0 {
             Did::Nothing => {}
             Did::Says => services.notice(NoticeKind::Feedback, "nothing was changed"),
+            Did::SaysDone => {
+                services.done();
+                services.notice(NoticeKind::Feedback, "it is changed");
+            }
             Did::Warns => services.warn(&warning),
             Did::Prints => services.print("the report"),
             Did::WarnsAndPrints => {
@@ -1538,7 +1606,12 @@ fn behind_does(did: Did) -> Desk {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_command_seen_to_do_its_work_is_sent() {
-    for did in [Did::Prints, Did::WarnsAndPrints, Did::Floats(true)] {
+    for did in [
+        Did::SaysDone,
+        Did::Prints,
+        Did::WarnsAndPrints,
+        Did::Floats(true),
+    ] {
         let desk = behind_does(did);
         desk.until("sent", |desk| !desk.host.took().is_empty())
             .await;
@@ -1617,8 +1690,6 @@ async fn what_waits_behind_a_page_and_a_question_comes_back() {
 async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
     for (line, said) in [
         ("/resume nosuchsession", "There is no session"),
-        ("/fork", "This session has no finished turn to fork"),
-        ("/model no/such", "could not be switched"),
         ("/theme bogus", "No theme is named bogus"),
         ("/changelog", "No changelog is installed"),
         ("/help nosuch", "There is no command named /nosuch"),
@@ -1634,16 +1705,7 @@ async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_builtin_that_does_its_work_is_sent() {
-    for line in [
-        "/model",
-        "/effort",
-        "/help",
-        "/help quit",
-        "/sandbox",
-        "/permissions",
-        "/theme light",
-        "/agents",
-    ] {
+    for line in ["/help", "/help quit", "/theme light", "/agents"] {
         let desk = released_command(line);
         desk.until(line, |desk| !desk.host.took().is_empty()).await;
         assert_eq!(desk.host.took(), ["then this"], "{line}");
@@ -1762,8 +1824,28 @@ async fn a_session_that_opens_after_the_person_left_is_closed() {
         host.open.comes_to(Ok(()));
         assert_eq!(desk.ends().await, Ok(0), "{leave:?}");
         assert_eq!(host.closed(), [EndReason::Completed], "{leave:?}");
+        assert!(host.left().is_empty(), "{leave:?}");
         assert!(host.took().is_empty());
     }
+}
+
+/// One that is served to its surfaces may be at work, or be shown by another of them, which
+/// nobody was asked about.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_can_do_without_this_surface_goes_on_when_the_person_left() {
+    let desk = Desk::new();
+    desk.host.settles(StartupAnswer::proceed());
+    desk.until("asked for the session", |desk| desk.host.open.asked())
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    let host = Arc::clone(&desk.host);
+    *host.session().hosted.lock().expect("one at a time") =
+        Some((1, servo_agent_sdk::Standing::default()));
+    host.open.comes_to(Ok(()));
+    assert_eq!(desk.ends().await, Ok(0));
+    assert_eq!(host.left(), [EndReason::Completed]);
+    assert!(host.closed().is_empty());
 }
 
 /// Settling a project can take as long as a slow disk does, and nobody waits for it who
@@ -1831,7 +1913,8 @@ async fn a_termination_signal_leaves_at_any_point_of_the_opening() {
     let host = Arc::clone(&desk.host);
     host.open.comes_to(Ok(()));
     assert_eq!(desk.ends().await, Ok(3), "while the session is opened");
-    assert_eq!(host.closed(), [EndReason::Interrupted]);
+    assert_eq!(host.left(), [EndReason::Interrupted]);
+    assert!(host.closed().is_empty(), "nobody chose to end it");
 }
 
 /// A terminal that is gone has nobody at it, and says so rather than waiting for a key.
@@ -1893,7 +1976,8 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
     let host = Arc::new(Host::default());
     host.goes_on();
     assert_eq!(run(&host).await, Err(nowhere.clone()));
-    assert_eq!(host.closed(), [EndReason::Error], "it is not left open");
+    assert_eq!(host.left(), [EndReason::Error], "it is given back");
+    assert!(host.closed().is_empty(), "nobody chose to end it");
 
     let host = Arc::new(Host::default());
     host.settles(StartupAnswer::stop());
@@ -1955,28 +2039,4 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     desk.until("answered", |desk| desk.host.answered.asked())
         .await;
     assert_eq!(*desk.host.agreed.lock().expect("not poisoned"), [true]);
-}
-
-/// The event a session working in `cwd` begins with.
-fn created(cwd: &str) -> Event {
-    event(
-        1,
-        CommittedPayload::SessionCreated {
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
-            session_id: SessionId::new("tree"),
-            parent_id: None,
-            depth: 0,
-            cwd: cwd.to_owned(),
-            model: "m".to_owned(),
-            provider: "p".to_owned(),
-            api: "chat_completions".to_owned(),
-            executor: "host".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            plugins: Vec::new(),
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("0".repeat(64)),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new(""),
-            reasoning_effort: None,
-            forked_from: None,
-        },
-    )
 }

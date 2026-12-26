@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::dispatch::Root;
 
+use crate::attached_env::{AttachedEnv, Lent};
 use crate::background::Background;
 use crate::config::{BashConfig, Config};
 use crate::permissions::is_program;
@@ -645,6 +646,8 @@ pub struct Shell {
     own: BTreeSet<String>,
     /// The `bash` every command runs in.
     program: String,
+    /// What each command has of a surface's environment instead.
+    lent: Lent,
     /// The session's background process service, when this shell belongs to a session.
     background: Option<Arc<Background>>,
 }
@@ -671,6 +674,7 @@ impl Shell {
             env,
             own: self.own.clone(),
             program: self.program.clone(),
+            lent: self.lent.clone(),
             background: self.background.clone(),
         }
     }
@@ -685,6 +689,7 @@ impl Shell {
     pub(crate) fn withhold(&mut self, names: Vec<String>) {
         // The environment is already built, so it is what has to lose them.
         self.env.retain(|(name, _)| !names.contains(name));
+        self.lent.withhold(&names);
         if let Some(background) = &self.background {
             background.withhold(&names);
         }
@@ -720,6 +725,11 @@ impl Shell {
         }
         extra.push((BASH_ENV.to_owned(), "1".to_owned()));
         let env = command_env(base, &settings.env_allow, &settings.strip, &extra);
+        let lent = Lent::of(|name| {
+            servo_agent_sdk::env_allowed(name, &settings.env_allow)
+                && !settings.strip.iter().any(|stripped| stripped == name)
+                && !extra.iter().any(|(set, _)| set == name)
+        });
         let background = settings
             .session_dir
             .as_deref()
@@ -736,7 +746,17 @@ impl Shell {
             env,
             own,
             program: find_bash(std::env::var_os("PATH").as_deref()),
+            lent,
             background,
+        }
+    }
+
+    /// Have the commands and jobs that start from now on reach the person where the surfaces
+    /// of `attached` are.
+    pub(crate) fn lent_by(&mut self, attached: AttachedEnv) {
+        self.lent.lent_by(attached);
+        if let Some(background) = &self.background {
+            background.lend(self.lent.clone());
         }
     }
 
@@ -751,20 +771,27 @@ impl Shell {
 
     /// The `PATH` a command in the named shell `state` is found on.
     pub(crate) fn path_in(&self, state: &ShellState) -> Option<String> {
-        self.given()
+        self.given(&self.env)
             .env_in(state, Path::new("/"))
             .into_iter()
             .find(|(name, _)| name == "PATH")
             .map(|(_, value)| value)
     }
 
-    fn given(&self) -> Given<'_> {
+    /// The environment of a command that starts now, before it is anything of its own.
+    fn env_now(&self) -> Vec<(String, String)> {
+        self.lent.over(self.env.clone())
+    }
+
+    /// What a named shell is given of `env`, which is the [`env_now`](Self::env_now) of a
+    /// command. What a surface lends is given anew to each one, so no shell keeps it.
+    fn given<'a>(&'a self, env: &'a [(String, String)]) -> Given<'a> {
         let bin = self.settings.session_dir.as_ref().and_then(|dir| {
             let first = self.path()?.split(':').next()?;
             (Path::new(first) == dir.join("bin")).then_some(first)
         });
         Given {
-            env: &self.env,
+            env,
             own: &self.own,
             strip: &self.settings.strip,
             bin,
@@ -798,6 +825,7 @@ impl Shell {
     pub(crate) fn adopt_background(&mut self, existing: Option<Arc<Background>>) {
         if let Some(background) = existing {
             background.reconfigure(self.executor.clone(), self.env.clone(), self.settings.grace);
+            background.lend(self.lent.clone());
             self.background = Some(background);
         }
     }
@@ -898,7 +926,8 @@ impl Shell {
         }
         let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
 
-        let env = self.env_for(&call, &cwd);
+        let given = self.env_now();
+        let env = self.env_for(&given, &call, &cwd);
         // A command whose state cannot be kept still runs, and its result says so.
         let channel = call.named.map(|_| self.channel());
         let command = match &channel {
@@ -969,7 +998,7 @@ impl Shell {
         let outcome = Outcome {
             state: match (call.named, channel) {
                 (Some(before), Some(channel)) => Some(
-                    self.state_after(channel, before, &env, &call, &outcome)
+                    Self::state_after(channel, before, self.given(&given), &env, &call, &outcome)
                         .await,
                 ),
                 _ => None,
@@ -1001,9 +1030,9 @@ impl Shell {
     /// What a command in a named shell leaves for the next one, or why that is not
     /// known.
     async fn state_after(
-        &self,
         channel: Result<Channel, String>,
         before: &ShellState,
+        given: Given<'_>,
         sent: &[(String, String)],
         call: &ShellCall<'_>,
         outcome: &Outcome,
@@ -1022,16 +1051,21 @@ impl Shell {
             }
             .to_owned());
         };
-        self.given().state_after(report, sent, call.env, before)
+        given.state_after(report, sent, call.env, before)
     }
 
-    /// The environment `call` runs with in `cwd`: the shell's, with the call's own in
-    /// place of the variables it names.
-    fn env_for(&self, call: &ShellCall<'_>, cwd: &Path) -> Vec<(String, String)> {
+    /// The environment `call` runs with in `cwd`: what it is `given`, with its own in place
+    /// of the variables it names.
+    fn env_for(
+        &self,
+        given: &[(String, String)],
+        call: &ShellCall<'_>,
+        cwd: &Path,
+    ) -> Vec<(String, String)> {
         let own = call.env;
         let mut env = match call.named {
-            Some(state) => self.given().env_in(state, cwd),
-            None => self.env.clone(),
+            Some(state) => self.given(given).env_in(state, cwd),
+            None => given.to_vec(),
         };
         env.retain(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name));
         env.extend(own.iter().cloned());

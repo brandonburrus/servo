@@ -1,6 +1,6 @@
 ---
 title: TUI
-description: "The terminal built-in plugin: interactive sessions, slash commands, keybinds, and display settings."
+description: "The terminal built-in plugin: interactive sessions, their slash commands, keybinds, and display settings."
 order: 12
 ---
 
@@ -28,9 +28,9 @@ can be turned off with `tui.disabled`.
   edge. After a command's name and a space it lists what the command offers for
   its arguments, as `/resume` and `/help` do: `Tab` takes a row, and `Enter`
   sends the line as typed until you have moved to a row.
-- `@path` mentions: the text of each file you name is read when you send the
-  line and follows it to the model, inside the project folder and outside the
-  sandbox's protected paths.
+- `@path` mentions: the text of each file you name is read when the turn for the
+  line starts and follows it to the model, inside the project folder and outside
+  the sandbox's protected paths.
 - `!command`: a line you type that starts with `!` runs as a shell command
   through the session's executor between turns, without a model turn, and the
   model reads it with your next message. Its line is shown like a message of
@@ -39,10 +39,10 @@ can be turned off with `tui.disabled`.
 - Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
   turns blue, and a line starting with `!` turns the prompt outline and send
   arrow orange. A large paste placeholder is purple.
-- The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`,
-  `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`,
-  `/system-prompt`, `/inspect`, `/effort`, `/keybinds`, `/theme`, `/reload`,
-  `/plugin`, `/config`, `/changelog`, and `/quit`.
+- The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
+  `/resume`, `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
+  that act on the session, such as `/model`, come from the
+  [commands plugin](/reference/built-in-plugins/commands/).
 - The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
   for a command an entry or the `manual` mode asks about. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it
@@ -97,6 +97,25 @@ can be turned off with `tui.disabled`.
   by the `/keybinds` screen, which applies a change at once. See
   [Customize keybinds](/reference/configuration/keybinds/#customize-keybinds).
 
+## The terminal and its session
+
+The interface shows a session that runs in a process of its own. Closing the terminal, or
+[`/detach`](/reference/slash-commands/detach/), leaves that process running, and
+[`servo -r`](/reference/commands/session/#servo-session-resume-session) shows the session
+again.
+
+Several terminals can show one session. All of them can send messages, answer questions, and
+change the queue or the model, and each sees what the others did. The first answer to a
+question counts. The prompt text, the scroll position, the size, and the theme belong to each
+terminal, and a list or page that a slash command opens shows only where it was typed.
+
+When a session that no terminal shows needs you, fails, or finishes, the other open terminals
+show a line above the prompt within a few seconds:
+
+```text
+Update dependencies · Needs you: permission · servo session resume 01K3TA...
+```
+
 ## Opening a session
 
 The interface draws before the project is checked, with your theme, the prompt,
@@ -110,6 +129,10 @@ prompt.
 
 Until the session opens, the slash commands, prompt adornments, and live statuses
 are those your user config enables. The project's own arrive with the session.
+
+A long session opens at its newest messages. Older ones load as you scroll up to
+them, and `Ctrl+Home` loads and shows the first message. If older messages cannot be
+loaded, the top row of the transcript says so, and scrolling up tries again.
 
 ## While a command runs
 
@@ -127,9 +150,53 @@ A list, a question, or a page that the command opens takes the keys until it clo
 `Enter` in one is ignored for the first half second, so a key meant for the prompt
 cannot answer it, and what you were writing is back afterwards.
 
-If you leave while a command that cannot be cancelled is at work, Servo asks first,
+If you quit while a command that cannot be cancelled is at work, Servo asks first,
 gives the terminal back, and waits for the command. After a second it says what it is
 waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
+
+## Messages that wait
+
+What you send while a turn runs is listed above the prompt until the model reads
+it, two messages of each kind and a count of the rest:
+
+| Heading or label | What it holds |
+|---|---|
+| `Not sent` | Messages that still waited when the session last ended, because it was stopped or crashed. Servo never sends one by itself, and they do not count as work when you quit. |
+| `Steering Messages` | Messages for the running turn, which reads them at its next step. |
+| `Queued Messages` | Messages that each get a turn of their own, the next one first. They go out whether or not a terminal shows the session. |
+
+The list belongs to the session, so every terminal that shows it has the same one. A message
+sent with [`servo session send`](/reference/commands/session/#servo-session-send-id-message-)
+is in it too.
+
+[`Alt+Up`, `Alt+Down`, and `Ctrl+X`](/reference/configuration/keybinds/#prompt) edit
+and drop the ones that are not sent or queued. For these keys the oldest unsent
+message is the first and the newest queued message is the last.
+
+While a message is open, the edge of the prompt names it, with the number of files
+attached to it. `Enter` then does one of these:
+
+| The open message | `Enter` |
+|---|---|
+| Queued | Puts it back at the end it came from, or starts a turn when none runs. |
+| Not sent | Sends it, behind the messages that are queued. |
+| Changed to a `/` or `!` command | Runs the command in its place. The original goes to the input history. |
+| Emptied | Drops it. The original goes to the input history. |
+
+`Esc` and `Ctrl+C` put the message back as it was, and `Alt+Up` and `Alt+Down` put it
+back with your changes before they open another one. Changes that are not sent go to
+the input history. The draft you had returns each time.
+
+A message whose attached file is gone cannot be sent. It opens empty, so that
+`Enter` drops it and `Esc` keeps it.
+
+If you stop a turn that waits for the OS keychain, its message returns to the prompt
+with the ones you sent behind it, in the order you sent them. A message that a
+[hook](/docs/customize/hooks/) refuses returns too, below the reason.
+
+Files attached to an edited message return with it. The edge of the prompt counts them,
+and they go with the next message you send. `Ctrl+C` clears them with the text, and a
+`/` or `!` command leaves them in place.
 
 ## Lines that wait
 
@@ -156,7 +223,8 @@ Otherwise text returns to the prompt, ahead of what you have typed since, and ea
 was not sent, why, and where it is.
 
 When Servo cannot start, or you decline to trust the project and it quits, the held
-lines are kept in the input history. When you leave on purpose they are dropped.
+lines are kept in the input history, and so they are when you leave with `/detach`. When you
+quit they are dropped.
 
 ## Settings
 
@@ -170,6 +238,7 @@ validation rules.
 | `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, loaded skills, MCP tool calls, and the agents that were started or completed into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. A successful `agent start` counts as a started agent, and a successful `agent run` and the answer of an agent that finished count as a completed one; an agent that ended any other way stays visible. `Ctrl+O` expands one group and `Esc` closes it. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
+| `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 

@@ -29,9 +29,8 @@ use servo_agent_sdk::{
 };
 
 use crate::hash::sha256_hex;
-use crate::provider::{
-    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
-};
+use crate::provider::{EncodeError, frozen_encoders};
+use crate::session::thinking::{Recipient, ThinkingMemory};
 use crate::store::{self, SessionStore, StoreError};
 
 /// One request, re-encoded and checked against the fingerprint the log kept.
@@ -98,7 +97,7 @@ pub enum ReplayError {
     NoSuchEvent { session: SessionId, seq: u64 },
     /// The event at that `seq` is something else, and there is no body to rebuild.
     NotARequest { seq: u64, kind: String },
-    /// Replay covers only the built-in encoder, and the event names another `api`.
+    /// Replay covers only the built-in encoders, and the event names another `api`.
     NoEncoder { seq: u64, api: String },
     /// This build has no frozen encoder for the version that wrote the bytes, so
     /// it cannot recompute the recorded fingerprint.
@@ -212,7 +211,7 @@ impl fmt::Display for ReplayError {
             }
             Self::NoEncoder { seq, api } => write!(
                 f,
-                "the request at seq {seq} was encoded by {api}, and replay covers only the built-in chat_completions encoder"
+                "the request at seq {seq} was encoded by {api}, and replay covers only the encoders servo is built with"
             ),
             Self::UnsupportedEncoderVersion {
                 seq,
@@ -335,6 +334,9 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         params,
         reasoning_effort,
         cache_markers,
+        max_output_tokens,
+        cache_ttl,
+        cache_key,
         dialect,
         system_prompt_sha256,
         body_sha256,
@@ -348,20 +350,21 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         });
     };
 
-    if !crate::AVAILABLE_APIS.contains(&api.as_str()) {
+    let Some(encoders) = frozen_encoders(api) else {
         return Err(ReplayError::NoEncoder {
             seq,
             api: api.clone(),
         });
-    }
-    if !supports_version(*encoder_version) {
-        return Err(ReplayError::UnsupportedEncoderVersion {
-            seq,
-            api: api.clone(),
-            recorded: *encoder_version,
-            supported: SUPPORTED_ENCODER_VERSIONS,
-            current: ENCODER_VERSION,
-        });
+    };
+    let unsupported = |recorded| ReplayError::UnsupportedEncoderVersion {
+        seq,
+        api: api.clone(),
+        recorded,
+        supported: encoders.supported,
+        current: encoders.current,
+    };
+    if !encoders.supported.contains(encoder_version) {
+        return Err(unsupported(*encoder_version));
     }
 
     // The prompt is content-addressed, so the hash names the bytes it was stored
@@ -411,28 +414,35 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         media,
     );
     request.dialect = *dialect;
+    request.max_output_tokens = *max_output_tokens;
+    request.cache_ttl = *cache_ttl;
+    request.cache_key.clone_from(cache_key);
+    let to = Recipient {
+        api,
+        provider,
+        model,
+        encoder_version: *encoder_version,
+    };
+    ThinkingMemory::from_events(&events[..position])
+        .mark(&mut request, &to)
+        .map_err(|error| ReplayError::Unencodable {
+            seq,
+            reason: error.to_string(),
+        })?;
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
     // An endpoint that set one encodes to bytes this cannot reproduce, which the
     // fingerprint catches rather than passing off as the recorded body.
     let wire =
-        encode_body_at(*encoder_version, model, &Map::new(), &request).map_err(
-            |error| match error {
-                EncodeError::UnsupportedVersion(version) => {
-                    ReplayError::UnsupportedEncoderVersion {
-                        seq,
-                        api: api.clone(),
-                        recorded: version,
-                        supported: SUPPORTED_ENCODER_VERSIONS,
-                        current: ENCODER_VERSION,
-                    }
-                }
+        (encoders.encode_at)(*encoder_version, model, &Map::new(), &request).map_err(|error| {
+            match error {
+                EncodeError::UnsupportedVersion(version) => unsupported(version),
                 EncodeError::Encode(error) => ReplayError::Unencodable {
                     seq,
                     reason: error.to_string(),
                 },
-            },
-        )?;
+            }
+        })?;
     let recomputed_sha256 = sha256_hex(&wire.body);
     let recomputed_len = wire.body.len() as u64;
     if recomputed_sha256 != *body_sha256 || recomputed_len != *body_len {
@@ -513,7 +523,7 @@ fn attachments_of(
 ) -> Result<servo_agent_sdk::Media, ReplayError> {
     let mut media = servo_agent_sdk::Media::default();
     for message in messages {
-        let Message::User { content, .. } = message else {
+        let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
             continue;
         };
         for part in content {

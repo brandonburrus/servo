@@ -7,8 +7,8 @@ order: 20
 Servo stores each session as a directory under `$SERVO_HOME/sessions/<ulid>/`.
 The event log is the source of truth, and every other file in that directory is
 either a cache, a payload the log points at, or bookkeeping for a process that
-might still be running. This page explains what lives there, how Servo resumes
-it safely, and what happens when a process dies mid-turn.
+might still be running. This page explains what lives there, which process writes it, how
+Servo resumes it safely, and what happens when a process dies mid-turn.
 
 For the event vocabulary, see
 [Session Events](/reference/architecture/session-events/). For the full field
@@ -28,6 +28,7 @@ list, see the [Servo Events](/reference/servo-events/) and
 | `dropped` | Byte count and offset of a torn log tail until a resume records it. |
 | `reaped` | Stop verdicts reached by resume until `command.reaped` records them. A child session has its own. |
 | `unsaved` | Marks a session of `servo run --no-session` and holds the id of the run's first session. Agents' sessions have it too. |
+| `storage.json` | What was [trimmed](/reference/commands/storage/) from the session, and whether you keep it. |
 | `bin/` | Command shims rebuilt at each process start. |
 | `tmp/` | Private scratch directory exported as `TMPDIR` to `bash` commands; mode `0700`. |
 
@@ -78,12 +79,33 @@ session does not hide the others; when that log has a valid cached `meta.json`,
 the cache still lists and dates the session, and opening it reports the read
 failure.
 
+## The process of a session
+
+An interactive session runs in a process of its own, called its host. The host holds the
+session's lock, runs its turns, agents, and jobs, and listens on a socket. Every terminal that
+shows the session is a client on that socket and writes nothing to the session directory.
+[Servo Protocol](/reference/servo-protocol/#session-connection) describes what they say to
+each other.
+
+A client finds a host through its file in `$SERVO_HOME/run/hosts/`, which the host keeps
+locked. Opening a session looks there first: with a live host the client connects, and without
+one it starts a host, which takes the session's lock itself. Two terminals that open one session
+at the same moment reach the same host. The
+[Session Files](/reference/session-files/#files-of-a-running-session) reference lists the
+fields of that file.
+
+A host ends when it is told to, or when its session has had nothing to do and no terminal for 10
+minutes. A signal to stop, as at a shutdown of the computer, ends it in the same way as
+`servo session stop`. The session is then an ordinary directory, and opening it starts another
+host. `servo run` without `--detach` starts no host and holds the lock itself.
+
 ## Locks and readers
 
 A session has one writer. Resume and creation take an exclusive `flock` on
 `lock` before reading or repairing anything. While held, the lock file carries
 the holder's PID, and releasing it clears the PID. A second writer learns the
-holder's PID from `SessionLocked` and leaves the directory alone.
+holder's PID from `SessionLocked` and leaves the directory alone. A terminal meets that only
+for a session that `servo run` works in, because it joins any other through its host.
 
 A run started with
 [`--no-session`](/reference/commands/run/#run-without-keeping-a-session) is deleted
@@ -92,6 +114,10 @@ of its first session, because an agent that has ended holds no lock while the ru
 goes on. It moves each directory to `$SERVO_HOME/deleted/`, that first session's
 last, and then removes the files. After a crash, the next start finds what is left
 by the `unsaved` files and by that folder.
+
+Trimming takes a session's lock too, so it never touches one that is open. A
+session and its agents are trimmed together, and only while nobody has any of them
+open.
 
 Readers are separate from writers. `servo session ls` reads caches without a
 lock. `servo session inspect` reads committed events and blobs without a lock
@@ -119,8 +145,8 @@ those payloads separately and cites them by address.
   `reply_sha256`. Logs written by schema v1 through v3 cite a parsed-reply blob
   instead, which still reads.
 - A file attached to a message is checked and written to `blobs/<sha256>` before
-  the `user.message` that cites it commits, so a refused file leaves the log as
-  it was. A resumed session reads each file back by its hash the first time a
+  the `message.queued` or `user.message` that cites it commits, so a refused file
+  leaves the log as it was. A resumed session reads each file back by its hash the first time a
   request cites it and refuses one that no longer matches. A fork copies the
   files its kept messages cite.
 - A shell result larger than the inline limits is streamed to
@@ -196,12 +222,12 @@ anything that can fail early. The sequence is:
 5. Rebuild the system prompt, write it as a blob, and append `session.resumed`
    with the recovered event count, dropped bytes, version, and prompt reference.
    When this run changes the model or overrides the stored reasoning effort, the
-   event also carries those fields. If the resolved model does not declare the
+   event also carries those fields. If the resolved model does not support the
    stored effort, Servo appends `reasoning.changed` with no `reasoning_effort`
    to clear it.
 
    When `-m` resumes on another model, Servo restores that model's remembered
-   effort when it declares the level, recorded with `reasoning.changed` when it
+   effort when it supports the level, recorded with `reasoning.changed` when it
    differs from the stored override.
 
 6. Append `command.reaped` for each group the reconciliation stopped or could
@@ -232,9 +258,9 @@ model flag keeps the model the last run used. An explicit `-m` on
 `servo run --resume` records the new model and provider on `session.resumed`.
 
 A resume without `--effort` keeps the stored override when the model still
-declares that level; an explicit `--effort` replaces it, and an unsupported
+supports that level; an explicit `--effort` replaces it, and an unsupported
 stored override is cleared so the model's configured default applies. Resuming
-on another model applies that model's remembered effort when it declares the
+on another model applies that model's remembered effort when it supports the
 level, and otherwise its configured default. Switching models does the same
 per-model restoration or fallback.
 
@@ -287,7 +313,7 @@ synthetic events so the next model request remains valid.
 | Orphans | `run/` guards name process groups; resume stops confirmed groups and records verdicts. |
 | Resume order | Lock, reconcile orphans, read and repair log, fold and close turn, rebuild prompt and append `session.resumed`. |
 | Model on resume | Kept from the log unless an explicit `-m` overrides it. |
-| Reasoning effort on resume | Kept while the model declares the level; `--effort` replaces it, a model change applies that model's remembered level, and an unsupported override is cleared. |
+| Reasoning effort on resume | Kept while the model supports the level; `--effort` replaces it, a model change applies that model's remembered level, and an unsupported override is cleared. |
 
 ## Next
 

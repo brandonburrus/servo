@@ -10,7 +10,7 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, EditingMode, HostPort, NetworkMode, NetworkPolicy, Pricing,
+    CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode, NetworkPolicy, Pricing,
     ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
@@ -19,16 +19,19 @@ use crate::provider::reserved_headers;
 use super::TRANSPORT_HEADERS;
 use super::ToolChoice;
 use super::error::ConfigError;
+use super::facts::KnownFacts;
 use super::files::{KeyPath, LayerSource, Origins};
-use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
+use super::source::FactSource;
 use super::theme;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
-    SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
+    GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API,
+    ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
+    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API,
+    ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat, SandboxConfig,
+    SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -142,7 +145,7 @@ fn extract_providers(
             value.get("models"),
             origins,
             &field("models"),
-            name,
+            (name, &api),
             &capabilities,
         )?;
         let caching = extract_caching(
@@ -150,6 +153,14 @@ fn extract_providers(
             origins,
             &field("caching"),
             &format!("providers.{name}"),
+            &api,
+        )?;
+        let cache_ttl = extract_cache_ttl(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+            &api,
         )?;
         let cache_rates = extract_cache_rates(
             value.get("caching"),
@@ -171,6 +182,7 @@ fn extract_providers(
                 cache_rates,
                 models,
                 caching,
+                cache_ttl,
             },
         );
     }
@@ -179,12 +191,14 @@ fn extract_providers(
 
 /// Read a `caching` block: its `mode`, or nothing when the block says none, so
 /// the endpoint's setting (or the default) applies. `owner` names the provider or
-/// model the block sits under, for the message.
+/// model the block sits under, for the message. An API that has no markers to send
+/// refuses `markers`, which would otherwise read as something that is on.
 fn extract_caching(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
     owner: &str,
+    api: &str,
 ) -> Result<Option<CacheMode>, ConfigError> {
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
@@ -198,6 +212,16 @@ fn extract_caching(
             "a string",
         ));
     };
+    if matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
+        && text == CacheMode::Markers.as_str()
+    {
+        return Err(located(
+            origins,
+            &mode_path,
+            format!("{owner}.caching.mode is markers, but api {api} has no cache markers"),
+            "remove it, or use one of: prefix, none".to_owned(),
+        ));
+    }
     CacheMode::parse(text).map(Some).ok_or_else(|| {
         located(
             origins,
@@ -206,6 +230,49 @@ fn extract_caching(
             format!(
                 "use one of: {}",
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
+            ),
+        )
+    })
+}
+
+/// Read a `caching` block's `ttl`. Only an API whose cache is marked by the
+/// request takes one, so it is an error on any other: a lifetime that is never
+/// sent would read as one that is.
+fn extract_cache_ttl(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+    api: &str,
+) -> Result<Option<CacheTtl>, ConfigError> {
+    let Some(ttl) = value.and_then(|block| block.get("ttl")) else {
+        return Ok(None);
+    };
+    let ttl_path = append(path, &["ttl"]);
+    let Some(text) = ttl.as_str() else {
+        return Err(wrong_type(
+            origins,
+            &ttl_path,
+            &format!("{owner}.caching.ttl"),
+            "a string",
+        ));
+    };
+    if api != MESSAGES_API {
+        return Err(located(
+            origins,
+            &ttl_path,
+            format!("{owner}.caching.ttl is set, but api {api} has no cache lifetime"),
+            format!("remove it; only api {MESSAGES_API} takes a ttl"),
+        ));
+    }
+    CacheTtl::parse(text).map(Some).ok_or_else(|| {
+        located(
+            origins,
+            &ttl_path,
+            format!("{owner}.caching.ttl is {text}, which is not a cache lifetime"),
+            format!(
+                "use one of: {}",
+                CacheTtl::ALL.map(CacheTtl::as_str).join(", ")
             ),
         )
     })
@@ -409,7 +476,7 @@ fn extract_models(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
-    provider: &str,
+    (provider, api): (&str, &str),
     provider_capabilities: &ProviderCapabilities,
 ) -> Result<BTreeMap<String, ModelProfile>, ConfigError> {
     let Some(models) = value.and_then(Value::as_object) else {
@@ -424,6 +491,7 @@ fn extract_models(
                 origins,
                 &model_path,
                 (provider, id),
+                api,
                 provider_capabilities,
             )?;
             Ok((id.clone(), model))
@@ -436,6 +504,7 @@ fn extract_model(
     origins: &Origins,
     model_path: &KeyPath,
     (provider, id): (&str, &str),
+    api: &str,
     provider_capabilities: &ProviderCapabilities,
 ) -> Result<ModelProfile, ConfigError> {
     let owner = format!("providers.{provider}.models.{id}");
@@ -476,7 +545,8 @@ fn extract_model(
         &append(model_path, &["pricing"]),
     )?;
     let caching_path = append(model_path, &["caching"]);
-    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner, api)?;
+    let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {
         default_reasoning_effort,
@@ -485,6 +555,7 @@ fn extract_model(
         pricing,
         cache_rates,
         caching,
+        cache_ttl,
         request,
     })
 }
@@ -545,12 +616,15 @@ fn default_effort_from(
             fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
                 capabilities.efforts.as_deref()
             }
+            // Undeclared levels are for the other sources to settle, once the model is
+            // known (`ReasoningProfile::check_default`).
             let supported = capabilities
                 .and_then(|capabilities| capabilities.reasoning.as_ref())
                 .and_then(declared)
-                .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
-                .unwrap_or(&[]);
-            if !supported.contains(&effort) {
+                .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared));
+            if let Some(supported) = supported
+                && !supported.contains(&effort)
+            {
                 let hint = if supported.is_empty() {
                     REASONING_CAPABILITIES_HINT.to_owned()
                 } else {
@@ -923,46 +997,105 @@ fn refuse_undeclared_knobs(
     }
 }
 
-/// Refuse a configured knob the models.dev catalog says the model cannot take:
+/// Refuse a configured knob the model is listed as not taking, in the models.dev
+/// catalog or by its own endpoint:
 /// the tool knobs for a model without tool calling, a JSON `response_format` for
 /// one without structured output. `text` is the plain reply every model gives.
 ///
-/// A fact the catalog does not state refuses nothing, and a knob the model's
-/// `request_params` names is the person overriding the catalog, which they may.
+/// A fact nobody states refuses nothing, and a knob the model's
+/// `request_params` names is the person overriding the lists, which they may.
+/// The one exception is a JSON `response_format` on `interactions`: that API takes
+/// it together with tools on only some models, so one of the two has to say so once
+/// there is a catalog to ask.
 /// The hint names `cache`, the file `catalog` was read from: the catalog is
 /// refreshed only after a config loads, so a wrong fact would otherwise refuse
 /// every load with no way to find where it came from.
-pub(super) fn check_request_against_catalog(
+pub(super) fn check_request_against_facts(
     providers: &BTreeMap<String, ProviderConfig>,
-    catalog: &ModelCatalog,
+    facts: impl Fn(&str, &str) -> KnownFacts,
+    has_catalog: bool,
     cache: Option<&FsPath>,
     origins: &Origins,
 ) -> Result<(), ConfigError> {
     for (provider_name, provider) in providers {
         for (id, profile) in &provider.models {
-            let facts = catalog.facts(provider_name, id);
+            let facts = facts(provider_name, id);
             let declared = profile
                 .capabilities
                 .as_ref()
                 .and_then(|capabilities| capabilities.request_params.as_ref())
                 .or(provider.capabilities.request_params.as_ref());
             for knob in profile.request.configured() {
+                let schema = matches!(
+                    profile.request.response_format,
+                    Some(ResponseFormat::JsonSchema { .. })
+                );
+                // A probe asks for a schema, which says nothing about the other shapes.
+                let rejected = facts.rejected_params.contains(&knob)
+                    && (knob != RequestParam::ResponseFormat
+                        || (schema && facts.refuses_schema == Some(FactSource::Probe)));
                 let lacks = if knob.needs_tool_calling() {
-                    (facts.tool_call == Some(false)).then_some("tool calling")
+                    (facts.tool_call == Some(false))
+                        .then_some(("tool calling", FactSource::Catalog))
                 } else if knob == RequestParam::ResponseFormat
                     && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
                 {
-                    (facts.structured_output == Some(false)).then_some("structured output")
+                    facts
+                        .refuses_schema
+                        .filter(|source| *source != FactSource::Probe)
+                        .map(|source| ("structured output", source))
                 } else {
                     None
                 };
-                let Some(lacks) = lacks.filter(|_| declared.is_none_or(|set| !set.contains(&knob)))
-                else {
+                let unstated = provider.api == INTERACTIONS_API
+                    && knob == RequestParam::ResponseFormat
+                    && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
+                    && facts.structured_output().is_none()
+                    && has_catalog;
+                if (lacks.is_none() && !unstated && !rejected)
+                    || declared.is_some_and(|set| set.contains(&knob))
+                {
                     continue;
-                };
+                }
                 let token = knob.as_str();
                 let model = format!("providers.{provider_name}.models.{id}");
+                // Segments, not a dotted string: an id may hold a dot.
+                let path = ["providers", provider_name, "models", id, "request", token]
+                    .map(str::to_owned)
+                    .to_vec();
+                if rejected {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!(
+                            "{model}.request.{token} is set, but {provider_name}/{id} rejected \
+                             {token} when it was probed"
+                        ),
+                        format!(
+                            "remove {model}.request.{token}; or list it, with the model's other \
+                             request knobs, in {model}.capabilities.request_params, which \
+                             overrides the probe"
+                        ),
+                    ));
+                }
+                let Some((lacks, source)) = lacks else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!(
+                            "{model}.request.{token} is set, but only some models take it beside \
+                             tools on api {INTERACTIONS_API}, and the models.dev catalog does not \
+                             say that {provider_name}/{id} does"
+                        ),
+                        format!(
+                            "if the model takes it, list {token}, with the model's other request \
+                             knobs, in {model}.capabilities.request_params; otherwise remove \
+                             {model}.request.{token}"
+                        ),
+                    ));
+                };
                 let cached = cache
+                    .filter(|_| source == FactSource::Catalog)
                     .map(|path| {
                         format!(
                             "; or delete the cached catalog at {}, which is fetched again once a \
@@ -973,18 +1106,15 @@ pub(super) fn check_request_against_catalog(
                     .unwrap_or_default();
                 return Err(located(
                     origins,
-                    // Segments, not a dotted string: an id may hold a dot.
-                    &["providers", provider_name, "models", id, "request", token]
-                        .map(str::to_owned)
-                        .to_vec(),
+                    &path,
                     format!(
-                        "{model}.request.{token} is set, but the models.dev catalog lists \
-                         {provider_name}/{id} without {lacks}"
+                        "{model}.request.{token} is set, but {provider_name}/{id} is listed \
+                         without {lacks} in {source}"
                     ),
                     format!(
                         "remove {model}.request.{token}; or list it, with the model's other \
                          request knobs, in {model}.capabilities.request_params, which overrides \
-                         the catalog{cached}"
+                         {source}{cached}"
                     ),
                 ));
             }
@@ -1222,6 +1352,28 @@ fn extract_tui(
                         .map(|mode| mode.as_str())
                         .collect::<Vec<_>>()
                         .join(", ")
+                ),
+            )
+        })?;
+    }
+    if let Some(block) = merged
+        .get("tui")
+        .and_then(|block| block.get("notifications"))
+        && let Some(way) = string_field(
+            block,
+            "detached",
+            origins,
+            &key("tui.notifications.detached"),
+        )?
+    {
+        tui.notify_detached = NotifyDetached::parse(&way).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.notifications.detached"),
+                format!("tui.notifications.detached is {way}, which is not a way to be told"),
+                format!(
+                    "use one of: {}",
+                    NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
                 ),
             )
         })?;
@@ -1511,10 +1663,120 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
     let Some(session) = merged.get("session") else {
         return Ok(SessionConfig::default());
     };
+    let path = key("session.on_disconnect");
+    let on_disconnect = match string_field(session, "on_disconnect", origins, &path)?.as_deref() {
+        None | Some("detach") => OnDisconnect::Detach,
+        Some("finish_turn") => OnDisconnect::FinishTurn,
+        Some("stop") => OnDisconnect::Stop,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.on_disconnect is {other}, which it cannot be"),
+                "set session.on_disconnect to detach, finish_turn, or stop",
+            ));
+        }
+    };
+    let path = key("session.on_ask_detached");
+    let on_ask_detached = match string_field(session, "on_ask_detached", origins, &path)? {
+        None => OnAskDetached::default(),
+        Some(value) => OnAskDetached::parse(&value).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("session.on_ask_detached is {value:?}, which it cannot be"),
+                "set session.on_ask_detached to wait, refuse, or a time such as 10m, in s, m, or h",
+            )
+        })?,
+    };
     Ok(SessionConfig {
         auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
             .unwrap_or(SessionConfig::default().auto_title),
+        storage: extract_storage(session, origins)?,
+        on_disconnect,
+        on_ask_detached,
     })
+}
+
+fn extract_storage(session: &Value, origins: &Origins) -> Result<StorageConfig, ConfigError> {
+    let mut storage = StorageConfig::default();
+    let Some(block) = session.get("storage") else {
+        return Ok(storage);
+    };
+    let path = key("session.storage.limit");
+    match string_field(block, "limit", origins, &path)?.as_deref() {
+        None => {}
+        Some("none") => storage.limit = None,
+        Some(size) => {
+            storage.limit = Some(parse_size(size).ok_or_else(|| {
+                located(
+                    origins,
+                    &path,
+                    format!("session.storage.limit is {size:?}, which is not a size"),
+                    "write a number and a unit, such as \"16GiB\" or \"500MB\", or \"none\"",
+                )
+            })?);
+        }
+    }
+    let path = key("session.storage.over_limit");
+    storage.over_limit = match string_field(block, "over_limit", origins, &path)?.as_deref() {
+        None | Some("trim") => OverLimit::Trim,
+        Some("warn") => OverLimit::Warn,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.storage.over_limit is {other:?}, which it cannot be"),
+                "set session.storage.over_limit to trim or warn",
+            ));
+        }
+    };
+    let path = key("session.storage.trim");
+    if let Some(kinds) = block.get("trim") {
+        storage.trim = extract_strings(kinds, origins, &path)?;
+        let twice =
+            (1..storage.trim.len()).find(|&at| storage.trim[..at].contains(&storage.trim[at]));
+        if let Some(at) = twice {
+            return Err(located(
+                origins,
+                &path,
+                format!("session.storage.trim has {:?} twice", storage.trim[at]),
+                "list each kind once, in the order they should go",
+            ));
+        }
+    }
+    let path = key("session.storage.trim_after_days");
+    if let Some(days) = integer_field(block, "trim_after_days", origins, &path)? {
+        storage.trim_after_days = (days > 0).then_some(days);
+    }
+    Ok(storage)
+}
+
+/// The bytes a size such as `16GiB`, `1.5 gb`, or `100KiB` states. A number with no
+/// unit is not a size.
+fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+    let (number, unit) = text.split_at(split);
+    let unit = unit.trim_start().to_ascii_lowercase();
+    let (base, rest) = match unit.strip_suffix("ib") {
+        Some(rest) => (1024_u64, rest),
+        None => (1000, unit.strip_suffix('b')?),
+    };
+    let power = match rest {
+        "k" => 1,
+        "m" => 2,
+        "g" => 3,
+        "t" => 4,
+        _ => return None,
+    };
+    let scale = base.pow(power);
+    if let Ok(whole) = number.parse::<u64>() {
+        return whole.checked_mul(scale);
+    }
+    let number: f64 = number.parse().ok()?;
+    // Saturates, and a fraction of a byte is no byte.
+    Some((number * scale as f64) as u64)
 }
 
 fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfig, ConfigError> {

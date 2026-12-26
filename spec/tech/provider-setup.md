@@ -9,14 +9,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider setup and backup models
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, only `servo provider test` is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F103`, `F127`) · **Decisions**: [ADR-0053](../adr/0053-discover-models-and-capabilities.md), [ADR-0063](../adr/0063-provider-apis-and-thinking.md)
 
 Anyone should be able to use a model without editing a config file, and keep working when its
 provider is down. This spec covers setting a provider up, choosing a model, and switching to a
 backup. The [provider APIs](provider-apis.md) spec covers what goes over the wire.
 
-Setup is built after the provider APIs (`F9`) and model discovery (`F126`), so every preset below
+Setup builds on the provider APIs (`F9`) and model discovery (`F126`), so every preset below
 works and the model step has a list to show on the day setup ships.
 
 The owner approved the commands, flags, config keys, key bindings, and events below. A change
@@ -34,7 +34,7 @@ request.
 |---|---|---|---|
 | `openai` | `responses` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
 | `anthropic` | `messages` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` |
-| `google` | `interactions` | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| `google` | `interactions` | `https://generativelanguage.googleapis.com/v1` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
 | `xai` | `responses` | `https://api.grok.com/v1` | `XAI_API_KEY` |
 | `deepseek` | `chat_completions` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
 | `mistral` | `chat_completions` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
@@ -61,6 +61,25 @@ records that per model, and falls back to the rule above for a model the catalog
 **A decision model** such as Jev can review commands but not hold a conversation. The `typesafe`
 preset for it, and how gateways serve them, are in
 [auto permissions](auto-permissions.md#systemone).
+
+### Defaults by provider
+
+Each built-in provider brings its preferred API and a default prompt caching strategy, so that neither
+has to be known or set. Anthropic's API is `messages`, not `chat_completions`.
+
+The case that prompted it: an entry for `api.anthropic.com` with no `api` line speaks
+`chat_completions`. Requests succeed, but Claude caches nothing that way, and Servo does not say so.
+
+- **What the config says wins.** An `api` or `caching` beside `preset` replaces the default, like
+  any other key.
+- **The preferred API stands in for `api`**, so [`api_by_model`](#in-config) still goes first: a
+  glob that matches the model, then a configured `api`, then the provider's default.
+
+**Open questions**
+
+- What the caching strategy is for each provider, and whether it can depend on the model or the API.
+- Whether an entry with no `preset` gets these defaults when its `base_url` is a built-in
+  provider's, as in the case above. Until that is decided it keeps `chat_completions`.
 
 ### Local
 
@@ -114,7 +133,8 @@ is used, setup shows the host and the variable and asks for a yes. It also:
   `backup` and `backup_switch` [below](#backup-models), as `model.permissions` is
   ([auto permissions](auto-permissions.md)) and unlike the model roles a project may set: a
   repository must not be able to choose where a conversation goes during an outage.
-- A provider with no `preset` keeps working as it does today, `chat_completions` included.
+- A provider with no `preset` keeps working as it does today, `chat_completions` included, unless
+  the open question on [defaults](#defaults-by-provider) changes that.
 - A provider's catalog facts and prices are looked up by its preset's catalog name, so
   renaming `anthropic` to `work` loses nothing.
 
@@ -170,8 +190,15 @@ servo provider ls | show <name> | rm <name> | test <name> [--probe]
   another name.
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
-- `test` runs the check. `--probe` also sends the paid requests that
-  [ADR-0053](../adr/0053-discover-models-and-capabilities.md) allows, after saying how many.
+- `test` is built. It asks the endpoint for its models, saves the list, and shows what is known of each
+  model the config names and who says so. An endpoint with no list passes. It exits 1 when the endpoint
+  fails or refuses the key, and 2 for a name that is not configured or a key that is not set.
+- `test --probe` also sends the paid requests that
+  [ADR-0053](../adr/0053-discover-models-and-capabilities.md) allows, after saying how many: a plain one,
+  one for each effort level nothing settles, one with a JSON schema, and one for each configured
+  `tool_choice`, `parallel_tool_calls`, and `seed` that `request_params` does not declare. It probes the
+  default model when the provider serves it, else the only one configured there, and otherwise asks for
+  one. Each asks for at most 16 tokens of output. Images and PDFs are not probed.
 - `/provider` lists, and `/provider add|rm|test` match. A change applies to the open session at
   once.
 - From a `bash` call, only `ls` and `show` run, and neither prints more of a key than where it

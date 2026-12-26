@@ -528,6 +528,7 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         parse_args(&["session", "list", "--all"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: false,
             limit: None
         })
@@ -915,7 +916,7 @@ fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
         let mut line = vec!["run", "x"];
         line.extend(flags);
         match parse_args(&line) {
-            Ok(Command::Run(args)) => Ok(args.end_on_ask),
+            Ok(Command::Run(args)) => Ok(args.on_ask == Some(OnAsk::Fail)),
             Ok(other) => panic!("not a run: {other:?}"),
             Err(fail) => Err(fail),
         }
@@ -925,6 +926,17 @@ fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
     assert!(ends(&["--on-ask", "fail"]).unwrap());
     assert!(ends(&["--on-ask", "ask"]).is_err());
     assert!(ends(&["--on-ask"]).is_err());
+}
+
+#[test]
+fn a_question_can_only_wait_for_somebody_who_can_come() {
+    let args = ["run", "-d", "--on-ask", "wait", "x"];
+    let Command::Run(run) = parse_args(&args).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(run.on_ask, Some(OnAsk::Wait));
+    let fail = parse_args(&["run", "--on-ask", "wait", "x"]).unwrap_err();
+    assert_eq!(fail.to_string(), "--on-ask wait needs --detach");
 }
 
 #[test]
@@ -986,7 +998,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
     let command = parse_args(&["run", "--json", "-m", "local/llama", "-q", "do it"]).unwrap();
     assert_eq!(
         command,
-        Command::Run(RunArgs {
+        Command::Run(Box::new(RunArgs {
             task: Task::Text("do it".to_owned()),
             json: true,
             no_stream: false,
@@ -998,13 +1010,16 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             resume: None,
             approve: None,
             permissions: None,
-            end_on_ask: false,
+            on_ask: None,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
+            from: None,
             output_schema: None,
             limits: SpendLimits::default(),
             max_time: None,
             no_session: false,
+            name: None,
+            detach: false,
             base: None,
             fork: false,
             read_only: false,
@@ -1012,7 +1027,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             trust: false,
             allow: Vec::new(),
             deny: Vec::new(),
-        })
+        }))
     );
 }
 
@@ -1225,6 +1240,7 @@ fn inspect_request_needs_a_session_and_a_number() {
 fn a_bare_session_lists_and_ls_says_the_same() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
+        running: false,
         json: false,
         limit: None,
     });
@@ -1234,6 +1250,7 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: true,
             limit: None
         })
@@ -1242,10 +1259,35 @@ fn a_bare_session_lists_and_ls_says_the_same() {
         parse_args(&["session", "ls", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
+            running: false,
             json: true,
             limit: None
         })
     );
+}
+
+#[test]
+fn the_running_sessions_are_asked_for_with_and_without_ls() {
+    let running = |json| {
+        Command::Session(SessionArgs::Ls {
+            all: false,
+            running: true,
+            json,
+            limit: None,
+        })
+    };
+    for args in [
+        &["session", "--running"][..],
+        &["session", "ls", "--running"],
+    ] {
+        assert_eq!(parse_args(args).unwrap(), running(false), "{args:?}");
+    }
+    assert_eq!(
+        parse_args(&["session", "ls", "--running", "--json"]).unwrap(),
+        running(true)
+    );
+    let refused = parse_args(&["session", "ls", "--running=yes"]).unwrap_err();
+    assert!(refused.to_string().contains("--running"), "{refused}");
 }
 
 #[test]
@@ -1309,7 +1351,7 @@ fn resume_takes_its_id_on_the_flag() {
 
 fn run_of(argv: &[&str]) -> RunArgs {
     match parse_args(argv).unwrap() {
-        Command::Run(args) => args,
+        Command::Run(args) => *args,
         other => panic!("expected run, got {other:?}"),
     }
 }
@@ -1936,7 +1978,7 @@ fn run_help_names_every_exit_code_a_run_can_give() {
         "1 on a model or tool failure",
         "2 on a usage or config problem",
         "3 when interrupted",
-        "4 when a budget limit stopped the turn",
+        "4 when a budget or time limit stopped it",
         "6 when the answer does not fit --output-schema",
     ] {
         assert!(
@@ -1986,6 +2028,9 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
         HelpTopic::Session,
         HelpTopic::SessionLs,
         HelpTopic::SessionResume,
+        HelpTopic::SessionStop,
+        HelpTopic::SessionSend,
+        HelpTopic::SessionWait,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
         HelpTopic::SessionInspect,
@@ -2095,7 +2140,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, fork, move, rename, and inspect"
+        "the sub-commands are ls, resume, stop, send, wait, fork, move, keep, rename, and inspect"
     );
 }
 
@@ -3112,11 +3157,241 @@ fn mcp_enable_and_disable_take_a_name_and_a_scope() {
 }
 
 #[test]
-fn a_run_reads_the_further_start_options() {
-    let run = |argv: &[&str]| match parse_args(argv).unwrap() {
-        Command::Run(args) => args,
-        other => panic!("expected run, got {other:?}"),
+fn stop_takes_sessions_by_id_or_all_of_them() {
+    let stop = |ids: &[&str], all| {
+        let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+        Command::Session(SessionArgs::Stop { ids, all })
     };
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB"]).unwrap(),
+        stop(&["01AB"], false)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB", "01CD"]).unwrap(),
+        stop(&["01AB", "01CD"], false)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "--all"]).unwrap(),
+        stop(&[], true)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionStop)
+    );
+    let none = parse_args(&["session", "stop"]).unwrap_err();
+    assert_eq!(none.problem, "session stop needs the sessions to stop");
+    assert!(none.hint.contains("--all"), "{none:?}");
+    let both = parse_args(&["session", "stop", "--all", "01AB"]).unwrap_err();
+    assert!(both.problem.contains("--all"), "{both:?}");
+    // It would name every session there is.
+    let empty = parse_args(&["session", "stop", ""]).unwrap_err();
+    assert_eq!(empty.problem, "session stop needs the sessions to stop");
+}
+
+fn sent(argv: &[&str]) -> SendArgs {
+    match parse_args(&[&["session", "send"], argv].concat()).unwrap() {
+        Command::Session(SessionArgs::Send(args)) => args,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn send_takes_a_session_a_message_and_what_goes_with_it() {
+    let plain = SendArgs {
+        id: "01AB".to_owned(),
+        message: Task::Text("carry on".to_owned()),
+        steer: false,
+        attach: Vec::new(),
+        from: None,
+        wait: false,
+    };
+    assert_eq!(sent(&["01AB", "carry on"]), plain);
+    assert_eq!(
+        sent(&["01AB", "-"]),
+        SendArgs {
+            message: Task::Stdin,
+            ..plain
+        }
+    );
+    let everything = [
+        "--steer",
+        "01AB",
+        "--attach",
+        "a.png",
+        "--from=acme/app#7",
+        "see @this and /that",
+        "--attach=b.pdf",
+        "--wait",
+    ];
+    assert_eq!(
+        sent(&everything),
+        SendArgs {
+            id: "01AB".to_owned(),
+            message: Task::Text("see @this and /that".to_owned()),
+            steer: true,
+            attach: vec!["a.png".into(), "b.pdf".into()],
+            from: Some("acme/app#7".to_owned()),
+            wait: true,
+        }
+    );
+    // A message that starts with a dash.
+    assert_eq!(
+        sent(&["01AB", "--", "--no"]).message,
+        Task::Text("--no".to_owned())
+    );
+    assert_eq!(
+        parse_args(&["session", "send", "01AB", "hi", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionSend)
+    );
+}
+
+#[test]
+fn send_says_what_it_lacks_and_what_it_cannot_take() {
+    let refused = |argv: &[&str]| {
+        let fail = parse_args(&[&["session", "send"], argv].concat()).unwrap_err();
+        assert!(!fail.hint.is_empty(), "{fail:?}");
+        fail.to_string()
+    };
+    for none in [&[][..], &["01AB"], &["", "hi"]] {
+        assert_eq!(
+            refused(none),
+            "session send needs a session and a message",
+            "{none:?}"
+        );
+    }
+    assert_eq!(refused(&["01AB", "hi", "there"]), "send takes one message");
+    assert_eq!(
+        refused(&["01AB", "hi", "--attach"]),
+        "--attach takes a file"
+    );
+    assert_eq!(
+        refused(&["01AB", "hi", "--from"]),
+        "--from takes the name of where the text came from"
+    );
+    assert_eq!(
+        refused(&["01AB", "hi", "--from", "a", "--from", "b"]),
+        "text comes from one place"
+    );
+    assert!(refused(&["01AB", "hi", "--timeout", "5"]).contains("--timeout"));
+}
+
+#[test]
+fn where_text_came_from_is_named_in_a_few_plain_characters() {
+    let forty = "a".repeat(40);
+    for name in ["acme/app#7", "mail", "A-z_0.9/#:", &forty] {
+        let Command::Run(run) = parse_args(&["run", "fix it", "--from", name]).unwrap() else {
+            panic!("a run");
+        };
+        assert_eq!(run.from.as_deref(), Some(name));
+        assert_eq!(sent(&["01AB", "hi", "--from", name]).from, run.from);
+    }
+    let long = "a".repeat(41);
+    for name in ["", "two words", "a\nb", "issue]", "\u{e9}", &long] {
+        for argv in [
+            ["run", "fix it", "--from", name].as_slice(),
+            &["session", "send", "01AB", "hi", "--from", name],
+        ] {
+            let fail = parse_args(argv).unwrap_err();
+            assert!(fail.to_string().contains("at most 40"), "{fail:?}");
+            assert!(fail.hint.contains("--from"), "{fail:?}");
+        }
+    }
+    let Command::Run(run) = parse_args(&["run", "fix it"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(run.from, None);
+    assert!(help(HelpTopic::Run, Access::Human).contains("--from <name>"));
+}
+
+#[test]
+fn a_run_can_be_named_and_left_to_itself() {
+    for flag in ["-d", "--detach"] {
+        let run = run_of(&["run", flag, "--name", "Fix  it", "fix it"]);
+        assert!(run.detach);
+        assert_eq!(run.name.as_deref(), Some("Fix  it"));
+        assert_eq!(run.task, Task::Text("fix it".to_owned()));
+    }
+    let long = "a".repeat(90);
+    let resumed = run_of(&["run", "-r=01AB", "--name", &long, "go on"]);
+    assert_eq!((resumed.name, resumed.detach), (Some(long), false));
+
+    for (argv, why) in [
+        (&["--no-session", "-d"][..], "cannot be used with --detach"),
+        (
+            &["--no-session", "--name", "x"],
+            "cannot be used with --name",
+        ),
+        (&["--name", " "], "at least one character"),
+        (&["--name", "a\nb"], "control character"),
+        (&["--name"], "takes a title"),
+        (&["--name", "x", "--name", "y"], "one name"),
+    ] {
+        let fail = parse_args(&[&["run", "fix it"], argv].concat()).unwrap_err();
+        assert!(fail.to_string().contains(why), "{argv:?}: {fail:?}");
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_leave_a_run_to_itself() {
+    let detached = invoke(&["run", "-d", "x"]).unwrap();
+    assert!(Access::AgentBash.denied(&detached).is_some());
+    assert!(Access::Human.denied(&detached).is_none());
+    assert!(!help(HelpTopic::Run, Access::AgentBash).contains("--detach"));
+    let human = help(HelpTopic::Run, Access::Human);
+    assert!(human.contains("--detach") && human.contains("--name <name>"));
+}
+
+#[test]
+fn wait_takes_a_session_a_limit_and_how_to_say_it() {
+    let waits = |argv: &[&str]| match parse_args(&[&["session", "wait"], argv].concat()).unwrap() {
+        Command::Session(SessionArgs::Wait(args)) => args,
+        other => panic!("{other:?}"),
+    };
+    let plain = WaitArgs {
+        id: "01AB".to_owned(),
+        timeout: None,
+        progress: false,
+        json: false,
+    };
+    assert_eq!(waits(&["01AB"]), plain);
+    assert_eq!(
+        waits(&["--timeout", "90", "--progress", "01AB", "--json"]),
+        WaitArgs {
+            id: "01AB".to_owned(),
+            timeout: Some(std::time::Duration::from_secs(90)),
+            progress: true,
+            json: true,
+        }
+    );
+    assert_eq!(
+        parse_args(&["session", "wait", "-h"]).unwrap(),
+        Command::Help(HelpTopic::SessionWait)
+    );
+    for argv in [&[][..], &[""], &["--json"]] {
+        let fail = parse_args(&[&["session", "wait"], argv].concat()).unwrap_err();
+        assert_eq!(fail.to_string(), "session wait needs a session", "{argv:?}");
+    }
+    let fail = parse_args(&["session", "wait", "01AB", "01CD"]).unwrap_err();
+    assert_eq!(fail.to_string(), "wait takes one session");
+    for time in [
+        "0",
+        "-1",
+        "+5",
+        "1.5",
+        "30s",
+        "soon",
+        "",
+        "99999999999999999999",
+    ] {
+        let time = format!("--timeout={time}");
+        let fail = parse_args(&["session", "wait", "01AB", &time]).unwrap_err();
+        assert!(fail.to_string().contains("at least 1"), "{time}: {fail:?}");
+    }
+}
+
+#[test]
+fn a_run_reads_the_further_start_options() {
+    let run = run_of;
     let args = run(&[
         "run",
         "--read-only",
@@ -3297,6 +3572,7 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
 fn a_session_listing_takes_a_limit_of_at_least_one() {
     let limited = Command::Session(SessionArgs::Ls {
         all: false,
+        running: false,
         json: false,
         limit: Some(3),
     });
@@ -3367,4 +3643,47 @@ fn resolved_is_for_reading_config_and_not_for_changing_it() {
         assert_eq!(parse_args(&argv).unwrap(), get, "{argv:?}");
     }
     assert!(parse_args(&["config", "unset", "model", "--resolved"]).is_err());
+}
+
+#[test]
+fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
+    let trim = |args: StorageTrimArgs| Command::Storage(StorageArgs::Trim(args));
+    let parsed = |line: &str| {
+        parse_invocation(line.split_whitespace().map(OsString::from))
+            .map(|invocation| invocation.command)
+            .map_err(|fail| fail.message())
+    };
+    assert_eq!(
+        parsed("storage --json"),
+        Ok(Command::Storage(StorageArgs::Show { json: true }))
+    );
+    assert_eq!(parsed("storage trim"), Ok(trim(StorageTrimArgs::default())));
+    assert_eq!(
+        parsed("storage trim --yes --dry-run --older-than 14 outputs jobs outputs"),
+        Ok(trim(StorageTrimArgs {
+            dry_run: true,
+            yes: true,
+            older_than: Some(14),
+            session: None,
+            kinds: vec!["outputs".to_owned(), "jobs".to_owned()],
+        }))
+    );
+    assert_eq!(
+        parsed("session keep 01MAN5 --off"),
+        Ok(Command::Session(SessionArgs::Keep {
+            id: "01MAN5".to_owned(),
+            off: true,
+        }))
+    );
+    for (line, problem) in [
+        ("storage rm", "storage rm is not a sub-command"),
+        ("storage trim --older-than soon", "not a number of days"),
+        ("storage trim --session a --older-than 1", "together"),
+        ("storage trim --force", "--force"),
+        ("session keep", "takes a session id"),
+        ("session keep a b", "b"),
+    ] {
+        let refused = parsed(line).expect_err(line);
+        assert!(refused.contains(problem), "{line}: {refused}");
+    }
 }

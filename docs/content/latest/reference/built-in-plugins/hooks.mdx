@@ -80,7 +80,7 @@ observation-only event ignores a handler's decision.
 | `instructions_loaded` | Source path | Observe. Fires once per loaded instruction source. |
 | `session_start` | Source (`startup`, `resume`, `reload`) | Observe. |
 | `session_end` | Reason (`completed`, `interrupted`, `error`) | Observe. |
-| `user_message` | Redacted prompt | Block the prompt. |
+| `user_message` | Redacted prompt | Block the prompt. `source` is `user` for a message that opens a turn, `steered` for one sent into a running turn, and `outside` for text that came with [`--from`](/reference/commands/session/#servo-session-send-id-message-), whose name is in `name`. |
 | `turn_end` | Reason | Observe. |
 | `interrupt` | Source (`turn`, or `session_end` when ending the session stopped the turn) | Observe. Fires only when a running turn is interrupted. |
 | `tool_before` | Tool name | Block the call. |
@@ -100,8 +100,8 @@ observation-only event ignores a handler's decision.
 The payload is one JSON object sent on stdin to a command or as the POST body to
 an HTTP handler. It always carries `hook_event_name`, and may carry
 `session_id`, `cwd`, `root`, `branch`, and fields describing the event such as
-`tool_name`, `tool_input`, `prompt`, `reason`, `trigger`, `target`, `server`,
-`request_id`, `mode`, `message`, and `requested_schema`. The payload passes the
+`tool_name`, `tool_input`, `prompt`, `source`, `name`, `reason`, `trigger`,
+`target`, `server`, `request_id`, `mode`, `message`, and `requested_schema`. The payload passes the
 session's redaction boundary first, so session secrets are not handed to a
 handler.
 
@@ -202,8 +202,8 @@ timeout.
 An MCP server may ask the session to fill a form or confirm a URL. The client
 advertises form and URL elicitation, logs `mcp.elicitation.requested`, and
 offers the request to `mcp_elicitation` handlers. A handler that denies declines
-the server's request with source `hook`. Otherwise the owner is asked when one
-is attached; with no owner the request is declined by policy.
+the server's request with source `hook`. Otherwise the owner is asked. In a session
+without an owner, such as one of `servo run`, the request is declined by policy.
 
 Accepted form fields are limited to strings (`minLength`/`maxLength`), numbers
 and integers (`minimum`/`maximum`), booleans, and string enums, with `title`,

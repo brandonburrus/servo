@@ -37,6 +37,9 @@ A resumed session resolves project layers from the session's stored working
 directory, not from where the resume command was typed. The surface it opens
 comes from those same layers.
 
+A session that is running keeps the environment and the `-c` settings it was started with,
+whichever terminal shows it. `/reload` reads the config files again.
+
 Objects merge recursively; scalars and arrays replace the earlier value whole. A
 replacing value drops the old subtree's provenance. Errors name the file that
 supplied the offending value.
@@ -88,7 +91,7 @@ The published file describes the latest release.
 | `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, and `editing_mode` are user-only | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, and `notifications` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
@@ -96,7 +99,7 @@ The published file describes the latest release.
 | `voice` | Yes | object | `language: "en"`, `record: "toggle"`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
-| `session` | No | object | `auto_title: true` |
+| `session` | `on_disconnect` and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
@@ -105,7 +108,7 @@ The published file describes the latest release.
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
-`jobs`, `agents`, `btw`, `voice`, `tui`, `sandbox`, `context_files`, `skills`,
+`jobs`, `agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
 `mcp`, `budgeting`, and `hooks`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
@@ -176,25 +179,233 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | `chat_completions` by default, contributed by `core`. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), or [`interactions`](#the-interactions-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
-| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
+| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched, except the few that the section on each API below names. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
-| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
+| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed and `caching.ttl` how long it keeps an entry (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities`, and `request` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, and `request` (see below). |
 
 Headers config may not set: `host`, `content-length`, `connection`, and
-`transfer-encoding` for any `api`, and also `authorization`, `content-type`,
-and `accept` for `chat_completions`, which sets them itself.
+`transfer-encoding` for any `api`. A built-in API also refuses the ones it sets
+itself:
+
+- `chat_completions` and `responses`: `authorization`, `content-type`, and `accept`
+- `messages`: `x-api-key`, `anthropic-version`, `content-type`, and `accept`
+- `generate_content` and `interactions`: `x-goog-api-key`, `content-type`, and `accept`
 
 Two providers may share one encoder. No provider definitions are built in; every
 provider is defined in config or by the environment-only default. The `core`
-plugin registers the built-in `chat_completions` provider factory; other plugins
-can register more `api` factories.
+plugin registers the built-in `chat_completions`, `messages`, `responses`,
+`generate_content`, and `interactions` provider factories; other plugins can register
+more `api` factories. The built-in providers follow a
+redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
+host you did not configure.
+
+### The Messages API
+
+`"api": "messages"` speaks the Anthropic Messages API, for Claude models at
+Anthropic and at endpoints that offer the same API. `base_url` ends before
+`/messages`:
+
+```jsonc
+{
+  "providers": {
+    "anthropic": {
+      "api": "messages",
+      "base_url": "https://api.anthropic.com/v1",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high", "xhigh", "max"] }
+      }
+    }
+  }
+}
+```
+
+The same settings apply as for `chat_completions`, with these differences:
+
+- **Thinking** is on, and shown as a summary. Claude 4.5 and older models run
+  without it, because they do not take the setting Servo sends. A `thinking` object
+  in `extra_body` replaces Servo's, and `"thinking": null` sends none.
+- **Output limit**: the API requires one. It is `request.max_completion_tokens`,
+  else the smaller of the limits the provider's saved model list and the
+  [models.dev catalog](#the-modelsdev-catalog) state, else 8,192 tokens.
+- **Prompt caching** defaults to `markers`, and takes a `ttl`. See
+  [Prompt caching](#prompt-caching).
+- **Request settings**: `seed`, and `temperature`, `top_p`, or `top_k` in
+  `extra_body`, are refused, because the API does not take them. So is a
+  `response_format` of `"json_object"`; use `json_schema`.
+- **Forced tool calls**: Claude Opus and Sonnet from 5.5, and Fable and Mythos from
+  5.1, do not take a `tool_choice` of `"required"`. Servo refuses it for them when a
+  session starts or you switch to the model, and refuses the API's own `any` and
+  `tool` forms in `extra_body`. Use `"auto"`, and ask for the tool in your prompt.
+- **Reasoning effort**: an `effort` in `extra_body.output_config` is never sent, and
+  Servo warns about one at startup. Declare the levels in
+  `capabilities.reasoning.efforts` instead.
+- **Files**: images and PDFs are sent. Audio is refused.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
+
+Claude rejects its own earlier thinking when anything before it has changed, such as
+after a compaction or a `/reload` that changes the system prompt. Servo leaves that
+thinking out of later requests and keeps it in the session.
+
+### The Responses API
+
+`"api": "responses"` speaks the OpenAI Responses API, for OpenAI models and for
+endpoints that offer the same API. `base_url` ends before `/responses`:
+
+```jsonc
+{
+  "providers": {
+    "openai": {
+      "api": "responses",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      }
+    }
+  }
+}
+```
+
+Servo sends the whole conversation with every request and always sets
+`"store": false`, so it never asks the endpoint to keep one. The same settings apply
+as for `chat_completions`, with these differences:
+
+- **Thinking** goes back with later requests in the encrypted form it came in, and is
+  shown as a summary. A `reasoning` object in `extra_body` is merged with Servo's
+  `"summary": "auto"`, except for an `effort` in it, which is never sent. Servo warns
+  about one at startup; declare the levels in `capabilities.reasoning.efforts`
+  instead. `"reasoning": { "summary": null }` asks for no summary.
+  `"reasoning": null` sends no reasoning settings at all, effort included, for a model
+  that does not reason.
+- **Switching models** leaves the earlier model's thinking out of requests until you
+  switch back.
+- **Prompt caching** needs no markers, so `"mode": "markers"` and `ttl` are refused.
+  Servo sends the session's ID as `prompt_cache_key`, and a forked or child session
+  sends the key of the session it came from. A `prompt_cache_key` in `extra_body`
+  replaces it, and `null` sends none.
+- **Structured answers**: a `response_format` of `"json_schema"` is strict unless its
+  `strict` is `false`.
+- **Files**: images and PDFs are sent. Audio is refused.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing. Instructions
+  are always sent as `developer` messages.
+
+These are refused in `extra_body` and in request settings:
+
+| Setting | Why |
+|---|---|
+| `"store": true`, `previous_response_id`, `conversation`, `background` | They keep the conversation on the server. |
+| `seed`, `n` | The API does not have them. |
+| `context_management`, `logprobs`, `top_logprobs` | Servo would discard what they add to the reply. |
+
+### The Generate Content API
+
+`"api": "generate_content"` speaks Google's Generate Content API, for Gemini models at
+Google and at gateways that offer the same API. `base_url` ends before `/models`:
+
+```jsonc
+{
+  "providers": {
+    "google": {
+      "api": "generate_content",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "api_key_env": "GEMINI_API_KEY",
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      }
+    }
+  }
+}
+```
+
+Gemini models differ in the effort levels they take, so list the ones your model has.
+The same settings apply as for `chat_completions`, with these differences:
+
+- **Thinking** is asked for and shown. The effort is sent as Google's `thinkingLevel`,
+  and without one the model uses its own default. A
+  `generationConfig.thinkingConfig` object in `extra_body` is merged with what Servo
+  sends, and `null` there sends none, for a model that does not think. A
+  `thinkingLevel` in it is never sent, and Servo warns about one at startup: set the
+  effort instead.
+- **Older Gemini models** that take a token budget refuse a level. Declare no efforts
+  for them, and set `generationConfig.thinkingConfig.thinkingBudget` in `extra_body`.
+- **Output limit**: sent only when `request.max_completion_tokens` is set. Google stops
+  an answer at 65,536 tokens, and Servo reports it as cut off.
+- **Prompt caching**: Google caches the start of a request by itself. A `caching.mode`
+  of `markers` is refused, and so is `caching.ttl`.
+- **Request settings**: `parallel_tool_calls: false` is refused, because the API cannot
+  turn parallel calls off. `response_format` is sent as `responseFormat` when the host of
+  `base_url` is `googleapis.com` or a subdomain of it, and as the older
+  `responseMimeType` with `responseJsonSchema` on any other host. Google supports it
+  together with tools only on newer models. `strict_tools` sends the function calling
+  mode `VALIDATED` in place of `AUTO`, and leaves the tool schemas as they are.
+- **Extra body**: `cachedContent`, `continuationToken`, and a
+  `generationConfig.candidateCount` above 1 are refused. `"stream": false` asks for
+  whole replies. Keys that only `chat_completions` has, such as `n` and `logprobs`, are
+  not refused by Servo but sent as they are.
+- **Files**: images, PDFs, and audio are sent.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
+
+Servo sends a Gemini model's thinking back only to the same model of the same provider
+entry. After a switch it stays in the session, and goes out again when you switch back.
+
+### The Interactions API
+
+`"api": "interactions"` speaks the Google Interactions API, for Gemini models at
+Google. `base_url` ends before `/interactions`:
+
+```jsonc
+{
+  "providers": {
+    "google": {
+      "api": "interactions",
+      "base_url": "https://generativelanguage.googleapis.com/v1",
+      "api_key_env": "GEMINI_API_KEY",
+      "capabilities": {
+        // The levels your model takes. They differ from model to model.
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      }
+    }
+  }
+}
+```
+
+Servo sends the whole conversation with each request and `"store": false`, so Google
+keeps no copy of it as an interaction. Google still caches a repeated prompt. For
+Gemini 4 models it may keep that cache encrypted on disk for up to 12 hours.
+
+The same settings apply as for `chat_completions`, with these differences:
+
+- **Thinking** is shown as a summary. The model decides how much to think unless you
+  set an effort. `"generation_config": { "thinking_summaries": "none" }` in
+  `extra_body` turns the summary off.
+- **`extra_body.generation_config`** is merged field by field with the settings Servo
+  sends there, and Servo's win. A `thinking_level` there is never sent, and Servo
+  warns about one at startup. Set the level with `/effort`, `--effort`, or
+  `default_reasoning_effort`.
+- **Output limit**: `request.max_completion_tokens` counts thinking as well as the
+  answer. Unset, Servo sends none and Google's own limit applies.
+- **Prompt caching** is automatic. A `caching.mode` of `markers` and a `caching.ttl`
+  are refused.
+- **`strict_tools`** makes Google hold each call to the tool's schema.
+  `parallel_tool_calls: false` is refused, because the API has no such setting.
+- **`response_format`**: a JSON format is refused unless the
+  [models.dev catalog](#the-modelsdev-catalog) says the model supports structured
+  output, or `capabilities.request_params` names `response_format`. Before Servo has
+  fetched the catalog for the first time, it is sent. Google supports it
+  together with tools on Gemini 3 and Gemini 4 models only.
+- **Refused in `extra_body`**: `store`, `background`, `previous_interaction_id`, and
+  `continuation_token`, which need the conversation stored at Google, and
+  `temperature`, `top_p`, and `top_k`, which current models ignore or reject.
+- **Files**: images, PDFs, and audio are sent.
+- `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
 
 ### Reasoning effort
 
@@ -205,15 +416,17 @@ can register more `api` factories.
 - A model's `capabilities.reasoning.efforts` overrides the provider's even when
   the list is empty, so an empty model list disables reasoning for that model. A
   model `reasoning` object without `efforts` inherits the provider's levels.
-  With neither declared, the model supports no levels and every effort is
-  refused.
+  With neither declared, the levels come from the provider's saved model list, else
+  from the [models.dev catalog](#the-modelsdev-catalog).
+- When no source lists any levels, the level you ask for is sent and the session records
+  one `reasoning_effort` warning. If the endpoint rejects a level, that request fails and
+  the session returns to the level it had before.
 - `models.<id>.default_reasoning_effort` is the default for new sessions using
-  that model. It must be one of the model's effective declared levels or config
-  load fails with a message naming the provider, model, and supported levels. It
+  that model. It must be one of the model's levels, or Servo refuses to start on that
+  model with a message naming the provider, model, supported levels, and their source. It
   applies only when the session has no override; `--effort`/`--thinking`,
   `/effort`, and a resumed session's stored override take precedence.
-- Levels are authoritative and never sniffed. There is no top-level `reasoning`
-  root.
+- There is no top-level `reasoning` root.
 - Provider `capabilities`, provider `caching`, provider `models`, and model
   `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`
   are user-only and rejected in project files.
@@ -221,13 +434,14 @@ can register more `api` factories.
 ### Prompt caching
 
 `caching.mode` on a provider, and on a model under `models.<id>`, says how the
-endpoint's prompt cache is fed. A model's mode overrides its provider's, and the
-default is `prefix`.
+endpoint's prompt cache is fed. A model's mode overrides its provider's. The
+default is `prefix`, and `markers` for the `messages` API, which caches only what is
+marked.
 
 | Mode | What Servo sends |
 |---|---|
 | `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
-| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude behind OpenRouter or LiteLLM. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude, directly or behind OpenRouter or LiteLLM. |
 | `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
 
 ```jsonc
@@ -251,7 +465,14 @@ Markers live on the wire only. The session log records that a request was
 marked, never the markers, and `servo session inspect request` builds them
 again. Gateways differ in what they accept: the ones this was written against
 document markers on system and user text, and do not say whether a tool result
-can carry one, so `markers` is opt-in.
+can carry one, so `markers` is opt-in on `chat_completions`.
+
+`caching.ttl` is how long the `messages` API keeps what a marker wrote: `"5m"` or
+`"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour
+costs more, and the models.dev catalog lists only the five-minute price, so set
+[`caching.write_per_mtok`](#pricing) beside `"ttl": "1h"` or the costs Servo shows
+will be too low. `ttl` is refused on any other `api`, and `markers` on `responses`,
+`generate_content`, and `interactions`, which have none.
 
 LiteLLM notes that a marker on a Gemini request takes that prefix out of
 Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other
@@ -268,13 +489,12 @@ Anything else is refused at load, with the accepted names in the message.
 - A model's `capabilities.parts` replaces the provider's, even when the list is
   empty. An empty list says the model takes text only. `"text"` is always
   accepted, whether or not it is listed.
-- With nothing declared, Servo sends every kind it is given and does not guess,
-  with one exception: when the [models.dev](https://models.dev) catalog cache
-  lists the model with other inputs but not audio, Servo refuses audio for it
-  (and still sends text, images, and PDFs). A model the catalog lists with audio,
-  or does not describe, is sent audio. A declaration always overrides the
-  catalog, so listing `"audio"` in `capabilities.parts` sends recordings to a
-  model the catalog lists without it. If the endpoint then answers `400`, `415`,
+- With nothing declared, Servo sends every kind, except an image, PDF, or audio file
+  that every source listing the model's inputs leaves out. The sources are the
+  provider's saved model list and the [models.dev catalog](#the-modelsdev-catalog), and
+  the refusal names them.
+- A declaration overrides both, so listing `"audio"` in `capabilities.parts` sends
+  recordings to a model the catalog lists without it. If the endpoint then answers `400`, `415`,
   or `422` to a request that carried a file, Servo adds one `attachments` warning
   to the session that names these keys.
 - With a kind left out, `servo run --attach` refuses that kind before the
@@ -285,24 +505,21 @@ Anything else is refused at load, with the accepted names in the message.
   `[audio memo.wav omitted: model <id> does not accept audio files]`) and the
   session says so once per turn. The file stays in the log, and a switch back to
   a model that takes it sends the file again.
-- Declarations are authoritative and never sniffed from the endpoint. They are
-  user-only and rejected in project files.
+- Declarations are user-only and rejected in project files.
 
 ### Dialect and request knobs
 
 Chat Completions endpoints each implement a different subset of the API, and Servo
-sends the same bytes it always did until you say otherwise. For every setting below
-the order is the same: what you declare in `capabilities` wins, then what the
-[models.dev](https://models.dev) catalog cache lists for that model where it
-publishes a fact, then the default. Servo never probes an endpoint to find out what
-it supports, so a setting nothing speaks to is sent, and the endpoint's own error
-reaches you unchanged. A model's declaration replaces its provider's. All of these
+sends the same bytes it always did until you say otherwise. What you declare in
+`capabilities` wins, then [what the other sources say](#where-model-facts-come-from) of
+the model, then the default. A setting nothing speaks to is sent, and the endpoint's own
+error reaches you unchanged. A model's declaration replaces its provider's. All of these
 keys are user-only.
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
 | `capabilities.system_role` | `"system"`, `"developer"` | `"system"` | The role of the first message, which carries the system prompt. Newer OpenAI models want `"developer"`. |
-| `capabilities.reasoning.echo` | `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, `"none"` | the catalog's field, else see Meaning | How the reasoning a model produced is sent back with later requests. A declared value sends every thought in that shape, whichever field it arrived in. `"reasoning_details"` sends the endpoint's structured entries exactly as they arrived, and sends nothing for a reply that had none rather than building them from text. `"none"` sends no reasoning. Left undeclared, the catalog's field for the model decides. With neither, only reasoning that arrived as `reasoning_content` is sent back, under that name, and reasoning that arrived as `reasoning` is not. A boolean is refused with the four accepted strings. |
+| `capabilities.reasoning.echo` | `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, `"none"` | the catalog's field, else see Meaning | How the reasoning a model produced is sent back with later requests. A declared value sends every thought in that shape, whichever field it arrived in. `"reasoning_details"` sends the endpoint's structured entries exactly as they arrived, and sends nothing for a reply that had none rather than building them from text. `"none"` sends no reasoning. Left undeclared, the catalog's field for the model decides. With neither, only reasoning that arrived as `reasoning_content` is sent back, under that name, and reasoning that arrived as `reasoning` or came from another API is not. A boolean is refused with the four accepted strings. |
 | `capabilities.request_params` | any of `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed` | undeclared | The `request` knobs the model accepts. Undeclared refuses none on this ground; an empty list accepts none. |
 
 A reply's reasoning is read from `reasoning_content`, else `reasoning`, and
@@ -310,13 +527,15 @@ A reply's reasoning is read from `reasoning_content`, else `reasoning`, and
 
 `models.<id>.request` sets the knobs Servo sends with every request to that model.
 An absent key sends nothing, and a knob here wins over the same key in `extra_body`.
+The table gives the field on `chat_completions`; the other APIs have their own names
+and limits, described in their sections above.
 
 | Key | Values | Wire field |
 |---|---|---|
 | `tool_choice` | `"auto"`, `"none"`, `"required"` | `tool_choice` |
 | `parallel_tool_calls` | `true`, `false` | `parallel_tool_calls` |
 | `response_format` | `"text"`, `"json_object"`, or `{ "json_schema": { "name", "schema", "strict"? } }` | `response_format` |
-| `strict_tools` | `true`, `false` | `strict: true` on each tool, whose schema is rewritten so `additionalProperties` is `false`, every property is required, and an optional one also accepts `null` |
+| `strict_tools` | `true`, `false` | `strict: true` on each tool, whose schema is rewritten so `additionalProperties` is `false`, every property is required, and an optional one also accepts `null`. [`generate_content`](#the-generate-content-api) and [`interactions`](#the-interactions-api) do this differently |
 | `max_completion_tokens` | a whole number above zero | `max_completion_tokens` |
 | `seed` | a whole number | `seed` |
 
@@ -343,31 +562,39 @@ out `tool_choice: "required"`, because it refuses every call. In an ordinary
 session `"required"` goes only on the first model request of a turn, so the model
 starts the turn with a tool call; the later requests of that turn carry no
 `tool_choice`, and the turn ends when the model answers. A retry of the first
-request keeps it. `"auto"` and `"none"` go on every request. The summarizer requests of a
+request keeps it. `"auto"` and `"none"` go on every request. Some Claude models do not
+take `"required"`, and Servo [refuses it](#the-messages-api) for them. The summarizer requests of a
 [compaction](/reference/built-in-plugins/compaction/), and the request for a
 session title, are sent no `response_format`, not even one set in `extra_body`, so
 the summary and the title stay plain text.
 
 A knob is refused when the config loads, naming the key, if the model's
-`request_params` is declared without it, or if the catalog lists the model without
-tool calling (for `tool_choice`, `parallel_tool_calls`, and `strict_tools`) or
-without structured output (for a `response_format` of `"json_object"` or
-`json_schema`; `"text"` needs none). Naming a knob in
-`request_params` says the model takes it despite the catalog. The refusal also names
+`request_params` is declared without it, or if another source says the model does not
+take it:
+
+- the catalog lists the model without tool calling, for `tool_choice`,
+  `parallel_tool_calls`, and `strict_tools`;
+- the provider's saved model list or the catalog says it has no structured output and
+  neither says it has, for a `response_format` of `"json_object"` or `json_schema`;
+- it was rejected in a [probe](/reference/commands/provider/#probe-a-model).
+
+Naming a knob in `request_params` says the model takes it, whatever those sources say.
+A refusal by the catalog also names
 the cached catalog, `<servo home>/cache/models-dev.json`: the catalog is refreshed
 only after a config loads, so if it states a wrong fact, declare `request_params` or
 delete that file. A value that is not
 one of the forms above is refused with its path. Naming both `max_tokens` and
 `max_completion_tokens` in a request is refused, since the endpoint rejects it.
 
-Servo reads one text answer, so a request that would be paid for and thrown away is
-refused with an `Invalid` error and a hint instead of being sent: `n` above 1,
+Servo reads one text answer, so on `chat_completions` a request that would be paid for
+and thrown away is refused with an `Invalid` error and a hint instead of being sent: `n` above 1,
 `logprobs` set to `true`, `top_logprobs`, `modalities`, `audio`, and
 `web_search_options`. `extra_body` is checked when the session starts and at a
 model switch, before any key is read, and the merged request body is checked
 again, so a configured value cannot slip past it.
 
-The resolved role, echo shape, and strict tool schemas are recorded on `model.request` whenever any is off its default, so
+The resolved role, echo shape, strict tools, and Google's newer form of a structured
+answer are recorded on `model.request` whenever any is off its default, so
 `servo session inspect request` encodes the same bytes without reading your config
 or the catalog.
 
@@ -382,21 +609,45 @@ the model: a `/model` switch or a `/reload` measures against the new model's
 value.
 
 When it is unset, Servo uses the model's window from the
-[models.dev catalog](#the-modelsdev-catalog) if it has one cached, and a model
-the cache does not list has an unknown window. A `context_window` in config
-always wins.
+provider's saved model list or the [models.dev catalog](#the-modelsdev-catalog), the
+smaller one when both state it. A model neither lists has an unknown window. A
+`context_window` in config always wins.
+
+### Where model facts come from
+
+What your config leaves out, Servo looks up in up to three places. A declaration in your
+config always wins over them.
+
+- The provider's saved model list, which
+  [`servo provider test`](/reference/commands/provider/) asks for and keeps in
+  `<servo home>/cache/models/`. No other command asks for it. The file name and contents
+  never hold your key.
+- What the model rejected when you ran that command with `--probe`, kept beside the list.
+- The [models.dev catalog](#the-modelsdev-catalog).
+
+| Value | Rule when the sources differ |
+|---|---|
+| Context window, output limit | The smaller one. |
+| Reasoning effort levels | The provider's list when it states them, else the catalog's without those a probe saw rejected. |
+| Image, PDF, and audio input | Sent, unless every source that lists the model's inputs leaves the kind out. |
+| Structured output | One source that says yes is enough. |
+| Tool calling, reasoning field, price | The catalog alone. |
+
+A saved list keeps counting until you run the command again. A session reads it when it
+starts, when you switch models, and on `/reload`.
 
 ### The models.dev catalog
 
 The [models.dev](https://models.dev) catalog is where Servo reads a model's
 context window when `context_window` is unset, its price when no `pricing`
-states one, and the facts behind a [dialect key](#dialect-and-request-knobs) or
+states one, its output limit on the [`messages` API](#the-messages-api), and the facts behind a
+[dialect key](#dialect-and-request-knobs), `capabilities.reasoning.efforts`, or
 `capabilities.parts` that you leave undeclared. A background task refreshes a
 cache of it at most once a day into `<servo home>/cache/models-dev.json`.
 
 It runs unless your config states everything the catalog would supply for the
 default model: `context_window`, `pricing`, `capabilities.reasoning.echo`,
-`capabilities.parts`, and, for a `request` knob a catalog fact could refuse, a
+`capabilities.reasoning.efforts`, `capabilities.parts`, and, for a `request` knob a catalog fact could refuse, a
 `request_params` that names it. A value the cache already supplies is refreshed
 once it goes stale. A catalog that cannot be reached is also tried once a day
 and not by every session. The task never delays or fails a turn, and what it
@@ -407,9 +658,8 @@ Some runs do wait for the catalog before they start: one with
 [`--output-schema`](/reference/commands/run/#get-the-answer-as-json) whose model is not
 known to support it, and one with `--max-cost` whose model has no known price.
 
-A cache written before prices or capability facts were cached lacks them, so it
-counts as stale and the next refresh, within the same once-a-day bound, replaces
-it. Offline, the last cache is used, and a model the cache does not list has an
+A cache that an older Servo wrote can lack prices or some capability facts, so it
+counts as stale, and the first session after an update replaces it. Offline, the last cache is used, and a model the cache does not list has an
 unknown window and no known price. Set `SERVO_MODELS_DEV_URL` to another catalog
 URL, or empty to turn the fetch off.
 
@@ -794,17 +1044,45 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
 | `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `notifications.detached` | Yes | `system` \| `off` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none. | next session |
 | `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
 | `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
 
 {/* /config */}
 
-`bash_verbosity`, `transcript_verbosity`, `submit_while_running`, and
-`editing_mode` are `tui` config read by core, accepted even in a build without the TUI plugin linked.
+`bash_verbosity`, `transcript_verbosity`, `submit_while_running`, `editing_mode`,
+and `notifications` are `tui` config read by core, accepted even in a build
+without the TUI plugin linked.
 `disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
 plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
 naming the key. [Vim editing](/reference/configuration/keybinds/#vim-editing)
 lists what `"editing_mode": "vim"` adds.
+
+### Notifications
+
+`notifications.detached` is `system`, the default, or `off`, and is user-only. A session that
+no terminal shows then tells you through a notification of the system: with `osascript` on
+macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop.
+
+```jsonc title="~/.servo/config.json"
+{ "tui": { "notifications": { "detached": "off" } } }
+```
+
+The title is that of the session, or `Servo` when it has none. The text is one of these lines,
+and never quotes the conversation:
+
+| Line | When |
+|---|---|
+| `Needs you: permission` | A command waits for your permission. |
+| `Needs you: question` | The model asks you something. |
+| `Needs you: keychain` | The OS keychain waits to be unlocked. |
+| `Stopped: error` | A turn failed, or a limit or a failed hook stopped it. |
+| `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
+
+Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
+which names what needs you if anything does. Other open Servo terminals show a line about the
+session with either value.
 
 ## `theme`
 
@@ -871,6 +1149,12 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
 | `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
+| `storage.limit` | Yes | string | `"16GiB"` | The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024). | restart |
+| `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes nothing by itself, whatever its age, and says when the total is over. | restart |
+| `storage.trim` | Yes | array of strings | `["checkpoints", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
+| `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
+| `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
+| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
 
 {/* /config */}
 
@@ -881,6 +1165,35 @@ without a warning. A resumed or forked session is not titled again, and a name
 you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
 a generated one. A summarizer on a different provider than the default model is
 reached at that provider's own endpoint and key.
+
+Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
+user-only, so a project cannot decide it for you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "on_disconnect": "detach",
+    "on_ask_detached": "1h"
+  }
+}
+```
+
+- `on_disconnect` is for a terminal that is lost: its window is closed, its connection drops,
+  or it is killed. It counts only when no other terminal shows the session, and does not apply
+  to `/detach` or `/quit`.
+- `on_ask_detached` is for a question that comes up, or is still open, while no terminal shows
+  the session: a command that needs permission, a rerun the sandbox made necessary, or a
+  question of the model, one of its agents, or an MCP server. `wait` is the default and has no
+  limit. `refuse` answers no at once, also to a question that is open when the last terminal
+  leaves.
+
+  A time such as `90s`, `30m`, or `1h` waits that long and then refuses. It runs from when the
+  last terminal left, or from the question if that came later, and stops when a terminal shows
+  the session. The model is told that nobody is there to answer.
+
+`servo session send` and `servo session wait` do not count as a terminal for either key. In a
+detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run) overrides
+`on_ask_detached`.
 
 ## `trust`
 
@@ -1335,6 +1648,7 @@ left out below except where shown for the host-owned keys they still accept.
     "transcript_verbosity": "condensed",
     "submit_while_running": "steer",
     "editing_mode": "default",
+    "notifications": { "detached": "system" },
     "disabled": false,
     "hook_timeout_s": 5
   },
@@ -1351,7 +1665,9 @@ left out below except where shown for the host-owned keys they still accept.
   },
 
   "session": {
-    "auto_title": true
+    "auto_title": true,
+    "on_disconnect": "detach",
+    "on_ask_detached": "wait"
   },
 
   "experimental": {},

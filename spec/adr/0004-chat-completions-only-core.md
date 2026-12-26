@@ -9,7 +9,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 
 # ADR-0004: OpenAI-compatible Chat Completions is the only provider in core
 
-**Status**: Accepted
+**Status**: Superseded by [ADR-0089](0089-provider-apis-are-built-into-core.md)
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
 **Amended by**: [ADR-0063](0063-provider-apis-and-thinking.md)

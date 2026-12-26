@@ -87,15 +87,16 @@ To undo file changes from a git checkout, run `/undo`. See
 ## Exit and come back
 
 Leave the terminal interface with `/quit` or `Ctrl+C`. Servo saves the session
-as it goes. If something is still running, Servo asks whether to stop it first.
+as it goes. If it is still working, Servo asks whether to stop it or let it go on
+without you. Closing the window [lets it go on](/docs/use/detach/) too.
 
-From any folder of the same project, reopen the most recent session:
+From any folder of the same project, go back to the session:
 
 ```sh
 servo -r
 ```
 
-Servo loads the conversation and continues from your next message. List your
+You see the conversation where it stands now and continue from there. List your
 sessions in this project with `servo session ls`.
 
 ## Next

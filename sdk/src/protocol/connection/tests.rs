@@ -4,14 +4,23 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::protocol::{
-    CommittedPayload, Event, PickItem, QueuedInput, ToolDefinition, TransientPayload,
+    CommittedPayload, Event, PermissionAccess, PermissionPattern, PermissionVerdict, PickItem,
+    QueuedInput, SpendLimits, ToolDefinition, TransientPayload,
 };
-use crate::{PagePart, PageRow, Role, StoredSession};
+use crate::{
+    AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
+    PermissionModeSource, ProjectMode, Role, StoredSession,
+};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
     assert_eq!(serde_json::to_value(value).unwrap(), wire);
     assert_eq!(&serde_json::from_value::<T>(wire).unwrap(), value);
+}
+
+/// The one name a text has, at `name`.
+fn one(name: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+    vec![name]
 }
 
 /// Asserts that a call with nothing optional set is written as `wire`.
@@ -36,13 +45,15 @@ fn the_greeting_is_pinned() {
             Running::default()
                 .with_turn(true)
                 .with_queued(2)
-                .with_jobs(1),
+                .with_jobs(1)
+                .with_agents(3)
+                .with_slash(1),
         ),
         json!({
             "protocol": 1,
             "version": "0.12.0",
             "session_id": "s",
-            "running": {"turn": true, "queued": 2, "jobs": 1},
+            "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},
         }),
     );
     called(&Stop {}, "stop", json!({}));
@@ -66,13 +77,51 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&History::new(40), "history", json!({"before": 40}));
     called(&SendInput::new("hi"), "send", json!({"text": "hi"}));
     called(
+        &SendInput::new("hi").with_front(true),
+        "send",
+        json!({"text": "hi", "front": true}),
+    );
+    called(
         &SteerInput::new("hi").with_attachments(vec![AttachmentId::new("file_1")]),
         "steer",
         json!({"text": "hi", "attachments": ["file_1"]}),
     );
+    let named = json!({"text": "see @a.rs", "expand": [{"start": 4, "end": 9}]});
+    let expand = one(4..9);
+    called(
+        &SendInput::new("see @a.rs").with_expand(expand.clone()),
+        "send",
+        named.clone(),
+    );
+    called(
+        &SteerInput::new("see @a.rs").with_expand(expand),
+        "steer",
+        named,
+    );
+    let from = json!({"text": "it crashes", "from": "acme/app#7"});
+    called(
+        &SendInput::new("it crashes").with_from(Some("acme/app#7".to_owned())),
+        "send",
+        from.clone(),
+    );
+    called(
+        &SteerInput::new("it crashes").with_from(Some("acme/app#7".to_owned())),
+        "steer",
+        from,
+    );
     called(
         &TakeQueued::new(QueueId::new("queue_1")),
         "queue.take",
+        json!({"queue_id": "queue_1"}),
+    );
+    called(
+        &DropQueued::new(QueueId::new("queue_1")),
+        "queue.drop",
+        json!({"queue_id": "queue_1"}),
+    );
+    called(
+        &SendUnsent::new(QueueId::new("queue_1")),
+        "queue.send",
         json!({"queue_id": "queue_1"}),
     );
     called(
@@ -84,6 +133,188 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
     called(&Reload {}, "reload", json!({}));
     called(&Leave {}, "leave", json!({}));
+}
+
+#[test]
+fn where_a_session_goes_on_is_asked_and_told() {
+    called(&Place::default(), "place", json!({}));
+    called(
+        &Place::default().with_from(Some(SessionId::new("one"))),
+        "place",
+        json!({"from": "one"}),
+    );
+    shaped(&Settled::default(), json!({}));
+    shaped(
+        &Settled::default().with_note(Some("there is no commit yet".to_owned())),
+        json!({"note": "there is no commit yet"}),
+    );
+    shaped(
+        &Settled::default().with_moved(Some(Moved::new(SessionId::new("two")))),
+        json!({"moved": {"session_id": "two"}}),
+    );
+    let moved = Moved::new(SessionId::new("two"))
+        .with_cwd(Some("/trees/two".into()))
+        .with_warnings(vec![Warning::new("it is not trusted", "trust it")]);
+    shaped(
+        &Settled::default()
+            .with_note(Some("in a worktree".to_owned()))
+            .with_moved(Some(moved)),
+        json!({"note": "in a worktree", "moved": {
+            "session_id": "two", "cwd": "/trees/two",
+            "warnings": [{"message": "it is not trusted", "hint": "trust it"}],
+        }}),
+    );
+}
+
+#[test]
+fn what_a_person_types_is_completed_by_its_kind() {
+    called(
+        &Complete::file("src/m"),
+        "complete",
+        json!({"kind": "file", "typed": "src/m"}),
+    );
+    called(
+        &Complete::arguments("model", "openai/"),
+        "complete",
+        json!({"kind": "arguments", "command": "model", "typed": "openai/"}),
+    );
+    shaped(&Completions::default(), json!({}));
+    let rows = vec![
+        Completion::new("src/main.rs", ""),
+        Completion::new("high", "Thinks longer").with_label("High"),
+    ];
+    shaped(
+        &Completions::new(rows).with_reading(true),
+        json!({
+            "rows": [
+                {"value": "src/main.rs"},
+                {"value": "high", "label": "High", "detail": "Thinks longer"},
+            ],
+            "reading": true,
+        }),
+    );
+    let unknown = json!({"kind": "weather", "typed": "su"});
+    serde_json::from_value::<Complete>(unknown).expect_err("there is no such kind");
+}
+
+/// It is typed into again, so its names have to be where they were.
+#[test]
+fn a_message_that_was_taken_back_names_what_it_named() {
+    shaped(&Taken::new("hi", Vec::new()), json!({"text": "hi"}));
+    shaped(
+        &Taken::new("see @a.rs", Vec::new()).with_expand(one(4..9)),
+        json!({"text": "see @a.rs", "expand": [{"start": 4, "end": 9}]}),
+    );
+}
+
+#[test]
+fn a_call_about_an_agent_is_the_sessions_with_the_agent_named() {
+    let about = |wire: Value| {
+        let mut wire = wire;
+        wire["agent"] = json!("3.1");
+        wire
+    };
+    called(
+        &ForAgent::new("3.1", Open::default().with_after(Some(7))),
+        "open",
+        about(json!({"after": 7})),
+    );
+    called(
+        &ForAgent::new("3.1", History::new(40)),
+        "history",
+        about(json!({"before": 40})),
+    );
+    called(
+        &ForAgent::new("3.1", SendInput::new("hi")),
+        "send",
+        about(json!({"text": "hi"})),
+    );
+    called(
+        &ForAgent::new("3.1", SteerInput::new("hi")),
+        "steer",
+        about(json!({"text": "hi"})),
+    );
+    called(
+        &ForAgent::new("3.1", Interrupt::default()),
+        "interrupt",
+        about(json!({"jobs": false})),
+    );
+    for (sent, wire) in [
+        (AgentSent::Queued, "queued"),
+        (AgentSent::Delivered, "delivered"),
+        (AgentSent::Continued, "continued"),
+    ] {
+        shaped(&AgentTold::new(sent), json!({"delivery": wire}));
+    }
+    assert!(serde_json::from_value::<ForAgent<Open>>(json!({"limit": 3})).is_err());
+}
+
+#[test]
+fn an_agents_event_is_the_sessions_with_the_agent_named() {
+    let item = StreamItem::Lagged { dropped: 3 };
+    let wire = json!({"agent": "2", "type": "lagged", "dropped": 3});
+    let told = ForAgent::new("2", item);
+    assert_eq!(<ForAgent<StreamItem> as Tell>::METHOD, "event");
+    assert_eq!(serde_json::to_value(&told).unwrap(), wire);
+    let read: ForAgent<StreamItem> = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.agent, "2");
+    assert!(matches!(read.call, StreamItem::Lagged { dropped: 3 }));
+
+    assert_eq!(AgentClosed::METHOD, "agent.closed");
+    shaped(&AgentClosed::new("2"), json!({"agent": "2"}));
+}
+
+#[test]
+fn a_state_lists_the_agents_and_how_busy_they_are() {
+    let plain = AgentInfo::new("1", "agent", "look", AgentState::Queued);
+    let whole = AgentInfo::new("1.2", "scout", "find it", AgentState::Failed)
+        .with_reason(Some("the model is out".to_owned()))
+        .with_definition(Some("explorer".to_owned()))
+        .with_session_id(Some(SessionId::new("s")))
+        .with_depth(2)
+        .with_model(Some("p/m".to_owned()))
+        .with_effort(Some("high".parse().unwrap()))
+        .with_requests(4)
+        .with_tokens(900)
+        .with_cost_micros(Some(12))
+        .with_limits(SpendLimits {
+            requests: Some(9),
+            ..SpendLimits::default()
+        })
+        .with_started_at_ms(5)
+        .with_ended_at_ms(Some(6))
+        .with_activity(Some("ls".to_owned()))
+        .with_read_only(true)
+        .with_enforced(false)
+        .with_branch(Some("agents/find-it".to_owned()));
+    let agents = AgentsState::new(AgentLoad::new(2, 1), vec![plain, whole]);
+    let state = State::default().with_agents(Some(agents.clone()));
+    shaped(
+        &state,
+        json!({"agents": {
+            "load": {"running": 2, "queued": 1},
+            "list": [
+                {
+                    "id": "1", "label": "agent", "state": "queued", "task": "look",
+                    "depth": 1, "requests": 0, "tokens": 0, "started_at_ms": 0,
+                    "read_only": false, "enforced": true,
+                },
+                {
+                    "id": "1.2", "label": "scout", "state": "failed",
+                    "reason": "the model is out", "task": "find it",
+                    "definition": "explorer", "session_id": "s", "depth": 2,
+                    "model": "p/m", "effort": "high", "requests": 4, "tokens": 900,
+                    "cost_micros": 12, "limits": {"requests": 9}, "started_at_ms": 5,
+                    "ended_at_ms": 6, "activity": "ls", "read_only": true,
+                    "enforced": false, "branch": "agents/find-it",
+                },
+            ],
+        }}),
+    );
+    assert_eq!(state.changes_since(&state), None);
+    let mut told = State::default();
+    told.merge(state);
+    assert_eq!(told.agents, Some(agents));
 }
 
 #[test]
@@ -100,6 +331,50 @@ fn set_names_the_one_thing_it_changes() {
     );
     called(&Set::Effort(None), "set", json!({"effort": null}));
     called(&Set::Name("n".to_owned()), "set", json!({"name": "n"}));
+    called(
+        &Set::Mode(PermissionMode::Manual),
+        "set",
+        json!({"mode": "manual"}),
+    );
+}
+
+#[test]
+fn a_state_says_what_decides_the_commands() {
+    let report = PermissionReport {
+        mode: PermissionMode::Manual,
+        mode_source: PermissionModeSource::Config("~/.servo/config.json".to_owned()),
+        project_mode: Some(ProjectMode::new(
+            PermissionMode::Manual,
+            ".servo/config.json",
+        )),
+        entries: vec![PermissionEntry::new(
+            PermissionPattern::command("git push"),
+            PermissionVerdict::Ask,
+            Some("-c".to_owned()),
+        )],
+        answers: vec![PermissionPattern::file("a.txt", PermissionAccess::Read)],
+        read_only_commands: vec!["ls".to_owned()],
+        files_enforced: true,
+    };
+    shaped(
+        &State::default().with_permissions(Some(report)),
+        json!({"permissions": {
+            "mode": "manual",
+            "mode_source": {"config": "~/.servo/config.json"},
+            "project_mode": {"mode": "manual", "file": ".servo/config.json"},
+            "entries": [{
+                "pattern": {"kind": "command", "pattern": "git push"},
+                "verdict": "ask", "source": "-c",
+            }],
+            "answers": [{"kind": "file", "pattern": "a.txt", "access": "read"}],
+            "read_only_commands": ["ls"],
+            "files_enforced": true,
+        }}),
+    );
+    shaped(
+        &State::default().with_permissions(Some(PermissionReport::default())),
+        json!({"permissions": {"mode": "all", "mode_source": "default", "files_enforced": false}}),
+    );
 }
 
 #[test]
@@ -128,6 +403,30 @@ fn an_answer_names_the_request_it_is_for() {
         "answer",
         json!({"question_id": "q_1", "reply": "declined"}),
     );
+    let globs = vec![PermissionPattern::command("git push")];
+    let wire = json!([{"kind": "command", "pattern": "git push"}]);
+    for (answer, wire) in [
+        (PermissionAnswer::Once, json!("once")),
+        (
+            PermissionAnswer::Session(globs.clone()),
+            json!({"session": wire}),
+        ),
+        (PermissionAnswer::Always(globs), json!({"always": wire})),
+        (PermissionAnswer::deny(None), json!({"deny": {}})),
+        (
+            PermissionAnswer::deny(Some("not today".to_owned())),
+            json!({"deny": {"reason": "not today"}}),
+        ),
+    ] {
+        called(
+            &Answer::Permission {
+                permission_id: PermissionId::new("perm_1"),
+                answer,
+            },
+            "answer",
+            json!({"permission_id": "perm_1", "answer": wire}),
+        );
+    }
     assert!(
         serde_json::from_value::<Answer>(json!({"decision": "allow_once"})).is_err(),
         "an answer to nothing in particular is not an answer"
@@ -153,6 +452,11 @@ fn slash_commands_and_what_they_show_have_their_shapes() {
     );
     called(&CloseAside::new(2), "aside.close", json!({"aside_id": 2}));
     shaped(&Print::new("hi"), json!({"text": "hi"}));
+    assert_eq!(Progress::METHOD, "ui.progress");
+    shaped(
+        &Progress::new(NoticeKind::Compaction, "Compaction is running..."),
+        json!({"notice": "compaction", "text": "Compaction is running..."}),
+    );
     shaped(
         &Aside::new(2, "btw"),
         json!({"aside_id": 2, "title": "btw"}),
@@ -279,8 +583,9 @@ fn a_moment_is_made_of_events_a_client_already_reads() {
         call_id: CallId::new("call_1"),
         data: "so far".to_owned(),
     });
-    let queued = QueuedInput::new(QueueId::new("queue_1"), TurnId::new("turn_2"), "next")
-        .with_attachments(vec!["a.png".to_owned()]);
+    let queued = QueuedInput::new(QueueId::new("queue_1"), TurnId::new("turn_2"), "next @a")
+        .with_attachments(vec!["a.png".to_owned()])
+        .with_expand(one(5..7));
     shaped(
         &Moment::new(HistoryPage::new(vec![started], true), 3)
             .with_live(vec![output])
@@ -296,10 +601,26 @@ fn a_moment_is_made_of_events_a_client_already_reads() {
             "live": [{"type": "tool.output", "call_id": "call_1", "data": "so far"}],
             "waiting": [],
             "queue": [{
-                "id": "queue_1", "turn_id": "turn_2", "steering": false, "text": "next",
-                "attachments": ["a.png"],
+                "id": "queue_1", "turn_id": "turn_2", "steering": false, "text": "next @a",
+                "attachments": ["a.png"], "expand": [{"start": 5, "end": 7}],
             }],
             "position": 3,
+        }),
+    );
+}
+
+#[test]
+fn a_state_says_since_when_a_turn_runs_and_who_looks_on() {
+    shaped(
+        &State::default()
+            .with_activity(Some(
+                ActivityState::new(Phase::Working, None)
+                    .with_turn_started_at_ms(Some(1_767_225_600_000)),
+            ))
+            .with_surfaces(Some(2)),
+        json!({
+            "activity": {"phase": "working", "turn_started_at_ms": 1_767_225_600_000_u64},
+            "surfaces": 2,
         }),
     );
 }

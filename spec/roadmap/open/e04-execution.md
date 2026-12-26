@@ -27,9 +27,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S560** — Refuse a flagged command with the reason, and ask the owner when it comes again, when its kind is flagged again, or after three in a row or ten in total, counted from the owner's last message.
   - [ ] **S561** — Run plain project edits without a review when the sandbox is on and checkpoints confirm they can undo them, keeping the restore point from the owner's latest message.
   - [ ] **S562** — Choose the reviewer with `model.permissions`, then `model.decision`, then `model.default`, from the owner's config only, and take a policy in plain words that a project can only tighten.
-  - [ ] **S520** — Let a decision model such as Jev fill `model.permissions` or `model.decision` through a `systemone` provider plugin, with a cutoff for each model.
+  - [ ] **S520** — Let a decision model such as Jev fill `model.permissions` or `model.decision` through the built-in `systemone` API, with a cutoff for each model.
 - [ ] **F166 — Local servers in the sandbox** (M17) (P2) ([ADR-0087](../../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), [spec](../../tech/executors.md#listening-on-this-computer))
   - [ ] **S750** — Let a job listen on the ports that it names and the owner allows, and end it when others could reach it.
   - [ ] **S751** — Let commands connect to the local ports that the owner lists in config, and never to Servo's own.
 - [ ] **F129 — Security hardening** (M13) (P2) (after `F38`, `F54`, `F9`)
-  - [ ] **S534** — Review the permission check, subagents, and provider plugins as attack surfaces, and fix or record every finding.
+  - [ ] **S534** — Review the permission check, subagents, and providers as attack surfaces, and fix or record every finding.
