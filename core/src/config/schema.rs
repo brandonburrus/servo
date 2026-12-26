@@ -904,6 +904,19 @@ const SESSION: Node = Node::Object(&[
                 Node::String,
             ),
             entry(
+                "session_limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""1GiB""#),
+                    "The most that one session and its agents may take of what `trim` can \
+                     name, also while the session is open, or `none`. Over it, the oldest \
+                     checkpoints go first, then the saved output and job logs of agents that \
+                     have ended.",
+                ),
+                Node::String,
+            ),
+            entry(
                 "over_limit",
                 UserOnly,
                 Restart,

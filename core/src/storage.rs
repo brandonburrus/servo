@@ -10,6 +10,7 @@
 mod index;
 mod kinds;
 mod record;
+mod room;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -30,6 +31,7 @@ pub use kinds::{Kinds, space};
 pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
 use kinds::{empty_temporary, temporary};
 pub(crate) use record::Record;
+pub use room::Room;
 
 /// How long after a pass the next one is due.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);

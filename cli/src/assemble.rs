@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use servo_agent_core::storage::Room;
 use servo_agent_core::{
     ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter, Endpoint,
     FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir, OpenSession,
@@ -1051,6 +1052,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         }
         _ => place.tree.limit_run(&open.meta().id, limits.into()),
     }
+    place.tree.set_room(Room::new(
+        store.clone(),
+        crate::storage::kinds()?,
+        prepared.config.session.storage.clone(),
+        open.meta().id.clone(),
+    ));
     let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an

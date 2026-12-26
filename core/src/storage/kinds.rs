@@ -191,6 +191,25 @@ impl Kinds {
             .chain(SERIES.iter().map(|series| series.name))
     }
 
+    /// The kinds that plugins declare.
+    pub(super) fn plugin_kinds(&self) -> impl Iterator<Item = &str> {
+        self.declared.iter().map(|(name, _)| name.as_str())
+    }
+
+    /// The kinds that `plugin` declares.
+    pub(super) fn of_plugin(&self, plugin: &str) -> impl Iterator<Item = &str> {
+        let own = Path::new(PLUGIN_STATE_DIR).join(plugin);
+        self.declared
+            .iter()
+            .filter(move |(_, paths)| paths.iter().any(|path| path.starts_with(&own)))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Whether `name` is something the host itself saves.
+    pub(super) fn is_hosts(name: &str) -> bool {
+        series(name).is_some()
+    }
+
     /// Whether there is a kind called `name`.
     #[must_use]
     pub fn has(&self, name: &str) -> bool {

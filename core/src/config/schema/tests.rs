@@ -1180,6 +1180,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("session.auto_title", json!(true), Project, NextSession),
         ("session.storage", json!({}), UserOnly("session.storage"), Restart),
         ("session.storage.limit", json!("1GiB"), UserOnly("session.storage"), Restart),
+        ("session.storage.session_limit", json!("1GiB"), UserOnly("session.storage"), Restart),
         ("session.storage.over_limit", json!("warn"), UserOnly("session.storage"), Restart),
         ("session.storage.trim", json!([]), UserOnly("session.storage"), Restart),
         ("session.storage.trim_after_days", json!(1), UserOnly("session.storage"), Restart),
