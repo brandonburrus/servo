@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use servo_agent_core::{
     Endpoint, KeySource, ModelListing, NewProvider, PluginSet, Preset, ProviderCheck,
-    ProviderConfig, RuntimeSelection, Sources, read_user_config,
+    ProviderConfig, RuntimeSelection, SYSTEMONE_API, Sources, read_user_config,
 };
 use servo_agent_sdk::{Error, ErrorKind, ProviderFactory, SecretStore, SecretValue};
 
@@ -88,6 +88,15 @@ pub(crate) fn variables_set<'p>(
         .collect()
 }
 
+/// Whether `model` is a decision model of this provider, which only answers questions.
+pub(crate) fn decides(provider: &NewProvider, model: &str) -> bool {
+    let by_default = || provider.preset.is_some_and(|preset| preset.decides(model));
+    provider
+        .api
+        .as_deref()
+        .map_or_else(by_default, |api| api == SYSTEMONE_API)
+}
+
 /// Refuse what could not be added, before anyone is asked for a key or a provider for
 /// its models. The answer is where the provider will be asked.
 pub(crate) fn refuse(
@@ -103,9 +112,17 @@ pub(crate) fn refuse(
             "choose another name with --name, or remove that one with servo provider rm",
         ));
     }
+    let default = provider.model.as_deref().filter(|_| provider.default);
+    if let Some(model) = default.filter(|model| decides(provider, model)) {
+        return Err(Fail::new(
+            format!("{model} is a decision model, which cannot hold a conversation"),
+            "leave out --default, and set model.permissions to have it review commands",
+        ));
+    }
     let endpoint = provider.endpoint()?;
     let factories = factories(plugins);
-    if !factories.contains_key(&endpoint.api) {
+    // Nothing converses over the API of decision models, and core asks it itself.
+    if !factories.contains_key(&endpoint.api) && endpoint.api != SYSTEMONE_API {
         let known: Vec<&str> = factories.keys().map(String::as_str).collect();
         return Err(Fail::new(
             format!("no enabled plugin implements the api {}", endpoint.api),

@@ -954,7 +954,10 @@ impl ConfiguredProviders {
             .config
             .provider_endpoint(provider, &self.env)
             .map_err(|error| Error::Invalid(error.to_string()))?;
-        let factory = self.registered(provider, &endpoint.api)?;
+        let factory = match check::lister(&self.factories, &endpoint.api) {
+            Some(factory) => factory,
+            None => self.registered(provider, &endpoint.api)?,
+        };
         let keyed = self.keyed_endpoint(&endpoint).await?;
         let listing = check::ask_for_models(factory.as_ref(), &keyed).await?;
         let (listings, kept) = (self.config.listings.clone(), listing.clone());

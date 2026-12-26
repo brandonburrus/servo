@@ -242,6 +242,8 @@ impl ProviderAdmin for Admin {
                 runtime.named_providers().map(str::to_owned).collect();
             let mut choices: Vec<ProviderChoice> = PRESETS
                 .iter()
+                // It could not answer the conversation this sets a model up for.
+                .filter(|preset| !preset.only_decides())
                 .map(|preset| {
                     let set = variables_set(Some(preset), &sources.env);
                     ProviderChoice::new(free_name(preset.name, &taken), preset.title)

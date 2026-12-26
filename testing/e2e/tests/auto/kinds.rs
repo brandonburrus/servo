@@ -3,7 +3,7 @@
 use serde_json::json;
 use servo_agent_e2e::common::mock::reviewer::on;
 
-use super::{PUBLISHED, PUBLISHES, World};
+use super::{API_KEY, PUBLISHED, PUBLISHES, World};
 
 #[test]
 fn either_kind_of_model_lets_a_line_run_and_holds_one_back() {
@@ -42,6 +42,29 @@ fn either_kind_of_model_lets_a_line_run_and_holds_one_back() {
     let body = &ordinary.reviews()[0].body;
     assert!(body.get("tools").is_none(), "{body}");
     assert_eq!(body["response_format"]["type"], "json_schema");
+}
+
+#[test]
+fn a_built_in_gateway_asks_jev_over_systemone_by_itself() {
+    let world = World::running(
+        &["touch made", "touch released"],
+        [on("released").yes(PUBLISHES)],
+    );
+    let gateway = json!({
+        "model": {"permissions": "gateway/typesafe/jev-1.16"},
+        "providers": {"gateway": {
+            "preset": "openrouter", "base_url": world.mock.base_url(), "api_key_env": API_KEY,
+        }},
+    });
+    let world = world.with(&gateway);
+    world.goes();
+    assert!(world.has("made") && !world.has("released"));
+    let reviews = world.reviews();
+    assert_eq!(reviews.len(), 2);
+    for review in reviews {
+        assert_eq!(review.model, "typesafe/jev-1.16");
+        assert!(review.body.get("questions").is_some(), "{}", review.body);
+    }
 }
 
 #[test]

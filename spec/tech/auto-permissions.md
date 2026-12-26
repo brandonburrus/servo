@@ -28,7 +28,7 @@ back to the owner before it is built.
   "model": {
     "default": "anthropic/claude-opus-5-6",
     "decision": "anthropic/claude-haiku-5-5",
-    "permissions": "typesafe/jev-1.13"
+    "permissions": "typesafe/jev-1.16.0"
   },
   "permissions": {
     "mode": "auto",
@@ -40,10 +40,9 @@ back to the owner before it is built.
   },
   "providers": {
     "typesafe": {
-      "api": "systemone",
-      "base_url": "https://api.typesafe.ai/v1",
+      "preset": "typesafe",
       "api_key_env": "TYPESAFE_API_KEY",
-      "models": { "jev-1.13": { "flag_above": 0.22 } }
+      "models": { "jev-1.16.0": { "flag_above": 0.22 } }
     }
   }
 }
@@ -108,14 +107,15 @@ This API is built into core. It sends `POST <base_url>/systemone`
 with `model`, `state`, and `questions`, and reads one probability per question. Its answers
 carry no reason.
 
-- **The `typesafe` preset** (planned, `F179`) uses `https://api.typesafe.ai/v1` and
-  `TYPESAFE_API_KEY`. Until then the provider is written by hand, as above. Setup
-  offers it only when a reviewer is being chosen, since it cannot be a main model. Its key is
-  checked with the free model list.
-- **OpenRouter and OpenCode** serve Jev under keys the owner may already have. `api_by_model` asks it there over
-  `systemone`, as in `{"typesafe/jev*": "systemone"}`. Their presets are planned (`F179`) to do that by themselves: they
-  use `systemone` for the models they list as decision models. Vercel serves Jev on a path that
-  has to be confirmed before it is built on.
+- **The `typesafe` preset** uses `https://api.typesafe.ai/v1` and `TYPESAFE_API_KEY`. Its key is
+  checked with the free model list. Guided setup leaves it out, since it cannot be a main model, and
+  offering it when a reviewer is being chosen is planned (`F179`).
+- **OpenRouter, OpenCode, and OpenCode Go** serve Jev under keys the owner may already have, and their presets ask it over
+  `systemone` by themselves. They go by the name: `jev-` and a version, `latest`, or `preview`, so `typesafe/jev-router`, an
+  ordinary model, is not one. Any other decision model behind a gateway is named in `api_by_model`. Vercel serves Jev on a
+  path that has to be confirmed before it is built on.
+- **Jev's price** ships with the presets, $0.042 per million input tokens and nothing for output, because the
+  models.dev catalog does not list it. A configured `pricing` or a price in the catalog wins.
 - **A local server** that speaks it works as a provider with `"api": "systemone"`.
 - **A model is pinned to a version.** TypeSafe says that its `jev-latest` alias can change
   answers without notice, which would make the cutoff wrong. `servo doctor` warns when an alias
@@ -276,7 +276,7 @@ Find a safer way to do what was asked. Do not try to get around the review. If t
 command is needed, run it again and the owner will be asked.
 ```
 
-A decision model gives no reason, so the text names the harm or the `flag` entry.
+A decision model gives no reason, so the text names the harm or the `flag` entry that it is surest of.
 
 **The owner is asked**, counting from the owner's last message, when:
 

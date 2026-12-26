@@ -256,6 +256,7 @@ host you did not configure.
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | By model |
 | `opencode` | By model | One for each API under `https://opencode.ai/inference` | By model |
 | `opencode-go` | By model | One for each API under `https://opencode.ai/inference/go` | By model |
+| `typesafe` | `systemone` | `https://api.typesafe.ai/v1` | None |
 | `ollama` | `chat_completions` | `http://127.0.0.1:11434/v1` | `prefix` |
 | `lmstudio` | `chat_completions` | `http://127.0.0.1:1234/v1` | `prefix` |
 | `llamacpp` | `chat_completions` | `http://127.0.0.1:8080/v1` | `prefix` |
@@ -265,6 +266,9 @@ host you did not configure.
   gpt-oss included. The two OpenCode ones follow the API that the models.dev catalog
   records for the model first, and use `generate_content` for Gemini models. Claude and Qwen models are cached with `markers`, the others with
   `prefix`.
+- **`typesafe` serves only Jev**, a decision model that reviews commands and cannot hold
+  a conversation. `openrouter`, `opencode`, and `opencode-go` serve Jev too, and ask it
+  over [`systemone`](#the-systemone-api) without `api_by_model`.
 - **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
   OpenCode Go wants to know which session a request belongs to, so Servo sends the
   session's ID in `x-opencode-session`. A value under `headers` replaces it.
@@ -512,27 +516,37 @@ a probability. Servo sends `model`, `state`, and `questions` to `<base_url>/syst
 
 ```jsonc
 {
-  "model": { "permissions": "typesafe/jev-1.13" },
+  "model": { "permissions": "typesafe/jev-1.16.0" },
   "providers": {
     "typesafe": {
-      "api": "systemone",
-      "base_url": "https://api.typesafe.ai/v1",
+      "preset": "typesafe",
       "api_key_env": "TYPESAFE_API_KEY",
-      "models": { "jev-1.13": { "flag_above": 0.22 } }
+      "models": { "jev-1.16.0": { "flag_above": 0.22 } }
     }
   }
 }
 ```
 
-- For a gateway that also serves other models, name its decision models in
-  [`api_by_model`](#an-api-for-each-model), such as `{ "typesafe/jev*": "systemone" }`.
+- Four [built-in providers](#built-in-providers) serve Jev, under the names below. Servo
+  knows what these cost: $0.042 per million input tokens, and nothing for output. A
+  `pricing` of your own replaces that.
+
+  | Preset | Name of Jev 1.16 |
+  |---|---|
+  | `typesafe` | `jev-1.16.0` |
+  | `openrouter` | `typesafe/jev-1.16` |
+  | `opencode`, `opencode-go` | `jev-1.16` |
+
+- For any other gateway, name its decision models in
+  [`api_by_model`](#an-api-for-each-model), such as `{ "acme/judge-*": "systemone" }`. For
+  a server that has only decision models, set `"api": "systemone"` and its `base_url`.
 - Use it for `model.permissions` or `model.decision`. A decision model cannot hold a
   conversation, so naming one as `model.default`, `model.summarizer`, or with `-m` or
   `/model` is an error.
 - `flag_above` is the probability from which an answer counts as a risk, above `0` and
   at most `0.5`. A lower number flags more commands. The default is `0.22` for a Jev
   model and `0.2` for any other. Both are estimates.
-- Name a version, such as `jev-1.13`. An alias such as `jev-latest` can move to a model
+- Name a version, such as `jev-1.16.0`. An alias such as `jev-latest` can move to a model
   that needs another cutoff.
 - `extra_body` is sent with every request, except the keys `model`, `state`, and
   `questions`.

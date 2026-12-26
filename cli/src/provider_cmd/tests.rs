@@ -174,3 +174,47 @@ fn an_add_says_where_the_key_is_and_what_was_checked() {
     let unchecked = said_of_add(&adding, &added, None);
     assert!(unchecked.contains("Neither the address"), "{unchecked}");
 }
+
+#[test]
+fn an_add_says_what_a_decision_model_is_for() {
+    let said = |preset: &str, model: Option<&str>| {
+        let mut provider = NewProvider::of(Preset::named(preset).expect("a preset"));
+        provider.api_key_env = Some("A_KEY".to_owned());
+        provider.model = model.map(str::to_owned);
+        let added = Added {
+            endpoint: provider.endpoint().expect("whole"),
+            path: "/c.json".to_owned(),
+        };
+        let adding = Adding {
+            provider,
+            key: None,
+        };
+        said_of_add(&adding, &added, None)
+    };
+    for (preset, model, use_of_it) in [
+        (
+            "typesafe",
+            Some("jev-1.16.0"),
+            "setting model.permissions to typesafe/jev-1.16.0",
+        ),
+        (
+            "typesafe",
+            None,
+            "setting model.permissions to typesafe/<model>",
+        ),
+        (
+            "openrouter",
+            Some("typesafe/jev-1.16"),
+            "setting model.permissions to openrouter/typesafe/jev-1.16",
+        ),
+        (
+            "openrouter",
+            Some("typesafe/jev-router"),
+            "Use it with servo --model openrouter/typesafe/jev-router",
+        ),
+        ("openrouter", None, "servo --model openrouter/<model>"),
+    ] {
+        let text = said(preset, model);
+        assert!(text.contains(use_of_it), "{preset} {model:?}: {text}");
+    }
+}
