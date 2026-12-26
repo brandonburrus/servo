@@ -2527,6 +2527,37 @@ mod through_a_driver {
         assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 2);
     }
 
+    /// What refreshes a session holds its lock and its stores. A surface may keep its handle
+    /// for as long as it likes, and the session's files are free again all the same.
+    #[tokio::test]
+    async fn a_handle_that_is_kept_does_not_hold_what_a_closed_session_had_open() {
+        let refresher = Arc::new(Unbuildable::default());
+        let driven = driven_with_providers(
+            Scripted::new([]),
+            Arc::new(Ended::default()),
+            None,
+            crate::config::ReasoningProfile::default(),
+            Vec::new(),
+            None,
+            None,
+            Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
+        );
+        let handle = driven.session.clone();
+        driven
+            .closer
+            .close(EndReason::Completed)
+            .await
+            .expect("it closes");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while Arc::strong_count(&refresher) > 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("only the test still has it");
+        assert!(handle.apply_config().await.is_err());
+    }
+
     /// A provider that unwinds ends the session through the driver: the turn
     /// it was in is closed as an error, the frontend waiting on the session is
     /// released, the stream it is reading ends, and the end hooks run.
