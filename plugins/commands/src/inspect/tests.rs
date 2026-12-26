@@ -1,134 +1,966 @@
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use servo_agent_sdk::{
+    AgentState, Browser, BrowserRowKind, BrowserSource, Event, InspectedAgent, InspectedMessage,
+    InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing, PromptReport,
+    PromptSection, SentRequest, SentRequests, Sheet, StepKind, StoredRecord, ToolDefinition,
+};
+
 use super::*;
 use crate::testing::{Fake, Said, does_its_work};
 
-fn inspection() -> Inspection {
-    use servo_agent_sdk::{MsgId, StoredRecord};
-    let mut said = InspectedMessage::new(MsgId::from("msg_1"), "user", 1, "user.message");
-    said.tokens = 3;
-    said.records = vec![StoredRecord::new(
+/// The clock of every fixture, which counts seconds from here.
+const START: u64 = 1_000_000;
+
+/// A step of `kind` made of `events`, each a second and a `seq` it says for itself.
+fn step(kind: StepKind, text: &str, events: Vec<(u64, Value)>) -> InspectedStep {
+    let mut step = InspectedStep::new(kind, text);
+    for (at, mut event) in events {
+        event["seq"] = json!(at);
+        event["ts"] = json!("2026-12-26T10:00:00.000Z");
+        let kind = event["type"].as_str().expect("a type").to_owned();
+        let mut record = StoredRecord::new(at, kind, Some(event.to_string().into()));
+        record.at_ms = Some(START + at * 1_000);
+        record.clock = format!("10:00:{at:02}");
+        step.records.push(record);
+        let event: Event = serde_json::from_value(event).expect("an event");
+        step.events.push(Arc::new(event));
+    }
+    if let Some(first) = step.records.first() {
+        step.at_ms = first.at_ms;
+        step.clock.clone_from(&first.clock);
+    }
+    step
+}
+
+fn under(mut step: InspectedStep, head: usize) -> InspectedStep {
+    step.under = Some(head);
+    step
+}
+
+fn created() -> InspectedStep {
+    let event = json!({"type": "session.created", "schema_version": 8, "session_id": "s_1",
+        "cwd": "/work", "model": "large", "provider": "acme", "api": "chat_completions",
+        "executor": "none", "servo_version": "1.2.3", "plugins": [],
+        "system_prompt_sha256": "aa", "system_prompt_blob": "sha256:aa"});
+    step(StepKind::Session, "", vec![(1, event)])
+}
+
+fn prompt() -> InspectedStep {
+    let mut prompt = step(StepKind::SystemPrompt, "Be brief.\nUse bash.", vec![]);
+    prompt.requests = 2;
+    prompt
+}
+
+fn tools() -> InspectedStep {
+    let text = serde_json::to_string(&ToolDefinition::bash()).expect("tools");
+    step(StepKind::Tools, &text, vec![])
+}
+
+/// A message whose turn goes from the second `from` to `to`.
+fn message(text: &str, from: u64, to: u64) -> InspectedStep {
+    let said = json!({"type": "user.message", "msg_id": "m", "content":
+        [{"type": "text", "text": text}]});
+    let begun = json!({"type": "turn.started", "turn_id": "t"});
+    let ended = json!({"type": "turn.finished", "turn_id": "t", "reason": "completed"});
+    step(
+        StepKind::Message,
+        text,
+        vec![(from, said), (from, begun), (to, ended)],
+    )
+}
+
+fn request(model: &str) -> Value {
+    json!({"type": "model.request", "turn_id": "t", "req_id": "r", "attempt": 1,
+        "provider": "acme", "api": "chat_completions", "encoder_version": 8, "model": model,
+        "params": {}, "system_prompt_sha256": "aa", "body_sha256": "bb", "body_len": 1})
+}
+
+fn response(blocks: Value, latency_ms: u64) -> Value {
+    json!({"type": "model.response", "req_id": "r", "msg_id": "m", "blocks": blocks,
+        "finish_reason": "stop", "latency_ms": latency_ms, "interrupted": false,
+        "usage": {"input_tokens": 2_000, "output_tokens": 100, "cached_tokens": 1_500}})
+}
+
+fn started(call: &str, command: &str) -> Value {
+    json!({"type": "tool.started", "call_id": call, "description": "d", "command": command,
+        "timeout_s": 30})
+}
+
+fn finished(call: &str, exit: i32, ms: u64, output: &str) -> Value {
+    json!({"type": "tool.finished", "call_id": call, "exit_code": exit, "timed_out": false,
+        "interrupted": false, "duration_ms": ms, "output_inline": output,
+        "output_bytes": output.len(), "output_lines": output.lines().count(), "binary": false,
+        "shell_reset": false, "cwd": "/work"})
+}
+
+fn asking(call: &str, line: &str) -> Value {
+    json!({"type": "permission.requested", "permission_id": "p", "call_id": call, "line": line,
+        "items": []})
+}
+
+fn answering(answer: &str) -> Value {
+    json!({"type": "permission.resolved", "permission_id": "p", "answer": answer, "by": "user"})
+}
+
+fn vetoed(call: &str) -> Value {
+    json!({"type": "tool.vetoed", "call_id": call, "plugin": "guard", "reason": "It is too risky"})
+}
+
+/// The command `command` that a reply to the request at `seq` asked for, with what came
+/// of it.
+fn command(seq: u64, says: &str, command: &str, then: Vec<(u64, Value)>) -> InspectedStep {
+    let arguments = json!({"command": command, "description": says}).to_string();
+    let blocks = json!([{"type": "tool_call", "call_id": "c", "name": "bash",
+        "arguments_raw": arguments}]);
+    let mut events = vec![(seq, request("large")), (seq + 1, response(blocks, 1_000))];
+    events.extend(then);
+    let mut step = step(StepKind::Command, says, events);
+    step.request = Some(seq);
+    step
+}
+
+fn reply(seq: u64, model: &str, text: &str) -> InspectedStep {
+    let blocks = json!([{"type": "text", "text": text}]);
+    let events = vec![(seq, request(model)), (seq + 1, response(blocks, 2_500))];
+    let mut step = step(StepKind::Reply, text, events);
+    step.request = Some(seq);
+    step
+}
+
+/// One message whose commands come out each way there is, and one that is answered.
+fn steps() -> Vec<InspectedStep> {
+    vec![
+        created(),
+        prompt(),
+        tools(),
+        message("Fix the build", 2, 20),
+        under(
+            command(
+                3,
+                "Build it",
+                "make",
+                vec![
+                    (5, started("c", "make")),
+                    (6, finished("c", 0, 4_000, "all good\n")),
+                ],
+            ),
+            3,
+        ),
+        under(
+            command(
+                7,
+                "Test it",
+                "make test",
+                vec![
+                    (9, started("c", "make test")),
+                    (10, finished("c", 2, 50, "1 FAILED")),
+                ],
+            ),
+            3,
+        ),
+        under(
+            command(
+                11,
+                "Reset staging",
+                "./reset staging",
+                vec![
+                    (13, asking("c", "./reset staging")),
+                    (16, answering("deny")),
+                    (16, vetoed("c")),
+                ],
+            ),
+            3,
+        ),
+        under(
+            command(17, "Push it", "git push -f", vec![(19, vetoed("c"))]),
+            3,
+        ),
+        message("Thanks", 30, 34),
+        under(reply(31, "large", "Done.\nAll is well."), 8),
+    ]
+}
+
+fn messages() -> Vec<InspectedMessage> {
+    vec![InspectedMessage::new(
+        MsgId::from("m"),
+        "user",
         1,
         "user.message",
-        Some(r#"{"seq":1,"type":"user.message"}"#.into()),
-    )];
-    let mut ran = InspectedMessage::new(MsgId::from("msg_2"), "assistant", 3, "model.response");
-    ran.tokens = 1_250;
-    ran.commands = vec!["ls -la".to_owned(), "cargo test".to_owned()];
-    ran.records = vec![
-        StoredRecord::new(3, "model.response", Some(r#"{"seq":3}"#.into())),
-        StoredRecord::new(4, "tool.started", None),
-    ];
-    let mut one = InspectedMessage::new(MsgId::from("msg_3"), "assistant", 9, "model.response");
-    one.commands = vec!["git status".to_owned()];
-    one.records = vec![StoredRecord::new(9, "model.response", None)];
+    )]
+}
+
+fn inspection() -> Inspection {
     let mut inspection = Inspection::default();
-    inspection.messages = vec![said, ran, one];
+    inspection.messages = messages();
+    inspection.steps = steps();
     inspection
 }
 
-/// A row is a message at a glance: its id, who said it, what it cost, the record it
-/// came from, and what it ran, with the count when it ran more than one thing.
-#[test]
-fn the_inspection_page_is_a_row_per_message() {
-    let page = inspection_page(&inspection());
-    assert_eq!(page.title, "Session · 3 messages");
-    let servo_agent_sdk::PageContent::Table { columns, rows } = page.content else {
-        panic!("the inspection is a table");
-    };
-    assert_eq!(columns, ["Message", "Role", "Tokens", "Record", "Commands"]);
-    let cells: Vec<&[String]> = rows.iter().map(|row| row.cells.as_slice()).collect();
-    assert_eq!(cells[0], ["msg_1", "user", "~3", "seq 1 user.message", "-"]);
-    assert_eq!(
-        cells[1],
-        [
-            "msg_2",
-            "assistant",
-            "~1250",
-            "seq 3 model.response",
-            "2 · ls -la"
-        ]
-    );
-    assert_eq!(cells[2][4], "git status");
+fn prices() -> PriceTable {
+    PriceTable::new().with_model(
+        "acme",
+        "large",
+        Pricing::per_mtok(2.0, 10.0).expect("a price"),
+    )
 }
 
-/// Opening a row shows every record about it in log order, each exactly as the log
-/// stores it, and a record the log had no line for says so where its line would be.
-#[test]
-fn a_rows_detail_is_its_records_as_stored_and_names_the_ones_the_log_lacks() {
-    let page = inspection_page(&inspection());
-    let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
-        panic!("the inspection is a table");
-    };
-    let text = |detail: Option<&servo_agent_sdk::PageDetail>| detail.map(|d| d.text().into_owned());
-    assert_eq!(
-        text(rows[0].detail.as_ref()).as_deref(),
-        Some("seq 1  user.message\n{\"seq\":1,\"type\":\"user.message\"}")
-    );
-    assert_eq!(
-        text(rows[1].detail.as_ref()).as_deref(),
-        Some("seq 3  model.response\n{\"seq\":3}\n\nseq 4  tool.started: not in the log on disk")
-    );
+fn book() -> Book {
+    Book::new(inspection(), &prices(), None)
 }
 
-/// A problem with the log is on the page's edge and at the top of every detail, so the
-/// missing lines are not mistaken for lines that were never written.
-#[test]
-fn a_log_that_could_not_be_read_says_why_above_the_records() {
-    let mut unread = inspection();
-    unread.unread = Some("this session keeps no log on disk".to_owned());
-    let page = inspection_page(&unread);
-    assert_eq!(page.title, "Session · 3 messages · log problem");
-    let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
-        panic!("the inspection is a table");
-    };
-    for row in &rows {
-        let detail = row.detail.as_ref().expect("a detail").text();
-        assert!(
-            detail.starts_with("Problem with the log: this session keeps no log on disk\n\nseq "),
-            "{detail}"
-        );
+/// The rows of the view `view`, each as what it says and the cells the view shows of it.
+fn listed(browser: &Browser, view: &str) -> Vec<(String, Vec<String>)> {
+    let at = browser
+        .views
+        .iter()
+        .position(|each| each.name == view)
+        .expect("the view");
+    let of = &browser.views[at];
+    browser
+        .rows
+        .iter()
+        .filter(|row| row.views.contains(&at))
+        .map(|row| {
+            let text = match &row.other {
+                Some(other) if of.other => other.clone(),
+                _ => row.text.clone(),
+            };
+            let cells = of.columns.iter().map(|at| row.cells[*at].text.clone());
+            (text, cells.filter(|cell| !cell.is_empty()).collect())
+        })
+        .collect()
+}
+
+fn texts(browser: &Browser, view: &str) -> Vec<String> {
+    listed(browser, view)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect()
+}
+
+/// Everything `parts` say, one part a line.
+fn words(parts: &[PagePart]) -> String {
+    let mut said = String::new();
+    for part in parts {
+        let line = match part {
+            PagePart::Text { text, .. }
+            | PagePart::Note { text }
+            | PagePart::Command { text }
+            | PagePart::Output { text }
+            | PagePart::Link { text, .. } => text.clone(),
+            PagePart::Heading { text, note, .. } => match note {
+                Some(note) => format!("# {text}: {note}"),
+                None => format!("# {text}"),
+            },
+            PagePart::Field { name, value, .. } | PagePart::Bar { name, value, .. } => {
+                format!("{name} = {value}")
+            }
+            PagePart::Record { seq, kind, .. } => format!("record {seq} {kind}"),
+            PagePart::Fold {
+                name, open, parts, ..
+            } => {
+                let sign = if *open { "v" } else { ">" };
+                format!("{sign} {name}\n{}", words(parts))
+            }
+            other => format!("{other:?}"),
+        };
+        said.push_str(&line);
+        said.push('\n');
+    }
+    said
+}
+
+#[track_caller]
+fn says(parts: &[PagePart], what: &[&str]) {
+    let words = words(parts);
+    for what in what {
+        assert!(words.contains(what), "{what:?} is not in:\n{words}");
     }
 }
 
-/// One message is a message, not "1 messages".
-#[test]
-fn the_title_counts_one_message_in_the_singular() {
-    let mut one = inspection();
-    one.messages.truncate(1);
-    assert_eq!(inspection_page(&one).title, "Session · 1 message");
+fn row_of(browser: &Browser, text: &str) -> usize {
+    browser
+        .rows
+        .iter()
+        .position(|row| row.text == text)
+        .unwrap_or_else(|| panic!("no row says {text:?}"))
 }
 
-/// `/inspect` opens the session's messages as a page and prints nothing.
+/// Every step is a row that says how it came out, under the message it answers.
+#[test]
+fn every_step_is_a_row_that_says_how_it_came_out() {
+    let browser = book().browser();
+    let rows = listed(&browser, "Everything");
+    let rows: Vec<(&str, String)> = rows
+        .iter()
+        .map(|(text, cells)| (text.as_str(), cells.join(" | ")))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Whole session", "22.0s  $0.0250".to_owned()),
+            ("System prompt", "~4 tokens".to_owned()),
+            ("Tool definitions", browser.rows[2].cells[2].text.clone()),
+            ("Fix the build", "18.0s  $0.0200".to_owned()),
+            ("Build it", "4.0s | ✓".to_owned()),
+            ("Test it", "50ms | exit 2".to_owned()),
+            ("Reset staging", "3.0s | You said no".to_owned()),
+            ("Push it", "Blocked".to_owned()),
+            ("Thanks", "4.0s  $0.0050".to_owned()),
+            ("Done.", String::new()),
+        ]
+    );
+    let kinds: Vec<_> = browser.rows.iter().map(|row| row.kind).collect();
+    assert_eq!(kinds[0], BrowserRowKind::Whole);
+    assert_eq!(kinds[3], BrowserRowKind::Head);
+    assert_eq!(browser.rows[4].under, Some(3));
+    assert_eq!(browser.rows[9].under, Some(8));
+    assert_eq!(browser.start, 9, "it opens where the session is");
+    let facts: Vec<_> = browser.rows[0]
+        .facts
+        .iter()
+        .map(|fact| &fact.text)
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            "2 messages",
+            "22.0s",
+            "$0.0250",
+            "1 blocked",
+            "1 refused",
+            "1 failed"
+        ]
+    );
+}
+
+/// The other views are the steps that a person came for: what ran, what went wrong, and
+/// what was asked about, which says the command line itself.
+#[test]
+fn the_views_are_what_ran_what_went_wrong_and_what_was_asked() {
+    let browser = book().browser();
+    let commands = ["Build it", "Test it", "Reset staging", "Push it"];
+    assert_eq!(texts(&browser, "Commands"), commands);
+    assert_eq!(texts(&browser, "Problems"), commands[1..]);
+    assert_eq!(
+        listed(&browser, "Permissions"),
+        [
+            ("./reset staging".to_owned(), vec!["You said no".to_owned()]),
+            ("git push -f".to_owned(), vec!["Blocked".to_owned()]),
+        ]
+    );
+}
+
+/// The view of cost has each step's own share: a reply's request is on the first step it
+/// made, and the time of a command on the command.
+#[test]
+fn the_view_of_cost_has_each_steps_share() {
+    let browser = book().browser();
+    let rows = listed(&browser, "Cost & time");
+    let cells = |text: &str| {
+        let row = rows.iter().find(|(said, _)| said == text);
+        row.expect("the row").1.join(" ")
+    };
+    assert_eq!(cells("Build it"), "2.0k 100 5.0s $0.0050");
+    assert_eq!(cells("Reset staging"), "2.0k 100 4.0s $0.0050");
+    assert_eq!(cells("Fix the build"), "8.0k 400 18.0s $0.0200");
+    assert_eq!(cells("Whole session"), "10.0k 500 22.0s $0.0250");
+    let time = &browser.rows[row_of(&browser, "Build it")].cells[6];
+    assert_eq!(time.value, Some(5_000));
+}
+
+/// The steps that one request made share its figures, and it is counted once.
+#[test]
+fn a_request_that_made_two_steps_is_counted_once() {
+    let mut inspection = inspection();
+    let mut second = reply(31, "large", "And more");
+    second.under = Some(8);
+    inspection.steps.push(second);
+    let book = Book::new(inspection, &prices(), None);
+    let browser = book.browser();
+    let rows = listed(&browser, "Cost & time");
+    assert!(!rows.iter().any(|(text, _)| text == "And more"));
+    assert!(
+        rows.contains(&(
+            "Thanks".to_owned(),
+            ["2.0k", "100", "4.0s", "$0.0050"]
+                .map(str::to_owned)
+                .to_vec()
+        ))
+    );
+    let shared = book.read(10, Sheet::Details);
+    says(
+        &shared,
+        &[
+            "Tokens in = 2,000, 75% from cache",
+            "Cost = $0.0050",
+            "One request made 2 steps",
+        ],
+    );
+}
+
+/// A model with no known price costs an unknown amount, not nothing, and a total that
+/// leaves it out says so.
+#[test]
+fn an_unknown_price_is_said() {
+    let mut inspection = inspection();
+    inspection.steps[9] = under(reply(31, "secret", "Done."), 8);
+    let book = Book::new(inspection, &prices(), None);
+    let rows = listed(&book.browser(), "Cost & time");
+    assert!(
+        rows.iter()
+            .any(|(text, cells)| text == "Done." && cells.contains(&"Unknown".into()))
+    );
+    says(&book.read(9, Sheet::Details), &["Cost = Unknown"]);
+    says(&book.read(8, Sheet::Details), &["# Cost: Unknown"]);
+    let whole = book.read(0, Sheet::Details);
+    says(
+        &whole,
+        &[
+            "# Cost: $0.0200",
+            "leaves out 1 request to a model with no known price",
+        ],
+    );
+}
+
+/// The whole session says where its time and money went, with a way to the steps that took
+/// the most of each.
+#[test]
+fn the_whole_session_says_where_time_and_money_went() {
+    let parts = book().read(0, Sheet::Details);
+    says(
+        &parts,
+        &[
+            "# Time: 22.0s",
+            "Model = 6.5s",
+            "Commands = 4.0s",
+            "Waiting for you = 3.0s",
+            "Servo and the rest = 8.4s",
+            "Model = $0.0250 for 5 requests",
+            "Tokens in = 10,000, 75% from cache",
+            "Folder = /work",
+            "Model = acme/large",
+        ],
+    );
+    let slowest = parts.iter().find_map(|part| match part {
+        PagePart::Link { row, text, .. } => Some((*row, text.trim())),
+        _ => None,
+    });
+    assert_eq!(slowest, Some((Some(4), "5.0s  Build it")));
+}
+
+/// A command's details are its line, how it came out, what it printed, and who let it run
+/// or kept it from running.
+#[test]
+fn a_commands_details_say_what_became_of_it() {
+    let book = book();
+    says(
+        &book.read(4, Sheet::Details),
+        &[
+            "make\n",
+            "# Result: Worked, 4.0s",
+            "all good",
+            "Ran for = 4.0s, of 30s allowed",
+        ],
+    );
+    says(
+        &book.read(5, Sheet::Details),
+        &[
+            "# Result: Failed, exit 2, 50ms",
+            "1 FAILED",
+            "Folder = /work",
+        ],
+    );
+    let refused = book.read(6, Sheet::Details);
+    says(
+        &refused,
+        &[
+            "./reset staging",
+            "# You were asked, and said no",
+            "Answered = 10:00:16, after 3.0s",
+            "# What the agent was told",
+            "It is too risky",
+            "Your answer = 3.0s",
+        ],
+    );
+    says(
+        &book.read(7, Sheet::Details),
+        &["# Blocked, not run", "By = plugin guard"],
+    );
+}
+
+/// What a command came to, for each way it can end that the fixture has not.
+#[test]
+fn a_command_that_did_not_end_says_so() {
+    let mut stopped = finished("c", 0, 5, "");
+    stopped["interrupted"] = json!(true);
+    let mut slow = finished("c", 0, 5, "");
+    slow["timed_out"] = json!(true);
+    let mut killed = finished("c", 0, 5, "");
+    killed["exit_code"] = Value::Null;
+    killed["signal"] = json!(9);
+    let cases = [
+        (vec![(9, started("c", "x")), (9, stopped)], "Interrupted"),
+        (vec![(9, started("c", "x")), (9, slow)], "Timed out"),
+        (vec![(9, started("c", "x")), (9, killed)], "signal 9"),
+        (vec![(9, started("c", "x"))], "No result"),
+        (vec![(9, asking("c", "x"))], "Waiting for you"),
+        (vec![], "Not run"),
+    ];
+    for (events, came) in cases {
+        let mut inspection = inspection();
+        inspection.steps[4] = under(command(3, "Try it", "x", events), 3);
+        let book = Book::new(inspection, &prices(), None);
+        assert_eq!(book.browser().rows[4].cells[2].text, came);
+        assert!(!book.read(4, Sheet::Details).is_empty());
+    }
+}
+
+/// A command that came up more than once, and went wrong once, leads to the other times.
+#[test]
+fn the_same_command_leads_to_its_other_runs() {
+    let mut inspection = inspection();
+    let again = vec![
+        (9, started("c", "make test")),
+        (10, finished("c", 0, 50, "")),
+    ];
+    inspection.steps[4] = under(command(3, "Test first", "make test", again), 3);
+    let parts = Book::new(inspection, &prices(), None).read(5, Sheet::Details);
+    says(
+        &parts,
+        &[
+            "# The same command in this session",
+            "(this one)",
+            "No output",
+        ][..2],
+    );
+    let rows: Vec<_> = parts
+        .iter()
+        .filter_map(|part| match part {
+            PagePart::Link { row: Some(row), .. } => Some(*row),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, [4, 5]);
+}
+
+/// The prompt is read whole, with each contribution under its name when the session still
+/// has that prompt, and a tool with each of its arguments.
+#[test]
+fn the_prompt_and_the_tools_are_read_whole() {
+    let mut report = PromptReport::default();
+    report.text = "Be brief.\nUse bash.".to_owned();
+    report.sections = vec![
+        PromptSection::new("core.base", 0, 9),
+        PromptSection::new("core.index", 10, 19),
+    ];
+    let named = Book::new(inspection(), &prices(), Some(report));
+    says(
+        &named.read(1, Sheet::Details),
+        &[
+            "with 2 requests",
+            "# core.base\nBe brief.",
+            "# core.index\nUse bash.",
+        ],
+    );
+    let book = book();
+    says(&book.read(1, Sheet::Details), &["Be brief.\nUse bash."]);
+    says(
+        &book.read(2, Sheet::Details),
+        &[
+            "with no request yet",
+            "# bash",
+            "# command: string, required",
+            "# As sent, in JSON",
+        ],
+    );
+}
+
+/// The records of a step are the ones it was made of. A message and the whole session list
+/// every record of theirs, each a way to its step.
+#[test]
+fn the_records_of_a_message_lead_to_their_steps() {
+    let book = book();
+    let own = words(&book.read(4, Sheet::Records));
+    assert_eq!(
+        own,
+        "record 3 model.request\nrecord 4 model.response\nrecord 5 tool.started\nrecord 6 tool.finished\n"
+    );
+    let all = book.read(3, Sheet::Records);
+    let to = all.iter().find_map(|part| match part {
+        PagePart::Link { row, sheet, text } if text.contains("tool.started") => {
+            Some((*row, *sheet))
+        }
+        _ => None,
+    });
+    assert_eq!(to, Some((Some(4), Some(Sheet::Records))));
+    says(
+        &book.read(0, Sheet::Records),
+        &["Pick one to open its step", "session.created"],
+    );
+}
+
+/// What was sent for a step: how much of it is what, each message, and the exact body when
+/// the log can vouch for it.
+#[test]
+fn the_request_of_a_step_is_read_with_what_is_new_in_it() {
+    let sent = |seq| {
+        let mut sent = SentRequest::new(seq, "acme", "large");
+        sent.system_prompt = "Be brief.".to_owned();
+        sent.tools = ToolDefinition::bash();
+        sent.settings = vec![("reasoning_effort".to_owned(), json!("high"))];
+        let text = |text: &str| Message::user(text);
+        sent.messages = vec![text("Fix the build"), text("Thanks")];
+        sent.earlier = 1;
+        sent.body = (seq == 31).then(|| r#"{"model":"large"}"#.to_owned());
+        sent.unverified = (seq != 31).then(|| "the hash differs".to_owned());
+        match seq {
+            7 => Err(servo_agent_sdk::Error::Other("its prompt is gone".into())),
+            _ => Ok(sent),
+        }
+    };
+    let mut inspection = inspection();
+    inspection.sent = SentRequests::new(sent);
+    let book = Book::new(inspection, &prices(), None);
+    let browser = book.browser();
+    assert!(browser.rows[9].sheets.contains(&Sheet::Request));
+    assert!(!browser.rows[3].sheets.contains(&Sheet::Request));
+
+    let read = book.read(9, Sheet::Request);
+    says(
+        &read,
+        &[
+            "Request = 5 of 5, to acme/large",
+            "Settings = reasoning_effort high",
+            "Checked = matches",
+            "> System prompt",
+            "> Tool definition: bash",
+            "> 1 earlier message",
+            "v 2 You\nThanks",
+        ],
+    );
+    says(
+        &book.read(9, Sheet::RequestBody),
+        &["17 bytes", r#"{"model":"large"}"#],
+    );
+    says(
+        &book.read(4, Sheet::Request),
+        &["Checked = could not be confirmed", "v System prompt"],
+    );
+    says(&book.read(4, Sheet::RequestBody), &["the hash differs"]);
+    says(&book.read(5, Sheet::Request), &["its prompt is gone"]);
+    assert!(book.read(3, Sheet::Request).is_empty());
+}
+
+fn agents() -> Inspection {
+    let mut inspection = inspection();
+    let mut reader = InspectedAgent::new("reader");
+    reader.state = Some(AgentState::Finished);
+    reader.steps = vec![
+        created(),
+        message("Read it all", 10, 40),
+        under(reply(11, "large", "I read it"), 1),
+        under(
+            command(
+                20,
+                "Peek",
+                "cat x",
+                vec![
+                    (22, started("c", "cat x")),
+                    (23, finished("c", 1, 6_000, "no such file")),
+                ],
+            ),
+            1,
+        ),
+    ];
+    let mut lost = InspectedAgent::new("lost");
+    lost.parent = Some(0);
+    lost.unread = Some("there is no log of it".to_owned());
+    let start = |label: &str, agent: usize, id: &str| {
+        let queued = json!({"type": "agent.queued", "id": id, "label": label,
+            "spec": {"task": format!("Task of {label}"), "max_depth": 1}});
+        let mut step = step(StepKind::Agent, label, vec![(9, queued)]);
+        step.agent = Some(agent);
+        step.under = Some(3);
+        step
+    };
+    let started = start("reader", 0, "a1");
+    let mut inner = start("lost", 1, "a2");
+    inner.under = Some(1);
+    reader.steps.push(inner);
+    inspection.steps.push(started);
+    let report = json!({"type": "agent.report", "msg_id": "m", "content": "I read it",
+        "agents": [{"id": "a1"}]});
+    inspection
+        .steps
+        .push(step(StepKind::Message, "I read it", vec![(41, report)]));
+    inspection.agents = vec![reader, lost];
+    inspection
+}
+
+/// An agent is one row that is gone into, and what it did counts for the session: its
+/// problems in the views, its cost, and the time that only it worked.
+#[test]
+fn an_agent_is_gone_into_and_counts_for_the_session() {
+    let book = Book::new(agents(), &prices(), None);
+    let browser = book.browser();
+    let opener = row_of(&browser, "Agent reader");
+    let inner = row_of(&browser, "Agent lost");
+    let peek = row_of(&browser, "Peek");
+    assert_eq!(browser.rows[peek].within, Some(opener));
+    assert_eq!(browser.rows[inner].within, Some(opener));
+    assert_eq!(browser.rows[opener].within, None);
+    assert_eq!(browser.rows[opener].cells[0].text, "1 problem");
+    assert_eq!(browser.rows[inner].cells[0].text, "Log problem");
+    assert!(texts(&browser, "Problems").contains(&"Peek".to_owned()));
+    let facts: Vec<_> = browser.rows[0]
+        .facts
+        .iter()
+        .map(|fact| &*fact.text)
+        .collect();
+    assert_eq!(facts[..3], ["2 messages", "2 agents", "38.0s"]);
+    assert_eq!(
+        browser.rows[row_of(&browser, "Read it all")]
+            .title
+            .as_deref(),
+        Some("Its task")
+    );
+
+    says(
+        &book.read(0, Sheet::Details),
+        &[
+            "# Who worked when",
+            "reader = 30.0s",
+            "Only agents working = 16.0s",
+            "This session = $0.0250 for 5 requests",
+            "reader = $0.0100 for 2 requests",
+            "7.0s  reader: Peek",
+        ],
+    );
+    says(
+        &book.read(opener, Sheet::Details),
+        &[
+            "# Finished: after 30.0s, 2 requests, $0.0100",
+            "# Its task\nTask of reader",
+            "# Its answer\nI read it",
+            "# Problems in it",
+            "✗ Peek",
+        ],
+    );
+    says(
+        &book.read(inner, Sheet::Details),
+        &["Problem with the log: there is no log of it"],
+    );
+    let report = row_of(&browser, "Agent reader answered");
+    says(
+        &book.read(report, Sheet::Details),
+        &["I read it", "Open agent reader"],
+    );
+}
+
+/// Other records of the log are rows in words, and what is behind one is the record.
+#[test]
+fn other_records_are_told_in_words() {
+    let retry = json!({"type": "model.retry", "req_id": "r", "attempt": 1,
+        "error_kind": "overloaded", "status": 529, "retry_in_ms": 1_500});
+    let cases = [
+        (
+            retry,
+            "Request failed, tried again after 1.5s: overloaded (529)",
+            true,
+        ),
+        (
+            json!({"type": "model.error", "req_id": "r", "error_kind": "server", "message": "down"}),
+            "Request failed: down",
+            true,
+        ),
+        (
+            json!({"type": "model.changed", "provider": "acme", "model": "small", "api": "x"}),
+            "Model changed to acme/small",
+            false,
+        ),
+        (
+            json!({"type": "reasoning.changed", "reasoning_effort": "high"}),
+            "Reasoning effort set to high",
+            false,
+        ),
+        (
+            json!({"type": "reasoning.changed"}),
+            "Reasoning effort left to the provider",
+            false,
+        ),
+        (
+            json!({"type": "permission.mode_changed", "mode": "manual"}),
+            "Permission mode set to manual",
+            false,
+        ),
+        (
+            json!({"type": "permission.remembered", "kind": "command", "pattern": "ls *"}),
+            "Allowed from here on: ls *",
+            false,
+        ),
+        (
+            json!({"type": "permission.forgotten"}),
+            "What was allowed for this session is asked again",
+            false,
+        ),
+        (
+            json!({"type": "session.warning", "code": "x", "message": "careful"}),
+            "careful",
+            true,
+        ),
+        (
+            json!({"type": "session.notice", "kind": "compaction", "message": "shorter"}),
+            "shorter",
+            false,
+        ),
+        (
+            json!({"type": "session.moved", "from": "/a", "to": "/b"}),
+            "Moved to /b",
+            false,
+        ),
+        (
+            json!({"type": "session.read_only"}),
+            "Read-only from here on",
+            false,
+        ),
+        (
+            json!({"type": "context.edit", "op": "drop", "msg_ids": ["m"]}),
+            "Left 1 message out of what the model is sent",
+            false,
+        ),
+        (
+            json!({"type": "message.queued", "queue_id": "q", "text": "later"}),
+            "Message that waits: later",
+            false,
+        ),
+        (
+            json!({"type": "plugin.error", "plugin": "x", "point": "turn_end", "message": "oops"}),
+            "Plugin x failed: oops",
+            true,
+        ),
+        (
+            json!({"type": "mcp.elicitation.requested", "server": "v", "request_id": "1",
+                "mode": "form", "message": "name?"}),
+            "v asks: name?",
+            false,
+        ),
+        (
+            json!({"type": "mcp.elicitation.resolved", "server": "v", "request_id": "1",
+                "mode": "form", "action": "accept", "source": "user"}),
+            "v asked, and got: accept",
+            false,
+        ),
+        (
+            json!({"type": "agent.queued", "id": "a", "label": "reader",
+                "spec": {"task": "t", "max_depth": 1}}),
+            "Agent reader was given more to do",
+            false,
+        ),
+        (
+            answering("deny"),
+            "Refused for an agent or a shell: why",
+            true,
+        ),
+        (
+            answering("once"),
+            "Allowed for an agent or a shell: why",
+            false,
+        ),
+        (
+            json!({"type": "from.the.future", "some": "thing"}),
+            "from.the.future",
+            false,
+        ),
+    ];
+    for (event, text, problem) in cases {
+        let mut inspection = inspection();
+        inspection.steps[9] = step(StepKind::Event, "why", vec![(31, event)]);
+        let book = Book::new(inspection, &prices(), None);
+        let browser = book.browser();
+        assert_eq!(browser.rows[9].text, text);
+        assert_eq!(browser.rows[9].views.contains(&2), problem, "{text}");
+        says(&book.read(9, Sheet::Details), &["record 31"]);
+    }
+}
+
+/// Servo's own requests are told by what they were for, and priced like any other.
+#[test]
+fn servos_own_request_has_its_cost() {
+    let aside = json!({"type": "model.side_request", "req_id": "r", "purpose": "summary",
+        "provider": "acme", "model": "large", "finish_reason": "stop", "latency_ms": 700,
+        "usage": {"input_tokens": 1_000, "output_tokens": 0}});
+    let mut inspection = inspection();
+    inspection.steps[9] = step(StepKind::Event, "", vec![(31, aside)]);
+    let book = Book::new(inspection, &prices(), None);
+    let rows = listed(&book.browser(), "Cost & time");
+    let own = rows.last().expect("a row");
+    assert_eq!(own.0, "Servo's own request: summary");
+    assert_eq!(own.1.join(" "), "1.0k 0 700ms $0.0020");
+    says(
+        &book.read(9, Sheet::Details),
+        &["answered in 700ms", "Cost = $0.0020"],
+    );
+}
+
+/// A search reads what a row says, what a command printed, and the prompt, whatever the
+/// case, and not what the page itself says about them.
+#[test]
+fn a_search_reads_everything_there_is() {
+    let book = book();
+    assert_eq!(book.find("failed"), [5]);
+    assert_eq!(book.find("STAGING"), [6]);
+    assert_eq!(book.find("use bash"), [1]);
+    assert_eq!(book.find("too risky"), [6, 7]);
+    assert_eq!(book.find("most expensive"), Vec::<usize>::new());
+}
+
+/// A problem with the log is on the page's edge and where its records are read, so the
+/// missing lines are not mistaken for lines that were never written.
+#[test]
+fn a_log_that_could_not_be_read_says_why() {
+    let mut unread = inspection();
+    unread.unread = Some("line 2 of the log is not a record".to_owned());
+    let book = Book::new(unread, &prices(), None);
+    let facts = &book.browser().rows[0].facts;
+    assert!(facts.iter().any(|fact| fact.text == "log problem"));
+    for (row, sheet) in [(0, Sheet::Details), (4, Sheet::Records)] {
+        says(&book.read(row, sheet), &["Problem with the log: line 2"]);
+    }
+}
+
+/// The times and amounts are short enough for a column.
+#[test]
+fn figures_are_short() {
+    use super::figures::{count, covered, money, time};
+    let times = [820, 57_649, 245_000, 7_380_000].map(time);
+    assert_eq!(times, ["820ms", "57.6s", "4m 05s", "2h 03m"]);
+    assert_eq!(
+        [999, 12_345, 1_234_567].map(count),
+        ["999", "12.3k", "1.2M"]
+    );
+    let cents = servo_agent_sdk::COST_UNITS_PER_USD as u128 / 100;
+    assert_eq!([2 * cents, 152 * cents].map(money), ["$0.0200", "$1.52"]);
+    assert_eq!(covered(vec![(5, 9), (0, 3), (2, 4), (6, 7)]), 8);
+}
+
+/// `/inspect` opens the page on the session, and prints nothing.
 #[tokio::test]
-async fn inspect_opens_the_sessions_messages_as_a_page() {
+async fn inspect_opens_a_page_to_look_through() {
     let said = Said::new();
-    Inspect
+    Inspect { prices: prices() }
         .run("", &said, Fake::inspecting(inspection()))
         .await
         .expect("the session is inspected");
     let [shown] = said.pages().try_into().expect("one page");
-    let expected = inspection_page(&inspection());
-    assert_eq!(shown.title, expected.title);
-    let (
-        servo_agent_sdk::PageContent::Table {
-            columns: got_columns,
-            rows: got_rows,
-        },
-        servo_agent_sdk::PageContent::Table { columns, rows },
-    ) = (&shown.content, &expected.content)
-    else {
-        panic!("the inspection is a table");
+    assert_eq!(shown.title, "Inspect");
+    let PageContent::Browser { browser, sheets } = shown.content else {
+        panic!("it is a page to look through");
     };
-    assert_eq!(got_columns, columns);
-    let cells = |rows: &[servo_agent_sdk::PageRow]| {
-        rows.iter().map(|row| row.cells.clone()).collect::<Vec<_>>()
-    };
-    assert_eq!(cells(got_rows), cells(rows));
-    let detail =
-        |row: &servo_agent_sdk::PageRow| row.detail.as_ref().map(|d| d.text().into_owned());
-    assert_eq!(
-        got_rows.iter().map(detail).collect::<Vec<_>>(),
-        rows.iter().map(detail).collect::<Vec<_>>()
-    );
+    assert_eq!(browser, book().browser());
+    assert_eq!(sheets.find("staging"), [6]);
     assert!(said.said().is_empty(), "the conversation is left alone");
 }
 
@@ -137,7 +969,7 @@ async fn inspect_opens_the_sessions_messages_as_a_page() {
 #[tokio::test]
 async fn inspect_says_so_when_there_is_nothing_to_look_through() {
     let said = Said::new();
-    Inspect
+    Inspect { prices: prices() }
         .run("", &said, Fake::inspecting(Inspection::default()))
         .await
         .expect("an empty session is not a failure");
@@ -149,8 +981,9 @@ async fn inspect_says_so_when_there_is_nothing_to_look_through() {
 /// reason, and a surface with no pages fails with its own.
 #[tokio::test]
 async fn inspect_fails_with_the_reason_of_whatever_cannot_do_it() {
+    let inspect = Inspect { prices: prices() };
     let said = Said::new();
-    let error = Inspect
+    let error = inspect
         .run("", &said, Fake::ready())
         .await
         .expect_err("the session cannot be inspected");
@@ -158,7 +991,7 @@ async fn inspect_fails_with_the_reason_of_whatever_cannot_do_it() {
     assert!(said.pages().is_empty());
 
     let bare = Said::new().without_pages();
-    let error = Inspect
+    let error = inspect
         .run("", &bare, Fake::inspecting(inspection()))
         .await
         .expect_err("the surface has no page");

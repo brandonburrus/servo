@@ -1,0 +1,601 @@
+//! What is behind a row, as the lines of the screen it takes.
+
+use std::collections::HashSet;
+use std::fmt;
+
+use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
+use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::{PagePart, Sheet};
+
+use crate::list::{cells, fit};
+use crate::pager::{UNKNOWN, one_line, spell, wrap};
+
+/// The least a name has beside what it names, so that a short list of them does not
+/// stand closer than a long one.
+const NAMES: usize = 13;
+
+/// The name of a field of a record.
+const KEYS: usize = 22;
+
+/// What is before a line that belongs to the one over it.
+const BLOCK: &str = "│ ";
+
+/// How a stretch of a line is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Ink {
+    pub(super) role: Role,
+    pub(super) bold: bool,
+}
+
+const fn ink(role: Role) -> Ink {
+    Ink { role, bold: false }
+}
+
+const fn bold(role: Role) -> Ink {
+    Ink { role, bold: true }
+}
+
+/// The stretches of one line.
+pub(super) type Strip = Vec<(String, Ink)>;
+
+/// What following a line does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Act {
+    /// Go to a sheet of a row, or of this one.
+    Go(Option<usize>, Option<Sheet>),
+    /// Open or close the part at this place among the parts.
+    Turn(Vec<usize>),
+    /// Look at the rows this one is among.
+    Into,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Target {
+    pub(super) line: usize,
+    pub(super) act: Act,
+}
+
+/// Lines, and which of them lead somewhere.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Layout {
+    pub(super) lines: Vec<Strip>,
+    pub(super) targets: Vec<Target>,
+}
+
+/// How to lay parts out.
+pub(super) struct Way<'a> {
+    pub(super) width: usize,
+    /// Whether everything that opens is open.
+    pub(super) all: bool,
+    /// The ones that are the other way than they came, or than `all` says.
+    pub(super) turned: &'a HashSet<Vec<usize>>,
+    /// Whether a record is its line rather than laid out.
+    pub(super) lines: bool,
+}
+
+impl Layout {
+    pub(super) fn of(parts: &[PagePart], way: &Way<'_>) -> Self {
+        let mut layout = Self::default();
+        layout.parts(parts, way, &mut Vec::new());
+        layout
+    }
+
+    pub(super) fn push(&mut self, strip: Strip) {
+        self.lines.push(strip);
+    }
+
+    fn blank(&mut self) {
+        if self.lines.last().is_some_and(|line| !line.is_empty()) {
+            self.push(Vec::new());
+        }
+    }
+
+    pub(super) fn target(&mut self, act: Act) {
+        self.targets.push(Target {
+            line: self.lines.len(),
+            act,
+        });
+    }
+
+    fn parts(&mut self, parts: &[PagePart], way: &Way<'_>, path: &mut Vec<usize>) {
+        let width = way.width.max(1);
+        // Fields that follow each other share the column of their names, and bars do too.
+        let names = |here: &dyn Fn(&PagePart) -> Option<usize>, at: usize| {
+            let run = parts[..at].iter().rev().map_while(here);
+            let run = run.chain(parts[at..].iter().map_while(here));
+            (run.max().unwrap_or(0) + 2)
+                .max(NAMES)
+                .min((width / 2).max(1))
+        };
+        for (at, part) in parts.iter().enumerate() {
+            match part {
+                PagePart::Text { text, marker } => {
+                    if let Some(marker) = marker {
+                        self.push(vec![(fit(marker, width), ink(Role::Dim))]);
+                    }
+                    self.prose(text, width, ink(Role::Prose));
+                }
+                PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
+                PagePart::Rule => self.push(vec![("─".repeat(width), ink(Role::Faint))]),
+                PagePart::Heading { text, note, tone } => {
+                    self.blank();
+                    self.heading(text, note.as_deref(), *tone, width);
+                }
+                PagePart::Field { name, value, tone } => {
+                    let named = |part: &PagePart| match part {
+                        PagePart::Field { name, .. } => Some(cells(name)),
+                        _ => None,
+                    };
+                    self.field(name, value, ink(*tone), names(&named, at), 0, width);
+                }
+                PagePart::Command { text } => {
+                    self.hanging(&[("$ ".to_owned(), ink(Role::Accent))], text, width);
+                }
+                PagePart::Output { text } => {
+                    self.prose(&spell(&uncoloured(text)), width, ink(Role::Dim));
+                }
+                PagePart::Bar {
+                    name,
+                    fill,
+                    value,
+                    tone,
+                } => {
+                    let named = |part: &PagePart| match part {
+                        PagePart::Bar { name, .. } => Some(cells(name)),
+                        _ => None,
+                    };
+                    let valued = |part: &PagePart| match part {
+                        PagePart::Bar { value, .. } => Some(cells(value)),
+                        _ => None,
+                    };
+                    let run = parts[..at].iter().rev().map_while(valued);
+                    let run = run.chain(parts[at..].iter().map_while(valued));
+                    let values = run.max().unwrap_or(0);
+                    let name = one_line(name);
+                    let names = names(&named, at);
+                    let room = width.saturating_sub(names + values + 2);
+                    self.push(vec![
+                        (pad(&fit(&name, names - 1), names), ink(Role::Faint)),
+                        (bar(fill, room), ink(*tone)),
+                        (format!("  {value:>values$}"), ink(Role::Prose)),
+                    ]);
+                }
+                PagePart::Link { text, row, sheet } => {
+                    self.target(Act::Go(*row, *sheet));
+                    self.push(vec![(fit(&one_line(text), width), ink(Role::Accent))]);
+                }
+                PagePart::Record {
+                    seq,
+                    kind,
+                    clock,
+                    json,
+                } => self.record(*seq, kind, clock, json.as_deref(), way),
+                PagePart::Fold {
+                    name,
+                    preview,
+                    size,
+                    new,
+                    open,
+                    parts,
+                } => {
+                    path.push(at);
+                    let open = (*open || way.all) != way.turned.contains(path);
+                    self.target(Act::Turn(path.clone()));
+                    self.push(fold(name, preview, size, *new, open, width));
+                    if open {
+                        self.inside(parts, way, path);
+                    }
+                    path.pop();
+                }
+                // A kind of part a later SDK adds.
+                _ => self.prose(UNKNOWN, width, ink(Role::Dim)),
+            }
+        }
+    }
+
+    /// The parts of one that is open, under it.
+    fn inside(&mut self, parts: &[PagePart], way: &Way<'_>, path: &mut Vec<usize>) {
+        let mut inner = Self::default();
+        let way = Way {
+            width: way.width.saturating_sub(cells(BLOCK)).max(1),
+            ..*way
+        };
+        inner.parts(parts, &way, path);
+        let from = self.lines.len();
+        for target in inner.targets {
+            self.targets.push(Target {
+                line: target.line + from,
+                act: target.act,
+            });
+        }
+        for mut line in inner.lines {
+            line.insert(0, (BLOCK.to_owned(), ink(Role::Faint)));
+            self.push(line);
+        }
+        self.push(Vec::new());
+    }
+
+    fn prose(&mut self, text: &str, width: usize, ink: Ink) {
+        for line in wrap(text, width) {
+            self.push(vec![(line, ink)]);
+        }
+    }
+
+    fn heading(&mut self, text: &str, note: Option<&str>, tone: Role, width: usize) {
+        let mut lines = wrap(text, width);
+        let last = lines.pop().unwrap_or_default();
+        for line in lines {
+            self.push(vec![(line, bold(tone))]);
+        }
+        let Some(note) = note.filter(|note| !note.is_empty()) else {
+            return self.push(vec![(last, bold(tone))]);
+        };
+        if cells(&last) + 2 + cells(note) <= width {
+            let note = (format!("  {note}"), ink(Role::Dim));
+            self.push(vec![(last, bold(tone)), note]);
+        } else {
+            self.push(vec![(last, bold(tone))]);
+            self.prose(note, width, ink(Role::Dim));
+        }
+    }
+
+    /// `name` in a column of `names` cells after `indent`, and `value` beside it.
+    fn field(
+        &mut self,
+        name: &str,
+        value: &str,
+        tone: Ink,
+        names: usize,
+        indent: usize,
+        width: usize,
+    ) {
+        let name = pad(&fit(&one_line(name), names - 1), names);
+        let room = width.saturating_sub(indent + names).max(8);
+        for (at, line) in wrap(value, room).into_iter().enumerate() {
+            let before = match at {
+                0 => format!("{}{name}", " ".repeat(indent)),
+                _ => " ".repeat(indent + names),
+            };
+            self.push(vec![(before, ink(Role::Faint)), (line, tone)]);
+        }
+    }
+
+    /// `text` beside `before`, the lines after the first one as far in as it.
+    fn hanging(&mut self, before: &[(String, Ink)], text: &str, width: usize) {
+        let taken: usize = before.iter().map(|(text, _)| cells(text)).sum();
+        for (at, line) in wrap(text, width.saturating_sub(taken).max(1))
+            .into_iter()
+            .enumerate()
+        {
+            let mut strip = match at {
+                0 => before.to_vec(),
+                _ => vec![(" ".repeat(taken), ink(Role::Faint))],
+            };
+            strip.push((line, ink(Role::Prose)));
+            self.push(strip);
+        }
+    }
+
+    /// One record of the log, under its name.
+    fn record(&mut self, seq: u64, kind: &str, clock: &str, json: Option<&str>, way: &Way<'_>) {
+        let width = way.width.max(1);
+        self.blank();
+        let after = match clock.is_empty() {
+            true => format!("record {seq}"),
+            false => format!("{clock}  record {seq}"),
+        };
+        let kind = fit(&one_line(kind), width.saturating_sub(cells(&after) + 2));
+        let gap = width.saturating_sub(cells(&kind) + cells(&after));
+        self.push(vec![
+            (kind, bold(Role::Prose)),
+            (" ".repeat(gap), ink(Role::Faint)),
+            (after, ink(Role::Faint)),
+        ]);
+        let Some(json) = json else {
+            return self.prose("It is not in the log on disk", width, ink(Role::Dim));
+        };
+        match serde_json::from_str::<Tree>(json) {
+            Ok(Tree::Map(fields)) if !way.lines => {
+                for (name, value) in fields {
+                    // What the line over it says.
+                    if !matches!(name.as_str(), "seq" | "ts" | "type") {
+                        self.value(&name, value, 0, width);
+                    }
+                }
+            }
+            // One that is no record is worth more as it is.
+            _ => self.prose(&spell(json), width, ink(Role::Dim)),
+        }
+    }
+
+    fn value(&mut self, name: &str, value: Tree, indent: usize, width: usize) {
+        // A deeply nested value goes no further in than leaves it room.
+        let indent = indent.min(width / 3);
+        let mut name = name;
+        let mut value = value;
+        // The arguments of a call are JSON in a string, which is how the model wrote them.
+        if name == "arguments_raw"
+            && let Tree::Text(text) = &value
+            && let Ok(read @ Tree::Map(_)) = serde_json::from_str::<Tree>(text)
+        {
+            (name, value) = ("arguments", read);
+        }
+        let title = |layout: &mut Self| {
+            let title = format!("{}{}", " ".repeat(indent), spell(name));
+            layout.push(vec![(fit(&title, width), ink(Role::Faint))]);
+        };
+        match value {
+            Tree::Map(fields) if !fields.is_empty() => {
+                title(self);
+                for (name, value) in fields {
+                    self.value(&name, value, indent + 2, width);
+                }
+            }
+            Tree::List(items) if items.iter().any(|item| matches!(item, Tree::Map(_))) => {
+                title(self);
+                for (at, item) in items.into_iter().enumerate() {
+                    if at > 0 {
+                        self.blank();
+                    }
+                    match item {
+                        Tree::Map(fields) => {
+                            for (name, value) in fields {
+                                self.value(&name, value, indent + 2, width);
+                            }
+                        }
+                        other => self.value("", other, indent + 2, width),
+                    }
+                }
+            }
+            Tree::Text(text) if text.trim_end_matches('\n').contains('\n') => {
+                title(self);
+                let before = format!("{}{BLOCK}", " ".repeat(indent + 2));
+                let room = width.saturating_sub(cells(&before)).max(1);
+                for line in wrap(&spell(&uncoloured(text.trim_end_matches('\n'))), room) {
+                    self.push(vec![
+                        (before.clone(), ink(Role::Faint)),
+                        (line, ink(Role::Prose)),
+                    ]);
+                }
+            }
+            leaf => {
+                let (text, tone) = leaf.said();
+                let names = KEYS.min(width / 2).max(2);
+                self.field(name, &spell(&text), ink(tone), names, indent, width);
+            }
+        }
+    }
+}
+
+/// The line of a part that opens.
+fn fold(name: &str, preview: &str, size: &str, new: bool, open: bool, width: usize) -> Strip {
+    let sign = if open { "▾ " } else { "▸ " };
+    let mut after = Vec::new();
+    if new {
+        after.push(("New  ".to_owned(), ink(Role::Accent)));
+    }
+    after.push((one_line(size), ink(Role::Faint)));
+    let behind: usize = after.iter().map(|(text, _)| cells(text)).sum();
+    let room = width.saturating_sub(2 + behind + 2);
+    let name = fit(&one_line(name), room);
+    let left = room.saturating_sub(cells(&name) + 2);
+    let preview = match open || left < 8 {
+        true => String::new(),
+        false => format!("  {}", fit(&one_line(preview), left)),
+    };
+    let gap = width.saturating_sub(2 + cells(&name) + cells(&preview) + behind);
+    let mut strip = vec![
+        (sign.to_owned(), ink(Role::Faint)),
+        (name, bold(if new { Role::Prose } else { Role::Dim })),
+        (preview, ink(Role::Faint)),
+        (" ".repeat(gap), ink(Role::Faint)),
+    ];
+    strip.append(&mut after);
+    strip
+}
+
+/// `fill` as `room` cells, where each stretch takes at least one.
+fn bar(fill: &[(u16, u16)], room: usize) -> String {
+    let mut drawn = vec![' '; room];
+    for (from, long) in fill {
+        let at = |share: usize| share * room / 1_000;
+        let from_cell = at(usize::from(*from)).min(room.saturating_sub(1));
+        let to = at(usize::from(*from) + usize::from(*long)).max(from_cell + 1);
+        for cell in drawn.iter_mut().take(to).skip(from_cell) {
+            *cell = '█';
+        }
+    }
+    drawn.into_iter().collect()
+}
+
+fn pad(text: &str, width: usize) -> String {
+    format!("{text}{}", " ".repeat(width.saturating_sub(cells(text))))
+}
+
+/// `text` without the colours a command gave it, which say nothing once they are words.
+fn uncoloured(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\u{1b}') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let colour = after.strip_prefix('[').and_then(|codes| {
+            let end = codes.find(|ch: char| !(ch.is_ascii_digit() || ch == ';' || ch == ':'))?;
+            codes[end..].strip_prefix('m')
+        });
+        match colour {
+            Some(after) => rest = after,
+            None => {
+                out.push('\u{1b}');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A part with everything a terminal would act on spelled out. A record and an
+/// output keep theirs as they are, since that is what is copied, and are spelled where
+/// they are drawn.
+pub(super) fn spelled(part: PagePart) -> PagePart {
+    match part {
+        PagePart::Text { text, marker } => PagePart::Text {
+            text: spell(&text),
+            marker: marker.map(|marker| one_line(&marker)),
+        },
+        PagePart::Note { text } => PagePart::Note { text: spell(&text) },
+        PagePart::Heading { text, note, tone } => PagePart::Heading {
+            text: spell(&text),
+            note: note.map(|note| spell(&note)),
+            tone,
+        },
+        PagePart::Field { name, value, tone } => PagePart::Field {
+            name: one_line(&name),
+            value: spell(&value),
+            tone,
+        },
+        PagePart::Command { text } => PagePart::Command { text: spell(&text) },
+        PagePart::Bar {
+            name,
+            fill,
+            value,
+            tone,
+        } => PagePart::Bar {
+            name: one_line(&name),
+            fill,
+            value: one_line(&value),
+            tone,
+        },
+        PagePart::Fold {
+            name,
+            preview,
+            size,
+            new,
+            open,
+            parts,
+        } => PagePart::Fold {
+            name,
+            preview,
+            size,
+            new,
+            open,
+            parts: parts.into_iter().map(spelled).collect(),
+        },
+        other => other,
+    }
+}
+
+/// What is copied of `parts`: the lines of the records, or the text of a body.
+pub(super) fn copied(parts: &[PagePart]) -> String {
+    let mut lines = Vec::new();
+    for part in parts {
+        match part {
+            PagePart::Record {
+                json: Some(json), ..
+            } => lines.push(json.as_str()),
+            PagePart::Output { text } => lines.push(text),
+            _ => {}
+        }
+    }
+    lines.join("\n")
+}
+
+/// JSON with its fields in the order they were written, which `serde_json::Value` sorts.
+#[derive(Clone, Debug, PartialEq)]
+enum Tree {
+    Map(Vec<(String, Tree)>),
+    List(Vec<Tree>),
+    Text(String),
+    /// A number, `true`, `false` or `null`, as it is written.
+    Bare(String),
+}
+
+impl Tree {
+    /// What it says on one line, and how.
+    fn said(&self) -> (String, Role) {
+        match self {
+            Self::Text(text) => {
+                let hash = text.len() >= 64
+                    && text
+                        .trim_start_matches("sha256:")
+                        .chars()
+                        .all(|ch| ch.is_ascii_hexdigit());
+                let tone = if hash { Role::Faint } else { Role::Prose };
+                (text.trim_end_matches('\n').to_owned(), tone)
+            }
+            // A number this long is a hash.
+            Self::Bare(text) if text.len() >= 16 => (text.clone(), Role::Faint),
+            Self::Bare(text) => (text.clone(), Role::Accent),
+            Self::Map(_) => ("{}".to_owned(), Role::Faint),
+            Self::List(items) => {
+                let items: Vec<String> = items.iter().map(|item| item.said().0).collect();
+                match items.is_empty() {
+                    true => ("[]".to_owned(), Role::Faint),
+                    false => (items.join(", "), Role::Prose),
+                }
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Tree {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(TreeVisitor)
+    }
+}
+
+struct TreeVisitor;
+
+impl<'de> Visitor<'de> for TreeVisitor {
+    type Value = Tree;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Tree, E> {
+        Ok(Tree::Bare(value.to_string()))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Tree, E> {
+        Ok(Tree::Bare(value.to_string()))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Tree, E> {
+        Ok(Tree::Bare(value.to_string()))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Tree, E> {
+        Ok(Tree::Bare(value.to_string()))
+    }
+
+    fn visit_unit<E>(self) -> Result<Tree, E> {
+        Ok(Tree::Bare("null".to_owned()))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Tree, E> {
+        Ok(Tree::Text(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Tree, E> {
+        Ok(Tree::Text(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Tree, A::Error> {
+        let mut list = Vec::new();
+        while let Some(item) = items.next_element()? {
+            list.push(item);
+        }
+        Ok(Tree::List(list))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Tree, A::Error> {
+        let mut map = Vec::new();
+        while let Some(field) = fields.next_entry()? {
+            map.push(field);
+        }
+        Ok(Tree::Map(map))
+    }
+}

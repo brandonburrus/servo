@@ -49,21 +49,22 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
-    DeliveryKind, Hello, History, Interrupt, Leave, Open, Phase, ReadData, ReadDetail, Reload,
-    RunShell, RunSlash, SendInput, Set, ShownContent, SlashOutcome, State, SteerInput, Stop,
-    TakeQueued, Welcome,
+    DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, Open, Phase, ReadData, ReadDetail,
+    Reload, RunShell, RunSlash, SendInput, Set, ShownContent, SlashOutcome, State, SteerInput,
+    Stop, TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
     BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeListener, BoxStream, ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event,
-    EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
-    ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PageRow, PickItem,
+    BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow, BrowserSource,
+    BrowserView, ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload,
+    ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing, ModelDelta,
+    ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PagePart, PageRow, PickItem,
     PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
     ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
     SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
-    SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
+    SessionRef, SessionSurfaces, Sessions, Sheet, SlashCommand, SlashCommandEntry, Spawned,
     StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
     Warning, WatchFrom, WireRequest,
 };
@@ -2329,6 +2330,75 @@ async fn a_page_gives_the_detail_of_a_row_when_it_is_opened() {
     let detail = |page, row| surface.client.call(ReadDetail::new(page, row));
     invalid(detail(table, 0).await, "is not open");
     invalid(detail(text.page_id, 0).await, "has no rows");
+    closing.answer(&servo_agent_sdk::EmptyResult::new());
+    assert_eq!(ended.await.unwrap(), Ok(SlashOutcome::Done));
+}
+
+/// Two rows to look through, where the second has only its details.
+fn behind() -> Browser {
+    let row = |text: &str| BrowserRow::new(text, BrowserCell::default(), vec![0]);
+    let rows = vec![
+        row("one").with_sheets(vec![Sheet::Details, Sheet::Records]),
+        row("two"),
+    ];
+    Browser::new(vec![BrowserView::new("All", Vec::new())], Vec::new(), rows)
+}
+
+/// Answers for the rows of [`behind`], and counts what it is asked.
+#[derive(Clone, Default)]
+struct Behind(Arc<AtomicU32>);
+
+impl BrowserSource for Behind {
+    fn read(&self, row: usize, sheet: Sheet) -> Vec<PagePart> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        vec![PagePart::text(format!("{sheet:?} of {row}"))]
+    }
+
+    fn find(&self, _text: &str) -> Vec<usize> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        vec![1]
+    }
+}
+
+#[tokio::test]
+async fn a_page_to_look_through_is_read_and_searched_while_it_is_open() {
+    let host = Host::doing(Doing::new(|services, _| {
+        Box::pin(async move {
+            let page = Page::browser("Look", behind(), Behind::default());
+            services.page(page).await?;
+            services.page(Page::text("Prompt", "words")).await
+        })
+    }));
+    let mut surface = host.join().await;
+    let ended = surface.run();
+    let Some(HostSaid::Page(shown, closing)) = surface.next().await else {
+        panic!("it shows a page");
+    };
+    let look = shown.page_id;
+    let ShownContent::Browser { browser } = shown.content else {
+        panic!("it is one to look through");
+    };
+    assert_eq!(browser, behind());
+    let read = |row, sheet| {
+        let asked = ReadDetail::new(look, row).with_sheet(sheet);
+        surface.client.call(asked)
+    };
+    let said = |text: &str| vec![PagePart::text(text)];
+    assert_eq!(read(1, None).await.unwrap().parts, said("Details of 1"));
+    let records = read(0, Some(Sheet::Records)).await.unwrap();
+    assert_eq!(records.parts, said("Records of 0"));
+    invalid(read(1, Some(Sheet::Records)).await, "row 1 has nothing");
+    invalid(read(9, None).await, "row 9 has nothing");
+    let found = surface.client.call(FindInPage::new(look, "x")).await;
+    assert_eq!(found.unwrap().rows, [1]);
+
+    closing.answer(&servo_agent_sdk::EmptyResult::new());
+    let Some(HostSaid::Page(text, closing)) = surface.next().await else {
+        panic!("it shows text");
+    };
+    let find = |page| surface.client.call(FindInPage::new(page, "x"));
+    invalid(find(look).await, "is not open");
+    invalid(find(text.page_id).await, "cannot be searched");
     closing.answer(&servo_agent_sdk::EmptyResult::new());
     assert_eq!(ended.await.unwrap(), Ok(SlashOutcome::Done));
 }

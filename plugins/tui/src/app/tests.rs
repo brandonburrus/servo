@@ -9794,3 +9794,70 @@ fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
     next.take_over(&mut app);
     assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
 }
+
+/// A page to look through hears clicks and what is pasted into its search, and passes on
+/// what it has to be told.
+#[test]
+fn a_page_to_look_through_passes_on_what_it_asks_for() {
+    use servo_agent_sdk::{
+        Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Page, PagePart, Sheet,
+        palette::Role,
+    };
+
+    use crate::app::modal::{Reading, Shown};
+    use crate::browser::{Ask, Got};
+
+    struct Quiet;
+    impl BrowserSource for Quiet {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            Vec::new()
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            Vec::new()
+        }
+    }
+
+    let row = |text: &str| {
+        let mark = BrowserCell::new("·", Role::Dim);
+        BrowserRow::new(text, mark, vec![0])
+    };
+    let views = vec![BrowserView::new("Everything", Vec::new())];
+    let rows = vec![row("the first"), row("the second")];
+    let browser = Browser::new(views, Vec::new(), rows);
+    let page = Page::browser("Look", browser, Quiet);
+    let mut app = app();
+    let (heard, mut read) = tokio::sync::mpsc::unbounded_channel();
+    let pager = crate::pager::Pager::new(page, 24);
+    app.show_modal(Shown::Page { pager, heard });
+    app.modal.as_mut().expect("it is up").standing.stand();
+    let screen = drawn(&mut app, 120, 24);
+    let (y, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("the second"))
+        .expect("the row");
+    let at = line.find("the second").expect("the row");
+    let click = |kind, x: usize, y: usize| MouseEvent {
+        kind,
+        column: line[..x].chars().count() as u16,
+        row: y as u16,
+        modifiers: KeyModifiers::NONE,
+    };
+    let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
+    let mut asked = || match read.try_recv() {
+        Ok(Reading::Asked(asks)) => asks,
+        other => panic!("{:?}", other.is_ok()),
+    };
+
+    assert!(app.wheel(&click(left, at, y)));
+    assert_eq!(asked(), [Ask::Sheet(1, Sheet::Details)]);
+    assert!(app.wheel(&click(MouseEventKind::ScrollUp, at, y)));
+    assert_eq!(asked(), [Ask::Sheet(0, Sheet::Details)]);
+    pressed(&mut app, KeyCode::Char('/'));
+    app.paste("said");
+    assert_eq!(asked(), [Ask::Find("said".to_owned())]);
+    app.page_got(Got::Found("said".to_owned(), vec![1]));
+    assert!(drawn(&mut app, 120, 24).contains("Everything 1"));
+    app.page_told("Copied 2 lines".to_owned());
+    assert!(drawn(&mut app, 120, 24).contains("Copied 2 lines"));
+}

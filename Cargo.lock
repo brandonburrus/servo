@@ -4166,6 +4166,7 @@ dependencies = [
  "jsonc-parser",
  "pulldown-cmark",
  "ratatui",
+ "serde",
  "serde_json",
  "servo-agent-sdk",
  "syntect",

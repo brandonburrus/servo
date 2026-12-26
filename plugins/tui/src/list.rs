@@ -112,7 +112,7 @@ pub(crate) fn row(
 /// edge because nothing but this function decides where the edge ends. `ahead` sits
 /// against the left corner, `behind` against the right one, and the rule fills
 /// between them.
-fn seam(
+pub(crate) fn seam(
     corner: char,
     close: char,
     ahead: Vec<Span<'static>>,

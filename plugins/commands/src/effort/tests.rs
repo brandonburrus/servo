@@ -1,4 +1,4 @@
-use servo_agent_sdk::SessionRef;
+use servo_agent_sdk::{PriceTable, SessionRef};
 
 use crate::builtins;
 use crate::testing::{Fake, Said, does_its_work, named};
@@ -8,7 +8,7 @@ use crate::testing::{Fake, Said, does_its_work, named};
 #[tokio::test]
 async fn a_bare_effort_command_says_the_level_and_the_levels() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("", &surface, Fake::effort(Some("high"), &["low", "high"]))
@@ -31,7 +31,7 @@ async fn a_bare_effort_command_says_the_level_and_the_levels() {
 #[tokio::test]
 async fn a_bare_effort_command_with_no_levels_says_so() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("", &surface, Fake::effort(None, &[]))
@@ -49,7 +49,7 @@ async fn a_bare_effort_command_with_no_levels_says_so() {
 async fn a_supported_effort_is_set_and_reported() {
     let session = Fake::effort(None, &["low", "medium", "high"]);
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("medium", &surface, session.clone())
@@ -69,7 +69,7 @@ async fn a_supported_effort_is_set_and_reported() {
 async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
     let session = Fake::effort(Some("low"), &["low", "high"]);
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "thinking").expect("`/thinking` is an alias");
     command
         .run("max", &surface, session.clone())
@@ -98,7 +98,7 @@ async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
 #[tokio::test]
 async fn changing_effort_waits_for_the_turn_to_end() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     let busy = Fake::mid_turn();
     command
@@ -123,7 +123,7 @@ async fn changing_effort_waits_for_the_turn_to_end() {
 #[tokio::test]
 async fn a_bare_effort_command_answers_while_a_turn_is_running() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("", &surface, Fake::mid_turn())
@@ -141,7 +141,7 @@ async fn a_bare_effort_command_answers_while_a_turn_is_running() {
 async fn an_effort_the_session_will_not_take_is_said_rather_than_claimed() {
     let session = Fake::refusing_effort(&["low", "high"]);
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("high", &surface, session.clone())

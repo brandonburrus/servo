@@ -765,6 +765,57 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
     assert!(seeded.replay(first).is_ok());
 }
 
+/// A person who reads a request is told which of its messages the one before it had, and
+/// has the body when it is the one that was sent.
+#[test]
+fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() {
+    let seeded = Seeded::new();
+    seeded.say("msg_1", "list the tree");
+    let first = seeded.record(Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]));
+    seeded.say("msg_2", "and this");
+    let messages = vec![user("list the tree"), user("and this")];
+    let second = seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2"]));
+
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let read = |seq| sent(&dir, &events, seq).expect("the request is read");
+    let (one, two) = (read(first), read(second));
+    assert_eq!((one.earlier, one.messages.len()), (0, 1));
+    assert_eq!((two.earlier, two.messages.len()), (1, 2));
+    assert_eq!(two.system_prompt, PROMPT);
+    assert_eq!(two.tools, ToolDefinition::bash());
+    assert_eq!((two.attempt, two.rewritten), (1, false));
+    assert_eq!(two.unverified, None);
+    let replayed = seeded.replay(second).expect("it replays");
+    assert_eq!(
+        two.body.as_deref().map(str::as_bytes),
+        Some(&*replayed.body)
+    );
+}
+
+/// A request whose body cannot be verified is read all the same, and says why there is no
+/// body, because what it was made of is still what the person came to see.
+#[test]
+fn a_request_whose_body_differs_is_read_without_one() {
+    let seeded = Seeded::new();
+    seeded.say("msg_1", "list the tree");
+    let mut recipe = Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]);
+    recipe.sha = Some(sha256_hex(b"another body"));
+    let seq = seeded.record(recipe);
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let sent = sent(&dir, &events, seq).expect("the request is read");
+    assert_eq!(sent.messages.len(), 1);
+    assert_eq!(sent.body, None);
+    assert!(sent.unverified.is_some());
+}
+
 /// `params` is part of the recipe, and it is what the encoder reads: a run
 /// with `--no-stream` sent `stream: false` and no `stream_options`, and the
 /// replay sends the same.

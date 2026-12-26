@@ -811,11 +811,18 @@ pub trait SessionDriver: SessionOps {
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Inspection {
     /// One per message the log committed, in the order it did.
     pub messages: Vec<InspectedMessage>,
+    /// Everything the session did, in the order it did it. Every record of the log is on
+    /// at least one step.
+    pub steps: Vec<crate::InspectedStep>,
+    /// The agents the session started and the ones those started, each with its own steps.
+    pub agents: Vec<crate::InspectedAgent>,
+    /// What the session sent to its model.
+    pub sent: crate::SentRequests,
     /// What is wrong with the log on disk, when something is: it could not be read, it
     /// is gone, the session keeps none, or some of its lines are not records. Every
     /// record's `json` is `None` when it could not be read at all, and only some are
@@ -896,6 +903,10 @@ pub struct StoredRecord {
     /// disk has no such line to give. Shared between records that come from the same
     /// line, so a context edit naming many messages does not copy it for each one.
     pub json: Option<Arc<str>>,
+    /// When it was written, in milliseconds since the Unix epoch, when that was asked.
+    pub at_ms: Option<u64>,
+    /// The same instant as a clock in this place shows it: `18:22:26`.
+    pub clock: String,
 }
 
 impl StoredRecord {
@@ -906,6 +917,8 @@ impl StoredRecord {
             seq,
             kind: kind.into(),
             json,
+            at_ms: None,
+            clock: String::new(),
         }
     }
 }

@@ -46,6 +46,8 @@ mod attention;
 #[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
+mod browser;
+#[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
@@ -65,6 +67,8 @@ mod frontend;
 mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "plugin")]
+mod inspection;
 #[cfg(feature = "plugin")]
 mod manager;
 #[cfg(feature = "plugin")]
@@ -149,6 +153,11 @@ pub use background::{
     BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
+pub use browser::{
+    Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSheets, BrowserSource,
+    BrowserView, Sheet,
+};
+#[cfg(feature = "plugin")]
 pub use command::{
     CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
     TimeoutPaused,
@@ -192,6 +201,8 @@ pub use hooks::{
     ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
+#[cfg(feature = "plugin")]
+pub use inspection::{InspectedAgent, InspectedStep, SentRequest, SentRequests, StepKind};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
