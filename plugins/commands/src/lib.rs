@@ -13,6 +13,7 @@ mod inspect;
 mod model;
 mod permissions;
 mod plugin;
+mod provider;
 mod reload;
 mod rename;
 mod sandbox;
@@ -25,7 +26,9 @@ mod turn;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SlashCommand};
+use servo_agent_sdk::{
+    Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SlashCommand, SlashCommandOptions,
+};
 
 /// The plugin id, which is also the config entry it is switched off under.
 pub const ID: &str = "commands";
@@ -54,7 +57,13 @@ impl Plugin for Commands {
         // A price change reaches a session with a reload, like every other setting.
         let prices = config.host().extension::<PriceTable>();
         for command in builtins(prices.cloned().unwrap_or_default()) {
-            registry.slash_command(command);
+            let options = match command.name() {
+                // What they put up is drawn by the terminal's own process, and what they need
+                // of the session they ask it.
+                model::NAME | provider::NAME => SlashCommandOptions::new().for_surface(),
+                _ => SlashCommandOptions::new(),
+            };
+            registry.slash_command_with(command, options);
         }
         Ok(())
     }
@@ -74,6 +83,7 @@ fn builtins(prices: PriceTable) -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(system_prompt::SystemPrompt),
         Arc::new(inspect::Inspect { prices }),
         Arc::new(effort::Effort),
+        Arc::new(provider::Provider),
         Arc::new(plugin::Plugin),
         Arc::new(permissions::Permissions),
         Arc::new(sandbox::Sandbox),

@@ -12,6 +12,7 @@ Commands:
   mcp <cmd>              List MCP servers and their tools
   usage [options]        Report the tokens and cost stored sessions used
   storage [options]      Show what stored sessions take on disk, or free some of it
+  provider <cmd>         Add, list, check, and remove model providers
   plugin <cmd>           List plugins
   sandbox <cmd>          Show how commands would be confined
   worktree <cmd>         List git worktrees

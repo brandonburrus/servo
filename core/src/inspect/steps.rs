@@ -10,15 +10,24 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     ApprovalId, AssistantBlock, BlobRef, COMPACTION_PURPOSE, CallId, ContentPart, ContextOp, Event,
-    EventPayload, InspectedAgent, InspectedStep, InvocationId, MsgId, NoticeKind, PermissionId,
-    REVIEW_PURPOSE, ReqId, SentRequests, SentReview, SessionId, Sha256Hex, StepKind, StoredRecord,
-    ToolDefinition, WakeTrigger,
+    EventPayload, HookPoint, InspectedAgent, InspectedStep, InvocationId, MsgId, NoticeKind,
+    PermissionId, REVIEW_PURPOSE, ReqId, SentRequests, SentReview, SessionId, Sha256Hex, StepKind,
+    StoredRecord, ToolDefinition, TurnReason, WakeTrigger,
 };
 
 use crate::clock::{local_clock, millis_of};
 use crate::decision::{Kept, kept_at};
 use crate::replay;
 use crate::session::KEPT_DIR;
+
+/// What the sandbox calls the record of a host it kept a command from.
+const NETWORK_DENIED: &str = "network.denied";
+
+/// The code of the warning that follows a turn that failed.
+const TURN_FAILED: &str = "turn.failed";
+
+/// The hooks that run before a command does.
+const BEFORE_A_CALL: &[HookPoint] = &[HookPoint::ToolBefore, HookPoint::PermissionRequest];
 
 /// The lines of a log, by `seq`.
 pub(super) type Lines = BTreeMap<u64, Arc<str>>;
@@ -64,6 +73,8 @@ impl Log<'_> {
             tools: None,
             asked: HashMap::new(),
             compacting: None,
+            hooks: Vec::new(),
+            running: None,
             ids: HashMap::new(),
         };
         let first = self.events.iter().find_map(|event| match &event.payload {
@@ -73,14 +84,36 @@ impl Log<'_> {
         for event in self.events.iter() {
             reader.read(event, first.as_ref());
         }
+        reader.leave_hooks();
         let mut steps = reader.steps;
         replaced(&mut steps, self.events);
+        unsent_thinking(&mut steps);
         steps
     }
 }
 
-/// Say of each step that a summary took the place of which compaction that was, and of
-/// each compaction how much it took out.
+/// Say of each thought that the provider would not take back from which step on it is not
+/// sent, unless something else had taken it out before.
+fn unsent_thinking(steps: &mut [InspectedStep]) {
+    for at in 0..steps.len() {
+        let refused = steps[at]
+            .events
+            .iter()
+            .any(|event| matches!(event.payload, EventPayload::ThinkingDropped { .. }));
+        if !refused {
+            continue;
+        }
+        // It covers every reply before it.
+        for step in &mut steps[..at] {
+            if step.kind == StepKind::Thinking && step.replaced_by.is_none_or(|by| by > at) {
+                step.replaced_by = Some(at);
+            }
+        }
+    }
+}
+
+/// Say of each step that an edit took out which one that was, and of each edit how much it
+/// took out.
 ///
 /// It reads the edits the way [`EditContextPolicy`](servo_agent_sdk::EditContextPolicy)
 /// applies them, so what is said to be gone is what the model is not sent.
@@ -119,7 +152,7 @@ fn replaced(steps: &mut [InspectedStep], events: &[Event]) {
                     pinned.remove(id);
                 }
             }
-            (ContextOp::Summarize, Some(_)) => {
+            (ContextOp::Drop, _) | (ContextOp::Summarize, Some(_)) => {
                 let mut folded = HashSet::new();
                 for id in edit.msg_ids.iter().filter(|id| !pinned.contains(id)) {
                     match taken.insert(id, place) {
@@ -141,8 +174,12 @@ fn replaced(steps: &mut [InspectedStep], events: &[Event]) {
                         bytes[*at] += edit.text.as_ref().map_or(0, String::len);
                     }
                     let still = taken.values().any(|has| edits[*has].1 == summary);
-                    if !still && steps[summary].replaced_by.is_none() {
-                        steps[summary].replaced_by = Some(*at);
+                    let summary = &mut steps[summary];
+                    if summary.kind == StepKind::Compaction
+                        && !still
+                        && summary.replaced_by.is_none()
+                    {
+                        summary.replaced_by = Some(*at);
                     }
                 }
             }
@@ -185,6 +222,10 @@ struct Reader<'a> {
     tools: Option<(Option<BlobRef>, usize)>,
     /// The tries at each request that has no reply yet.
     asked: HashMap<ReqId, Vec<Arc<Event>>>,
+    /// What hooks did about a call or a message that no record named yet.
+    hooks: Vec<(HookPoint, Arc<Event>)>,
+    /// The command that began last.
+    running: Option<usize>,
     /// The compaction that is not over, and whether a summary took a place in it.
     compacting: Option<(usize, bool)>,
     ids: HashMap<Named, usize>,
@@ -207,6 +248,9 @@ impl Reader<'_> {
         };
         if over {
             self.compacting = None;
+        }
+        if matches!(event.payload, EventPayload::TurnFinished { .. }) {
+            self.leave_hooks();
         }
         match &event.payload {
             EventPayload::SessionCreated {
@@ -254,6 +298,7 @@ impl Reader<'_> {
                     .as_ref()
                     .and_then(|id| self.ids.remove(&Named::Other(id.to_string())));
                 let step = self.head(&words(content), &event);
+                self.hooked(step, &[HookPoint::UserMessage]);
                 if let Some(queued) = queued {
                     self.merge(queued, step);
                 }
@@ -291,9 +336,12 @@ impl Reader<'_> {
                 self.turn = self.head;
                 self.note_to(self.turn, &event);
             }
-            EventPayload::TurnFinished { .. } => {
+            EventPayload::TurnFinished { reason, .. } => {
                 let opener = self.turn.take();
                 self.note_to(opener, &event);
+                if !matches!(reason, TurnReason::Completed) {
+                    self.ended(opener, *reason, &event);
+                }
             }
 
             EventPayload::ModelRequest {
@@ -334,10 +382,19 @@ impl Reader<'_> {
                 }
             }
 
-            EventPayload::ToolStarted { call_id, .. }
-            | EventPayload::ToolFinished { call_id, .. }
-            | EventPayload::ToolVetoed { call_id, .. } => {
-                self.note_at(&Named::Call(call_id.clone()), &event);
+            EventPayload::ToolStarted { call_id, .. } => {
+                let step = self.about(Some(&Named::Call(call_id.clone())), &event);
+                self.hooked(step, BEFORE_A_CALL);
+                self.running = Some(step);
+            }
+            EventPayload::ToolVetoed { call_id, .. } => {
+                let step = self.about(Some(&Named::Call(call_id.clone())), &event);
+                self.hooked(step, BEFORE_A_CALL);
+            }
+            EventPayload::ToolFinished { call_id, .. } => {
+                // The hooks after a command run before its end is written down.
+                let step = self.about(Some(&Named::Call(call_id.clone())), &event);
+                self.hooked(step, &[HookPoint::ToolAfter]);
             }
             EventPayload::ShellStarted {
                 shell_id, command, ..
@@ -377,7 +434,8 @@ impl Reader<'_> {
                 self.ids.insert(Named::Approval(approval_id.clone()), step);
             }
             EventPayload::ApprovalResolved { approval_id, .. } => {
-                self.note_at(&Named::Approval(approval_id.clone()), &event);
+                let step = self.about(Some(&Named::Approval(approval_id.clone())), &event);
+                self.hooked(step, &[HookPoint::PermissionRequest]);
             }
             EventPayload::ModelSideRequest {
                 req_id, purpose, ..
@@ -398,6 +456,16 @@ impl Reader<'_> {
             EventPayload::Warning { code, .. } if code == NoticeKind::Compaction.as_str() => {
                 self.compaction(&event);
                 self.compacting = None;
+            }
+            // The host says the same of the turn that just ended, with what to do about it.
+            EventPayload::Warning { code, .. }
+                if code == TURN_FAILED
+                    && self
+                        .steps
+                        .last()
+                        .is_some_and(|step| step.kind == StepKind::End) =>
+            {
+                self.note(self.steps.len() - 1, &event);
             }
             EventPayload::Notice {
                 kind: NoticeKind::Compaction,
@@ -447,7 +515,8 @@ impl Reader<'_> {
                     .insert(Named::Permission(permission_id.clone()), step);
             }
             EventPayload::PermissionResolved { permission_id, .. } => {
-                self.note_at(&Named::Permission(permission_id.clone()), &event);
+                let step = self.about(Some(&Named::Permission(permission_id.clone())), &event);
+                self.hooked(step, &[HookPoint::PermissionRequest]);
             }
             EventPayload::QuestionRequested {
                 question_id,
@@ -525,10 +594,40 @@ impl Reader<'_> {
                 self.note_at(&known, &event);
             }
 
-            // What a run or a hook wrote down beside the step it was at.
-            EventPayload::HookCompleted { .. }
-            | EventPayload::PluginEvent { .. }
-            | EventPayload::ThinkingDropped { .. }
+            EventPayload::HookCompleted { event: point, .. } => match point {
+                // What it was about is written down next.
+                HookPoint::UserMessage
+                | HookPoint::ToolBefore
+                | HookPoint::PermissionRequest
+                | HookPoint::ToolAfter => self.hooks.push((*point, event)),
+                HookPoint::TurnStart | HookPoint::TurnEnd => {
+                    self.note_to(self.turn.or(self.head), &event);
+                }
+                _ => self.note_to(self.steps.len().checked_sub(1), &event),
+            },
+            EventPayload::PluginEvent { kind, data, .. } if kind == NETWORK_DENIED => {
+                // Several commands can run at once, and the host says which one asked.
+                let call = data.get("command_id").and_then(serde_json::Value::as_str);
+                let call = call.map(|id| Named::Call(CallId::from(id)));
+                let step = call.and_then(|call| self.ids.get(&call).copied());
+                let step = step.or(self.running);
+                self.note_to(step.or(self.steps.len().checked_sub(1)), &event);
+            }
+            EventPayload::ThinkingDropped { .. } => {
+                // The try that was refused comes right before it, and is why.
+                let retry = self.steps.len().checked_sub(1).filter(|at| {
+                    let last = self.steps[*at].events.last();
+                    last.is_some_and(|last| matches!(last.payload, EventPayload::ModelRetry { .. }))
+                });
+                match retry {
+                    Some(step) => self.note(step, &event),
+                    None => {
+                        self.open(StepKind::Event, "", &event);
+                    }
+                }
+            }
+            // What a run wrote down beside the step it was at.
+            EventPayload::PluginEvent { .. }
             | EventPayload::CommandReaped { .. }
             | EventPayload::SteerRefused { .. }
             | EventPayload::RunStarted { .. }
@@ -563,6 +662,60 @@ impl Reader<'_> {
         let step = self.open(StepKind::Compaction, "", event);
         self.compacting = Some((step, false));
         step
+    }
+
+    /// Put what the hooks at `points` did on the step at `at`, which they turned out to be
+    /// about.
+    fn hooked(&mut self, at: usize, points: &[HookPoint]) {
+        let hooks = std::mem::take(&mut self.hooks);
+        for (point, event) in hooks {
+            match points.contains(&point) {
+                true => self.note(at, &event),
+                false => self.hooks.push((point, event)),
+            }
+        }
+    }
+
+    /// Put the hooks that nothing was heard of after on the last step.
+    fn leave_hooks(&mut self) {
+        for (_, event) in std::mem::take(&mut self.hooks) {
+            self.note_to(self.steps.len().checked_sub(1), &event);
+        }
+    }
+
+    /// Begin the step of the turn of `opener` having ended early, with the tries at the
+    /// request that ended it when it was one.
+    fn ended(&mut self, opener: Option<usize>, reason: TurnReason, event: &Arc<Event>) {
+        let failed = |step: &InspectedStep| {
+            step.kind == StepKind::Event
+                && step.events.last().is_some_and(|event| {
+                    matches!(
+                        event.payload,
+                        EventPayload::ModelRetry { .. } | EventPayload::ModelError { .. }
+                    )
+                })
+        };
+        let tries = match reason {
+            TurnReason::Error => self
+                .steps
+                .iter()
+                .rev()
+                .take_while(|step| failed(step))
+                .count(),
+            _ => 0,
+        };
+        let request = self.steps.last().and_then(|step| step.request);
+        let mut step = self.open(StepKind::End, "", event);
+        self.steps[step].under = opener.or(self.steps[step].under);
+        if tries > 0 {
+            self.steps[step].request = request;
+            self.steps[step].at_ms = self.steps[step - tries].at_ms;
+            self.steps[step].clock = self.steps[step - tries].clock.clone();
+        }
+        for _ in 0..tries {
+            self.merge(step - 1, step);
+            step -= 1;
+        }
     }
 
     /// Begin a step that the ones after it answer to.
@@ -625,8 +778,8 @@ impl Reader<'_> {
 
     /// Give what the step at `from` has to the one at `to`, and take it out.
     ///
-    /// Only a message that waited or a request of a review is taken out, and what came
-    /// meanwhile stays where it is.
+    /// Only a message that waited, a request of a review, or a try at a request is taken
+    /// out, and what came meanwhile stays where it is.
     fn merge(&mut self, from: usize, to: usize) {
         let taken = self.steps.remove(from);
         let shift = |at: usize| if at > from { at - 1 } else { at };
@@ -639,6 +792,7 @@ impl Reader<'_> {
         }
         self.head = self.head.map(shift);
         self.turn = self.turn.map(shift);
+        self.running = self.running.map(shift);
         self.compacting = self.compacting.map(|(at, edited)| (shift(at), edited));
         for at in self.ids.values_mut() {
             *at = shift(*at);

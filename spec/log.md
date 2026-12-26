@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
+  under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
+  [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
+  [editing from /inspect](tech/inspect-editing.md) had planned.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
   The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
@@ -11,6 +15,25 @@
 - The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
   and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
   ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
+- Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
+  start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
+  configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in
+  provider's URL and no `api` gets that provider's [defaults](tech/provider-setup.md#defaults-by-provider), which settles
+  the open questions of `S798`.
+- xAI's URL in the approved presets was wrong, and is `https://api.x.ai/v1`. Z.ai's two plans are two choices, and so are OpenCode's
+  (`opencode-go`), which the first try with real providers asked for.
+- The lists of `/model` and of provider setup open with the keyboard on the list, and `/` starts a search
+  ([provider setup](tech/provider-setup.md#choosing-a-model)). The owner asked for it after trying them, as in the sessions list.
+- What `F103` was to do for the reviewer of [auto mode](tech/auto-permissions.md#systemone) is a feature of its own (`F179`).
+  Decision models are left out of `/model`, also where `api_by_model` puts one behind a gateway.
+- [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
+  that the session needs them, failed, or is done, with its own notification or the bell. The
+  [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.
@@ -19,6 +42,8 @@
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
   [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
   prompt of its turn again: the start of the turn used to clear it.
+- A second `Ctrl+C` always [leaves the opening](tech/surfaces.md#terminal-opening), and a trust check that failed is
+  handed to the session's process instead of being made again there, which ran into its 10 second limit.
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
   agent only when it starts with that mention and names no other agent, and the main session handles the rest.
   Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.

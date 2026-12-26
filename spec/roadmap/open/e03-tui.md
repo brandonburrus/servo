@@ -28,6 +28,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
   - [x] **S331** — `/inspect` opens a page listing every committed message at a glance. Any message drills down to the records about it (its own, each call's start and end, the commands those invoked, their approvals, and the context edits naming it), each as the log's own line, verbatim and untruncated except that a character a terminal would act on, or that draws as nothing, is shown spelled out, and a missing record or a damaged log is reported rather than rendered empty (after `F22`).
   - [x] **S818** — `/inspect` shows everything that happened: every step of the session and its agents in views for commands, problems, permissions, and cost and time, with search, the time and cost of each step, the request it came from with its exact body, and its records laid out or as they are stored (after `S331`). ([steps](../../../core/src/inspect/steps.rs), [page](../../../plugins/tui/src/browser.rs), [command](../../../plugins/commands/src/inspect.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S835** — A slash command's page takes actions: keys and a list of them for a row or the page, questions on the page with a field, choices, and a live preview, and a page that is shown anew while the person keeps their place, also when the session runs in another process (after `S818`). ([spec](../../tech/plugin-system.md#a-page-that-can-be-acted-on), [types](../../../sdk/src/page_actions.rs), [page](../../../plugins/tui/src/browser.rs), [tests](../../../testing/testkit/tests/connection/remote_commands.rs))
   - [ ] **S332** — Allow `/inspect` to drop, summarize, or pin messages through context edits with prompt-size preview. ([spec](../../tech/inspect-editing.md))
   - [ ] **S333** — Keep pruning changes to the model view only, replaying identically and refusing required-event removal. ([spec](../../tech/inspect-editing.md))
 - [ ] **F116 — Plan mode (deferred)**
@@ -40,9 +41,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S708** — Run a program as a component, given the session's state as JSON, run when that changes or on a timer and never while a frame is drawn, and show the one line it prints with its colours mapped to the theme.
   - [ ] **S709** — Hand a whole row to one program with `command`, and refuse that beside the lists.
   - [ ] **S710** — Let a trusted project arrange built-in components, and refuse an entry that names a program anywhere but in user config.
-- [ ] **F154 — Notifications** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md#notifications))
-  - [ ] **S523** — Notify the owner through the terminal, or the bell, when a session or an agent needs an answer or a turn fails, only while the terminal is not in front.
-  - [ ] **S522** — Notify the owner when a long turn or the last running agent ends, under the same rule.
 - [ ] **F125 — Agent visibility** (M10) (P1) (after `F54`, `F136`) ([spec](../../tech/visibility.md))
   - [x] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, and an agent's own worktree, file by file, without changing anything.
   - [ ] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.

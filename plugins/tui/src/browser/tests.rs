@@ -1051,3 +1051,274 @@ fn a_record_that_cannot_be_laid_out_is_as_it_is() {
         ]
     );
 }
+
+/// Rules in two groups under labels, a row that others are within, and one that grows.
+fn rules() -> sdk::Browser {
+    let mark = || BrowserCell::new("·", Role::Dim);
+    let row = |id: &str, text: &str| {
+        BrowserRow::new(text, mark(), vec![0])
+            .with_id(id.to_owned())
+            .with_actions(vec![
+                PageAction::new("change", Some(PageKey::Enter), "Change"),
+                PageAction::new("remove", Some(PageKey::Letter('x')), "Remove"),
+            ])
+    };
+    let label =
+        |text: &str| BrowserRow::new(text, mark(), vec![0]).with_kind(BrowserRowKind::Label);
+    let rows = vec![
+        label("Refused"),
+        row("push", "git push").with_under(Some(0)),
+        label("Runs"),
+        row("make", "make").with_under(Some(2)),
+        row("test", "cargo test").with_under(Some(2)),
+        BrowserRow::new("Reviews", mark(), vec![0]).with_id("reviews".to_owned()),
+        BrowserRow::new("The first review", mark(), vec![0]).with_within(Some(5)),
+        BrowserRow::new("Watcher", mark(), vec![0])
+            .with_id("log".to_owned())
+            .with_follow(true)
+            .with_sheets(vec![Sheet::Details, Sheet::Whole]),
+    ];
+    let view = vec![BrowserView::new("All", Vec::new())];
+    sdk::Browser::new(view, Vec::new(), rows).with_actions(vec![
+        PageAction::new("add", Some(PageKey::Letter('a')), "Add"),
+        PageAction::new("save", Some(PageKey::Ctrl('S')), "Save"),
+        PageAction::new("other", Some(PageKey::Letter('x')), "Never"),
+        PageAction::new("taken", Some(PageKey::Letter('j')), "Hidden"),
+    ])
+}
+
+fn acted(control: Control) -> (String, Vec<String>) {
+    match control {
+        Control::Act(act) => (act.action, act.rows),
+        other => panic!("{other:?} does nothing"),
+    }
+}
+
+/// A label names a group. The person goes past it, and it is gone with its last row.
+#[test]
+fn a_label_is_no_stop() {
+    let mut desk = Desk::of(rules(), 140, 24);
+    assert_eq!(desk.browser.at, 1);
+    desk.shows(&["Refused", "1 of 5"]);
+    desk.press(KeyCode::Down);
+    assert_eq!(desk.browser.at, 3);
+    desk.press(KeyCode::Up);
+    desk.press(KeyCode::Up);
+    assert_eq!(desk.browser.at, 7, "from one end to the other");
+    desk.press(KeyCode::Home);
+    desk.press(KeyCode::Left);
+    desk.shows(&["git push"]);
+    desk.click("Runs");
+    assert_eq!(desk.browser.at, 1, "a click on it is none on a row");
+    assert_eq!(desk.path(), "Inspect › git push");
+    desk.hides("All 5");
+    desk.types("/make");
+    desk.shows(&["/ make", "Runs"]);
+    desk.hides("Refused");
+}
+
+/// The keys of the row come before those of the page, both before the page's own letters,
+/// and a key that is the surface's own does what it always does.
+#[test]
+fn a_key_does_what_the_row_or_the_page_has_for_it() {
+    let mut desk = Desk::of(rules(), 140, 24);
+    let mut press = |modifiers, code| acted(desk.chord(modifiers, code));
+    let push = || vec!["push".to_owned()];
+    let none = KeyModifiers::NONE;
+    assert_eq!(press(none, KeyCode::Enter), ("change".to_owned(), push()));
+    assert_eq!(
+        press(none, KeyCode::Char('x')),
+        ("remove".to_owned(), push())
+    );
+    assert_eq!(press(none, KeyCode::Char('a')), ("add".to_owned(), push()));
+    let save = press(KeyModifiers::CONTROL, KeyCode::Char('s'));
+    assert_eq!(save, ("save".to_owned(), push()));
+    for (key, verb) in [
+        ("Enter", "Change"),
+        ("x", "Remove"),
+        ("a", "Add"),
+        ("Ctrl+S", "Save"),
+    ] {
+        assert!(desk.teaches(key, verb), "{key} {verb}");
+    }
+    assert!(desk.teaches("Ctrl+K", "More"), "one has no key");
+    assert!(!desk.teaches("Tab", "View"), "there is one view");
+    assert!(!desk.teaches("r", "Records"), "there are none");
+
+    desk.types("j");
+    assert_eq!(desk.browser.at, 3);
+    desk.types("/x");
+    assert_eq!(
+        desk.browser.find, "x",
+        "letters are text while one searches"
+    );
+    desk.press(KeyCode::Esc);
+
+    // A click on the row the person is on is `Enter`.
+    let (x, y) = desk.place("· make");
+    assert_eq!(desk.browser.click(x, y), []);
+    let act = desk.browser.take_act().expect("an act");
+    assert_eq!((act.action.as_str(), act.row()), ("change", Some("make")));
+}
+
+/// Where the details are not on screen, they are what the first `Enter` shows.
+#[test]
+fn a_narrow_window_shows_the_row_before_it_is_changed() {
+    let mut desk = Desk::of(rules(), 80, 24);
+    assert!(desk.teaches("Enter", "Open"));
+    desk.press(KeyCode::Enter);
+    desk.shows(&["Details of 1"]);
+    assert!(desk.teaches("Enter", "Change"));
+    let (action, _) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Enter));
+    assert_eq!(action, "change");
+    desk.press(KeyCode::Esc);
+
+    // Rows within one are gone into, and one with nothing to read is not opened.
+    desk.browser.select(5);
+    desk.screen();
+    assert!(desk.teaches("Enter", "Go in"));
+    let mut bare = rules();
+    bare.rows[1].sheets.clear();
+    bare.rows[3].sheets.clear();
+    bare.rows[3].actions.clear();
+    let mut desk = Desk::of(bare, 80, 24);
+    let (action, _) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Enter));
+    assert_eq!(action, "change");
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Enter);
+    assert!(!desk.browser.open);
+}
+
+/// What grows is read from its end, and stays there until the person goes up.
+#[test]
+fn what_grows_is_followed() {
+    let mut desk = Desk::of(rules(), 140, 24);
+    desk.press(KeyCode::End);
+    desk.shows(&["Its request"]);
+    desk.press(KeyCode::Enter);
+    assert_eq!(desk.browser.sheet(), Sheet::Whole);
+    desk.shows(&["exact"]);
+    desk.press(KeyCode::Esc);
+    assert_eq!(desk.browser.sheet(), Sheet::Details);
+    desk.shows(&["Its request"]);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('u'));
+    desk.hides("Its request");
+    assert_ne!(desk.browser.scroll.get(), usize::MAX);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::End);
+    assert_eq!(desk.browser.scroll.get(), usize::MAX);
+    desk.press(KeyCode::Enter);
+    desk.press(KeyCode::Tab);
+    desk.press(KeyCode::Up);
+}
+
+impl Desk {
+    /// Show the page anew, without an answer to what it asks for then.
+    fn shows_anew(&mut self, page: sdk::Browser) -> Vec<Ask> {
+        let sheets = BrowserSheets::new(self.source.clone());
+        self.browser.show("Inspect".to_owned(), page, sheets);
+        let asks = self.browser.wants();
+        self.screen();
+        asks
+    }
+}
+
+/// A page shown anew has the person on the row they were on, wherever it is now. What was
+/// read of it stays until it is read again.
+#[test]
+fn a_page_shown_anew_keeps_the_persons_place() {
+    let mut desk = Desk::of(rules(), 140, 24);
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Down);
+    assert_eq!(desk.browser.at, 4);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('d'));
+    let scrolled = desk.browser.scroll.get();
+    assert!(scrolled > 0);
+    let shown = desk.screen();
+
+    let mut fewer = rules();
+    fewer.rows.remove(3);
+    for row in &mut fewer.rows {
+        row.within = row.within.map(|within| within - 1);
+    }
+    let asks = desk.shows_anew(fewer.clone());
+    assert_eq!(desk.browser.at, 3);
+    assert_eq!(asks, [Ask::Sheet(3, Sheet::Details)]);
+    assert_eq!(desk.browser.scroll.get(), scrolled);
+    let title = shown.iter().find(|row| row.contains("line 9"));
+    let title = title
+        .and_then(|row| row.split('│').nth(2))
+        .expect("details");
+    desk.shows(&[title.trim()]);
+    desk.answers(asks);
+    assert!(desk.browser.wants().is_empty(), "it is read once");
+
+    // One that is gone leaves the person where it was.
+    fewer.rows.remove(3);
+    for row in &mut fewer.rows {
+        row.within = row.within.map(|within| within - 1);
+    }
+    desk.shows_anew(fewer);
+    assert_eq!(desk.browser.page.rows[desk.browser.at].text, "Reviews");
+    assert_eq!(desk.browser.scroll.get(), 0);
+
+    // The command can put them somewhere else.
+    desk.shows_anew(rules().with_start(3));
+    assert_eq!(desk.browser.at, 3);
+}
+
+#[test]
+fn a_page_shown_anew_keeps_the_level_and_the_search() {
+    let mut desk = Desk::of(rules(), 140, 24);
+    desk.browser.select(5);
+    desk.press(KeyCode::Enter);
+    assert_eq!(desk.browser.within, Some(5));
+    let mut more = rules();
+    more.rows
+        .insert(0, BrowserRow::new("New", BrowserCell::default(), vec![0]));
+    for row in &mut more.rows {
+        row.under = row.under.map(|under| under + 1);
+        row.within = row.within.map(|within| within + 1);
+    }
+    desk.shows_anew(more.clone());
+    assert_eq!(desk.browser.within, Some(6));
+    assert_eq!(desk.path(), "Inspect › Reviews › The first review");
+    desk.press(KeyCode::Esc);
+    assert_eq!(desk.browser.at, 6, "back to where they went in");
+
+    let mut without = rules();
+    without.rows.truncate(5);
+    desk.press(KeyCode::Enter);
+    desk.shows_anew(without);
+    assert_eq!(desk.browser.within, None, "the level is gone");
+
+    let mut desk = Desk::of(rules(), 140, 24);
+    desk.types("/said");
+    desk.press(KeyCode::Enter);
+    let found = desk.browser.visible();
+    let asks = desk.shows_anew(rules());
+    assert_eq!(desk.browser.visible(), found);
+    assert!(asks.contains(&Ask::Find("said".to_owned())), "{asks:?}");
+    desk.answers(asks);
+    assert_eq!(desk.browser.visible(), found);
+}
+
+/// A page on top of others starts its path with their titles, and one without rows says
+/// what the command has to say of that.
+#[test]
+fn a_page_says_what_it_is_under_and_why_it_is_empty() {
+    let nothing = sdk::Browser::new(rules().views, Vec::new(), Vec::new())
+        .with_empty(vec![PagePart::text("No rule yet")])
+        .with_actions(vec![PageAction::new(
+            "add",
+            Some(PageKey::Letter('a')),
+            "Add",
+        )]);
+    let mut desk = Desk::of(nothing, 120, 20);
+    desk.browser.follow_on(vec!["Undo".to_owned()]);
+    desk.shows(&["No rule yet"]);
+    assert_eq!(desk.path(), "Undo › Inspect");
+    assert_eq!(desk.browser.trail(), ["Undo", "Inspect"]);
+    let (action, rows) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Char('a')));
+    assert_eq!((action.as_str(), rows.len()), ("add", 0));
+    desk.closes();
+}

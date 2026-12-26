@@ -27,6 +27,7 @@ use crate::frontend::{
     SwitchTo, Switched,
 };
 use crate::manager::Presentation;
+use crate::offers::ModelOffers;
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{PermissionAnswer, PermissionReport};
 use crate::protocol::{
@@ -167,6 +168,7 @@ methods! {
         ReadChangeViews => "changes.views" -> ChangeViews,
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
+        ReadModels => "session.models" -> ModelOffers,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
         AskParams => "ui.ask" -> AskResult,
@@ -1145,6 +1147,24 @@ impl ReadFileChanges {
     #[must_use]
     pub fn new(set: ChangeSet) -> Self {
         Self { set }
+    }
+}
+
+/// Read the models the session could ask, as
+/// [`SessionDriver::models`](crate::SessionDriver::models) does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadModels {
+    /// Whether to ask every provider again.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+impl ReadModels {
+    #[must_use]
+    pub fn new(refresh: bool) -> Self {
+        Self { refresh }
     }
 }
 

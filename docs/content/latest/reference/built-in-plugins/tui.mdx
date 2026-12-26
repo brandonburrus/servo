@@ -129,6 +129,9 @@ then `Opening the session`. An untrusted project gets the
 [trust question](/reference/commands/trust/#prompts-and-denial) in place of the
 prompt.
 
+`Ctrl+C` quits while Servo waits, however long the wait is. If you have typed
+something, the first press clears it and the second quits.
+
 Until the session opens, the slash commands, prompt adornments, and live statuses
 are those your user config enables. The project's own arrive with the session.
 
@@ -241,6 +244,9 @@ validation rules.
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
 | `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
+| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
+| `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
+| `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |
 | `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |

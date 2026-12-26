@@ -338,7 +338,7 @@ impl SessionPlan {
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
         // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared.providers();
+        let providers = prepared.providers().for_session(open.meta().id.as_str());
         let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
@@ -636,7 +636,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         permissions,
         read_only,
     } = input;
-    let providers = prepared.providers();
+    let providers = prepared.providers().for_session(open.meta().id.as_str());
     let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {

@@ -1210,3 +1210,44 @@ fn an_output_limit_is_a_fact_that_survives_the_cache_and_needs_agreement() {
     catalog.save(&path).unwrap();
     assert_eq!(ModelCatalog::load(&path), catalog);
 }
+
+/// What it takes to set a provider up survives the cache, and one without a package that
+/// says what it speaks is not offered.
+#[test]
+fn a_provider_is_known_by_its_title_its_address_and_its_api() {
+    let body = r#"{
+        "plain": {"name": "Plain AI", "npm": "@ai-sdk/openai-compatible", "env": ["PLAIN_KEY"],
+            "api": "https://plain.test/v1", "models": {"m": {"limit": {"context": 5}}}},
+        "claude-like": {"npm": "@ai-sdk/anthropic", "env": ["A", 5, ""], "models": {}},
+        "odd": {"name": 5, "models": {}},
+        "sly": {"name": "Sly\u001b[2J", "npm": "x", "api": "https://a\u0007.test"}
+    }"#;
+    let catalog = ModelCatalog::from_catalog(body, 1).expect("a catalog");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = ModelCatalog::cache_path(dir.path());
+    catalog.save(&path).expect("it is kept");
+    let home = dir.path().display().to_string();
+    let env = BTreeMap::from([("SERVO_HOME".to_owned(), home)]);
+    for catalog in [catalog, ModelCatalog::kept(&env)] {
+        let known: Vec<_> = catalog.providers().collect();
+        let ids: Vec<&str> = known.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["claude-like", "plain", "sly"]);
+        let plain = known[1].1;
+        assert_eq!(plain.title, "Plain AI");
+        assert_eq!(plain.base_url.as_deref(), Some("https://plain.test/v1"));
+        assert_eq!(
+            (plain.api.as_str(), &plain.env[..]),
+            ("chat_completions", &["PLAIN_KEY".to_owned()][..])
+        );
+        assert_eq!(known[0].1.api, "messages");
+        assert_eq!(known[0].1.env, ["A"]);
+        assert_eq!(
+            (known[2].1.title.as_str(), &known[2].1.base_url),
+            ("sly", &None)
+        );
+    }
+    assert_eq!(
+        ModelCatalog::kept(&BTreeMap::new()),
+        ModelCatalog::default()
+    );
+}

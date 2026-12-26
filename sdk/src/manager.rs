@@ -19,6 +19,7 @@ use crate::admin::{
     ThemeList,
 };
 use crate::attachment::Attachment;
+use crate::attention::Notifications;
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
@@ -508,6 +509,10 @@ pub struct Presentation {
     /// Whether changed lines are filled with a color where they are shown.
     #[serde(default = "tinted")]
     pub diff_tint: bool,
+    /// What the person is told while they look elsewhere, and how. A host from before it
+    /// had this says nothing of it.
+    #[serde(default)]
+    pub notifications: Notifications,
 }
 
 /// What a peer that does not know the setting draws.
@@ -523,6 +528,7 @@ impl Default for Presentation {
             submit_while_running: SubmitWhileRunning::default(),
             editing_mode: EditingMode::default(),
             diff_tint: true,
+            notifications: Notifications::default(),
         }
     }
 }
@@ -534,6 +540,7 @@ impl Presentation {
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
         with_editing_mode => editing_mode: EditingMode,
         with_diff_tint => diff_tint: bool,
+        with_notifications => notifications: Notifications,
     );
 }
 

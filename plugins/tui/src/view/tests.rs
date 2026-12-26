@@ -193,6 +193,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
+        models: None,
+        form: None,
         agents: None,
         diff: None,
         behind: None,

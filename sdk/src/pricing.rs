@@ -520,6 +520,8 @@ pub struct PriceTable {
     provider_cache: BTreeMap<String, CacheRates>,
     model_cache: BTreeMap<(String, String), CacheRates>,
     catalog: PriceCatalog,
+    /// What the catalog calls a provider that goes by another name here.
+    catalog_names: BTreeMap<String, String>,
 }
 
 impl PriceTable {
@@ -578,6 +580,21 @@ impl PriceTable {
         self
     }
 
+    /// Look `provider` up in the catalog as `name`, for one that goes by another name
+    /// there.
+    #[must_use]
+    pub fn with_catalog_name(
+        mut self,
+        provider: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Self {
+        let (provider, name) = (provider.into(), name.into());
+        if provider != name {
+            self.catalog_names.insert(provider, name);
+        }
+        self
+    }
+
     /// The price of `model` under `provider`: the model's own, else its provider's,
     /// else the catalog's, with the cache rates stated for the model, else for the
     /// provider, in place of that price's own.
@@ -589,7 +606,11 @@ impl PriceTable {
             .get(&key)
             .or_else(|| self.providers.get(provider))
             .cloned()
-            .or_else(|| self.catalog.get(provider, model))?;
+            .or_else(|| {
+                let name = self.catalog_names.get(provider);
+                self.catalog
+                    .get(name.map_or(provider, String::as_str), model)
+            })?;
         let cache = self
             .model_cache
             .get(&key)

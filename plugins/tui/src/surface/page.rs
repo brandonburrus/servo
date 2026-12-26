@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use futures::future::OptionFuture;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageQuestion};
+use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageContent, PageQuestion};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, spawn_blocking};
 
@@ -16,6 +16,7 @@ use crate::app::modal::{PageId, Reading, Shown};
 use crate::browser::{Ask, Browser, Got, Read};
 use crate::clipboard;
 use crate::pager::Pager;
+use crate::seen;
 
 /// What a command's own code ended in where the page asked it something.
 type Panic = Box<dyn Any + Send>;
@@ -122,6 +123,14 @@ pub(super) async fn attend(
     }
 }
 
+/// Whether anything can be done on `page`, beyond looking at it.
+pub(super) fn has_actions(page: &Page) -> bool {
+    let PageContent::Browser { browser, .. } = &page.content else {
+        return false;
+    };
+    !browser.actions.is_empty() || browser.rows.iter().any(|row| !row.actions.is_empty())
+}
+
 fn say(board: &Board, id: PageId, text: String) {
     board.app().with_page(id, |pager| {
         if let Some(browser) = pager.browser_mut() {
@@ -136,7 +145,8 @@ pub(super) struct Up {
     board: Board,
     id: PageId,
     height: u16,
-    acts: tokio::sync::Mutex<mpsc::UnboundedReceiver<PageAct>>,
+    /// What the person does, and how much of it the command has taken.
+    acts: tokio::sync::Mutex<(mpsc::UnboundedReceiver<PageAct>, usize)>,
     /// What the command's own code ended in, which ends the command once it asks.
     panicked: Mutex<oneshot::Receiver<Panic>>,
     attends: AbortHandle,
@@ -163,7 +173,7 @@ impl Up {
             board,
             id,
             height,
-            acts: tokio::sync::Mutex::new(acts),
+            acts: tokio::sync::Mutex::new((acts, 0)),
             panicked: Mutex::new(panicked),
             attends: attends.abort_handle(),
         }
@@ -174,14 +184,16 @@ impl Up {
 impl OpenPage for Up {
     async fn next(&self) -> Option<PageAct> {
         let mut acts = self.acts.lock().await;
+        let (acts, taken) = &mut *acts;
         // One that came for a wait that was dropped is still to be done.
-        if let Ok(act) = acts.try_recv() {
-            return Some(act);
-        }
-        self.board.app().with_page(self.id, Pager::ready);
+        self.board
+            .app()
+            .with_page(self.id, |pager| pager.ready(*taken));
         self.board.ask_for_frame();
         let act = acts.recv().await;
-        if act.is_none() {
+        if act.is_some() {
+            *taken += 1;
+        } else {
             let panicked = self
                 .panicked
                 .lock()
@@ -195,6 +207,7 @@ impl OpenPage for Up {
     }
 
     async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        seen::asked();
         let (answer, answered) = oneshot::channel();
         self.board
             .app()

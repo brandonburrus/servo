@@ -19,14 +19,14 @@ use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
     Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges, ReadData,
-    ReadFileChanges, Reload, RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput,
-    Stop, TakeQueued,
+    ReadFileChanges, ReadModels, Reload, RunShell, SendInput, SendUnsent, Set, Settled, State,
+    SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
     Completions, Delivery, Error, Event, EventPayload, EventSink as _, EventStream, FileDiff,
-    HistoryPage, Input, ModelInfo, PermissionAnswer, PermissionId, PermissionMode,
+    HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
     QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing,
@@ -956,6 +956,10 @@ impl SessionDriver for RemoteSession {
             now_model,
             api.unwrap_or_default(),
         ))
+    }
+
+    async fn models(&self, refresh: bool) -> Result<ModelOffers> {
+        self.call(ReadModels::new(refresh)).await
     }
 
     async fn reload(&self) -> Result<ReloadReport> {

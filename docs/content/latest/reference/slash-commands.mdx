@@ -20,7 +20,8 @@ command available in your build, including commands added by plugins.
 | `/sessions keep [off]` | Keep this session's files from being removed to free disk space, or stop |
 | `/detach` | Leave the session running and close the terminal interface |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
-| `/model [provider/model]` | Show the current model, or switch it between turns |
+| `/model [provider/model]` | Choose the model from every configured provider, or switch to one by name |
+| `/provider [add \| rm \| test]` | List the providers, or set up, remove, or test one |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
 | `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
@@ -109,6 +110,7 @@ new surface.
 - [`/detach`](/reference/slash-commands/detach/)
 - [`/copy`](/reference/slash-commands/copy/)
 - [`/model`](/reference/slash-commands/model/)
+- [`/provider`](/reference/slash-commands/provider/)
 - [`/effort`](/reference/slash-commands/effort/)
 - [`/mcp`](/reference/slash-commands/mcp/)
 - [`/worktree`](/reference/slash-commands/worktree/)

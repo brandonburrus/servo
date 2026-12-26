@@ -42,6 +42,9 @@ pub enum StepKind {
     /// A summary put in place of older messages, with what was asked for it. One that
     /// changed nothing is one too, when the log says that it was tried.
     Compaction,
+    /// The end of a turn that did not come to its own end: the person interrupted it,
+    /// something stopped it, or a request failed.
+    End,
     /// Anything else the log holds a record of: a change of model, a warning, an edit.
     Event,
 }
@@ -73,11 +76,11 @@ pub struct InspectedStep {
     pub agent: Option<usize>,
     /// How many requests carried it, for a system prompt or a list of tools.
     pub requests: usize,
-    /// The [`Compaction`](StepKind::Compaction) whose summary the model gets instead of
-    /// this step, as its place among the steps.
+    /// The step from which on the model is no longer sent this one, as its place among the
+    /// steps: a [`Compaction`](StepKind::Compaction) whose summary it gets instead, or an
+    /// [`Event`](StepKind::Event) that dropped it or found that the provider refuses it.
     pub replaced_by: Option<usize>,
-    /// For a [`Compaction`](StepKind::Compaction), how many bytes the messages it took the
-    /// place of added to a request.
+    /// How many bytes the messages that a compaction or a drop took out added to a request.
     pub replaced_bytes: usize,
 }
 
