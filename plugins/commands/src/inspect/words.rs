@@ -6,7 +6,9 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{Role, protocol::ExecOutcome};
 
+use super::beside::refused_by;
 use super::figures::{many, time};
+use super::message::typed;
 
 /// How a command came out.
 pub(super) enum Outcome<'a> {
@@ -18,6 +20,8 @@ pub(super) enum Outcome<'a> {
     Refused,
     /// It was not run because a plugin or a rule kept it from running.
     Blocked,
+    /// It was not run because a hook of the person's config refused it.
+    Hooked,
     /// It was not run because the reviewer flagged it.
     Held,
     /// The owner has not answered yet whether it may.
@@ -59,6 +63,7 @@ impl<'a> Outcome<'a> {
                     outcome = match (denied, held) {
                         (true, _) => Self::Refused,
                         (_, true) => Self::Held,
+                        _ if refused_by(step).is_some() => Self::Hooked,
                         _ => Self::Blocked,
                     };
                 }
@@ -90,6 +95,7 @@ impl<'a> Outcome<'a> {
             Self::Interrupted(_) => BrowserCell::new("Interrupted", Role::Warn),
             Self::Refused => BrowserCell::new("You said no", Role::Alert),
             Self::Blocked => BrowserCell::new("Blocked", Role::Warn),
+            Self::Hooked => BrowserCell::new("Hook said no", Role::Alert),
             Self::Held => BrowserCell::new("Held back", Role::Warn),
             Self::Waiting => BrowserCell::new("Waiting for you", Role::Warn),
             Self::Open => BrowserCell::new("No result", Role::Faint),
@@ -100,7 +106,8 @@ impl<'a> Outcome<'a> {
     pub(super) fn mark(&self, person: bool) -> BrowserCell {
         match self {
             Self::Failed(_) => BrowserCell::new("✗", Role::Alert),
-            Self::Refused => BrowserCell::new("■", Role::Alert),
+            Self::Refused | Self::Hooked => BrowserCell::new("■", Role::Alert),
+            Self::Interrupted(_) => BrowserCell::new("■", Role::Warn),
             Self::Blocked | Self::Held | Self::Waiting => BrowserCell::new("▲", Role::Warn),
             _ if person => BrowserCell::new("!", Role::Shell),
             _ => BrowserCell::new("$", Role::Accent),
@@ -110,16 +117,24 @@ impl<'a> Outcome<'a> {
     pub(super) fn is_problem(&self) -> bool {
         matches!(
             self,
-            Self::Failed(_) | Self::Interrupted(_) | Self::Refused | Self::Blocked | Self::Held
+            Self::Failed(_)
+                | Self::Interrupted(_)
+                | Self::Refused
+                | Self::Hooked
+                | Self::Blocked
+                | Self::Held
         )
     }
 
     /// Whether it was let through, for the view of permissions.
     pub(super) fn allowed(&self) -> BrowserCell {
         match self {
-            Self::Refused | Self::Blocked | Self::Held | Self::Waiting | Self::NotRun => {
-                self.cell()
-            }
+            Self::Refused
+            | Self::Hooked
+            | Self::Blocked
+            | Self::Held
+            | Self::Waiting
+            | Self::NotRun => self.cell(),
             _ => BrowserCell::new("Allowed", Role::User),
         }
     }
@@ -367,7 +382,7 @@ pub(super) fn told(step: &InspectedStep) -> Told {
 }
 
 /// `overloaded (529)`.
-fn failed(kind: &str, status: Option<u16>) -> String {
+pub(super) fn failed(kind: &str, status: Option<u16>) -> String {
     let kind = kind.replace('_', " ");
     match status {
         Some(status) => format!("{kind} ({status})"),
@@ -388,7 +403,7 @@ pub(super) struct Said {
 pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> String) -> Said {
     let mut said = Said {
         title: "You wrote".to_owned(),
-        text: first(&step.text),
+        text: first(typed(step).unwrap_or(&step.text)),
         mark: BrowserCell::new("◆", Role::User),
         yours: false,
     };

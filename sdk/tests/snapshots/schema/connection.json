@@ -4921,6 +4921,40 @@
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
       "type": "object"
     },
+    "ModelOffers": {
+      "description": "The models of every provider the config names, as one session sees them.",
+      "properties": {
+        "conversation_tokens": {
+          "description": "About how many tokens the conversation holds, which another model reads again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "current": {
+          "description": "The model the session asks now, as `provider/model`.",
+          "type": "string"
+        },
+        "default": {
+          "description": "The model new sessions start on, when one is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderOffers"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "current",
+        "conversation_tokens",
+        "providers"
+      ],
+      "type": "object"
+    },
     "ModelRole": {
       "description": "Which of the configured model roles a child asks, when its spec names no model.\n\nA role is the config's own: `model.summarizer` is the model for summarizing,\nand falls back to the default role when the config does not set one.",
       "oneOf": [
@@ -5124,6 +5158,275 @@
         }
       },
       "type": "object"
+    },
+    "Notifications": {
+      "description": "What the owner wants to be told of while they look elsewhere, and how.",
+      "properties": {
+        "error": {
+          "default": true,
+          "description": "Whether to tell them that a turn failed or was stopped.",
+          "type": "boolean"
+        },
+        "finished": {
+          "default": true,
+          "description": "Whether to tell them that their work is over.",
+          "type": "boolean"
+        },
+        "method": {
+          "$ref": "#/$defs/NotifyMethod",
+          "default": "auto",
+          "description": "How the terminal that shows a session says it."
+        },
+        "min_work_s": {
+          "default": 30,
+          "description": "How many seconds work without agents takes before its end is worth telling.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needs_you": {
+          "default": true,
+          "description": "Whether to tell them that something waits for them.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyMethod": {
+      "description": "How a terminal tells its owner about the session it shows.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "By a notification of the terminal's own where it is known to have them, and\notherwise by its bell.",
+          "type": "string"
+        },
+        {
+          "const": "bell",
+          "description": "By its bell.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "By nothing.",
+          "type": "string"
+        }
+      ]
+    },
+    "OfferedModel": {
+      "description": "One model a session could ask.",
+      "properties": {
+        "context_window": {
+          "description": "The most tokens a conversation may hold.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "effort": {
+          "description": "The level it would be asked for: the one last used with it, or its default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "efforts": {
+          "description": "The effort levels it takes. An empty list is a model that has none.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "featured": {
+          "description": "Whether to show it before anything is searched for.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The id a request names it by, without the provider.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "What it reads beside text, `image` and `pdf` among them, when that is known.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OfferedPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unusable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unusable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why this session cannot use it."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "OfferedPrice": {
+      "description": "What a model costs, in millionths of a dollar.",
+      "properties": {
+        "conversation_micros": {
+          "description": "For reading the conversation as it stands once, with nothing of it cached.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input_micros": {
+          "description": "For a million tokens of input.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_micros": {
+          "description": "For a million tokens of output.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_micros",
+        "output_micros",
+        "conversation_micros"
+      ],
+      "type": "object"
+    },
+    "OffersState": {
+      "description": "Where a provider's models come from, or why it cannot be used now.",
+      "oneOf": [
+        {
+          "description": "The provider's own list.",
+          "properties": {
+            "is": {
+              "const": "listed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The public catalog, which can name a model this key cannot use.",
+          "properties": {
+            "is": {
+              "const": "from_catalog",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only what the config names.",
+          "properties": {
+            "is": {
+              "const": "from_config",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "There is no key where the config says it is.",
+          "properties": {
+            "is": {
+              "const": "key_missing",
+              "type": "string"
+            },
+            "key": {
+              "description": "Where, such as `$OPENAI_API_KEY`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The provider refused the key.",
+          "properties": {
+            "is": {
+              "const": "key_refused",
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing answers at its address on this machine.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "is": {
+              "const": "not_running",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It could not be asked for another reason.",
+          "properties": {
+            "is": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "why"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "OnAsk": {
       "description": "What becomes of a question when nobody is there to answer it.",
@@ -6117,6 +6420,17 @@
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
         },
+        "notifications": {
+          "$ref": "#/$defs/Notifications",
+          "default": {
+            "error": true,
+            "finished": true,
+            "method": "auto",
+            "min_work_s": 30,
+            "needs_you": true
+          },
+          "description": "What the person is told while they look elsewhere, and how. A host from before it\nhad this says nothing of it."
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
@@ -6389,6 +6703,40 @@
       },
       "type": "object"
     },
+    "ProviderOffers": {
+      "description": "One provider and what it offers.",
+      "properties": {
+        "listed_at": {
+          "description": "When it last listed its models, in seconds since 1970.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "models": {
+          "description": "Its models, newest first where that is known.",
+          "items": {
+            "$ref": "#/$defs/OfferedModel"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "What the config calls it.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/OffersState"
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "models"
+      ],
+      "type": "object"
+    },
     "ProviderOpaque": {
       "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
     },
@@ -6601,6 +6949,17 @@
         "page_id",
         "row"
       ],
+      "type": "object"
+    },
+    "ReadModels": {
+      "description": "Read the models the session could ask, as\n[`SessionDriver::models`](crate::SessionDriver::models) does.",
+      "properties": {
+        "refresh": {
+          "default": false,
+          "description": "Whether to ask every provider again.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "ReapOutcome": {
@@ -8440,6 +8799,21 @@
       ],
       "type": "object"
     },
+    "Unusable": {
+      "description": "Why a session cannot use a model.",
+      "oneOf": [
+        {
+          "const": "no_tools",
+          "description": "It cannot call tools, and Servo does everything through one.",
+          "type": "string"
+        },
+        {
+          "const": "window_too_small",
+          "description": "The conversation is longer than its window.",
+          "type": "string"
+        }
+      ]
+    },
     "Usage": {
       "description": "Token counts reported by the provider.\n\n`input_tokens` is the whole prompt, whether or not any of it came from or went\ninto the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say\nhow much of it did, and are part of it rather than added to it.",
       "properties": {
@@ -8813,6 +9187,14 @@
       },
       "reply": {
         "$ref": "#/$defs/Sent"
+      }
+    },
+    "session.models": {
+      "params": {
+        "$ref": "#/$defs/ReadModels"
+      },
+      "reply": {
+        "$ref": "#/$defs/ModelOffers"
       }
     },
     "set": {

@@ -72,7 +72,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Answer a child's question at the parent's surface. ([E2E](../../testing/e2e/tests/tui/permissions.rs), `what_two_agents_ask_waits_for_the_owner_and_one_answer_settles_both` and `an_agent_that_is_stopped_takes_its_question_with_it`)
   - [x] Refuse a project file that loosens a permission. ([E2E](../../testing/e2e/tests/permissions.rs), `a_project_may_add_restrictions_and_nothing_looser`)
 - [ ] **M9 — Detached sessions.** Leave a session working, and come back to it from any surface. **Requires:** `F65`, `F91`, `F136`, `F139`, `F154`.
-  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`) and detached sessions (`F136`) are built. The sessions screen (`F139`) and the notifications of a terminal (`F154`) are left, in either order. This milestone comes before the screens for visibility and providers, so they are built once, over the session connection.
+  The designs are [detached sessions](../tech/detached-sessions.md) and the [sessions screen](../tech/sessions-screen.md). Their end-to-end tests are the acceptance test. The headless run flags (`F91`), detached sessions (`F136`), and the notifications of a terminal (`F154`) are built. The sessions screen (`F139`) is left. This milestone comes before the screens for visibility and providers, so they are built once, over the session connection.
   **Exit gate:**
   - [x] Close the terminal in the middle of a turn, and attach again to find it finished. ([E2E](../../testing/e2e/tests/hosts/surviving.rs), `a_reply_goes_on_without_a_window_that_was_closed`)
   - [x] Use one session from two terminals. ([E2E](../../testing/e2e/tests/hosts/opening.rs), `two_terminals_show_the_same_messages_waiting`)
@@ -86,7 +86,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   **Exit gate:**
   - [ ] See what the last turn changed, comment on it, and send the comments.
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.
-- [ ] **M11 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`.
+- [ ] **M11 — Providers.** Set up any provider with little typing, over five APIs, and let a model decide permissions. **Requires:** `F9`, `F14`, `F94`, `F103`, `F124`, `F126`, `F127`, `F179`.
   The designs are [provider setup](../tech/provider-setup.md), [provider APIs](../tech/provider-apis.md), [auto permissions](../tech/auto-permissions.md), and [session preferences](../tech/session-preferences.md). Their end-to-end tests are the acceptance test. The provider APIs (`F9`) come first, then discovery (`F126`), then provider management (`F103`), so that every preset works and setup can list models on the day it ships. The APIs are `chat_completions`, `messages`, `responses`, `interactions`, and `generate_content`. The local provider plugin (`F98`) remains a proposal, since presets may cover it, and expanded Chat Completions field coverage (`F112`) has shipped; neither gates the milestone. The SDK contract pass (`F122`) has landed. What the new encoders still need from the SDK is in [provider APIs](../tech/provider-apis.md#contract-changes).
   **Exit gate:**
   - [ ] Run a session through each of the five APIs, with per-session preferences.

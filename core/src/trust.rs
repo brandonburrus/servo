@@ -62,10 +62,11 @@ const MAX_APPROVAL_FIELD_LEN: usize = 200;
 const MAX_PLUGIN_ID_LEN: usize = 64;
 
 /// A trust store failure with a user-facing problem and hint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustError {
     problem: String,
     hint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     project: Option<ProjectRoot>,
 }
 
@@ -249,14 +250,20 @@ impl ProjectContent {
 }
 
 /// What walks of projects found, for the next process of the same start: the trust files of
-/// each, by their path below its root.
+/// each, by their path below its root, or why it could not be walked.
 ///
 /// It says where the files are and nothing of what is in them, so whoever is given one still
-/// reads them, and asks the trust store, as they are then.
+/// reads them, and asks the trust store, as they are then. A project that could not be walked
+/// is not walked again: it is refused for the same reason, which trusts nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectWalk(BTreeMap<PathBuf, Vec<String>>);
+pub struct ProjectWalk(BTreeMap<PathBuf, Result<Vec<String>, TrustError>>);
 
 impl ProjectWalk {
+    /// The walk of the project at `root` that failed with `error`.
+    pub(crate) fn refused(root: &ProjectRoot, error: TrustError) -> Self {
+        Self(BTreeMap::from([(root.0.clone(), Err(error))]))
+    }
+
     /// The content of the project at `root` as it is now, walking it only when what was found
     /// no longer says where a start in `cwd` finds its files.
     pub(crate) fn content(
@@ -264,7 +271,12 @@ impl ProjectWalk {
         root: ProjectRoot,
         cwd: &Path,
     ) -> Result<ProjectContent, TrustError> {
-        let still = self.0.get(root.as_path()).and_then(|files| {
+        let found = match self.0.get(root.as_path()) {
+            Some(Err(error)) => return Err(error.clone()),
+            Some(Ok(files)) => Some(files),
+            None => None,
+        };
+        let still = found.and_then(|files| {
             let opened = opened_files(root.as_path(), cwd).ok()?;
             let known = opened.iter().all(|file| files.contains(file));
             // One that is gone, or cannot be read, is for the walk to judge.
@@ -286,7 +298,7 @@ impl From<&TrustReview> for ProjectWalk {
         let walked = std::iter::once(&review.content).chain(&review.checkout);
         let found = walked.map(|content| {
             let files = content.files.iter().map(|(path, _)| path.clone());
-            (content.root.0.clone(), files.collect())
+            (content.root.0.clone(), Ok(files.collect()))
         });
         Self(found.collect())
     }
@@ -410,7 +422,8 @@ fn files_below(
         Some(Failure::Panicked(panic)) => resume_unwind(panic),
         // Which of several failures came first is up to the scheduler. One thread meets
         // them in the order the directories list them, so the walk is done again for the
-        // one to name. A project that is refused pays for up to a second walk.
+        // one to name. A project that is refused pays for up to a second walk, unless it is
+        // too large, which names no directory and is when a walk takes longest.
         Some(Failure::Refused(error)) if shared => {
             let alone = Threads {
                 helped_from: usize::MAX,
@@ -418,7 +431,7 @@ fn files_below(
             };
             return Err(files_below(root, limit, alone, read).err().unwrap_or(error));
         }
-        Some(Failure::Refused(error)) => return Err(error),
+        Some(Failure::Refused(error) | Failure::TooLarge(error)) => return Err(error),
     }
     let mut files = queue.files;
     files.sort();
@@ -451,6 +464,8 @@ struct Queue {
 
 enum Failure {
     Refused(TrustError),
+    /// It has more directories than the limit.
+    TooLarge(TrustError),
     /// Kept, because a thread that unwound out of the walk would leave the others
     /// waiting for what it was reading.
     Panicked(Box<dyn Any + Send>),
@@ -494,7 +509,7 @@ impl Walk<'_> {
                     queue.found += found.len();
                     queue.waiting.extend(found);
                     if queue.found > self.limit {
-                        queue.failure = Some(Failure::Refused(self.too_large()));
+                        queue.failure = Some(Failure::TooLarge(self.too_large()));
                     }
                 }
                 Ok(Err(error)) => queue.failure = Some(Failure::Refused(error)),

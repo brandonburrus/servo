@@ -349,18 +349,24 @@ fn a_panic_in_a_host_goes_to_the_diagnostic_log() {
                 .close(opened.session, EndReason::Completed)
                 .await
                 .expect("it ends");
+            // From here on a panic is this test failing, which has to be seen.
+            drop(std::panic::take_hook());
             let logs = root.join("home/.servo/logs");
-            let written = || {
-                let entries = std::fs::read_dir(&logs).into_iter().flatten().flatten();
-                let text = entries.map(|entry| std::fs::read_to_string(entry.path()));
-                text.collect::<Result<String, _>>().unwrap_or_default()
+            let read = || {
+                std::fs::read_dir(&logs)
+                    .expect("a log is kept")
+                    .map(|entry| std::fs::read_to_string(entry.expect("an entry").path()))
+                    .collect::<Result<String, _>>()
+                    .expect("it can be read")
             };
-            // The log is written behind the process, and nothing here waits for it.
-            eventually("the panic is written", || {
-                written().contains("process.panicked")
-            })
-            .await;
-            let written = written();
+            // The log is written by a thread of its own.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut written = read();
+            while !written.contains("process.panicked") && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                written = read();
+            }
+            assert!(written.contains("process.panicked"), "{written}");
             assert!(written.contains("cli/src/host/tests.rs:"), "{written}");
             assert!(!written.contains("hunter2"), "{written}");
         },

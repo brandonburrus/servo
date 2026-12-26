@@ -17,7 +17,7 @@
 //!
 //! `keys`, then `app`, `screen`, `terminal`, `adornments`, `frames`: whoever holds one
 //! takes only the ones after it. The rest (`commands`, `statuses`, `level`, `switched`,
-//! `submitted`, `parked`) are let go before anything else is taken.
+//! `submitted`, `parked`, `presence`) are let go before anything else is taken.
 //!
 //! None is held across an `await`. What a plugin's own code runs under one, to draw an
 //! adornment or to say a status, has no way back here to want another.
@@ -34,13 +34,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
 use futures::future::BoxFuture;
+use futures::future::OptionFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    NoticeKind, OpenPage, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
+    ModelOffers, ModelPick, NoticeKind, NotifyMethod, OpenPage, OwnerNotice, Page, PickItem,
+    PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
     SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin,
     StreamItem, Warning, WorktreeAdmin,
 };
@@ -53,8 +55,11 @@ use crate::frontend::here;
 use crate::history;
 use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
+use crate::models::{self, Models};
+use crate::notify::{Known, Presence};
 use crate::picker::{self, Picker};
 use crate::seen;
+use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 
@@ -282,6 +287,11 @@ pub(crate) struct Shared {
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     frames: Mutex<Frames>,
+    /// Whether the person is at the terminal, by all that it has reported.
+    presence: Mutex<Presence>,
+    /// What the terminal was sent to tell the person something.
+    #[cfg(test)]
+    told: Mutex<Vec<String>>,
     /// Every frame drawn, as the text it showed, and a blank one for the terminal given
     /// back.
     #[cfg(test)]
@@ -320,6 +330,9 @@ impl Shared {
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
+            presence: Mutex::new(Presence::new(Instant::now())),
+            #[cfg(test)]
+            told: Mutex::new(Vec::new()),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
         }
@@ -351,6 +364,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .resume();
+        self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
         // Both buffers are emptied by swapping twice: `Terminal::clear` asks the
@@ -416,6 +430,51 @@ impl Shared {
         self.keys
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub(crate) fn presence(&self) -> MutexGuard<'_, Presence> {
+        self.presence
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Know which terminal this is.
+    pub(crate) fn is_in(&self, known: Known) {
+        self.presence().is_in(known);
+    }
+
+    /// Whether the person is looking elsewhere at `now`.
+    pub(crate) fn away(&self, now: Instant) -> bool {
+        self.presence().away(now)
+    }
+
+    /// Have the terminal say `notice` of the session called `title` by `method`.
+    pub(crate) fn tell(
+        &self,
+        method: NotifyMethod,
+        title: Option<&str>,
+        notice: &OwnerNotice,
+        id: &str,
+    ) {
+        let known = self.presence().known();
+        let Some(sequence) = known.says(method, title, notice, id) else {
+            return;
+        };
+        self.screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .tell(&sequence);
+        #[cfg(test)]
+        self.told
+            .lock()
+            .expect("the record is not poisoned")
+            .push(sequence);
+    }
+
+    /// What the terminal was sent to tell the person something, once each.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> Vec<String> {
+        std::mem::take(&mut *self.told.lock().expect("the record is not poisoned"))
     }
 
     /// Have the loop draw what changed, which it does at its next tick: a command that
@@ -576,7 +635,11 @@ impl Shared {
         // Only what was typed counts: a resize, a focus change, a mouse report and a key
         // going back up are the terminal talking to itself, and timing them would report a
         // keystroke nobody made.
-        if typed(&event) {
+        let typed = typed(&event);
+        // Here, where every reader passes: one that waits for the session to open drops the
+        // report, and a terminal says it once.
+        self.presence().heard(&event, typed, Instant::now());
+        if typed {
             self.frames().input();
         }
         Some(event)
@@ -746,13 +809,68 @@ impl Shared {
     }
 
     /// Put `shown` up and wait at it, for as long as the caller goes on waiting.
-    async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
+    pub(crate) async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
         // Declared first, so it goes last: what is up counts as abandoned once `answer`
         // has let go of its end of the channel.
         let _down = Down(self);
         self.app().show_modal(shown);
         self.ask_for_frame();
         answer.await
+    }
+
+    /// Show `offers` until something is chosen, asking `session` for them again when the
+    /// person wants that.
+    async fn models_screen(
+        &self,
+        offers: ModelOffers,
+        adds: bool,
+        on: Option<&str>,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Option<models::Outcome> {
+        let (heard, mut keys) = mpsc::unbounded_channel();
+        let shown = {
+            let height = self.height();
+            let app = self.app();
+            let mut screen =
+                Models::open(Arc::clone(&app.keymap), offers, height).with_adding(adds);
+            if let Some(provider) = on {
+                screen = screen.on(provider);
+            }
+            Shown::Models {
+                screen: Box::new(screen),
+                typing: app.released,
+                heard,
+            }
+        };
+        let answer = async move {
+            let mut asking = OptionFuture::default();
+            loop {
+                tokio::select! {
+                    key = keys.recv() => match key {
+                        Some(models::Outcome::Refresh) => {
+                            let session = session.clone();
+                            asking = Some(Box::pin(async move {
+                                match session {
+                                    Some(session) => session.models(true).await,
+                                    None => Err(Error::Other("there is no session to ask".to_owned())),
+                                }
+                            }))
+                            .into();
+                        }
+                        answer => return answer,
+                    },
+                    Some(offers) = &mut asking => {
+                        asking = OptionFuture::default();
+                        let offers = offers.map_err(|error| {
+                            format!("The models could not be refreshed: {error}")
+                        });
+                        self.app().models_offered(offers);
+                        self.ask_for_frame();
+                    }
+                }
+            }
+        };
+        self.wait_at(shown, answer).await
     }
 
     /// Open the box on `start` and wait for a row to be taken.
@@ -824,7 +942,7 @@ impl Shared {
     /// The view sizes everything from the frame it is given; a box that scrolls is
     /// moved through between frames, so it needs the height a frame early. The
     /// terminal is asked once, and a resize keeps it true after that.
-    fn height(&self) -> u16 {
+    pub(crate) fn height(&self) -> u16 {
         self.terminal
             .lock()
             .map(|terminal| terminal.size().map_or(DEFAULT_ROWS, |size| size.height))
@@ -941,6 +1059,70 @@ impl FrontendServices for Shared {
         preview: &(dyn Fn(usize) + Send + Sync),
     ) -> Result<Option<usize>> {
         Ok(self.choose(title, items, start, Some(preview)).await)
+    }
+
+    /// Show the models, and ask the session for newer offers as often as the person does.
+    async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
+        seen::asked();
+        let session = seen::acts_on();
+        let admin = self.host.providers().filter(|_| session.is_some());
+        let mut offers = offers;
+        let mut on = None;
+        let picked = loop {
+            let answer = self
+                .models_screen(
+                    offers.clone(),
+                    admin.is_some(),
+                    on.as_deref(),
+                    session.clone(),
+                )
+                .await;
+            let (Some(models::Outcome::Add), Some(admin), Some(session)) =
+                (&answer, &admin, &session)
+            else {
+                break answer;
+            };
+            if let Some(set_up) = self.set_up(&**admin, Purpose::ForItsModels).await? {
+                on = Some(set_up.name);
+                // The provider is written down by now, so a session that cannot take it yet
+                // is not a setup that failed.
+                match session.reload().await {
+                    Ok(_) => offers = session.models(false).await?,
+                    Err(error) => {
+                        let name = on.as_deref().unwrap_or_default();
+                        self.warn(&Warning::new(
+                            format!("{name} was added, but this session does not have it: {error}"),
+                            "run /reload to try again",
+                        ));
+                        break None;
+                    }
+                }
+            }
+        };
+        match picked {
+            Some(models::Outcome::Picked(pick)) => Ok(Some(pick)),
+            _ => {
+                seen::refused();
+                Ok(None)
+            }
+        }
+    }
+
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.host.providers()
+    }
+
+    async fn set_up_provider(&self) -> Result<Option<ProviderSetUp>> {
+        let admin = self
+            .host
+            .providers()
+            .ok_or_else(|| Error::Invalid("this surface cannot set a provider up".to_owned()))?;
+        seen::asked();
+        let set_up = self.set_up(&*admin, Purpose::Asked).await?;
+        if set_up.is_none() {
+            seen::refused();
+        }
+        Ok(set_up)
     }
 
     fn theme(&self) -> Theme {

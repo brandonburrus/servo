@@ -499,7 +499,7 @@ fn installed(id: &str) -> bool {
 
 /// Validate a candidate user file as the next `servo` would read it, alone: its
 /// shape and values, then the plugins against it.
-fn validate(sources: &Sources, source: &Path, candidate: &Value) -> Result<(), Fail> {
+pub(crate) fn validate(sources: &Sources, source: &Path, candidate: &Value) -> Result<(), Fail> {
     let unwritten = |fail: Fail| fail.hint_more("; nothing was written");
     let setup = servo_agent_core::check_user_settings(sources, source, candidate)
         .map_err(|error| unwritten(error.into()))?;
@@ -507,7 +507,7 @@ fn validate(sources: &Sources, source: &Path, candidate: &Value) -> Result<(), F
         .map_err(|error| unwritten(app::fail_plugin(error)))
 }
 
-fn user_path(sources: &Sources) -> Result<PathBuf, Fail> {
+pub(crate) fn user_path(sources: &Sources) -> Result<PathBuf, Fail> {
     sources.user_config.clone().ok_or_else(|| {
         Fail::new(
             "there is no user config file",

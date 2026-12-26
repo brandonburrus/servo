@@ -160,6 +160,14 @@ impl ReasoningMemory {
         self.by_model.get(key)
     }
 
+    /// Every level that was chosen, by the `provider/model` it was chosen for.
+    pub(super) fn by_name(&self) -> BTreeMap<String, ReasoningEffort> {
+        self.by_model
+            .iter()
+            .map(|((provider, model), effort)| (format!("{provider}/{model}"), effort.clone()))
+            .collect()
+    }
+
     pub(super) fn contains(&self, key: &ModelKey) -> bool {
         self.by_model.contains_key(key)
     }

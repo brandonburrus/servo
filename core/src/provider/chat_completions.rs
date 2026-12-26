@@ -93,7 +93,7 @@ impl ChatCompletions {
         let secrets = servo_agent_sdk::EndpointSecrets::derive(
             Some(&endpoint.base_url),
             Some(&api_key),
-            endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&endpoint.headers),
             &endpoint.extra_body,
         );
         Ok(Self {
@@ -308,7 +308,7 @@ impl Provider for ChatCompletions {
             .client
             .post(&url)
             .headers(self.headers.clone())
-            .header("authorization", format!("Bearer {}", self.api_key));
+            .headers(super::bearer(&self.api_key)?);
         http::send::<Reply>(request, &url, wire, cancel, &self.secrets, self.timeouts).await
     }
 }
