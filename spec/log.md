@@ -3,7 +3,7 @@
 ## 2026-12-26
 
 - `/permissions` is a page where the owner changes the mode and their rules and checks a command, and `/sandbox` opens
-  its last part (`S836`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
+  its last part (`S837`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
   [wire](tech/protocols.md), and reviews and reruns say when they were.
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
