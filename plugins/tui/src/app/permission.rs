@@ -645,7 +645,8 @@ impl App {
     /// nothing is in front of the prompt field, and nothing is in the field unless they
     /// asked for the question.
     pub(crate) fn bring_agents_forward(&mut self) {
-        if self.front() != Front::Prompt || !(self.taking_agents || self.input.text().is_empty()) {
+        let writes = !self.input.text().is_empty() || self.recalling().is_some();
+        if self.front() != Front::Prompt || (writes && !self.taking_agents) {
             return;
         }
         if let Some(ask) = self.agent_asks.pop_front() {

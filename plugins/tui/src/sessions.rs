@@ -448,7 +448,7 @@ impl Screen {
                             _ => Outcome::Ask(ask),
                         };
                     }
-                    _ => edit(name, keymap, key),
+                    _ => name.edit_line(keymap, key),
                 }
                 Outcome::Stay
             }
@@ -487,7 +487,7 @@ impl Screen {
                     return Outcome::Stay;
                 }
                 let before = self.search.edits();
-                edit(&mut self.search, keymap, key);
+                self.search.edit_line(keymap, key);
                 if self.search.edits() != before {
                     self.searched();
                 }
@@ -888,21 +888,6 @@ pub(crate) fn why(error: &Error) -> String {
     match error {
         Error::Invalid(why) | Error::Locked(why) | Error::Other(why) => why.clone(),
         other => other.to_string(),
-    }
-}
-
-/// Edit a field of one line with a key of the prompt.
-fn edit(field: &mut Input, keymap: &Keymap, key: &KeyEvent) {
-    match keymap.focus(key) {
-        Some(KeyAction::CursorLeft) => drop(field.left()),
-        Some(KeyAction::CursorRight) => drop(field.right()),
-        Some(KeyAction::LineStart) => drop(field.line_start()),
-        Some(KeyAction::LineEnd) => drop(field.line_end()),
-        Some(KeyAction::DeleteBackward) => drop(field.backspace()),
-        Some(KeyAction::DeleteForward) => drop(field.delete()),
-        Some(KeyAction::DeleteWord) => drop(field.delete_word()),
-        Some(_) => {}
-        None => field.type_key(key),
     }
 }
 

@@ -34,6 +34,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::modal::Shown;
+use crate::app::recall::Recall;
 use crate::app::{
     Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind,
     Question, Status, Summary, Tool, ToolState, Unit, carried_thought, group_normal_start,
@@ -89,6 +90,10 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
+    /// The list of earlier prompts, whose search has the place of the prompt.
+    pub(crate) recall: Option<&'a Recall>,
+    /// How to come back to what was typed before a prompt was picked there.
+    pub(crate) way_back: Option<String>,
     /// Stretches of the prompt drawn in a role of their own: spoken words that may
     /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
@@ -339,6 +344,10 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: app.blocks.all(),
             prompt,
             cursor: app.input.cursor(),
+            recall: app
+                .recalling()
+                .filter(|_| front == Front::Prompt && writing),
+            way_back: app.way_back(),
             marks: app
                 .input
                 .unsettled()
@@ -549,6 +558,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
     let dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let menu = match view.recall {
+        Some(recall) => {
+            let most = (area.height as usize).saturating_sub(chrome(1, dock) + 1);
+            recall.height(area.width as usize, most) + 1
+        }
+        None => menu,
+    };
     // A startup, permission, or owner question is the only thing to answer, so it may
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -565,6 +581,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         permission::rows(view, ask, area.width as usize, most)
     } else if questioning {
         question_rows(view, area.width as usize, most)
+    } else if view.recall.is_some() {
+        1
     } else {
         prompt_rows(view.prompt, area.width as usize, worded, most)
     };
@@ -597,6 +615,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         permission::draw(frame, layout[5], view, ask, rows, !view.on_a_screen());
     } else if questioning {
         draw_question(frame, layout[5], view, rows, !view.on_a_screen());
+    } else if let Some(recall) = view.recall {
+        recall.draw(frame, layout[4], view.palette);
+        let caret = recall.draw_search(frame, layout[5], view.palette);
+        frame.set_cursor_position(caret);
     } else {
         draw_prompt(
             frame,
@@ -955,6 +977,15 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         let hints = control_hints(view);
         let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
         return draw_row(frame, area, GAP, left, keys);
+    }
+    let hints = |view| {
+        let hints = control_hints(view);
+        hints.iter().map(|hint| hint_piece(palette, hint)).collect()
+    };
+    let said = view.recall.map(Recall::count).or(view.way_back.clone());
+    if let Some(said) = said {
+        left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
+        return draw_row(frame, area, GAP, left, hints(view));
     }
     left.push(vec![Span::styled(
         view.model.to_owned(),
@@ -1435,6 +1466,17 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             moving(keys, previous, next, !open.typing),
             hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(recall) = view.recall {
+        let any = recall.any();
+        return [
+            hint(KeyAction::SearchPrompts, "Older").filter(|_| any),
+            hint(KeyAction::Submit, "Put in prompt").filter(|_| any),
+            hint(KeyAction::Cancel, "Close"),
         ]
         .into_iter()
         .flatten()
