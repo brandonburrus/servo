@@ -6351,8 +6351,15 @@
             "null"
           ]
         },
+        "source": {
+          "description": "Who listed `supported`, in words such as `your config`. Absent when nothing\nlists levels for the model, so that any is sent; with a source, an empty\n`supported` is a model that has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "supported": {
-          "description": "The levels the model offers, as configured.",
+          "description": "The levels the model offers, as its source lists them.",
           "items": {
             "type": "string"
           },

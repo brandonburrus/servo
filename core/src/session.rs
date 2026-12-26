@@ -72,7 +72,9 @@ use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
-use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
+use crate::config::{
+    CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
+};
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
@@ -902,6 +904,11 @@ pub struct Session {
     /// next reply's is compared with. Forgotten by a model switch and a reload,
     /// and not read back from the log on a resume.
     last_fingerprint: Option<String>,
+    /// The models a session said once that nothing lists the levels of.
+    effort_noted: Mutex<BTreeSet<ModelKey>>,
+    /// The level to go back to when the endpoint rejects the one chosen since. It
+    /// is there from the choice until a request with it is answered.
+    untried_effort: Option<Option<ReasoningEffort>>,
     /// The fingerprints a change to has already been reported, so a gateway that
     /// alternates between backends is not reported on every reply.
     fingerprints_noted: BTreeSet<String>,
@@ -1051,6 +1058,8 @@ impl Session {
             response_format_omitted: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
+            effort_noted: Mutex::default(),
+            untried_effort: None,
             fingerprints_noted: BTreeSet::new(),
             turn_started: Mutex::new(None),
             refresher: None,
@@ -1449,6 +1458,7 @@ impl Session {
             self.provider = provider;
             // Another model answers from another backend.
             self.last_fingerprint = None;
+            self.untried_effort = None;
             // A switch before the first turn is part of what this session is, so the
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
@@ -1482,6 +1492,11 @@ impl Session {
         let retained = remembered
             .clone()
             .filter(|effort| reasoning.supports(effort));
+        if retained.is_none() {
+            reasoning
+                .check_default(&choice.provider, &choice.model)
+                .map_err(|(problem, hint)| Error::Invalid(format!("{problem}; {hint}")))?;
+        }
         if let Some(effort) = retained.as_ref().or(reasoning.default.as_ref()) {
             provider
                 .accepts_reasoning_effort(effort)
@@ -1521,6 +1536,12 @@ impl Session {
         ReasoningInfo::default()
             .with_effort(effort)
             .with_supported(supported)
+            .with_source(
+                self.settings
+                    .reasoning
+                    .efforts_source
+                    .map(|source| source.as_str().to_owned()),
+            )
     }
 
     /// The effort the next model request carries, if any.
@@ -1736,6 +1757,12 @@ impl Session {
                     .with_entries(self.context_entries())
                     .with_last_input_tokens(self.last_usage.map(|usage| usage.input_tokens))
                     .with_limit(self.settings.reasoning.context_window)
+                    .with_limit_source(
+                        self.settings
+                            .reasoning
+                            .context_window_source
+                            .map(|source| source.as_str().to_owned()),
+                    )
                     .with_summarizer_limit(
                         self.settings
                             .providers
@@ -1830,6 +1857,14 @@ impl Session {
         if let Some(effort) = &requested {
             self.check_encoder(effort)?;
         }
+        let previous = self.settings.reasoning_effort.clone();
+        self.put_reasoning(requested)?;
+        self.untried_effort.get_or_insert(previous);
+        Ok(self.reasoning_info())
+    }
+
+    /// Record `requested` as the explicit effort and use it from the next request.
+    fn put_reasoning(&mut self, requested: Option<ReasoningEffort>) -> Result<()> {
         let identity = self.identity.clone();
         let _settling = identity.settling();
         if self.identity.written() {
@@ -1845,7 +1880,45 @@ impl Session {
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
-        Ok(self.reasoning_info())
+        Ok(())
+    }
+
+    /// Give up the effort the endpoint has just rejected, so that the next turn does
+    /// not fail the same way, and say where the level came from.
+    ///
+    /// The session goes back to the level it had before the one it rejected. A level
+    /// that came with the model's configured default has none before it.
+    fn give_up_rejected_effort(&mut self) -> Result<()> {
+        let Some(rejected) = self.effective_effort().cloned() else {
+            return Ok(());
+        };
+        let chosen = self.settings.reasoning_effort.is_some();
+        if chosen {
+            let before = self.untried_effort.take().flatten();
+            self.put_reasoning(before.filter(|effort| *effort != rejected))?;
+        }
+        let now = self.effective_effort().cloned();
+        let from = match (chosen, self.settings.reasoning.efforts_source) {
+            (false, _) => "it is the model's default_reasoning_effort in your config".to_owned(),
+            (true, Some(source)) => format!("it is one of the levels from {source}"),
+            (true, None) => "nothing lists the levels this model takes".to_owned(),
+        };
+        let next = match &now {
+            Some(now) if *now == rejected => "the next request asks for it again".to_owned(),
+            Some(now) => format!("the next request asks for {now}"),
+            None => "the next request asks for no level".to_owned(),
+        };
+        self.emitter.commit(CommittedPayload::Warning {
+            code: EFFORT_WARNING.to_owned(),
+            message: format!(
+                "provider {} model {} rejected reasoning effort {rejected}; {from}; {next}",
+                self.settings.provider, self.settings.model
+            ),
+            hint: Some(format!(
+                "choose another level with /effort or --effort, or {REASONING_CAPABILITIES_HINT}"
+            )),
+        });
+        Ok(())
     }
 
     /// Remember or clear the explicit effort for the model this session asks.
@@ -2319,6 +2392,7 @@ impl Session {
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
+        self.untried_effort = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
@@ -2366,6 +2440,12 @@ impl Session {
         let retained = chosen
             .clone()
             .filter(|effort| refresh.reasoning.supports(effort));
+        if retained.is_none() {
+            refresh
+                .reasoning
+                .check_default(&self.settings.provider, &self.settings.model)
+                .map_err(|(problem, hint)| Error::Invalid(format!("{problem}; {hint}")))?;
+        }
         if let Some(effort) = retained.as_ref().or(refresh.reasoning.default.as_ref()) {
             refresh
                 .provider
@@ -3712,7 +3792,10 @@ impl Session {
                 .run(cancel, std::mem::take(&mut opening))
                 .await
             {
-                Round::Reply(reply) => reply,
+                Round::Reply(reply) => {
+                    self.untried_effort = None;
+                    reply
+                }
                 Round::Interrupted(reply) => {
                     return self.interrupt_round(&turn_id, reply, cancel).await;
                 }
@@ -3885,6 +3968,9 @@ impl Session {
             self.set_rejected_for_length(true);
         } else if error.status().is_some() {
             self.set_rejected_for_length(false);
+        }
+        if crate::provider::rejects_effort(&error) {
+            self.give_up_rejected_effort()?;
         }
         self.turn_finished(turn_id, TurnReason::Error, None).await;
         Err(error)
@@ -5174,6 +5260,10 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
+
+/// The `session.warning` code for a reasoning level nothing lists, or one the
+/// endpoint rejected.
+const EFFORT_WARNING: &str = "reasoning_effort";
 
 /// The ending an endpoint's content filter gives a reply it cut.
 pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";

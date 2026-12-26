@@ -28,6 +28,7 @@ mod out;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod provider_cmd;
 mod refused;
 mod relay;
 mod run;
@@ -275,6 +276,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         }
         Command::Permissions(permissions_args) => {
             match permissions_cmd::run(permissions_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Provider(provider_args) => {
+            match provider_cmd::run(provider_args, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             }

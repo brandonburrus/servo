@@ -44,6 +44,7 @@ pub(crate) enum Denial {
     Trust,
     WorktreeRm,
     PermissionsCheck,
+    Provider,
     SessionMove,
     SessionKeep,
     StorageTrim,
@@ -102,6 +103,10 @@ impl Denial {
             Self::PermissionsCheck => Fail::new(
                 "servo permissions is not available from a bash tool call",
                 "ask a person what the permission rules would decide",
+            ),
+            Self::Provider => Fail::new(
+                "servo provider is not available from a bash tool call",
+                "ask a person to test a provider; it can send requests that cost money",
             ),
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
@@ -295,6 +300,12 @@ const WORKTREE_ADMIN: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Li
 const PERMISSION_CHECK: Needs = Needs {
     runtime: true,
     ..under(ProjectConfigPolicy::SkipUntrusted, Load::Listing)
+};
+/// Testing a provider needs the plugins that implement its API and hold its key.
+/// None of what it reads can come from a project, so an untrusted one is left out.
+const PROVIDER_TEST: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::SkipUntrusted, Load::Full)
 };
 /// `servo doctor` collects every plugin problem itself instead of loading a set.
 const DIAGNOSIS: Needs = Needs {
@@ -571,6 +582,30 @@ pub(crate) const VERBS: &[Verb] = &[
             &[Value::Text],
             &[always(&["--mode"], PERMISSION_MODE), JSON],
         ),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "provider",
+        aliases: &[],
+        topic: HelpTopic::Provider,
+        access: denied(Denial::Provider),
+        parse: |line| args::group(line, "test", &[]),
+        help: args::PROVIDER_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: NO_WORDS,
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "test",
+        aliases: &[],
+        topic: HelpTopic::ProviderTest,
+        access: denied(Denial::Provider),
+        parse: args::provider_test,
+        help: args::PROVIDER_TEST_HELP,
+        needs: PROVIDER_TEST,
+        plugin: None,
+        takes: takes(&[Value::Provider], &[switch(&["--probe"])]),
     },
     Verb {
         parent: HelpTopic::Root,

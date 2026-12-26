@@ -1138,7 +1138,7 @@ pub(crate) fn check_declared_parts(
         if !profile.accepts(part) {
             return Err(Fail::new(
                 profile.part_refusal_problem(provider, model, part),
-                profile.part_refusal_hint(),
+                profile.part_refusal_hint(part),
             ));
         }
     }

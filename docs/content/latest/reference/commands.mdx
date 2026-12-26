@@ -20,7 +20,7 @@ through the interactive terminal session surface.
 | `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
 | `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
 | `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the session's own with `-r`. |
-| `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model does not declare exits `2`. |
+| `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model is known not to take exits `2`. |
 | `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
 | `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
 | `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. See [Worktrees](/reference/commands/run/#worktrees). |
@@ -142,6 +142,7 @@ those.
 | [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in and out |
 | [`servo usage`](/reference/commands/usage/) | Report the turns, requests, tokens, and cost that stored sessions used |
 | [`servo plugin`](/reference/commands/plugin/) | List the plugins this build installs, or enable or disable one |
+| [`servo provider`](/reference/commands/provider/) | Ask a model provider for its models, and show what is known about yours |
 | [`servo permissions`](/reference/commands/permissions/) | Say what would decide a command here, without running it |
 | [`servo worktree`](/reference/commands/worktree/) | List this repository's worktrees, or remove one Servo created |
 | [`servo sandbox`](/reference/commands/sandbox/) | Show how commands would be confined in this directory |

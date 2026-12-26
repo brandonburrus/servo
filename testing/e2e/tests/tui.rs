@@ -4750,6 +4750,14 @@ fn a_held_line_behind_a_session_command_that_refused_comes_back() {
         ("/jobs kill 9", "unknown background job 9"),
     ] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        // Only a listed level can be told from one the endpoint may take.
+        let config = scratch.path().join("home/.servo");
+        std::fs::create_dir_all(&config).expect("a config directory");
+        std::fs::write(
+            config.join("config.json"),
+            r#"{"providers": {"mock": {"capabilities": {"reasoning": {"efforts": ["low"]}}}}}"#,
+        )
+        .expect("a config");
         let mock = Mock::start(Vec::new());
         let mut surface = sent_early(scratch.path(), &mock, &[line, "say it"]);
         surface.wait_for(said);

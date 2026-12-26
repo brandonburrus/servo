@@ -159,7 +159,7 @@ struct OpenBlock {
 
 /// One streamed reply, decoded an event at a time.
 #[derive(Default)]
-pub(super) struct Decoder {
+pub(in crate::provider) struct Decoder {
     model: Option<String>,
     usage: WireUsage,
     finish_reason: Option<String>,

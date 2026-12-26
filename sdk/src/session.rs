@@ -1314,14 +1314,20 @@ pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// The levels the model offers, as configured.
+    /// The levels the model offers, as its source lists them.
     pub supported: Vec<String>,
+    /// Who listed `supported`, in words such as `your config`. Absent when nothing
+    /// lists levels for the model, so that any is sent; with a source, an empty
+    /// `supported` is a model that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl ReasoningInfo {
     with_fields!(
         with_effort => effort: Option<String>,
         with_supported => supported: Vec<String>,
+        with_source => source: Option<String>,
     );
 }
 

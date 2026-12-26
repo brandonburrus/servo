@@ -216,13 +216,21 @@ pub struct ModelProfile {
 /// type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
-    /// Levels the model accepts, in declared order.
+    /// Levels the model is known to accept, in the order its source lists them.
     pub supported: Vec<ReasoningEffort>,
+    /// Who listed `supported`, which may be a list of none. `None` is a model
+    /// nobody lists levels for: any level is sent, because unknown is not refused.
+    pub efforts_source: Option<FactSource>,
+    /// Levels the endpoint rejected when it was probed, which are not sent even when
+    /// nobody lists any. A declaration overrides them, so beside one this is empty.
+    pub rejected_efforts: Vec<ReasoningEffort>,
     /// Configured default for the model, if any.
     pub default: Option<ReasoningEffort>,
-    /// The model's context window in tokens, when the config states it. There
+    /// The model's context window in tokens, when anything states it. There
     /// is no built-in guess: an unstated window is unknown.
     pub context_window: Option<u64>,
+    /// Who stated `context_window`.
+    pub context_window_source: Option<FactSource>,
     /// How the model's prompt cache is fed: the model's own setting, else its
     /// endpoint's, else what its API needs, which is [`CacheMode::Prefix`] for
     /// one that caches by itself.
@@ -233,14 +241,13 @@ pub struct ReasoningProfile {
     /// the catalog lists, else 8,192. A configured
     /// `request.max_completion_tokens` is in `request` and wins over it.
     pub max_output_tokens: Option<u64>,
-    /// The kinds of input the model accepts, when the config declares them.
-    /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
-    /// what nobody said it refuses.
+    /// The kinds of input the model accepts, when the config declares them or a
+    /// source rules one out. `None` is not empty: an endpoint is never assumed to
+    /// refuse what nobody said it refuses.
     pub parts: Option<BTreeSet<Part>>,
-    /// Whether `parts` came from the models.dev catalog rather than a declaration.
-    /// The catalog only ever rules audio out, so a refusal that rests on it says
-    /// so and names the declaration that overrides it.
-    pub parts_from_catalog: bool,
+    /// Who ruled out each kind that `parts` leaves out, when it was not the config.
+    /// A refusal names the source, and says that a declaration overrides it.
+    pub refused_parts: BTreeMap<Part, FactSource>,
     /// The wire dialect the encoder speaks to this model: each choice is the
     /// config's declaration, else the catalog's fact, else the original behavior
     /// (ADR-0041). It is copied onto every request, so it is recorded and a replay
@@ -263,35 +270,40 @@ impl ReasoningProfile {
                 .is_none_or(|declared| declared.contains(&part))
     }
 
+    /// Whether the config itself lists the kinds, rather than another source having
+    /// ruled one out or nobody saying.
+    #[must_use]
+    pub fn declares_parts(&self) -> bool {
+        self.parts.is_some() && self.refused_parts.is_empty()
+    }
+
     /// Why a kind of input the model does not take is refused, as a sentence that
     /// leaves the way out to [`part_refusal_hint`](Self::part_refusal_hint).
     #[must_use]
     pub fn part_refusal_problem(&self, provider: &str, model: &str, part: Part) -> String {
-        if self.parts_from_catalog {
-            format!(
-                "provider {provider} model {model} is listed without {} input in the \
-                 models.dev catalog",
-                part.as_str()
-            )
-        } else {
-            format!(
+        match self.refused_parts.get(&part) {
+            None => format!(
                 "provider {provider} model {model} is declared not to accept {} input",
                 part.as_str()
-            )
+            ),
+            Some(source) => format!(
+                "provider {provider} model {model} is listed without {} input in {source}",
+                part.as_str()
+            ),
         }
     }
 
-    /// Where to declare the kinds a model accepts; for a refusal that rests on the
-    /// catalog it adds that a declaration overrides the catalog.
+    /// Where to declare the kinds a model accepts; for a refusal that rests on
+    /// another source it adds that a declaration overrides that source.
     #[must_use]
-    pub fn part_refusal_hint(&self) -> String {
-        if self.parts_from_catalog {
-            format!(
-                "{PARTS_CAPABILITIES_HINT}; a declaration overrides the catalog, so naming \
-                 audio sends it"
-            )
-        } else {
-            PARTS_CAPABILITIES_HINT.to_owned()
+    pub fn part_refusal_hint(&self, part: Part) -> String {
+        match self.refused_parts.get(&part) {
+            None => PARTS_CAPABILITIES_HINT.to_owned(),
+            Some(source) => format!(
+                "{PARTS_CAPABILITIES_HINT}; a declaration overrides {source}, so naming {} \
+                 sends it",
+                part.as_str()
+            ),
         }
     }
 
@@ -301,31 +313,90 @@ impl ReasoningProfile {
         format!(
             "{}; {}",
             self.part_refusal_problem(provider, model, part),
-            self.part_refusal_hint()
+            self.part_refusal_hint(part)
         )
     }
 
-    /// Whether `effort` is among the declared levels.
+    /// Whether anything says which levels the model takes, none included.
     #[must_use]
-    pub fn supports(&self, effort: &ReasoningEffort) -> bool {
-        self.supported.contains(effort)
+    pub fn knows_efforts(&self) -> bool {
+        self.efforts_source.is_some() || !self.supported.is_empty()
     }
 
-    /// Why an effort the model does not declare is refused.
+    /// Whether `effort` may be sent: it is a listed level, or nothing lists any and
+    /// no probe found it rejected.
+    #[must_use]
+    pub fn supports(&self, effort: &ReasoningEffort) -> bool {
+        if self.knows_efforts() {
+            self.supported.contains(effort)
+        } else {
+            !self.rejected_efforts.contains(effort)
+        }
+    }
+
+    /// Why an effort the model does not list is refused, as a sentence that leaves
+    /// the way out to [`REASONING_CAPABILITIES_HINT`].
+    #[must_use]
+    pub fn refusal_problem(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
+        if self.rejected_efforts.contains(effort) {
+            return format!(
+                "provider {provider} model {model} rejected reasoning effort {effort} when it \
+                 was probed"
+            );
+        }
+        if self.supported.is_empty() {
+            return match self.efforts_source {
+                None | Some(FactSource::Declared) => format!(
+                    "provider {provider} model {model} declares no reasoning levels, so \
+                     {effort} cannot be selected"
+                ),
+                Some(source) => format!(
+                    "provider {provider} model {model} has no reasoning levels according to \
+                     {source}, so {effort} cannot be selected"
+                ),
+            };
+        }
+        let supported: Vec<&str> = self.supported.iter().map(ReasoningEffort::as_str).collect();
+        let from = self
+            .efforts_source
+            .map(|source| format!(" (from {source})"))
+            .unwrap_or_default();
+        format!(
+            "provider {provider} model {model} does not support reasoning effort {effort}; \
+             supported: {}{from}",
+            supported.join(", ")
+        )
+    }
+
+    /// Why an effort the model does not list is refused, and where to override it.
     #[must_use]
     pub fn refusal(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
-        if self.supported.is_empty() {
-            format!(
-                "provider {provider} model {model} declares no reasoning levels, so \
-                 {effort} cannot be selected; {REASONING_CAPABILITIES_HINT}"
-            )
-        } else {
-            let supported: Vec<&str> = self.supported.iter().map(ReasoningEffort::as_str).collect();
-            format!(
-                "provider {provider} model {model} does not support reasoning effort \
-                 {effort}; supported: {}",
-                supported.join(", ")
-            )
+        format!(
+            "{}; {REASONING_CAPABILITIES_HINT}",
+            self.refusal_problem(provider, model, effort)
+        )
+    }
+
+    /// Refuse a configured `default_reasoning_effort` that a source other than the
+    /// config rules out. A config that lists levels settled this when it loaded;
+    /// the other sources are only asked once the model is known.
+    ///
+    /// # Errors
+    ///
+    /// The level, who rules it out, and the two keys that settle it.
+    pub fn check_default(&self, provider: &str, model: &str) -> Result<(), (String, String)> {
+        match &self.default {
+            Some(effort) if !self.supports(effort) => Err((
+                format!(
+                    "default_reasoning_effort cannot be used: {}",
+                    self.refusal_problem(provider, model, effort)
+                ),
+                format!(
+                    "change providers.{provider}.models.{model}.default_reasoning_effort, or \
+                     {REASONING_CAPABILITIES_HINT}"
+                ),
+            )),
+            _ => Ok(()),
         }
     }
 }
@@ -1026,6 +1097,8 @@ pub struct Config {
     /// unset: a model whose `context_window` it does not state, one it states no
     /// `pricing` for, and a capability it does not declare.
     pub catalog: ModelCatalog,
+    /// The model lists endpoints have published, read from the servo home.
+    pub listings: ModelListings,
     /// Which commands and files need permission, and who answers when nobody can.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
@@ -1072,8 +1145,8 @@ impl Config {
     }
 
     /// Whether the config itself states everything the models.dev catalog has a
-    /// fact about that `model` would otherwise take from it: the reasoning echo,
-    /// the input parts, and, for each configured request knob a fact could refuse,
+    /// fact about that `model` would otherwise take from it: the effort levels, the
+    /// reasoning echo, the input parts, and, for each configured request knob a fact could refuse,
     /// a `request_params` list that names it. A model with all of them stated
     /// never needs the cache's facts.
     #[must_use]
@@ -1083,16 +1156,13 @@ impl Config {
         };
         let profile = provider.models.get(&model.id);
         let declared = profile.and_then(|profile| profile.capabilities.as_ref());
-        let echo = declared
-            .and_then(|capabilities| capabilities.reasoning.as_ref())
-            .and_then(|reasoning| reasoning.echo)
-            .or_else(|| {
-                provider
-                    .capabilities
-                    .reasoning
-                    .as_ref()
-                    .and_then(|reasoning| reasoning.echo)
-            });
+        let reasoning = [
+            declared.and_then(|capabilities| capabilities.reasoning.as_ref()),
+            provider.capabilities.reasoning.as_ref(),
+        ];
+        let reasoning = || reasoning.into_iter().flatten();
+        let echo = reasoning().any(|reasoning| reasoning.echo.is_some());
+        let efforts = reasoning().any(|reasoning| reasoning.efforts.is_some());
         let parts = declared.is_some_and(|capabilities| capabilities.parts.is_some())
             || provider.capabilities.parts.is_some();
         let request_params = declared
@@ -1106,14 +1176,21 @@ impl Config {
         });
         let output_limit = !crate::provider::requires_output_limit(&provider.api)
             || profile.is_some_and(|profile| profile.request.max_completion_tokens.is_some());
-        echo.is_some() && parts && knobs && output_limit
+        echo && efforts && parts && knobs && output_limit
     }
 
     /// Whether `model` takes a JSON Schema in `response_format`: what its
-    /// `request_params` declares, else what the models.dev catalog says. `None` is a
-    /// model neither speaks of.
+    /// `request_params` declares, else yes when its endpoint's list or the models.dev
+    /// catalog says so, else no when one of them says that. `None` is a model neither
+    /// speaks of.
     #[must_use]
     pub fn structured_output(&self, model: &ResolvedModel) -> Option<bool> {
+        self.structured_output_source(model).map(|(takes, _)| takes)
+    }
+
+    /// [`structured_output`](Self::structured_output), with who says so.
+    #[must_use]
+    pub fn structured_output_source(&self, model: &ResolvedModel) -> Option<(bool, FactSource)> {
         let provider = self.providers.get(&model.provider);
         let declared = provider
             .and_then(|provider| provider.models.get(&model.id))
@@ -1123,12 +1200,13 @@ impl Config {
                 provider.and_then(|provider| provider.capabilities.request_params.as_ref())
             });
         match declared {
-            Some(declared) => Some(declared.contains(&RequestParam::ResponseFormat)),
-            None => {
-                self.catalog
-                    .facts(&model.provider, &model.id)
-                    .structured_output
-            }
+            Some(declared) => Some((
+                declared.contains(&RequestParam::ResponseFormat),
+                FactSource::Declared,
+            )),
+            None => self
+                .known_facts(model, self.endpoint_of(&model.provider).as_ref())
+                .structured_output(),
         }
     }
 
@@ -1204,6 +1282,21 @@ impl Config {
         Ok((model, endpoint))
     }
 
+    /// The endpoint the provider named `provider` is served from, for work that is
+    /// about the provider and not about a model.
+    ///
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
+    /// session's own model, as they do for a role.
+    pub fn provider_endpoint(
+        &self,
+        provider: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let overrides = provider == self.model.provider;
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(provider, &mut providers, env, overrides, &self.overridden)
+    }
+
     /// Resolve another role's provider endpoint without applying the
     /// default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides.
     pub fn endpoint_for_role(
@@ -1215,38 +1308,46 @@ impl Config {
         extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
     }
 
-    /// The kinds of input the catalog leaves `model` with, when it rules one out.
-    ///
-    /// Only audio has a catalog fact, and only a listing that names other inputs
-    /// without it rules anything out, so the answer is every other kind. A model
-    /// the catalog does not speak to, or lists with audio, is `None`: unknown means
-    /// sent (ADR-0041).
-    fn cataloged_parts(&self, model: &ResolvedModel) -> Option<BTreeSet<Part>> {
-        (self.catalog.facts(&model.provider, &model.id).audio_input == Some(false))
-            .then(|| BTreeSet::from([Part::Text, Part::Image, Part::Pdf]))
+    /// The endpoint a model of `provider` is served from when nothing else names one:
+    /// the session's own for its provider, else what the config states.
+    fn endpoint_of(&self, provider: &str) -> Option<Endpoint> {
+        if provider == self.model.provider {
+            return Some(self.endpoint.clone());
+        }
+        self.provider_endpoint(provider, &BTreeMap::new()).ok()
+    }
+
+    /// What the endpoint's own list and the models.dev catalog say about `model`,
+    /// served from `endpoint`, whatever the config declares.
+    #[must_use]
+    pub fn known_facts(&self, model: &ResolvedModel, endpoint: Option<&Endpoint>) -> KnownFacts {
+        super::facts::known(
+            &self.catalog,
+            &self.listings,
+            &model.provider,
+            endpoint,
+            &model.id,
+        )
     }
 
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
-        let cataloged = || self.catalog.context_window(&model.provider, &model.id);
-        let Some(provider) = self.providers.get(&model.provider) else {
-            // An endpoint the environment supplies has no block to declare in, so
-            // the catalog is all there is for the echo shape and the audio kind.
-            let parts = self.cataloged_parts(model);
-            return ReasoningProfile {
-                context_window: cataloged(),
-                parts_from_catalog: parts.is_some(),
-                parts,
-                dialect: Dialect::default().with_reasoning_echo(
-                    self.catalog
-                        .facts(&model.provider, &model.id)
-                        .reasoning_field
-                        .unwrap_or_default(),
-                ),
-                ..ReasoningProfile::default()
-            };
-        };
+        self.reasoning_profile_at(model, self.endpoint_of(&model.provider).as_ref())
+    }
+
+    /// [`reasoning_profile`](Self::reasoning_profile) for a model served from
+    /// `endpoint`, which the environment can move away from what the config states.
+    #[must_use]
+    pub fn reasoning_profile_at(
+        &self,
+        model: &ResolvedModel,
+        endpoint: Option<&Endpoint>,
+    ) -> ReasoningProfile {
+        let facts = self.known_facts(model, endpoint);
+        // An endpoint only the environment supplies has no block to declare in.
+        let undeclared = ProviderConfig::default();
+        let provider = self.providers.get(&model.provider).unwrap_or(&undeclared);
         let profile = provider.models.get(&model.id);
         let model_capabilities = profile.and_then(|profile| profile.capabilities.as_ref());
         let model_reasoning =
@@ -1254,15 +1355,22 @@ impl Config {
         let provider_reasoning = provider.capabilities.reasoning.as_ref();
         // Each reasoning capability resolves on its own, so a model that declares
         // only an echo keeps its provider's levels.
-        let supported = model_reasoning
+        let declared_efforts = model_reasoning
             .and_then(|reasoning| reasoning.efforts.clone())
-            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()))
-            .unwrap_or_default();
+            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()));
+        let rejected_efforts = match declared_efforts {
+            Some(_) => Vec::new(),
+            None => facts.rejected_efforts,
+        };
+        let (supported, efforts_source) = declared_efforts
+            .map(|declared| (declared, FactSource::Declared))
+            .or(facts.efforts)
+            .map_or_else(Default::default, |(levels, source)| (levels, Some(source)));
         let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
-        // The config states the window; the cache only fills a gap it leaves.
-        let context_window = profile
+        let window = profile
             .and_then(|profile| profile.context_window)
-            .or_else(cataloged);
+            .map(|window| (window, FactSource::Declared))
+            .or(facts.context_window);
         let caching = profile
             .and_then(|profile| profile.caching)
             .or(provider.caching)
@@ -1271,18 +1379,26 @@ impl Config {
             .and_then(|profile| profile.cache_ttl)
             .or(provider.cache_ttl);
         let max_output_tokens = crate::provider::requires_output_limit(&provider.api).then(|| {
-            self.catalog
-                .facts(&model.provider, &model.id)
+            facts
                 .max_output_tokens
-                .unwrap_or(DEFAULT_OUTPUT_LIMIT)
+                .map_or(DEFAULT_OUTPUT_LIMIT, |(limit, _)| limit)
         });
-        // A declaration wins; the catalog only fills a list nobody declared.
+        // A declaration wins, so nothing else rules a kind out beside one.
         let declared_parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
             .or_else(|| provider.capabilities.parts.clone());
-        let undeclared_parts = declared_parts.is_none();
-        let parts = declared_parts.or_else(|| self.cataloged_parts(model));
-        let parts_from_catalog = undeclared_parts && parts.is_some();
+        let refused_parts = match declared_parts {
+            Some(_) => BTreeMap::new(),
+            None => facts.refused_parts,
+        };
+        let parts = declared_parts.or_else(|| {
+            (!refused_parts.is_empty()).then(|| {
+                [Part::Text, Part::Image, Part::Pdf, Part::Audio]
+                    .into_iter()
+                    .filter(|part| !refused_parts.contains_key(part))
+                    .collect()
+            })
+        });
         let system_role = model_capabilities
             .and_then(|capabilities| capabilities.system_role)
             .or(provider.capabilities.system_role)
@@ -1293,22 +1409,21 @@ impl Config {
         let reasoning_echo = model_reasoning
             .and_then(|reasoning| reasoning.echo)
             .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.echo))
-            .or_else(|| {
-                self.catalog
-                    .facts(&model.provider, &model.id)
-                    .reasoning_field
-            })
+            .or(facts.reasoning_field)
             .unwrap_or_default();
         let knobs = profile.map(|profile| &profile.request);
         ReasoningProfile {
             supported,
+            efforts_source,
+            rejected_efforts,
             default,
-            context_window,
+            context_window: window.map(|(window, _)| window),
+            context_window_source: window.map(|(_, source)| source),
             caching,
             cache_ttl,
             max_output_tokens,
             parts,
-            parts_from_catalog,
+            refused_parts,
             dialect: Dialect::default()
                 .with_system_role(system_role)
                 .with_reasoning_echo(reasoning_echo)
@@ -1858,6 +1973,11 @@ impl RuntimeSelection {
             }
         }
         named
+    }
+
+    /// Every provider the config names.
+    pub fn named_providers(&self) -> impl Iterator<Item = &str> {
+        self.providers.keys().map(String::as_str)
     }
 
     /// The reasoning levels declared for `model`, or for the configured default when
