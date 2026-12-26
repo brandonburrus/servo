@@ -35,8 +35,8 @@ use crate::protocol::{
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
-    ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
-    TurnOutcome,
+    ApprovalReport, ConfigApplied, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport,
+    StreamItem, TurnOutcome,
 };
 use crate::warning::Warning;
 
@@ -153,6 +153,7 @@ methods! {
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
+        Apply => "apply" -> ConfigApplied,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -816,6 +817,13 @@ pub enum Set {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Reload {}
+
+/// Have a config that was just changed apply, when the work that is running ends at the
+/// latest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Apply {}
 
 /// Answer the one request it names. A request that is not pending is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

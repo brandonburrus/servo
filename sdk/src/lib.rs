@@ -302,11 +302,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, Delivery, EventStream, HistoryPage,
-    InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize,
-    ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom,
-    Watched,
+    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
+    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
+    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
+    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
+    WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
