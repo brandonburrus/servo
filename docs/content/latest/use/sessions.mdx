@@ -223,6 +223,9 @@ points for `/undo`, long command output, and logs of background jobs. Servo
 removes those from sessions you have not used for 30 days, and sooner when all
 sessions together take more than 16 GiB.
 
+Temporary files are different. What a command writes to `$TMPDIR` goes when the
+session ends, so have it write anything you want back later into your project.
+
 See what is stored, and what goes next:
 
 ```sh
@@ -248,8 +251,8 @@ Change the limit or the age in your own config:
 }
 ```
 
-Set `"over_limit": "warn"` there and Servo removes nothing by itself. It tells you
-when the sessions pass the limit, and you decide with
+Set `"over_limit": "warn"` there and Servo removes nothing but temporary files by
+itself. It tells you when the sessions pass the limit, and you decide with
 [`servo storage trim`](/reference/commands/storage/#servo-storage-trim).
 
 ## Inspect what the model saw

@@ -26,6 +26,7 @@ Storage  1.8 GiB of 16 GiB
   outputs         380 MiB    21%    340 sessions
   jobs            226 MiB    12%    57 sessions
   conversations    96 MiB     5%    847 sessions, 3 kept
+  temporary         0 B       0%
   other            40 MiB     2%
 
 Outside the limit
@@ -42,6 +43,7 @@ Next trim: 38 sessions unused for 30 days, about 700 MiB
 | `outputs` | Command output that was too long to show the model whole. |
 | `jobs` | Logs of [background jobs](/docs/use/background-jobs/). |
 | `conversations` | Everything you and the model said, with the output shown to the model. It is never trimmed. |
+| `temporary` | What commands left in the [temporary folder](#temporary-folders) of a session. |
 | `other` | Files that belong to a session and are never trimmed. |
 | `unreadable` | Sessions that cannot be read. The row is there only when you have some. |
 
@@ -59,10 +61,10 @@ the limit. Remove a worktree with
 | `total_bytes`, `limit_bytes` | What stored sessions take, and the limit, which is `null` when there is none. |
 | `sessions`, `kept_sessions` | How many there are, without agents, and how many of them you keep. |
 | `kinds` | One object for each kind that can be trimmed: `name`, `bytes`, and `sessions`. |
-| `conversations_bytes`, `other_bytes`, `unreadable_bytes` | The other rows. |
+| `conversations_bytes`, `temporary_bytes`, `other_bytes`, `unreadable_bytes` | The other rows. |
 | `largest` | The ten largest sessions: `id`, `title`, `bytes`, `last_used`, and `kept`. |
 | `outside` | `worktrees_bytes`, `worktrees` (how many), `voice_model_bytes`, and `logs_bytes`. A size that cannot be read is `null`. |
-| `next_trim` | How many `sessions` the next cleanup takes something from, and about how many `bytes`. |
+| `next_trim` | How many `sessions` the next cleanup takes something from, and about how many `bytes`. `temporary_bytes` is what it also removes from temporary folders. |
 
 ## The daily cleanup
 
@@ -70,20 +72,35 @@ Servo cleans up by itself after you start the terminal interface or `servo run`,
 at most once a day. It works beside your session, and no command waits for it. A
 cleanup that is not through when the command ends goes on at the next start.
 
-1. It removes the kinds in `session.storage.trim` from every session unused for
+1. It empties the [temporary folders](#temporary-folders) of closed sessions.
+2. It removes the kinds in `session.storage.trim` from every session unused for
    `session.storage.trim_after_days` days, 30 by default.
-2. When stored sessions still take more than the limit, it goes on with the
+3. When stored sessions still take more than the limit, it goes on with the
    least recently used ones, and stops at 90% of the limit.
 
 When it removed something, one line on stderr says how much, once the terminal
 interface is closed. `servo run --quiet` leaves the line out. When the total stays
 over the limit, a warning names the three largest sessions. With
-`session.storage.over_limit` set to `warn`, Servo removes nothing by itself and
-only warns.
+`session.storage.over_limit` set to `warn`, Servo empties temporary folders,
+removes nothing else by itself, and only warns.
+
+## Temporary folders
+
+Each session has a folder of its own for temporary files, which its commands see
+as `TMPDIR`. Build tools and compilers can leave a lot there.
+
+Servo empties the folder when the session ends, along with the folders of the
+agents it started. If Servo was killed first, the daily cleanup does it. This
+happens whatever `session.storage` says, and a session that you keep is left
+alone.
+
+Have a command write anything you want back after the session ends into your
+project.
 
 ## `servo storage trim`
 
-With no arguments it does what the daily cleanup does. It lists what goes, and
+With no arguments it does what the daily cleanup does, temporary folders
+included. It lists what goes, and
 asks before it removes anything:
 
 ```sh
@@ -94,7 +111,7 @@ servo storage trim --session 01K3TA --yes
 
 | Option | Meaning |
 |---|---|
-| `<kind>...` | Remove only these kinds, in place of the ones in `session.storage.trim`. The age and the limit still choose the sessions. |
+| `<kind>...` | Remove only these kinds, in place of the ones in `session.storage.trim`, and leave temporary folders alone. The age and the limit still choose the sessions. |
 | `--dry-run` | List what would go, and remove nothing. |
 | `--yes` | Do not ask. Without a terminal to ask on, it is needed. |
 | `--older-than <days>` | Trim every session unused for this many days, whatever the settings say about age and size. |
@@ -118,8 +135,8 @@ replaced by the line `Servo removed this to free disk space.`
 ## In the terminal interface
 
 [`/storage`](/reference/slash-commands/storage/) shows the same, and
-`/storage sessions` can trim or keep one of the largest sessions. [`/sessions keep`](/reference/slash-commands/sessions/)
-keeps the one on screen.
+`/storage sessions` can trim or keep one of the largest sessions.
+[`/sessions keep`](/reference/slash-commands/sessions/) keeps the one on screen.
 
 ## Exit status
 

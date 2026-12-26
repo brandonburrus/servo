@@ -27,7 +27,7 @@ sessions/<ulid>/
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   outputs/agent-<n>.txt  # an agent's answer too long to show whole
-  tmp/                   # private scratch directory, TMPDIR for bash commands
+  tmp/                   # private scratch directory, TMPDIR for bash commands; emptied at the end
   run/<pid>-<n>.guard    # process group of a command still running
   jobs/<id>.log          # merged stdout and stderr of a background job
   jobs/run/<id>.guard    # process group of a background job still running
