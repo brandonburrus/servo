@@ -640,7 +640,7 @@ impl App {
     ///
     /// The box is there from this key on, so an `Enter` right behind it cannot send
     /// the line it was pressed over.
-    pub(super) fn take_agents(&mut self) {
+    pub(crate) fn take_agents(&mut self) {
         self.taking_agents = !self.agent_asks.is_empty();
         self.bring_agents_forward();
     }

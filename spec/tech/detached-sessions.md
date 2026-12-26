@@ -97,7 +97,7 @@ servo session stop <id>... | --all
   more than was asked for. All but `-c` and `--simple`, which are config of the whole terminal, are for the
   first session that opens. A later one that runs already warns that those two change nothing in it.
 - **`/new` starts in the folder of the session on screen**, not in the one the terminal was opened in.
-- *Later* (`F139`): **[`/sessions`](sessions-screen.md)** shows every running session and this project's
+- **[`/sessions`](sessions-screen.md)** shows every running session and this project's
   saved ones, and switches to the chosen one by the same rules.
 - **`servo session ls`** has a STATUS column. A running session is `working`, `needs you`, or
   `idle`. A saved one keeps `interrupted` or `error` when its last turn ended that way, and is blank

@@ -1,6 +1,6 @@
 ---
 title: /sessions
-description: "See what your sessions are doing in every project and go to one, or keep the current session's files."
+description: "See what your sessions are doing in every project, go to one or answer it from the list, and keep the current session's files."
 order: 11
 ---
 
@@ -34,6 +34,7 @@ Press `/` to find a session by its title or folder.
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between sessions. |
 | `Enter` | Go to the session. |
+| `Right` | [Preview](#preview-a-session) the session. In a search, this works at the end of the text. |
 | `/` | Search. What you type goes to the search until you press `Esc`. |
 | `Tab` | List the saved sessions of every project, or only of this one. |
 | `Ctrl+X` | Stop a running session, after a confirmation. |
@@ -49,6 +50,32 @@ come back to that session in the same terminal.
 If the session belongs to a project you have not trusted, Servo
 [asks about it](/reference/commands/trust/#prompts-and-denial) first. When you decline, you are
 back at the list.
+
+## Preview a session
+
+`Right` shows the selected session in place of the list. You read its conversation, send it a
+message, or answer its question, and stay in the session you came from.
+
+| Key | Action |
+|---|---|
+| `Enter` | Send the message. While a turn runs, the message queues or steers as it does in [the session itself](/docs/use/steering-and-questions/). With nothing written, go to the session. |
+| `Ctrl+Y` | Bring up a question that waits behind what you are writing. |
+| `PgUp` / `PgDn` | Scroll the conversation. |
+| `Esc` / `Ctrl+C` | Go back to the list. |
+
+A question or a permission request takes the place of the message field, with the same choices
+as in its session. `Esc` leaves it open and refuses nothing. A command that is too long to
+show in full can only be approved in its session, and `Enter` goes there.
+
+`@` names a file, as in the prompt. A line that starts with `/` or `!` needs the session open.
+Press `Enter` a second time to go there with the line in the prompt.
+
+A saved session shows its last messages. Your message starts it again, and Servo asks about the
+project first if you have not trusted it.
+
+Looking does not count as a terminal that shows the session. It still ends after 10 minutes with
+nothing to do, and [`session.on_disconnect`](/reference/configuration/config-json/#session)
+applies as before. A time limit in `session.on_ask_detached` does not run out while you look.
 
 ## Open a session by title or ID
 

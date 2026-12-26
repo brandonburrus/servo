@@ -56,6 +56,25 @@ pub(crate) fn draw(
     // Clearing puts back the terminal's own background, which would leave a hole in a page
     // that the theme paints.
     frame.buffer_mut().set_style(area, palette.page_style());
+    if let Some(preview) = &screen.preview {
+        let opening = match &screen.over {
+            Some(Over::Opening(title)) => Some((format!("Opening {title}"), Role::Dim)),
+            _ => None,
+        };
+        let said = opening.or_else(|| {
+            let notice = screen.notice.as_ref()?;
+            let role = if notice.refused {
+                Role::Warn
+            } else {
+                Role::Dim
+            };
+            Some((notice.text.clone(), role))
+        });
+        let said = said.as_ref().map(|(text, role)| (&**text, *role));
+        // It places the caret itself.
+        preview.draw(frame, area, said, palette);
+        return None;
+    }
     if let Some(Over::Rename { was, name, .. }) = &screen.over {
         return Some(draw_rename(frame, area, was, name, palette));
     }

@@ -226,13 +226,17 @@ pub(crate) async fn begin(
 /// Let the person choose a session, and open it. One that cannot be opened leaves them where
 /// they were, with the reason. Leaving the list ends the start with no session.
 pub(crate) async fn choose(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     signals: &Signals,
     caps: &Capabilities,
     start: FrontendStart,
     warnings: Vec<Warning>,
 ) -> Result<Ended> {
-    shared.app().sessions = Some(List::new(here()?, None));
+    let project = here()?;
+    {
+        let app = &mut *shared.app();
+        app.sessions = Some(List::new(app, project, None, shared.drafts()));
+    }
     let mut choosing = Choosing {
         shared,
         caps,
@@ -273,7 +277,7 @@ pub(crate) async fn choose(
 
 /// The list of sessions while there is none behind it.
 struct Choosing<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     caps: &'a Capabilities,
     start: FrontendStart,
     warnings: Vec<Warning>,
@@ -295,8 +299,12 @@ impl Choosing<'_> {
             if std::mem::take(&mut dirty) {
                 self.shared.draw()?;
             }
-            self.watch
-                .follow(self.shared.app().sessions.as_ref(), library.as_ref());
+            dirty |= self
+                .watch
+                .follow(self.shared.app().sessions.as_mut(), library.as_ref());
+            if dirty {
+                continue;
+            }
             tokio::select! {
                 biased;
                 () = signals.shutdown() => return Ok(Over::Signalled),
@@ -335,9 +343,15 @@ impl Choosing<'_> {
                 }
                 news = self.watch.next() => {
                     let mut app = self.shared.app();
-                    let (changed, _) = self.watch.heard(app.sessions.as_mut(), news);
+                    let (changed, _) = self.watch.heard(
+                        app.sessions.as_mut(),
+                        &self.shared.drafts(),
+                        news,
+                    );
                     dirty = changed;
                 }
+                // A message to a session that has to be started asks about its project.
+                () = self.shared.frame_asked() => dirty = true,
                 _ = tick.tick() => dirty = self.shared.app().spin(),
             }
         }
@@ -359,7 +373,7 @@ impl Choosing<'_> {
                     return;
                 };
                 let Ask::Open(chosen) = ask else {
-                    return self.watch.ask(ask, self.shared.library().as_ref());
+                    return self.watch.ask(ask, self.shared);
                 };
                 let start = self.start.clone();
                 let start = start.with_resume(Some(ResumeTarget::Id(chosen.id.to_string())));

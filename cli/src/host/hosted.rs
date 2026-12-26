@@ -58,6 +58,8 @@ pub(crate) struct Hosted {
     own: Mutex<Own>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
+    /// The session that is looked at here, for as long as it is.
+    pub(super) looked_at: Mutex<Weak<RemoteSession>>,
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
 }
@@ -69,6 +71,7 @@ impl Hosted {
             hosts,
             own: Mutex::new(own),
             open: Mutex::default(),
+            looked_at: Mutex::default(),
             told: Mutex::default(),
         }
     }
@@ -361,8 +364,11 @@ impl SessionControl for Hosted {
         let Some(hosts) = self.hosts.all().await else {
             return Vec::new();
         };
+        let looked_at = self.looked_at.lock();
+        let looked_at = looked_at.unwrap_or_else(PoisonError::into_inner).upgrade();
+        let looked_at = looked_at.map(|session| session.id());
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        told.look(hosts)
+        told.look(hosts, looked_at.as_ref())
     }
 }
 

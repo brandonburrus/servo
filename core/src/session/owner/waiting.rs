@@ -151,11 +151,7 @@ impl OwnerRequests {
 /// Wait until it is `at`, and until whoever is connecting by then has said what they are: it
 /// may be a person. They have a few seconds for that. When it may be `looked_at`, it does not
 /// pass while a preview shows the question, because whoever reads it may be about to answer.
-async fn passed(
-    at: Option<Instant>,
-    looked_at: bool,
-    mut attendance: watch::Receiver<Attendance>,
-) {
+async fn passed(at: Option<Instant>, looked_at: bool, mut attendance: watch::Receiver<Attendance>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => pending().await,

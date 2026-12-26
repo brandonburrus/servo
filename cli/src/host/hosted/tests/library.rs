@@ -1,7 +1,6 @@
 use servo_agent_core::SessionStore;
 use servo_agent_sdk::{
-    AttentionKind, Ended, Input, Preview, RunningState, SessionLibrary as _,
-    WatchFrom,
+    AttentionKind, Ended, Input, Preview, RunningState, SessionLibrary as _, WatchFrom,
 };
 
 use super::*;
@@ -114,9 +113,15 @@ fn a_session_is_looked_at_and_nobody_is_there() {
             };
             assert_eq!(session.id(), id);
             assert_eq!(open.activity().surfaces, Some(1));
-            session.watch(WatchFrom::Newest(1)).await.expect("it is told");
+            session
+                .watch(WatchFrom::Newest(1))
+                .await
+                .expect("it is told");
             drop(looked);
-            sessions.close(open, EndReason::Completed).await.expect("it ends");
+            sessions
+                .close(open, EndReason::Completed)
+                .await
+                .expect("it ends");
         },
     );
 }

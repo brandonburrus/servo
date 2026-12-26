@@ -1,16 +1,18 @@
 //! Every session of this home, for a surface that lets a person choose among them.
 //!
 //! What runs is read from the files of the hosts and never asked of them, so one that hangs
-//! holds nothing up. Only naming or stopping a session connects to its host.
+//! holds nothing up. Only what is done with one session connects to its host.
 
 use std::path::PathBuf;
+use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionStore, StoreError, rfc3339_millis};
 use servo_agent_sdk::{
     AttentionKind, Ended, Error, Input, ListFilter, Preview, Result, RunningSession, RunningState,
-    SessionDriver as _, SessionId, SessionLibrary, SessionOps as _, SessionRef as _, Sessions as _, StoredList,
+    SessionDriver as _, SessionId, SessionLibrary, SessionOps as _, SessionRef as _, Sessions as _,
+    StoredList,
 };
 
 use super::hosted::Hosted;
@@ -93,6 +95,11 @@ impl SessionLibrary for Hosted {
 
     async fn preview(&self, id: &SessionId) -> Result<Preview> {
         if let Some(session) = self.hosts.for_preview().running(id).await? {
+            let looked_at = Arc::downgrade(&session);
+            *self
+                .looked_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = looked_at;
             return Ok(Preview::Running(session));
         }
         let id = id.clone();

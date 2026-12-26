@@ -2810,7 +2810,6 @@ pub(super) fn attended_on<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         choosing: crate::sessions::Watch::default(),
-        drafts: std::collections::HashMap::new(),
         offers: Offers::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
