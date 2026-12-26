@@ -261,7 +261,7 @@ impl App {
 
     /// Do `act` as if no modal were up: for what was typed before it was there, and for
     /// what comes back to a line that an ask took the field from.
-    pub(super) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
         let mut up = self.modal.take();
         let mut aside = up.as_mut().and_then(|up| match &mut up.shown {
             Shown::Ask { aside, .. } => Some(aside),

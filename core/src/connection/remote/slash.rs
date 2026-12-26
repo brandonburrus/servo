@@ -107,6 +107,7 @@ impl Slash {
             | HostSaid::Progress(_)
             | HostSaid::Warn(_)
             | HostSaid::Submit(_)
+            | HostSaid::Fill(_)
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
             | HostSaid::Page(..)
@@ -477,6 +478,15 @@ fn serve<'a>(
         // The host has said that it takes turns, so there is nobody to tell that this
         // surface does not.
         HostSaid::Submit(turn) => return drop(services.submit(turn.text)),
+        HostSaid::Fill(fill) => {
+            if let Err(error) = services.fill_prompt(&fill.text) {
+                services.warn(&Warning::new(
+                    crate::permissions::plain_error(&error),
+                    format!("type {} yourself", fill.text.trim_end()),
+                ));
+            }
+            return;
+        }
         HostSaid::Ask(ask, answering) => async move {
             match services.ask(&ask.question).await {
                 Ok(answer) => answering.answer(&AskResult::new(answer)),

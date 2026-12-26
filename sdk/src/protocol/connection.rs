@@ -181,6 +181,7 @@ methods! {
         Progress => "ui.progress",
         WarnParams => "ui.warn",
         SubmitParams => "ui.submit",
+        FillPrompt => "ui.fill",
         Aside => "ui.aside",
         ChangePage => "ui.page.show",
         SayOnPage => "ui.page.say",
@@ -1573,6 +1574,22 @@ impl Progress {
             notice,
             text: text.into(),
         }
+    }
+}
+
+/// Put `text` in the field the person types in, as if they had typed it, unless something is
+/// in it. It comes once the command has succeeded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FillPrompt {
+    pub text: String,
+}
+
+impl FillPrompt {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
     }
 }
 

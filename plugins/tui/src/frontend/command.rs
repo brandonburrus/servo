@@ -414,6 +414,7 @@ impl Attended<'_> {
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
                     self.shared.take_dictate();
+                    self.shared.take_fill();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -431,6 +432,9 @@ impl Attended<'_> {
         self.refresh_after_command();
         if self.shared.take_dictate() {
             self.dictate(false);
+        }
+        if let Some(text) = self.shared.take_fill() {
+            self.shared.app().fill(&text);
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.
