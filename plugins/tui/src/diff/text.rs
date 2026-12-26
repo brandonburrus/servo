@@ -177,6 +177,26 @@ impl Lines {
         }
     }
 
+    /// The rows that are lines.
+    pub(super) fn lines(&self) -> impl Iterator<Item = (usize, &Line)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(row, each)| match each {
+                Row::Line(line) => Some((row, line)),
+                Row::Gap(_) => None,
+            })
+    }
+
+    /// The number that the line at `row` has in the newer file. One that is gone from it has
+    /// that of the line that follows.
+    pub(super) fn newer(&self, row: usize) -> Option<u64> {
+        let is_newer = |(_, line): &(usize, &Line)| line.side != LineSide::Before;
+        let after = self.lines().skip_while(|(at, _)| *at < row).find(is_newer);
+        let last = || self.lines().filter(is_newer).last();
+        after.or_else(last).map(|(_, line)| line.number)
+    }
+
     /// The first row at or after `row`, or else before it, that is a line.
     pub(super) fn line_near(&self, row: usize) -> usize {
         let is_line = |row: &usize| matches!(self.rows.get(*row), Some(Row::Line(_)));
@@ -352,7 +372,7 @@ fn differs(older: &str, newer: &str) -> Option<(Range<usize>, Range<usize>)> {
 }
 
 impl Line {
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         self.runs.iter().map(|run| run.text.as_str()).collect()
     }
 

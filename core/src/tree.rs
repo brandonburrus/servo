@@ -19,8 +19,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    AgentLoad, AgentState, LimitReached, PriceTable, SessionId, Spend, SpendCap, SpendLimit,
-    StatusContribution,
+    AgentLoad, AgentState, LimitReached, ModelRef, PriceTable, SessionId, Spend, SpendCap,
+    SpendLimit, StatusContribution,
 };
 use tokio::sync::oneshot;
 
@@ -267,6 +267,17 @@ impl Tree {
     #[must_use]
     pub fn limit_reached(&self, session: &SessionId) -> Option<LimitReached> {
         self.state().accounts.reached(session)
+    }
+
+    /// Whether what `model` costs `session` can be counted, or need not be, because
+    /// nothing limits it.
+    pub(crate) fn counts_cost(&self, session: &SessionId, model: &ModelRef) -> bool {
+        let accounts = &self.state().accounts;
+        accounts.price(session, model).is_some()
+            || accounts
+                .limits(session)
+                .iter()
+                .all(|limit| limit.cap.cost.is_none())
     }
 
     /// Count a request `session` is about to send, or say which limit leaves no room

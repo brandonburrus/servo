@@ -25,6 +25,8 @@ pub struct NewProvider {
     pub default: bool,
     /// The effort `model` is asked for when a session starts on it.
     pub effort: Option<String>,
+    /// Whether `model` is also the one that reviews commands.
+    pub reviewer: bool,
 }
 
 impl NewProvider {
@@ -40,6 +42,7 @@ impl NewProvider {
             model: None,
             default: false,
             effort: None,
+            reviewer: false,
         }
     }
 
@@ -57,7 +60,7 @@ impl NewProvider {
         set("api_key_env", self.api_key_env.as_deref());
         let effort = self.effort.as_deref();
         if let Some(model) = &self.model
-            && (!self.default || effort.is_some())
+            && (!(self.default || self.reviewer) || effort.is_some())
         {
             let profile = match effort {
                 Some(effort) => json!({ "default_reasoning_effort": effort }),
@@ -148,11 +151,16 @@ pub fn add_provider<E: From<ConfigError>>(
     };
     let entry = provider.entry();
     let mut edits = vec![(key.to_vec(), Some(entry))];
-    if let Some(model) = provider.model.as_ref().filter(|_| provider.default) {
-        edits.push((
-            vec!["model".to_owned(), "default".to_owned()],
-            Some(json!(format!("{}/{model}", provider.name))),
-        ));
+    for (role, chosen) in [
+        ("default", provider.default),
+        ("permissions", provider.reviewer),
+    ] {
+        if let Some(model) = provider.model.as_ref().filter(|_| chosen) {
+            edits.push((
+                vec!["model".to_owned(), role.to_owned()],
+                Some(json!(format!("{}/{model}", provider.name))),
+            ));
+        }
     }
     write::edit_keys_if(path, &edits, |before, after| {
         if before
@@ -212,7 +220,8 @@ fn served_by(spec: &Value) -> Option<&str> {
     }
 }
 
-/// The keys under `model` whose model is served by `provider`.
+/// The keys whose model is served by `provider`: those under `model`, and the backup
+/// lists of other providers' models.
 fn roles_on(settings: &Value, provider: &str) -> Vec<String> {
     let mut leaves = Vec::new();
     collect_leaves(
@@ -220,9 +229,25 @@ fn roles_on(settings: &Value, provider: &str) -> Vec<String> {
         &mut vec!["model".to_owned()],
         &mut leaves,
     );
+    let others = settings.get("providers").and_then(Value::as_object);
+    for (name, other) in others.into_iter().flatten() {
+        let models = other.get("models").and_then(Value::as_object);
+        for (id, model) in models.into_iter().flatten() {
+            if name != provider
+                && let Some(backup) = model.get("backup")
+            {
+                let key = ["providers", name, "models", id, "backup"].map(str::to_owned);
+                leaves.push((key.to_vec(), backup.clone()));
+            }
+        }
+    }
+    let served = |value: &Value| match value {
+        Value::Array(specs) => specs.iter().any(|spec| served_by(spec) == Some(provider)),
+        spec => served_by(spec) == Some(provider),
+    };
     leaves
         .into_iter()
-        .filter(|(_, spec)| served_by(spec) == Some(provider))
+        .filter(|(_, value)| served(value))
         .map(|(key, _)| key_text(&key))
         .collect()
 }

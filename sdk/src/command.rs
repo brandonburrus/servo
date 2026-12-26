@@ -122,6 +122,19 @@ impl CommandSpec {
             && (1..=32).contains(&name.chars().count())
             && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     }
+
+    /// Whether `name` is a spelling that a command of a
+    /// [`SlashCommandSource`](crate::SlashCommandSource) can answer to.
+    #[must_use]
+    pub fn is_valid_sourced_spelling(name: &str) -> bool {
+        name.split_once(':').is_some_and(|(of, name)| {
+            Self::is_valid_spelling(of)
+                && (1..=128).contains(&name.len())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+        })
+    }
 }
 
 /// What running a command can change.

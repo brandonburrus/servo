@@ -13,14 +13,18 @@ use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    DecisionFactory, DecisionModel, DecisionRequest, EndpointSecrets, Error, Probabilities,
-    ProviderEndpoint, Result, Usage,
+    DecisionFactory, DecisionModel, DecisionRequest, EndpointSecrets, Error, ListedModel,
+    ModelListFormat, Probabilities, Provider, ProviderEndpoint, ProviderFactory, Result, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::config::SYSTEMONE_API;
 use crate::decision::wire_names;
 use crate::provider::http::{self, build_headers};
+use crate::provider::{chat_completions, list};
+
+/// Where the API is when an endpoint names no address.
+const TYPESAFE_URL: &str = "https://api.typesafe.ai/v1";
 
 /// How long one request may take. The caller usually gives up sooner.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -51,6 +55,38 @@ impl DecisionFactory for SystemOneFactory {
                 Error::Other(format!("could not build the http client: {error}"))
             })?,
         }))
+    }
+}
+
+/// Asks an endpoint of this API for its models, which is all it does as a provider: a
+/// decision model holds no conversation.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SystemOneModels;
+
+#[async_trait]
+impl ProviderFactory for SystemOneModels {
+    fn api(&self) -> &str {
+        SYSTEMONE_API
+    }
+
+    fn create(&self, _endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        Err(Error::Invalid(format!(
+            "{model} is a decision model, which cannot hold a conversation"
+        )))
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<chat_completions::Reply>(
+            list::Publisher::TypeSafe,
+            TYPESAFE_URL,
+            endpoint,
+            format,
+        )
+        .await
     }
 }
 

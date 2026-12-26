@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: MCP client
-description: "The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces."
+description: "The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, their prompts and resources, and the servo mcp and /mcp surfaces."
 tags: [spec, tech, plugins, mcp]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
@@ -17,7 +17,8 @@ Protocol servers. Each configured server becomes one command, `mcp-<server>`,
 and its tools are subcommands, so the command index grows by one line per
 server rather than one tool definition per capability
 ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)). The model
-never sees an MCP tool schema until it asks for one.
+never sees an MCP tool schema until it asks for one. A server's prompts become slash commands of the person,
+and its resources can be named in a message or read by the model ([below](#prompts-and-resources)).
 
 The plugin speaks MCP through `rmcp`, the official Rust SDK, and negotiates any
 protocol revision from `2024-11-05` through `2026-07-28`. Servers run on the
@@ -329,7 +330,49 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   after 3 seconds, and what is still running is killed when the connection drops.
 - **Reload.** `/reload` registers the plugin again, which builds fresh connections
   and stops the old ones; each server starts again the first time a command needs it.
-  A plugin keeps no process-global state, so nothing carries over.
+  After a change made in `/mcp` the session reloads by itself, and a server whose
+  definition is the same goes on running under the new registration, with what it holds.
+  The one that changed or is gone is stopped. This works because the host registers the
+  same plugin instance again ([plugin system](plugin-system.md)); nothing is process-global.
+
+## Prompts and resources
+
+A server lists both once a connection is up, and again when it says that a list changed. Servo asks only for
+the kinds that the server says it has, and keeps at most 2,000 of each and 2,000 characters of each description.
+
+**Kept between sessions.** What a server listed is written to `~/.servo/cache/mcp/<name>-<digest>.json`
+(directory `0700`, file `0600`), where the digest is of the server's whole definition, so that prompts and
+resources can be offered before the server has started. It holds names, titles, descriptions, addresses, and
+arguments, and never what a prompt or a resource holds.
+
+**Prompts.** The prompts of an approved server are the slash commands `/<server>:<prompt>`, through a
+[slash command source](plugin-system.md). A character of a prompt's name that a command cannot have is typed `_`.
+
+- Its arguments follow in the server's order. Quotes hold words together, and the last argument takes the rest
+  of the line. When a required one is missing, the line goes back into the field and a warning says what it is.
+- The server's messages become one message of the person's, sent at once and shown whole in the transcript. An
+  exchange with both sides is written with `User:` and `Assistant:` before each part. A message over 256 KiB is refused.
+- Text the server wrote does not count as the person's own words for [auto mode](auto-permissions.md).
+
+**Resources for the person.** `@<server>:<address>` in a message names a resource, through a
+[reference source](plugin-system.md). The list after `@` finds them by title, name, and address. A template
+such as `docs://{page}` offers what the server suggests for the place being typed, asked for at most 5
+seconds. Typing a server's name and colon starts a server that has never been asked. The name stays in the message,
+and what it stands for follows the words when the turn starts:
+
+```text
+<resource server="docs" uri="guide://money" title="Money and rounding">
+Prices are whole cents.
+</resource>
+```
+
+Text goes through the same escaping as other [server text](#the-mcp-server-command), and a closing tag in it cannot end the
+block. Data that is not text is named with its type and size and not sent. A resource that cannot be read
+leaves the message as it was typed, with a warning.
+
+**Resources for the model.** `mcp-<server> --resources` lists them, with `--grep` and `--all` as for tools, and
+`mcp-<server> --read <address>` prints one. The tool listing says how many there are, since nothing else tells
+the model. Both only read, so a read-only session has them and no permission question is asked for them.
 
 ## OAuth
 
@@ -456,7 +499,7 @@ servo mcp approve <name>
   login for each request, so a running session loses it without `/reload`. The grant at the service
   stays, and the output says so.
 - **`approve <name>`** records an exact-definition approval for one project
-  server in the trust store. It refuses an untrusted project (with the
+  server in the trust store, as approving it in [`/mcp`](#the-page) does. It refuses an untrusted project (with the
   `servo trust grant` hint), an unknown name, and a user-scope server (always
   approved), naming the problem. Success says the server starts with the next
   session or after `/reload`.
@@ -465,16 +508,42 @@ servo mcp approve <name>
   exit status; `tools <name>` and `login <name>` have no row, so a server failure
   there exits 1.
 
-`/mcp [ls|tools <name>|add …|rm <name>|login <name>|logout <name>]` takes the same arguments;
-there is no `/mcp approve` form because approval is a person's terminal action.
-An unapproved project server appears in `/mcp ls` as `needs approval`, is not
-started, and `tools`/`login` on it fail with a hint naming the terminal-only
-`servo mcp approve <name>` command.
-`/mcp ls` reports the session's live connections and starts any that have not
-started, so a server that will not start is reported where it is listed. `add`
-and `rm` say the change applies after `/reload`, and a name added or removed
-since the session started cannot be changed again until then, because `/mcp` reads
-the definitions the session registered with.
+`/mcp [ls|tools <name>|add …|rm <name>|login <name>|logout <name>]` takes the same arguments, and
+bare `/mcp` opens [the page](#the-page). `/mcp ls` prints the table, starts any server that has not
+started, and shows an unapproved project server as `needs approval`; `tools` and `login` on such a server
+fail with a hint to open `/mcp`. There is no `/mcp approve`: a person approves a server after seeing what it
+runs, on the page.
+
+`/mcp add` and `/mcp rm` apply to the session at once, or once the running turn ends, and say which
+([applying config](plugin-system.md#session-api)). The other servers go on running. A session that cannot take
+the change says why, and the entry stays written.
+
+### The page
+
+Bare `/mcp` opens a page over the whole surface ([acting on a page](plugin-system.md#a-page-that-can-be-acted-on)).
+A surface without pages prints the table of `/mcp ls` instead.
+
+- **Servers** stand in three groups: what needs the person (approval, a login, a server that did not start), ready, and
+  off. The side shows the chosen one's state, what went wrong with the last lines it wrote, its program or address, what it sets, and
+  where it is defined. Values of variables whose names look like secrets and all plain header values
+  are not shown. Opening the page starts the approved servers.
+- **Inside a server** are its tools, prompts, and resources. The description and arguments of each are beside it. `/` searches
+  over all servers and everything they offer, from what is known without asking them. A prompt or a resource is put
+  into the field, as `/server:prompt ` or `@server:address`, for the person to go on with.
+- **Actions**, also under `Ctrl+K`: approve, log in, log out, try again or restart, turn off or on, add, and remove. `Enter` does
+  what the row needs most. Removing asks first. Restarting stops one server and starts it again.
+- **Approving** shows the exact program and arguments, or the address, before it records the approval for that
+  definition. It is the one approval outside a terminal command, and no model-run command reaches it.
+- **Logging in** opens the browser and shows its address, and waits behind a question that offers to stop waiting. Stopping stores
+  nothing.
+- **Adding** asks for one thing at a time: a program, an address, or the JSON of its docs, then a name, which Servo suggests,
+  and where it is saved. A program's key is asked for by its variable and then its value, goes into the secret store as `mcp-<name>`, and only
+  its reference is written to config. The server is started before the page says that it works.
+
+**A project's file.** A change made in `/mcp` to a project's server renews the project's trust for exactly that
+change, and only if the project was trusted as it stood just before (`SettingEdit::keep_trust`). A server added to a
+project there counts as approved, since the person who typed it saw it. Any other change to the file has to be
+trusted again, as [always](#scopes-and-precedence), `servo mcp` in a terminal included.
 
 **Agent access.** Under `SERVO_BASH`, `servo mcp add`, `add-json`, `rm`, `login`, `logout`,
 `approve`, `enable`, and `disable` (and their help) are refused with exit 2 and omitted from help: adding
@@ -515,13 +584,13 @@ person starts from a shell does. The boundary is configuration:
 
 Planned (`F165`): a server can bring pages for its tools ([MCP
 Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)). Today
-the client says nothing about them in its handshake, and reads neither resources nor `_meta`, which this
+the client says nothing about them in its handshake, and does not read `_meta`, which this
 needs. How they are shown, and how a call from one is decided, is in
 [canvases](canvases.md#from-an-mcp-server).
 
 ## SDK seams
 
-The plugin uses four additive `servo-agent-sdk` contributions, documented in
+The plugin uses these additive `servo-agent-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.
@@ -532,6 +601,8 @@ the [plugin system](plugin-system.md):
 - `PluginAdmin::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
   `/mcp rm` write config through the host's JSONC writer, which core also exposes as
   `servo_agent_core::edit_plugin_setting` for the CLI.
+- `Registry::slash_command_source` for the prompts and `Registry::reference_source` for the resources.
+- `FrontendServices::open_page`, `fill_prompt`, and `PluginAdmin::approve_entry`, for the page.
 
 ## Testing
 
