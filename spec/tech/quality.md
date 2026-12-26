@@ -204,13 +204,14 @@ Wiring the base budget into `task verify` is separate work.
   | --- | --- | --- |
   | `Test` | 4m02s | 4m10s |
   | `End-to-end` | 3m18s | 3m24s |
-  | `macOS` | 3m09s | 4m29s |
   | `Lint` | 1m06s | 1m22s |
   | `Docs` | 50s | 1m04s |
   | `Dependency audit` | 34s | 38s |
   | `Format` | 25s | 26s |
 
-  `macOS` has come nearest the cap, 3m31s under it in its slowest run, and varies the most; `Test` is the longest in a typical run.
+  `macOS` runs in two parts since 2026-12-26, when it had grown to between 8m31s and the hard cap. With a saved build, the unit
+  part took 5m36s and 5m45s, and the end-to-end part 6m17s. It varies the most, because the slowest of GitHub's Macs take twice as
+  long as the fastest.
 
 ## Rollout and Observability
 
