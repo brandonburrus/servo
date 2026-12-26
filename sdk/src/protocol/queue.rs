@@ -11,6 +11,39 @@ id_type! {
     QueueId
 }
 
+/// A file attached to a message that waits, told without its bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct QueuedFile {
+    pub name: String,
+    /// Its media type, such as `image/png`.
+    #[serde(default)]
+    pub kind: String,
+    /// How large it is. 0 when the session no longer has it.
+    #[serde(default)]
+    pub bytes: u64,
+    /// The hash of its bytes in lower-case hex, by which a surface knows a file it sent.
+    #[serde(default)]
+    pub sha256: String,
+}
+
+impl QueuedFile {
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_kind => kind: String,
+        with_bytes => bytes: u64,
+        with_sha256 => sha256: String,
+    );
+}
+
 /// One message that waits for the session to read it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -30,6 +63,9 @@ pub struct QueuedInput {
     /// The names of the files attached to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// The same files in the same order, with what each one is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<QueuedFile>,
     /// Where in `text` are the names that are read when it is sent, in bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
@@ -45,6 +81,7 @@ impl QueuedInput {
             steering: false,
             text: text.into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             expand: Vec::new(),
         }
     }
@@ -52,6 +89,7 @@ impl QueuedInput {
     with_fields!(
         with_steering => steering: bool,
         with_attachments => attachments: Vec<String>,
+        with_files => files: Vec<QueuedFile>,
         with_expand => expand: Vec<Range<usize>>,
     );
 }
@@ -71,6 +109,9 @@ pub struct UnsentInput {
     /// The names of the files attached to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// The same files in the same order, with what each one is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<QueuedFile>,
     /// Where in `text` are the names that are read when it is sent, in bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
@@ -84,12 +125,14 @@ impl UnsentInput {
             id,
             text: text.into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             expand: Vec::new(),
         }
     }
 
     with_fields!(
         with_attachments => attachments: Vec<String>,
+        with_files => files: Vec<QueuedFile>,
         with_expand => expand: Vec<Range<usize>>,
     );
 }

@@ -1,21 +1,20 @@
 ---
 type: Technical Spec
 title: Terminal attachments
-description: "The planned ways to attach an image, a PDF, or a recording in the terminal: a clipboard key, a pasted path, and an @path mention, with a placeholder that shows what the next message carries."
+description: "The ways to attach an image, a PDF, or a recording in the terminal: a clipboard key, a pasted path, and an @path mention, with a placeholder that shows what the next message carries."
 tags: [spec, tech, tui, attachments]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 ---
 
 # Terminal attachments
 
-**Status**: Approved by the owner on 2026-12-24. The [placeholder](#the-placeholder) and [sending](#sending) are built for `servo --attach` (`F172`), except the purple label in the queue dock; the three ways in are planned · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S229`) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
+**Status**: Approved by the owner on 2026-12-24 and built. Not checked yet: `Ctrl+V` against a real clipboard, on a Mac and on Linux · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S229`, `S841`) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-A session already stores and sends files (`F14`), and `--attach` on `servo` or `servo run` is the only way to give it
-one. In an open terminal a pasted image arrives as nothing, and `@shot.png` is refused
-as not a text file. This adds three ways to attach a file while writing a prompt, and a placeholder
-in the field that shows what the next message carries.
+A session stores and sends files (`F14`), and `--attach` on `servo` or `servo run` gives it some at the start.
+These are the three ways to attach one while writing a prompt, and the placeholder in the field that shows
+what the next message carries. In a terminal that can, a sent image is also drawn in the transcript.
 
 The owner approved the key, the path rule, the placeholders, and the SDK and connection additions below.
 A change to one goes back to the owner before it is built.
@@ -36,7 +35,7 @@ its name. Each file is at most 32 MiB, and the files of one line are at most 128
 ### `Ctrl+V` reads the clipboard
 
 A terminal sends nothing usable for a pasted image, so Servo fetches it. `prompt.attach_clipboard`
-(`Attach clipboard image`, default `Ctrl+V`) is a new [keymap](surfaces.md#tui-keymap) row.
+(`Attach clipboard image`, default `Ctrl+V`) is its [keymap](surfaces.md#tui-keymap) row.
 
 - **The operating system's own tools read it**, chosen as `/copy` chooses its tool: `osascript` on
   macOS, `wl-paste` where `WAYLAND_DISPLAY` is set, `xclip` where `DISPLAY` is set, each found on
@@ -51,7 +50,7 @@ A terminal sends nothing usable for a pasted image, so Servo fetches it. `prompt
   it, clearing the line, or switching sessions stops the read. A second press while one is running
   does nothing. Over SSH (`SSH_CONNECTION` or `SSH_TTY`, as for `/copy`) the key is refused: it
   would read the wrong machine.
-- **A clipboard image is named `Pasted image N.png`**, with the extension of its kind. `N` starts at 1
+- **A clipboard image is named `pasted-N.png`**, with the extension of its kind. `N` starts at 1
   when the terminal starts. Only image data is read: a file copied in a file manager is not.
 
 ### A pasted path
@@ -120,21 +119,53 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
   whose label is gone is dropped, and a label typed by hand is text.
 - **History keeps the text only.** A recalled line has no placeholder and no label.
 - **The queue dock shows the line with its labels**, in the same purple. A queued message carries
-  its files until it is sent. The terminal has no key that takes one back today. When it has, the
-  files (`SessionDriver::take_queued`) return as placeholders at the start of the line.
+  its files until it is sent. One that is [opened again](surfaces.md#messages-that-wait) has its
+  files (`SessionDriver::take_queued`) as placeholders at the start of the line.
 - **A command line carries no files.** On a line that starts with a typed `/` or `!`, an `@path` is
   not read, as today. With a placeholder in it, `Enter` leaves the line in the field and warns. A
   line that names a skill anywhere is the same, and an `@path` in it that would attach is sent as
   typed with a warning.
 - **A message to an agent carries no files.** In a conversation opened from `/agents` a pasted path
   stays text and `Ctrl+V` is refused, because an agent is sent text only.
+- **Files stay with their session**, as unsent text does, and are there again when it is shown. The
+  [preview](sessions-screen.md#preview) of a session sends the files that its line already has. It attaches no
+  new ones: a pasted path stays text, an `@path` is read as text, and `Ctrl+V` says to open the session.
+
+## An image in the transcript
+
+An image a message carried is drawn under its row in a terminal that shows images: kitty and
+Ghostty, by the kitty graphics protocol. Everywhere else the row stands alone and nothing says that
+an image could be shown (`S841`). The field and the queue keep the label.
+
+- **It is text to the rest of the surface.** The protocol's Unicode placeholders put a character in
+  each cell the image takes, with marks for the row and the column and the image's number as the
+  colour. So an image scrolls, is cut off at the edge, and is covered by a list as any row is. Terminals
+  that show images only at a cursor position (WezTerm, iTerm2, and those with Sixel) are not
+  supported, because each scroll and box would have to move or erase the image.
+- **The terminal is told by its name, never asked**, as for
+  [notifications](visibility.md#notifications), because an answer would be read as typed keys. It
+  must also have answered how it reports keys, which both do and a program in between, such as mosh,
+  does not. tmux, screen, and Zellij show none, and neither does `NO_COLOR`, which takes the colour that
+  names the image. Over SSH it works when `TERM` arrives, since the image goes through the
+  connection and never as a path.
+- **At most 60 columns and 16 rows, and half the window's rows**, in its own proportions and never larger than
+  it is. A window with less than 8 columns for it shows the row alone.
+- **The first bytes of the file give its size**, when its message is laid out, so no row moves when
+  the image comes. The whole file is read, turned as its Exif says, and scaled on a thread of its own, one
+  image at a time. Its rows are blank until the terminal has it. Of a GIF the first frame is shown.
+- **A frame sends at most 256 KiB of an image**, so a slow connection does not hold up keys. The
+  terminal holds 32 images; the one seen the longest ago is deleted for the next. All are sent again after a new window
+  size or the editor, which clear the screen, and are deleted when Servo ends.
+- **The image is read from the session's stored blobs**, so a resumed session, an older page, and the
+  preview in `/sessions` show theirs. A blob that is gone, is damaged at its start, or has over 64
+  million pixels leaves the row alone. One that fails later leaves its rows blank.
 
 ## Sending
 
 - **Files go first.** The message holds the placeholder files in the order they stand in the line,
   then the `@path` files in the order first named, then the text, as
   [sessions](sessions.md#filesystem-layout) already commits. The text is the line with each
-  placeholder and one space after it removed. A line of placeholders alone is a message of files.
+  placeholder and one space after it removed. A line of placeholders alone is a message of files, with no text part.
 - **One message never carries the same bytes twice.** A second copy is dropped without a warning.
 - **Steer and queue carry the files.** `SessionDriver::send` and `steer` take the same `Input`, and
   the terminal fills `Input::attachments`.
@@ -154,9 +185,8 @@ a client, and the clipboard, the path, and the denied check are all handled ther
 sent the client uploads each file with the existing `attachment` call and names the ids in `send` or
 `steer` ([protocols](protocols.md#session-connection)). The host checks each file again and holds at
 most 128 MiB for a client. The host drops the files of a message once it is answered, taken or
-refused, so the next send of a refused line uploads them again. A file removed from the line is let go with `attachment.release`, which is
-new. Text mentions stay the host's. The host reports the denied list in the `session` group of
-`state`. Today both are one process and the calls are made in memory. The model gets no command for
+refused, so the next send of a refused line uploads them again. A file removed from the line is let go with `attachment.release`. Text mentions stay the host's. The host reports the denied list in the `session` group of
+`state`. The model gets no command for
 any of this.
 
 ## SDK additions
@@ -169,8 +199,8 @@ pub trait SessionRef {
 }
 ```
 
-On the connection, `attachment.release { attachment_id }` is new, and `StagedFile` and the files a
-`queue.changed` lists gain `kind`, `bytes`, and `sha256`, so a client can draw, count, and compare
+On the connection, `attachment.release { attachment_id }` lets go of an uploaded file, and `StagedFile` and the
+`files` a `queue.changed` lists have a `kind`, `bytes`, and `sha256`, so a client can draw, count, and compare
 a file it did not read. `Attachment`, `AttachmentError`, `Input`, and the `attachment` call are as
 built. Nothing in the log changes: a sent file is a part of its `user.message` and
 `queue.changed` is not logged. A file removed from the field leaves no record.
@@ -194,12 +224,14 @@ built. Nothing in the log changes: a sent file is a part of its `user.message` a
 | Metric | Target | Measured by |
 |---|---|---|
 | `Ctrl+V` to placeholder, 5 MiB image, not counting the tool's own time | p95 at most 50 ms | End-to-end test with a fake tool |
-| Pasted path of a 32 MiB file to placeholder | p95 at most 150 ms | Criterion bench |
+| Pasted path of a 32 MiB file to placeholder | p95 at most 150 ms | End-to-end test |
 | A frame while a file or the clipboard is read | Never more than 16 ms late | End-to-end test with a tool that waits 4 seconds |
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `S229`.
+[The end-to-end tests](../../testing/e2e/tests/tui/attachments.rs) cover every row. The unit tests
+[beside the code](../../plugins/tui/src/attach.rs) cover what a test cannot time from outside: a file swapped while it
+is read, and a place that is undone or taken over by another session while the clipboard is read.
 
 | Area | Cases |
 |---|---|
@@ -209,10 +241,15 @@ End-to-end tests must cover every row. They are the acceptance test for `S229`.
 | Placeholder | The cursor crosses it; `Backspace` removes it; `Ctrl+E` keeps, moves, and deletes a label; two files of one name and two whose cut names are the same, with either label deleted and with both swapped; history recall; the queue dock; a `/`, a `!`, and a skill line; a conversation with an agent; the cursor moved, `Enter`, and a session switch while the clipboard is read |
 | Sending | Files before text in the log; files alone; steer; queue; the same bytes twice; a model declared without `image`; the refused line returns with its files; resume shows the rows; a client in another process uploads, sends, and reuses the ids after a refusal |
 
+| Image in the transcript | Each kind; an Exif turn; too large, too narrow, and missing; a file that ends early; a chunked image finished after it left the screen; a cleared screen; more than are held; sent and freed in a terminal like kitty, also after a resume; nothing sent in another terminal or in Zellij. A real kitty was tried by hand, Ghostty not yet |
+
 ## Decisions
 
 | Decision | Why |
 |---|---|
+| Unicode placeholders only, so kitty and Ghostty | They follow the text, and the frame needs no second way to draw, scroll, and cover an image |
+| No setting for images | A terminal that shows them does so without a question or a delay. A setting can follow if someone wants the rows back |
+| Images are decoded and scaled here | The terminals take only PNG and raw pixels, and a screenshot of 5 MiB is a few hundred KiB at the size it is shown |
 | A key reads the clipboard, not the paste | A terminal sends nothing for a pasted image, and an empty paste is not sent by all of them |
 | The operating system's tools, no clipboard library | `/copy` already works this way, and a library would not link into the static Linux build |
 | Refused over SSH | The tools would read the wrong machine, and few terminals let a program read an image from them |
@@ -224,6 +261,7 @@ End-to-end tests must cover every row. They are the acceptance test for `S229`.
 
 ## Out of scope
 
-- **Images in the terminal.** The field and the transcript name a file and never draw it.
+- **Images in the prompt field and in a reply.** Only what a message carried is drawn.
+- **Images through tmux.** It passes them on only when `allow-passthrough` is on, which it is not by default.
 - **Files on a line that loads a skill, and in a message to an agent.**
 - **A client on another computer** (`F137`). Its denied list has to come from its own machine.
