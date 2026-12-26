@@ -6,15 +6,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     FaultPolicy, FileAccess, FileRule, PathGlob, PermissionAccess, PermissionVerdict, Result,
-    SessionCtx, Signal, SpawnSpec, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
-    TurnEndAnswer, TurnEndHook, TurnEndInput,
+    SessionCtx, Signal, SpawnSpec, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
+    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput,
+    TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 use tokio::io::AsyncReadExt as _;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::git::turns;
+use crate::git::{Refusal, turns};
 
 /// How long recording one turn may take. Its files are not known after that.
 const LONGEST: Duration = Duration::from_secs(10);
@@ -67,15 +68,16 @@ impl TurnEndHook for TurnEnd {
                 if !turns::is_recorded(own.cwd()) {
                     return Ok(());
                 }
-                let store = turns::store(&dir)?;
-                let ends = Instant::now() + LONGEST;
-                let run = |line: &str| runtime.block_on(run(&own, &store, line, ends));
-                let session = turns::Session {
-                    sandbox: &run,
-                    confined: own.is_sandboxed(),
-                    room: &|| own.storage(),
-                };
-                turns::record(&dir, own.cwd(), &turn, most, session)
+                in_store(&own, &dir, &runtime, |session| {
+                    turns::record(&dir, own.cwd(), &turn, most, session)?;
+                    // With these files the session may be over its limit.
+                    match own.storage() {
+                        StorageRoom::Trim(bytes) => {
+                            turns::make_room(&dir, own.cwd(), bytes, session)
+                        }
+                        _ => Ok(()),
+                    }
+                })
             });
             if let Ok(Err(refusal)) = work.await {
                 let told = ctx.with_state(|told: &mut Told| std::mem::replace(&mut told.0, true));
@@ -90,6 +92,49 @@ impl TurnEndHook for TurnEnd {
         ctx.with_state(|state: &mut Recording| state.0 = Some(recording));
         Ok(TurnEndAnswer::Continue)
     }
+}
+
+/// Do `work` for the session of `ctx`, whose folder of this plugin is `dir`. It blocks.
+fn in_store(
+    ctx: &SessionCtx,
+    dir: &Path,
+    runtime: &Handle,
+    work: impl FnOnce(turns::Session<'_>) -> std::result::Result<(), Refusal>,
+) -> std::result::Result<(), Refusal> {
+    let store = turns::store(dir)?;
+    let ends = Instant::now() + LONGEST;
+    let run = |line: &str| runtime.block_on(run(ctx, &store, line, ends));
+    work(turns::Session {
+        sandbox: &run,
+        confined: ctx.is_sandboxed(),
+        room: &|| ctx.storage(),
+    })
+}
+
+/// Let the files of the oldest turns go when the session is over its limit.
+///
+/// It runs right before the checkpoints plugin asks what it may store, since a session can
+/// do without these files more easily than without what `/undo` goes back to.
+async fn make_room(ctx: &SessionCtx) {
+    let Some(dir) = ctx.plugin_dir() else {
+        return;
+    };
+    let own = ctx.clone();
+    let asked = dir.clone();
+    let answer =
+        tokio::task::spawn_blocking(move || turns::is_stored(&asked).then(|| own.storage()));
+    let Ok(Some(StorageRoom::Trim(bytes))) = answer.await else {
+        return;
+    };
+    recorded(ctx).await;
+    let (own, runtime) = (ctx.clone(), Handle::current());
+    // What could not go now is tried again at the next turn.
+    let _ = tokio::task::spawn_blocking(move || {
+        in_store(&own, &dir, &runtime, |session| {
+            turns::make_room(&dir, own.cwd(), bytes, session)
+        })
+    })
+    .await;
 }
 
 /// Whether the person was told that recording fails.
@@ -163,7 +208,34 @@ impl ToolBeforeHook for Before {
 
     async fn call(&self, _input: ToolBeforeInput, ctx: &SessionCtx) -> Result<ToolBeforeAnswer> {
         recorded(ctx).await;
+        make_room(ctx).await;
         Ok(ToolBeforeAnswer::unchanged())
+    }
+}
+
+/// Makes room for what is stored at the start of a turn.
+pub(crate) struct TurnStart;
+
+#[async_trait]
+impl TurnStartHook for TurnStart {
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+
+    async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
+        make_room(ctx).await;
+        Ok(TurnStartAnswer::Continue)
+    }
+}
+
+/// Makes room for what is stored after a command.
+pub(crate) struct After;
+
+#[async_trait]
+impl ToolAfterHook for After {
+    async fn call(&self, _input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        make_room(ctx).await;
+        Ok(ToolAfterAnswer::unchanged())
     }
 }
 
