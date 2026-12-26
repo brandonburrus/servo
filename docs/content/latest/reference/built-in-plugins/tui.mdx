@@ -19,7 +19,8 @@ can be turned off with `tui.disabled`.
   is clickable in a terminal that supports OSC 8 links, with its address shown
   beside it. A turn that carried files shows one dim row per file
   under its words, naming the kind and the file name (`Image · shot.png`,
-  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
+  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`. Ghostty and
+  kitty also [show the image](#images-in-the-conversation).
 - Paste handling: a large paste is held behind one `[Pasted N lines]`
   placeholder and sent whole, and pasted text is never a command, a shell line,
   or a mention.
@@ -178,8 +179,8 @@ is in it too.
 and drop the ones that are not sent or queued. For these keys the oldest unsent
 message is the first and the newest queued message is the last.
 
-While a message is open, the edge of the prompt names it, with the number of files
-attached to it. `Enter` then does one of these:
+While a message is open, the edge of the prompt names it and counts the files it has
+that are not placeholders, such as one named with `@`. `Enter` then does one of these:
 
 | The open message | `Enter` |
 |---|---|
@@ -199,9 +200,46 @@ If you stop a turn that waits for the OS keychain, its message returns to the pr
 with the ones you sent behind it, in the order you sent them. A message that a
 [hook](/docs/customize/hooks/) refuses returns too, below the reason.
 
-Files attached to an edited message return with it. The edge of the prompt counts them,
-and they go with the next message you send. `Ctrl+C` clears them with the text, and a
-`/` or `!` command leaves them in place.
+Files attached to an edited message return with it, as placeholders at the start of the
+line. Delete one to send the message without that file. A message goes back only to the
+terminal that sent its files.
+
+## Attached files
+
+A file goes with the next message when it is in the prompt as a placeholder, such as
+`[Image: shot.png]`, or named with a typed `@`.
+
+| Way | What is attached |
+|---|---|
+| [`Ctrl+V`](/reference/configuration/keybinds/#prompt) | The image on the clipboard, as `pasted-1.png`, and so on. Read with `osascript` on macOS, `wl-paste` on Wayland, and `xclip` on X11, which have 5 seconds to answer. Refused over SSH. |
+| A pasted path, or a file dragged onto the terminal | Up to 10 files, when the whole paste is absolute paths, `~/` paths, or `file://` URLs of files that can be attached. Any other paste is text. |
+| `@path` | The file, from any folder. The words stay in the message. In a line recalled from the history or edited with `Ctrl+E`, only a file inside the project folder. |
+| [`servo --attach`](/reference/commands/#open-with-files-attached) | Each file named, at the start of the prompt. |
+
+The [kinds](/reference/commands/run/#attach-files) are those of `servo run --attach`. Each
+file can be at most 32 MiB, and the files of one message at most 128 MiB together. The same
+file twice in a message is sent once.
+
+A pasted path and an `@path` never attach a file from a protected path, such as `~/.ssh`, or
+from one in [`sandbox.read_deny`](/reference/configuration/config-json/), whether or not the
+sandbox is on.
+
+- The cursor crosses a placeholder as one character, and `Backspace` or `Delete` removes it
+  with its file.
+- `Ctrl+E` writes each placeholder as its label. Move or delete the label in your editor to
+  move or drop the file.
+- The input history keeps the text of a message and not its files.
+- A `/` or `!` command, a line that loads a skill, and a message to an agent cannot carry a
+  file.
+
+### Images in the conversation
+
+Ghostty and kitty draw a sent image under its file name, up to 60 columns wide and 16 rows
+high, and never more than half the window's rows. A resumed session shows its images too. An
+animated GIF shows its first frame.
+
+Only the file name is shown in any other terminal, inside tmux, screen, or Zellij, when
+`NO_COLOR` is set, and for an image of more than 64 million pixels.
 
 ## Lines that wait
 
@@ -244,6 +282,7 @@ validation rules.
 | `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, loaded skills, MCP tool calls, and the agents that were started or completed into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. A successful `agent start` counts as a started agent, and a successful `agent run` and the answer of an agent that finished count as a completed one; an agent that ended any other way stays visible. `Ctrl+O` expands one group and `Esc` closes it. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
+| `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
 | `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
 | `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
 | `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |

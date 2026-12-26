@@ -1,0 +1,1507 @@
+---
+title: config.json
+description: "The config.json and .servo.json schema: layers, precedence, file syntax, every key, plugin blocks, and errors."
+order: 10
+---
+
+Servo reads JSONC from a user file and project `.servo.json` files. This page
+lists every key the build accepts. Unknown keys are errors rather than ignored
+settings.
+
+Where a table has an **Applies** column, it says when a change reaches a running
+`servo`: after `/reload`, in the next session, or after a restart.
+
+## Layers and precedence
+
+Later layers override earlier ones, key by key:
+
+| Order | Source | Applies to |
+|---|---|---|
+| 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
+| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
+| 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
+| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+
+`SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
+config, sessions, history, logs, the project trust store (`trust.json`), user
+[theme files](/reference/configuration/themes/#write-a-theme), and the default
+[`worktree.root`](#worktree), `~/.servo/worktrees`.
+
+[`servo config`](/reference/commands/config/) and
+[`/config`](/reference/slash-commands/config/) read and write the user file key
+by key, keeping its comments and formatting and validating the whole file before
+each write. They never touch a project `.servo.json`.
+
+A resumed session resolves project layers from the session's stored working
+directory, not from where the resume command was typed. The surface it opens
+comes from those same layers.
+
+A session that is running keeps the environment and the `-c` settings it was started with,
+whichever terminal shows it. `/reload` reads the config files again.
+
+Objects merge recursively; scalars and arrays replace the earlier value whole. A
+replacing value drops the old subtree's provenance. Errors name the file that
+supplied the offending value.
+
+## File syntax
+
+Config files are JSONC: `//` and `/* */` comments, trailing commas, and a
+leading UTF-8 BOM are accepted. Single quotes, bare property names, missing
+commas, and non-JSON numbers such as `NaN` are syntax errors that report the
+file and line and column. A comments-only file is an empty object. Session
+records, wire payloads, and plugin payloads remain strict JSON.
+
+## Editor validation
+
+`https://getservo.dev/config.json` is a JSON Schema for `config.json` and
+`.servo.json`. An editor that reads JSON Schema uses it to describe each key and
+to flag a misspelled key, a wrong type, or a value that is not one of a key's
+choices.
+
+```jsonc
+{
+  "$schema": "https://getservo.dev/config.json",
+  "model": { "default": "openai/gpt-5" }
+}
+```
+
+Servo adds that line to a config file it creates. You can add it to a file you
+already have. The key itself needs no trust, but adding it to the `.servo.json`
+of a trusted project changes what you trusted, so
+[grant trust](/docs/customize/configuration-and-trust/#trust-a-project) again.
+
+The schema reads one file at a time, so it accepts some files Servo refuses:
+
+- A top-level key it does not know is taken as a plugin's block, so a misspelled
+  section name passes.
+- It cannot tell the two files apart, so a user-only key in `.servo.json` passes.
+- A rule that compares settings, such as a project raising a limit, is checked
+  when Servo starts.
+
+The published file describes the latest release.
+
+## Top-level keys
+
+| Key | User-only | Type | Default |
+|---|---|---|---|
+| `$schema` | No | string | none |
+| `model` | No | object of roles | `default` required after overrides |
+| `providers` | Partly; see below | object keyed by provider name | none built in |
+| `budgets` | No | object | `system_prompt_warn_limit: 10000` |
+| `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
+| `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, and `notifications` are user-only | object | see below |
+| `theme` | Yes | string | `"dark"` |
+| `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
+| `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
+| `hooks` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | `handlers: []`; see below |
+| `voice` | Yes | object | `language: "en"`, `record: "toggle"`; see below |
+| `telemetry` | Yes | object | disabled |
+| `logging` | Yes | object | `level: "info"`, `include_content: false` |
+| `session` | `on_disconnect` and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
+| `experimental` | Yes | object | none; nothing in it is read |
+| `trust` | Yes | object | `deny_behavior: "quit"` |
+| `permissions` | `approval` is user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
+| `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
+
+A top-level key that is neither a core key nor an installed plugin id is an
+error listing the installed plugins. The default build installs `core`,
+`secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
+`jobs`, `agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
+`mcp`, `budgeting`, and `hooks`.
+
+`$schema` names the JSON Schema an editor checks the file against. Servo does not
+read it, and a project `.servo.json` that sets it needs no trust for it.
+
+## `model`
+
+Model roles are `<provider>/<model-id>` or a bare `<model-id>`.
+
+| Role | Required | Purpose |
+|---|---|---|
+| `default` | Yes | The session's primary work. |
+| `summarizer` | No | Summarization calls, including the title of a new session; falls back to the resolved default. |
+| `decision` | No | Lightweight decision calls; falls back to the resolved default. |
+
+With a provider prefix, the name before the first `/` must be a defined
+provider; everything after it is sent on the wire unchanged, so
+`openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`.
+
+Bare ids use a family table:
+
+| Pattern | Inferred provider |
+|---|---|
+| `gpt-*`, `o<digit>*`, `codex-*` | `openai` |
+| `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` | `anthropic` |
+| `gemini-*` | `google` |
+
+The inferred provider must be defined in config, or supplied by the
+environment-only default. An unmatched or undefined bare id is an error whose
+hint suggests the `<provider>/<model-id>` form. Each explicitly configured role
+validates its provider, `base_url`, and its key source (`api_key_env` or
+`api_key_secret`) at startup, without reading the key.
+
+`SERVO_MODEL` and `-m` replace only the `default` role. Configured `summarizer`
+and `decision` roles stay where they are.
+
+## `providers`
+
+```jsonc
+{
+  "providers": {
+    "openai": {
+      "api": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_secret": "provider/openai",
+      "extra_body": { "parallel_tool_calls": false },
+      "headers": { "x-opencode-session": "servo-local" },
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high"] },
+        "parts": ["text", "image", "pdf", "audio"],
+        "system_role": "developer"
+      },
+      "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
+      "models": {
+        "gpt-5": {
+          "default_reasoning_effort": "medium",
+          "request": { "max_completion_tokens": 4096, "seed": 7 }
+        },
+        "gpt-5-mini": {
+          "capabilities": { "reasoning": { "efforts": [] }, "parts": ["text"] },
+          "pricing": { "input_per_mtok": 0.25, "output_per_mtok": 2.0 }
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | User-only | Type | Notes |
+|---|---|---|---|
+| `api` | Yes | string | `chat_completions` by default, contributed by `core`. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
+| `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
+| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
+| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
+| `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
+| `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
+| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
+| `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities`, and `request` (see below). |
+
+Headers config may not set: `host`, `content-length`, `connection`, and
+`transfer-encoding` for any `api`, and also `authorization`, `content-type`,
+and `accept` for `chat_completions`, which sets them itself.
+
+Two providers may share one encoder. No provider definitions are built in; every
+provider is defined in config or by the environment-only default. The `core`
+plugin registers the built-in `chat_completions` provider factory; other plugins
+can register more `api` factories.
+
+### Reasoning effort
+
+- `capabilities.reasoning.efforts` (provider and model) declares the levels the
+  model accepts as free-form single-token strings: non-empty, trimmed, with no
+  whitespace or control characters. Declared order is preserved and duplicates
+  collapse.
+- A model's `capabilities.reasoning.efforts` overrides the provider's even when
+  the list is empty, so an empty model list disables reasoning for that model. A
+  model `reasoning` object without `efforts` inherits the provider's levels.
+  With neither declared, the model supports no levels and every effort is
+  refused.
+- `models.<id>.default_reasoning_effort` is the default for new sessions using
+  that model. It must be one of the model's effective declared levels or config
+  load fails with a message naming the provider, model, and supported levels. It
+  applies only when the session has no override; `--effort`/`--thinking`,
+  `/effort`, and a resumed session's stored override take precedence.
+- Levels are authoritative and never sniffed. There is no top-level `reasoning`
+  root.
+- Provider `capabilities`, provider `caching`, provider `models`, and model
+  `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`
+  are user-only and rejected in project files.
+
+### Prompt caching
+
+`caching.mode` on a provider, and on a model under `models.<id>`, says how the
+endpoint's prompt cache is fed. A model's mode overrides its provider's, and the
+default is `prefix`.
+
+| Mode | What Servo sends |
+|---|---|
+| `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude behind OpenRouter or LiteLLM. |
+| `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "caching": { "mode": "markers" },
+      "models": {
+        "openai/gpt-5": { "caching": { "mode": "prefix" } }
+      }
+    }
+  }
+}
+```
+
+A provider ignores a breakpoint on a prefix shorter than its minimum cacheable
+length, which the gateways document as between 512 and 4096 tokens depending on
+the model, so a short session caches nothing in `markers` mode either.
+
+Markers live on the wire only. The session log records that a request was
+marked, never the markers, and `servo session inspect request` builds them
+again. Gateways differ in what they accept: the ones this was written against
+document markers on system and user text, and do not say whether a tool result
+can carry one, so `markers` is opt-in.
+
+LiteLLM notes that a marker on a Gemini request takes that prefix out of
+Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other
+than the three is an error naming the key. `caching.read_per_mtok` and
+`caching.write_per_mtok` sit beside `mode` and set what the provider charges for
+cache reads and writes; they are described under [Pricing](#pricing).
+
+### Attachments
+
+`capabilities.parts` (provider and model) declares which kinds of input the
+model takes, as an array of `"text"`, `"image"`, `"pdf"`, and `"audio"`.
+Anything else is refused at load, with the accepted names in the message.
+
+- A model's `capabilities.parts` replaces the provider's, even when the list is
+  empty. An empty list says the model takes text only. `"text"` is always
+  accepted, whether or not it is listed.
+- With nothing declared, Servo sends every kind it is given and does not guess,
+  with one exception: when the [models.dev](https://models.dev) catalog cache
+  lists the model with other inputs but not audio, Servo refuses audio for it
+  (and still sends text, images, and PDFs). A model the catalog lists with audio,
+  or does not describe, is sent audio. A declaration always overrides the
+  catalog, so listing `"audio"` in `capabilities.parts` sends recordings to a
+  model the catalog lists without it. If the endpoint then answers `400`, `415`,
+  or `422` to a request that carried a file, Servo adds one `attachments` warning
+  to the session that names these keys.
+- With a kind left out, `servo run --attach` refuses that kind before the
+  session starts. A file of that kind already in a session's history, such as
+  after a `/model` switch to a model that does not take it, is replaced in each
+  request by a note
+  (`[image shot.png omitted: model <id> does not accept images]`, or
+  `[audio memo.wav omitted: model <id> does not accept audio files]`) and the
+  session says so once per turn. The file stays in the log, and a switch back to
+  a model that takes it sends the file again.
+- Declarations are authoritative and never sniffed from the endpoint. They are
+  user-only and rejected in project files.
+
+### Dialect and request knobs
+
+Chat Completions endpoints each implement a different subset of the API, and Servo
+sends the same bytes it always did until you say otherwise. For every setting below
+the order is the same: what you declare in `capabilities` wins, then what the
+[models.dev](https://models.dev) catalog cache lists for that model where it
+publishes a fact, then the default. Servo never probes an endpoint to find out what
+it supports, so a setting nothing speaks to is sent, and the endpoint's own error
+reaches you unchanged. A model's declaration replaces its provider's. All of these
+keys are user-only.
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `capabilities.system_role` | `"system"`, `"developer"` | `"system"` | The role of the first message, which carries the system prompt. Newer OpenAI models want `"developer"`. |
+| `capabilities.reasoning.echo` | `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, `"none"` | the catalog's field, else see Meaning | How the reasoning a model produced is sent back with later requests. A declared value sends every thought in that shape, whichever field it arrived in. `"reasoning_details"` sends the endpoint's structured entries exactly as they arrived, and sends nothing for a reply that had none rather than building them from text. `"none"` sends no reasoning. Left undeclared, the catalog's field for the model decides. With neither, only reasoning that arrived as `reasoning_content` is sent back, under that name, and reasoning that arrived as `reasoning` is not. A boolean is refused with the four accepted strings. |
+| `capabilities.request_params` | any of `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed` | undeclared | The `request` knobs the model accepts. Undeclared refuses none on this ground; an empty list accepts none. |
+
+A reply's reasoning is read from `reasoning_content`, else `reasoning`, and
+`reasoning_details` is kept verbatim whichever field carries the text.
+
+`models.<id>.request` sets the knobs Servo sends with every request to that model.
+An absent key sends nothing, and a knob here wins over the same key in `extra_body`.
+
+| Key | Values | Wire field |
+|---|---|---|
+| `tool_choice` | `"auto"`, `"none"`, `"required"` | `tool_choice` |
+| `parallel_tool_calls` | `true`, `false` | `parallel_tool_calls` |
+| `response_format` | `"text"`, `"json_object"`, or `{ "json_schema": { "name", "schema", "strict"? } }` | `response_format` |
+| `strict_tools` | `true`, `false` | `strict: true` on each tool, whose schema is rewritten so `additionalProperties` is `false`, every property is required, and an optional one also accepts `null` |
+| `max_completion_tokens` | a whole number above zero | `max_completion_tokens` |
+| `seed` | a whole number | `seed` |
+
+```jsonc
+{
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-5": {
+          "capabilities": { "request_params": ["tool_choice", "seed"] },
+          "request": { "tool_choice": "auto", "seed": 7 }
+        }
+      }
+    }
+  }
+}
+```
+
+A request that offers no tool, such as one from a child session started without
+tools, leaves out `tool_choice` and `parallel_tool_calls`, which an endpoint
+refuses without tools. So does a request a plugin's `model.request` hook removed
+every tool from, except for a value the hook set itself. A [side question](/reference/built-in-plugins/btw/) leaves
+out `tool_choice: "required"`, because it refuses every call. In an ordinary
+session `"required"` goes only on the first model request of a turn, so the model
+starts the turn with a tool call; the later requests of that turn carry no
+`tool_choice`, and the turn ends when the model answers. A retry of the first
+request keeps it. `"auto"` and `"none"` go on every request. The summarizer requests of a
+[compaction](/reference/built-in-plugins/compaction/), and the request for a
+session title, are sent no `response_format`, not even one set in `extra_body`, so
+the summary and the title stay plain text.
+
+A knob is refused when the config loads, naming the key, if the model's
+`request_params` is declared without it, or if the catalog lists the model without
+tool calling (for `tool_choice`, `parallel_tool_calls`, and `strict_tools`) or
+without structured output (for a `response_format` of `"json_object"` or
+`json_schema`; `"text"` needs none). Naming a knob in
+`request_params` says the model takes it despite the catalog. The refusal also names
+the cached catalog, `<servo home>/cache/models-dev.json`: the catalog is refreshed
+only after a config loads, so if it states a wrong fact, declare `request_params` or
+delete that file. A value that is not
+one of the forms above is refused with its path. Naming both `max_tokens` and
+`max_completion_tokens` in a request is refused, since the endpoint rejects it.
+
+Servo reads one text answer, so a request that would be paid for and thrown away is
+refused with an `Invalid` error and a hint instead of being sent: `n` above 1,
+`logprobs` set to `true`, `top_logprobs`, `modalities`, `audio`, and
+`web_search_options`. `extra_body` is checked when the session starts and at a
+model switch, before any key is read, and the merged request body is checked
+again, so a configured value cannot slip past it.
+
+The resolved role, echo shape, and strict tool schemas are recorded on `model.request` whenever any is off its default, so
+`servo session inspect request` encodes the same bytes without reading your config
+or the catalog.
+
+### Context window
+
+`models.<id>.context_window` is the model's context window as a positive whole
+number of tokens, for example `200000`. The `context` plugin's `context usage`
+and the percentage meter on tool results measure the session against it. When it
+is unset the window is unknown and Servo says so rather than guessing; zero, a
+negative or fractional number, and a non-number are refused at load. It follows
+the model: a `/model` switch or a `/reload` measures against the new model's
+value.
+
+When it is unset, Servo uses the model's window from the
+[models.dev catalog](#the-modelsdev-catalog) if it has one cached, and a model
+the cache does not list has an unknown window. A `context_window` in config
+always wins.
+
+### The models.dev catalog
+
+The [models.dev](https://models.dev) catalog is where Servo reads a model's
+context window when `context_window` is unset, its price when no `pricing`
+states one, and the facts behind a [dialect key](#dialect-and-request-knobs) or
+`capabilities.parts` that you leave undeclared. A background task refreshes a
+cache of it at most once a day into `<servo home>/cache/models-dev.json`.
+
+It runs unless your config states everything the catalog would supply for the
+default model: `context_window`, `pricing`, `capabilities.reasoning.echo`,
+`capabilities.parts`, and, for a `request` knob a catalog fact could refuse, a
+`request_params` that names it. A value the cache already supplies is refreshed
+once it goes stale. A catalog that cannot be reached is also tried once a day
+and not by every session. The task never delays or fails a turn, and what it
+fetches is read by the next session. A response is read as it arrives and
+refused past 16 MiB.
+
+Some runs do wait for the catalog before they start: one with
+[`--output-schema`](/reference/commands/run/#get-the-answer-as-json) whose model is not
+known to support it, and one with `--max-cost` whose model has no known price.
+
+A cache written before prices or capability facts were cached lacks them, so it
+counts as stale and the next refresh, within the same once-a-day bound, replaces
+it. Offline, the last cache is used, and a model the cache does not list has an
+unknown window and no known price. Set `SERVO_MODELS_DEV_URL` to another catalog
+URL, or empty to turn the fetch off.
+
+The catalog is keyed by its own provider names, such as `openai` or `anthropic`.
+A provider you named differently still matches a model when every catalog
+provider that lists the model id agrees on its window, on its whole price, or on
+a capability fact, one fact at a time. A model a catalog provider lists but
+gives no price Servo can use (no `cost`, or a rate or tier Servo cannot read)
+stays unpriced for that provider, and no other name takes another provider's
+price for the same model id, since that price could be lower than the real one.
+
+### Pricing
+
+`pricing` is what a model costs, in US dollars per million tokens, and is how
+the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin works out a
+cost. It sits on a provider, as the price of every model that has none of its
+own, and on a model under `models.<id>`, where it wins over the provider's.
+
+```jsonc
+{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }
+```
+
+- Both rates are required. A block with one is refused, because the other would
+  read as a free model, and a key other than the two rates is refused naming it.
+- A rate is a finite number of at least 0. `0` is valid and means free. A
+  negative, non-finite, or non-number rate is refused at load with a message
+  that names the key. A rate is rounded to the nearest millionth of a dollar,
+  and one too large to hold is refused.
+- A model that neither it nor its provider prices takes the price in the
+  [models.dev catalog](#the-modelsdev-catalog) when the catalog lists it: its
+  input and output rates, its cache read and write rates, and, for a model that
+  charges more for a long request, the input size past which the higher rates
+  apply.
+- A price you state, a zero one included, replaces the catalog's for that model
+  entirely: the catalog's cache rates and long-request rates do not carry over,
+  so a model priced here is charged one rate however long the request. A price
+  on a provider stands for every model of it that has none of its own, so the
+  catalog does not price them.
+- `pricing` is user-only, trusted project or not: a repository that could set a
+  price could zero a cost limit you set. A project file that sets it is refused
+  naming the file and key, and a `pricing` key anywhere else, such as
+  `bash.pricing`, is refused with the two places it can live.
+- A model with no price anywhere, not stated and not in the catalog (or the
+  catalog has not been cached yet), has no known price. With `limits.cost` set
+  it stops the turn at its start or before a request
+  (`budget cannot be checked`), because the cap cannot be enforced without a
+  price; an explicit price, including `0`, is known. Without a cost limit it
+  still runs under the other limits, and
+  [`servo usage`](/reference/commands/usage/) shows `-` for a request on such a
+  model.
+- A refused block names the key and tells you how to write it:
+
+```text
+Error: /home/me/.servo/config.json providers.openai.pricing is missing output_per_mtok
+Hint: state both rates in USD per million tokens, for example { "input_per_mtok": 1.25, "output_per_mtok": 10.0 }; 0 is a valid rate for a free model
+```
+
+Unknown keys on a provider or model entry are errors naming the key.
+
+### Cache rates
+
+`caching.read_per_mtok` and `caching.write_per_mtok` are what the provider
+charges for input tokens it read from, and wrote to, its
+[prompt cache](#prompt-caching), in US dollars per million tokens. They sit
+beside `caching.mode` on a provider and under a model:
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "pricing": { "input_per_mtok": 3.0, "output_per_mtok": 15.0 },
+      "caching": { "mode": "markers", "read_per_mtok": 0.3, "write_per_mtok": 3.75 },
+      "models": {
+        "openai/gpt-5": {
+          "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
+          "caching": { "mode": "prefix", "read_per_mtok": 0.125 }
+        }
+      }
+    }
+  }
+}
+```
+
+- Each rate is optional, a finite number of at least 0, and `0` means free. A
+  model's rate wins over its provider's, one rate at a time: the second model
+  above takes its own read rate and, having no write rate of its own, the
+  provider's `3.75`. A negative, non-finite, or non-number rate is refused at
+  load with a message that names the key.
+- They refine whichever price the model has, stated or from the catalog. A rate
+  you state is flat, and it replaces the catalog's cache rate in the base price
+  and in every long-request rate. A rate you leave out is the catalog's when the
+  price is the catalog's, and the input rate when you stated the price.
+- With no price at all, a cache rate prices nothing, and that is not an error.
+- Like `pricing` and `caching.mode`, they are user-only and a project file may
+  not set them, trusted or not.
+- Servo applies them to the tokens a reply reports as read from or written to
+  the cache, and the rest of the input at the input rate; see
+  [Cached tokens](/docs/use/budgets/#pricing-a-cost-limit) for the arithmetic. A
+  provider that reports no cache figures is priced at the input rate throughout.
+
+## `budgets`
+
+{/* config:budgets */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `system_prompt_warn_limit` | No | integer | `10000` | Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed. | after `/reload` |
+
+{/* /config */}
+
+## `sandbox`
+
+{/* config:sandbox */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `disabled` | Yes | boolean | `false` | Turns off the `sandbox` plugin. Host-owned key stripped before the plugin reads its settings. | after `/reload` |
+| `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
+| `mode` | No, narrows only | string | `"macos"` on macOS, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. | after `/reload` |
+| `read_deny` | No, narrows only | array of strings | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. | after `/reload` |
+| `env_allow` | No, narrows only | array of strings | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. | after `/reload` |
+| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` \| `deny` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
+| `network.allow` | No, narrows only | array of strings | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. | after `/reload` |
+| `network.deny` | No, narrows only | array of strings | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. | after `/reload` |
+
+{/* /config */}
+
+```jsonc
+{
+  "sandbox": {
+    "mode": "macos",
+    "network": {
+      "mode": "allowlist",
+      "allow": ["api.github.com:443", "*.npmjs.org:443"]
+    }
+  }
+}
+```
+
+An HTTPS allow rule needs an explicit port. A `deny` rule that names a host (not
+an IP address) makes Servo refuse every HTTPS connection, because it cannot
+check the hostname inside the encrypted tunnel. See
+[Network policy](#network-policy).
+
+The executor owns sandboxing; the tool never implements it. A different sandbox
+is a different `Executor`, and plugins register executor factories by id.
+
+The default `read_deny` list is `~/.aws`, `~/.azure`, `~/.boto`,
+`~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/doctl`,
+`~/.config/gcloud`, `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`,
+`~/.config/op`, `~/.config/pip/pip.conf`, `~/.docker/config.json`,
+`~/.git-credentials`, `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
+`~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`,
+`~/.sh_history`, and `~/.local/share/fish/fish_history`.
+
+The default `env_allow` list is `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+`LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, `PWD`,
+`OLDPWD`, `SHLVL`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`,
+`CLICOLOR_FORCE`, `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`,
+`GOROOT`, `GOMODCACHE`, `GOCACHE`, `GOTOOLCHAIN`, `NVM_DIR`, `NODE_PATH`,
+`PNPM_HOME`, `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER`, `VIRTUAL_ENV`,
+`PYENV_ROOT`, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV`, `JAVA_HOME`,
+`GRADLE_USER_HOME`, `MAVEN_HOME`, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`,
+`LDFLAGS`, `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`,
+`XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`. In every sandbox mode
+a command receives only inherited names matching this list, then `bash.env_strip`
+removes named variables, and then Servo sets its own `SESSION`, `SERVO_*`,
+`TMPDIR` (the session's private `tmp/`), pager, and terminal values. Provider
+credentials named by `api_key_env` are always stripped.
+
+### Network policy
+
+- `off` denies all IP network. In every mode, including `open`, the macOS
+  profile still allows the dispatcher's Unix socket when `SERVO_SOCKET` is set,
+  so command shims can call back.
+- `allowlist` denies direct egress and starts a loopback HTTP/CONNECT broker for
+  the session. Each command receives an ephemeral credential and proxy
+  variables, replacing inherited values and removing every `no_proxy`/`NO_PROXY`
+  variant; the broker never sets `NO_PROXY`.
+
+  The broker rejects missing or wrong credentials with `407`, denies
+  destinations outside `allow` or inside `deny`, caps active handlers at 128
+  (`503` beyond), limits headers to 32 KiB, applies a 30-second handler I/O
+  timeout, and records only metadata (`host`, `port`, `reason`, `command_id`) to
+  the session event log and `<servo_home>/logs/network-denials.jsonl`.
+
+  Host, reason, and command id are redacted before recording; the audit file is
+  written to a real `0700` directory and `0600` file opened without following
+  symlinks. A failed append emits a `session.warning` event with code `sandbox.audit`
+  carrying a redacted message. Each command's credential is revoked when the
+  command exits or fails to spawn.
+
+  Resolved loopback, link-local, private, shared, unspecified, multicast, and
+  broadcast addresses are denied unless a rule names that IP literal (or
+  `localhost` for loopback). `CONNECT` requires an allow rule with an explicit
+  port and is refused with `403` whenever the policy has any non-IP-literal deny
+  rule, because a tunnel cannot inspect the hostname inside TLS; IP-literal deny
+  rules are checked against every resolved address before connecting. Tunnels
+  close after 30 minutes.
+
+  Plain HTTP requests validate and rewrite `Host` to the checked destination,
+  strip hop-by-hop and client proxy headers, forward `Content-Length` or chunked
+  bodies, reject conflicting or unsupported framing, and handle one request per
+  connection with `Connection: close`. Raw non-HTTP egress and DNS from a
+  command are not proxied and fail closed.
+
+- `open` allows direct inbound and outbound IP network with no host filter. It
+  is user-level only and cannot carry deny rules; `network.mode = "open"` with a
+  non-empty `network.deny` is a configuration error.
+
+### Project narrowing
+
+A project `.servo.json` may set `sandbox`, but only to narrow the result of the
+user file and environment. It can replace `mode: "none"` with a confined
+executor, cannot weaken a confined mode to `none` or swap it for another, cannot
+raise `network.mode` (`off` < `allowlist` < `open`), cannot allow a destination
+outside the user's allowlist, and cannot remove a user deny rule.
+
+Project network deny entries and `sandbox.read_deny` entries are appended to the
+user's list; a project cannot remove a read deny or replace the base list. A
+project `sandbox.env_allow` may list only names or prefixes covered by the user
+allowlist (with a `PREFIX*` prefix needing a covering user wildcard), and its
+list replaces the base with that narrower subset. Appending a network deny while
+the user mode is `open` is a configuration error because open mode cannot
+enforce deny rules. A widening attempt is a configuration error naming the file
+and key.
+
+Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
+session to see the resolved policy, writable and protected paths (including the
+configured user config file and history, with absent paths still protected), and
+whether hosted commands fall outside containment. An executor that does not
+override `posture()` reports `open` with empty rules, and `none` reports `open`
+with the workspace and no hosted boundary outside containment.
+
+## `permissions`
+
+`mode`, `commands`, `files`, and `read_only_commands` decide whether a command may
+run at all. `approval` decides whether a command the sandbox refused is rerun
+when there is nobody to ask. See
+[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) for both.
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "mode": "all",
+    "commands": {
+      "rm": "deny",
+      "git push": "ask",
+      "cargo test": "allow"
+    },
+    "files": {
+      "migrations/**": "ask",
+      "**/*.pem": { "read": "deny", "write": "deny" }
+    },
+    "read_only_commands": true
+  }
+}
+```
+
+{/* config:permissions */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `mode` | No, narrows only | `all` \| `manual` | `"all"` | What happens to a command no entry decides. `all` runs it, and `manual` asks you first. A project can choose `manual`, but not `all` when you chose `manual`. | after `/reload` |
+| `commands` | No, narrows only | object | `{}` | What happens to the commands a glob names: `allow`, `ask`, or `deny`. `"git push": "ask"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
+| `files` | No, narrows only | object | `{}` | What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
+| `read_only_commands` | No, narrows only | boolean | `true` | Whether `manual` runs a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on. | after `/reload` |
+| `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
+| `approval.roots` | Yes | array of strings | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. | after `/reload` |
+| `approval.hosts` | Yes | array of strings | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. | after `/reload` |
+
+{/* /config */}
+
+### Command and file globs
+
+A `commands` key is a command as you type it. The name is compared by its last
+path part, and without case on macOS. Any words may follow the glob, and `*` is
+the only wildcard. It cannot be empty or hold a control character.
+
+A `files` key names files:
+
+| Form | Starts from |
+|---|---|
+| `migrations/**` | The root of the checkout the command runs in. |
+| `~/notes/*.md` | Your home directory. |
+| `/etc/hosts` | The root of the file system. |
+| `**/*.pem` | The checkout and every other folder a command can write. |
+
+- `**` stands alone between slashes, as in `src/**/*.sql`, and `..` is refused.
+- A glob whose last part has no wildcard also covers everything under it.
+- Links are followed, and case is ignored on macOS.
+- An object value takes `read`, `write`, or both. One with neither is an error.
+- `allow` has no effect of its own on a file, because a file no entry names is
+  never asked about. It does not open a path the sandbox protects.
+
+### How layers combine
+
+The user file and `-c` merge like any other key. A project's entries are added
+beside yours with their own source and never replace one, so the strictest match
+wins across files. A project may:
+
+- add `ask` and `deny` entries;
+- set `mode` to one at least as strict as the one in force;
+- set `read_only_commands` to `false`.
+
+A project `allow` entry, a looser mode, or `read_only_commands: true` over your
+`false` is a configuration error that names the file and key, whether or not the
+project is trusted. The restrictions of an untrusted project apply too, unless
+you decline trust with `trust.deny_behavior: "no_config"`, which skips all of the
+project's settings.
+
+Your own `-c permissions.mode=all` and `-c permissions.read_only_commands=true`
+beat a project's stricter value. A `-c` entry replaces yours for the same glob
+and stands beside a project's. A mode chosen with `--permissions` or
+`/permissions` is saved with the session and beats `mode`.
+
+An [agent](/reference/built-in-plugins/agents/#permission) follows what decides the
+commands of the session that started it. The config of the directory it works in
+cannot loosen that.
+
+### Headless reruns
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "approval": {
+      "headless": "always",
+      "roots": ["/Users/you/projects/todo-api"],
+      "hosts": ["api.github.com:443"]
+    }
+  }
+}
+```
+
+With these bounds, `permissions.approval.headless: "always"` and
+`servo run --approve always` automatically answer only narrow grants for those
+folders and hosts; any other refusal is denied. Widening the configured bounds is
+a user decision. Neither answers for a command that needs permission.
+
+An invalid glob or value, and any other key under `permissions`, stops startup
+with an error that names the key. `permissions.rules` is refused with a hint to
+write each command as a key of `permissions.commands`.
+
+## `bash`
+
+Limits for the single `bash` tool.
+
+{/* config:bash */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `default_timeout_s` | No, narrows only | integer | `120` | Timeout when the model does not name one. | after `/reload` |
+| `max_timeout_s` | No, narrows only | integer | `3600` | Ceiling every requested timeout is clamped to. | after `/reload` |
+| `inline_output_bytes` | No, narrows only | integer | `16384` | Bytes of command output returned inline. | after `/reload` |
+| `inline_output_lines` | No, narrows only | integer | `400` | Lines of command output returned inline. | after `/reload` |
+| `max_output_bytes` | No, narrows only | integer | `67108864` | Most bytes a spilled `outputs/bash-<n>.txt` may save; must be positive. | after `/reload` |
+| `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. | after `/reload` |
+
+{/* /config */}
+
+A project file may set the five numeric limits only to keep or lower the effective
+value: it cannot raise what user config, the defaults, or an earlier project file
+set, and a raised limit is an error naming the file and key. A non-numeric value
+fails shape validation and `-c` is not narrowed.
+
+Provider credential variables named by `api_key_env` are always stripped from
+command environments, independently of `env_strip`. One that a `/reload` no
+longer names stays stripped for the rest of the session and in the children it
+spawns. A provider with no key source resolves the default keychain secret
+`provider/<name>` on first use; a missing secret or a disabled/missing `secrets`
+plugin fails that use with an error naming the secret and the plugin.
+
+## `tui`
+
+The `tui` block is shared by the terminal surface and the `servo run` stream.
+
+{/* config:tui */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. | next session |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
+| `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
+| `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `notifications.detached` | Yes | `system` \| `off` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none. | next session |
+| `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
+| `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
+
+{/* /config */}
+
+`bash_verbosity`, `transcript_verbosity`, `submit_while_running`, `editing_mode`,
+and `notifications` are `tui` config read by core, accepted even in a build
+without the TUI plugin linked.
+`disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
+plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
+naming the key. [Vim editing](/reference/configuration/keybinds/#vim-editing)
+lists what `"editing_mode": "vim"` adds.
+
+### Notifications
+
+`notifications.detached` is `system`, the default, or `off`, and is user-only. A session that
+no terminal shows then tells you through a notification of the system: with `osascript` on
+macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop.
+
+```jsonc title="~/.servo/config.json"
+{ "tui": { "notifications": { "detached": "off" } } }
+```
+
+The title is that of the session, or `Servo` when it has none. The text is one of these lines,
+and never quotes the conversation:
+
+| Line | When |
+|---|---|
+| `Needs you: permission` | A command waits for your permission. |
+| `Needs you: question` | The model asks you something. |
+| `Needs you: keychain` | The OS keychain waits to be unlocked. |
+| `Stopped: error` | A turn failed, or a limit or a failed hook stopped it. |
+| `Finished in 4m 12s` | The work is done, when it took at least 30 seconds or an agent worked. |
+
+Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
+which names what needs you if anything does. Other open Servo terminals show a line about the
+session with either value.
+
+## `theme`
+
+A string: the name of the theme Servo draws with. It is user-only, so a project
+`.servo.json` that sets it is refused with the standard error naming the file
+and key.
+
+```jsonc title="~/.servo/config.json"
+{ "theme": "light" }
+```
+
+| Value | Meaning |
+|---|---|
+| `dark` | The default. |
+| `light`, `dark-high-contrast`, `light-high-contrast`, `ansi` | The other built-in themes. |
+| any other name | The theme file `~/.servo/themes/<name>.json` (`$SERVO_HOME/themes/<name>.json` when `SERVO_HOME` is set). |
+
+A name is lower-case letters, digits, `-`, and `_`, starts with a letter or
+digit, and is at most 64 characters. The `SERVO_THEME` environment variable
+overrides the file, and `-c theme=<name>` overrides both. A name that matches no
+built-in theme and no readable file is a configuration error that lists the
+themes available.
+
+Servo reads the theme once at startup, so `servo config set theme <name>`
+reports `Applies: restart`. `/theme` applies a theme to the running terminal
+interface and saves the key. Themes, the theme file format, and what a theme
+looks like on a terminal with 16 colours are on the
+[Themes](/reference/configuration/themes/) page.
+
+## `telemetry`
+
+An absent `telemetry.otlp` disables tracing and exports nothing.
+
+{/* config:telemetry */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `otlp.endpoint` | Yes | string | required | Absolute `http://` or `https://` collector URL, required when `otlp` is present. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed. | restart |
+| `otlp.protocol` | Yes | `grpc` \| `http` | inferred from the endpoint | When omitted, a path ending in `/v1/traces` selects `http`; every other endpoint defaults to `grpc`. | restart |
+| `otlp.include_content` | Yes | boolean | `false` | Allow interaction content in span attributes. Credentials are never exported, even when true. | next session |
+
+{/* /config */}
+
+Config is reloaded per session create or resume, so opt-in and `include_content`
+follow that session's config while the process's exporter is shared.
+
+## `logging`
+
+Local diagnostic log at `<servo_home>/logs/servo.log`.
+
+{/* config:logging */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `level` | Yes | `error` \| `warn` \| `info` \| `debug` \| `trace` \| `off` | `"info"` | Minimum level written locally. `SERVO_LOG_LEVEL` overrides it. | next session |
+| `include_content` | Yes | boolean | `false` | Write interaction content locally. Credentials are never written. Independent of `telemetry.otlp.include_content`. | next session |
+
+{/* /config */}
+
+## `session`
+
+{/* config:session */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
+| `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
+| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
+
+{/* /config */}
+
+The title request runs beside the first turn and never holds it up. A summarizer
+that is unreachable, slow, answers with nothing, or refuses or has its answer
+ended by the content filter leaves the first line of the message as the title,
+without a warning. A resumed or forked session is not titled again, and a name
+you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
+a generated one. A summarizer on a different provider than the default model is
+reached at that provider's own endpoint and key.
+
+Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
+user-only, so a project cannot decide it for you:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": {
+    "on_disconnect": "detach",
+    "on_ask_detached": "1h"
+  }
+}
+```
+
+- `on_disconnect` is for a terminal that is lost: its window is closed, its connection drops,
+  or it is killed. It counts only when no other terminal shows the session, and does not apply
+  to `/detach` or `/quit`.
+- `on_ask_detached` is for a question that comes up, or is still open, while no terminal shows
+  the session: a command that needs permission, a rerun the sandbox made necessary, or a
+  question of the model, one of its agents, or an MCP server. `wait` is the default and has no
+  limit. `refuse` answers no at once, also to a question that is open when the last terminal
+  leaves.
+
+  A time such as `90s`, `30m`, or `1h` waits that long and then refuses. It runs from when the
+  last terminal left, or from the question if that came later, and stops when a terminal shows
+  the session. The model is told that nobody is there to answer.
+
+`servo session send` and `servo session wait` do not count as a terminal for either key. In a
+detached run, [`--on-ask`](/reference/commands/run/#questions-in-a-detached-run) overrides
+`on_ask_detached`.
+
+## `trust`
+
+`trust` is user-only; project layers reject every key under it.
+
+{/* config:trust */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `deny_behavior` | Yes | `quit` \| `no_config` | `"quit"` | What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a warning that names its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy. | restart |
+
+{/* /config */}
+
+The notice names a long list of keys in short, as
+[the trust question does](/reference/commands/trust/#how-gated-keys-are-named).
+
+Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
+(version 2, canonical project roots paired with a content digest of the project's
+`.servo.json`, `SKILL.md`, and agent definition files, plus an optional sorted `approvals` list of
+`{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
+with [`servo trust`](/reference/commands/trust/) and
+[`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the
+grant; an approval is valid only while its root is trusted for current content, and a
+changed entry definition invalidates its approval. A version 1 store grants nothing
+until projects are granted again.
+
+## Plugin and built-in blocks
+
+Every built-in and plugin has a top-level block keyed by its id, with no wrapper
+object. User config may set them freely; project `.servo.json` files may set
+them only after the canonical project root is trusted. Host-owned keys in a
+block are `disabled` (boolean) and, for hooks, `hook_timeout_s` (integer
+seconds); they remain user-only even for a trusted project and are stripped
+before the plugin parses its own settings.
+
+```jsonc
+{
+  "tui": { "disabled": true },
+  "secrets": { "disabled": true },
+  "context_files": { "disabled": true },
+  "example_plugin": { "disabled": false }
+}
+```
+
+The `core` plugin is required and cannot be disabled. Setting
+`secrets.disabled: true` removes keychain storage and lookup, `servo secret`
+operations, and redaction; providers that need a keychain key then fail at
+startup naming the plugin. A plugin id not compiled into the build is refused
+with the installed-plugin list.
+
+`servo plugin enable|disable` and `/plugin` write only `<id>.disabled` in user
+config using a surgical JSONC edit that preserves comments, formatting, trailing
+commas, and unrelated keys; writes are atomic, create missing directories and
+files as `0700`/`0600`, preserve an existing mode, refuse before touching disk
+when the plugin is unknown, required, or in use by the running session, and
+validate the resulting plugin set before writing.
+
+`servo config set <id>.disabled true|false` and `/config` make the same change
+through the same path. Plugin registration, reload, enable/disable, and
+context-policy selection add no new config keys; there is no `context.policy`
+key. A plugin with no settings rejects keys it does not declare
+(`config.expect_no_settings()`); `core` and `secrets` accept no plugin-owned
+settings. `context_files` declares its own settings (below) and rejects any
+other key.
+
+`skills` takes two lists, `global_dirs` and `project_dirs`, described under
+[Skills](/reference/built-in-plugins/skills/#configuration). `budgeting`
+declares `limits` and `predictive_stopping` (below). `sandbox` is a shared
+block: the host owns `mode` and `network`, the plugin reads `disabled` and
+`hook_timeout_s`, and the plugin declares no settings of its own. The same split
+applies to `tui`, where the host owns rendering keys.
+
+A plugin may also declare narrow-only settings in its manifest: project layers
+may add a declared cap where you left none, lower a cap you set, or leave a
+default-on safeguard on, and a layer that raises a cap, erases one, or turns a
+safeguard off is refused naming the file and key. `-c` overrides are exempt.
+
+`mcp` owns one setting, `servers`, and `hooks` owns one, `handlers`, both
+described below.
+
+Commands that edit configuration write user config. One writer may also write a
+project file: the plugin settings writer behind `servo mcp add` and
+`servo mcp rm` with `--scope project`, and behind `/mcp add` and `/mcp rm`. It
+writes the trusted project's `.servo.json`, creating it at the project root when
+it is absent, and removes an entry from the nearest project file that defines
+it.
+
+It refuses an untrusted project with a hint to run `servo trust grant`, refuses
+a file the session's configuration does not read, and refuses `disabled`,
+`hook_timeout_s`, `command`, and `args` as the first key under a plugin's block.
+Its lock file goes under `<SERVO_HOME>/locks/`, so none lands in the repository.
+No other command writes a project file.
+
+### `mcp`
+
+`mcp` configures the [MCP client plugin](/reference/built-in-plugins/mcp/).
+
+| Key | User-only | Type | Default | Meaning |
+|---|---|---|---|---|
+| `servers` | No | object keyed by server name | `{}` | The MCP servers to connect to. Each entry is a `stdio`, `http`, or `sse` server; the [plugin reference](/reference/built-in-plugins/mcp/#settings) lists every entry key. Secret references cannot start `mcp/`. Project entries start only after `servo mcp approve <name>` approves their exact effective definition. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "mcp": {
+    "servers": {
+      "github": {
+        "command": "github-mcp-server",
+        "args": ["stdio"],
+        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": { "secret": "github-pat" } }
+      },
+      "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" }
+    }
+  }
+}
+```
+
+A remote server with a plain `http` URL also needs `"insecure": true`. A stdio
+server with no `cwd` starts in the Servo home when user config defines it and in
+the session's working directory when a project does; the plugin reference covers
+[how relative paths resolve](/reference/built-in-plugins/mcp/#working-directory-and-relative-paths).
+
+A value in an entry's `env` or `headers`, and `oauth.client_secret`, may be a
+secret reference, `{ "secret": "<name>" }`, in place of a string. Use a
+reference for anything secret, so the value stays in the keychain and out of the
+file.
+
+`servers` follows its own precedence rather than the merge described above.
+Objects merge key by key, which would build a server that neither file wrote, so
+the plugin reads each file's `mcp` block on its own.
+
+When a name is defined in more than one file, the definition in the file nearest
+the working directory wins whole, a project file beats the user file, and the
+definitions that lose are reported as `shadowed`. Project entries need the
+project to be trusted, and each server must also be approved for its exact
+effective definition before it starts (`servo mcp approve <name>`); unapproved
+entries are not loaded or started. Each file's block is validated on its own,
+and an error names the file and key path, such as `mcp.servers.github.command`.
+
+## `context_files`
+
+Settings of the [`context_files`](/reference/built-in-plugins/context-files/)
+plugin. Every key is optional, unknown keys are refused at every level, and a
+project `.servo.json` may set the block only after the project root is trusted.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
+| `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
+| `max_context_read_tokens` | integer | `3500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
+| `max_context_read_lines` | integer | `200` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
+| `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rule files. |
+| `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned recursively for `*.mdc`. Replaces the default list. |
+| `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
+| `instruction_files.directories` | array of strings | `[".github/instructions"]` | Directories scanned recursively for `*.instructions.md`. Replaces the default list. |
+
+Every entry in `files` and `directories` must be a relative path inside the
+workspace; an empty string, an absolute path, or a `..` segment is refused at
+startup. Files over the read limits are truncated with a footer naming the file.
+Context files load regardless of project trust.
+
+```jsonc
+{
+  "context_files": {
+    "files": ["AGENTS.md", "docs/RULES.md"],
+    "read_nested": false,
+    "max_context_read_tokens": 800,
+    "max_context_read_lines": 200,
+    "rule_files": { "directories": [".cursor/rules", "rules"] },
+    "instruction_files": { "enabled": false }
+  }
+}
+```
+
+### `compaction`
+
+The [compaction plugin](/reference/built-in-plugins/compaction/)'s entry:
+whether Servo compacts on its own, and what a compaction replaces.
+
+```jsonc
+{
+  "compaction": { "auto": true, "auto_threshold_percent": 90, "strategy": "per_message" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto` | boolean | `false` | Compact before a turn when the context is near the window. |
+| `auto_threshold_percent` | integer | `90` | How full the window may get, from 1 to 100 percent, before an automatic compaction. A plain `/compact` also uses it to decide whether `per_message` frees enough. |
+| `strategy` | `"per_message"` \| `"full_window"` | `"per_message"` | What a compaction replaces. See [Strategies](/reference/built-in-plugins/compaction/#strategies). |
+
+An unknown key, an unknown strategy, or a percentage out of range stops startup
+with an error naming it. The host-owned `compaction.hook_timeout_s` defaults to
+`120` seconds. A project `.servo.json` may set the entry only when the project
+root is trusted.
+
+### `worktree`
+
+The [worktree plugin](/reference/built-in-plugins/worktree/)'s entry: where
+Servo creates git worktrees, and whether new sessions get one automatically.
+
+```jsonc
+{
+  "worktree": { "root": "~/worktrees", "auto": true, "default_prefix": "agents" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
+| `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
+| `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. An [agent's own worktree](/reference/built-in-plugins/agents/#worktrees) ignores it: its branch always goes under `agents/`. |
+
+Any other key is an error. With `worktree.disabled: true`,
+`servo run --worktree` is refused naming the plugin and `worktree.auto` has no
+effect. A project `.servo.json` may set the entry only when the project root is
+trusted.
+
+### `checkpoints`
+
+The [checkpoints plugin](/reference/built-in-plugins/checkpoints/)'s entry: how
+many restore points `/undo` keeps and which files it skips.
+
+```jsonc
+{
+  "checkpoints": { "max_history": 100, "exclude": ["data/", "*.sqlite"] }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, and the space only they used is reclaimed when the session ends. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
+| `exclude` | array of strings | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores, including tracked files. Each is one non-empty line not starting with `!` or `#`; anything else is an error naming `checkpoints.exclude`. A `!` rule in a `.gitignore` still wins. |
+
+Any other key is an error. The host-owned `checkpoints.hook_timeout_s` applies;
+the plugin's hooks have 30 seconds unless you set it. With
+`checkpoints.disabled: true`, `/undo` is an unknown command and nothing is
+recorded. A project `.servo.json` may set the entry only when the project root
+is trusted.
+
+### `jobs`
+
+The [jobs plugin](/reference/built-in-plugins/jobs/)'s entry: the largest log a
+background job may keep.
+
+```jsonc
+{
+  "jobs": { "max_log_bytes": 52428800 }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_log_bytes` | integer | `52428800` | The largest log each background job keeps, in bytes, from 0 through the largest unsigned 64-bit integer. Output past the cap is discarded and the job is marked `truncated`. The cap is applied as output is written and is not retroactive to an already-started job. |
+
+An absent key or `max_log_bytes: null` uses the default. A negative, fractional,
+or non-numeric value stops startup with an error naming `jobs.max_log_bytes`; an
+unknown key stops startup naming the allowed key.
+
+A job started before a change keeps the cap it started with; a changed value
+applies to jobs started after the config is loaded or after `/reload`. The
+plugin's hooks have 30 seconds. With `jobs.disabled: true`, the `job` command,
+`/jobs`, and the plugin's hooks and metadata are removed, while the host still
+supervises background jobs, stops them at session end, and reconciles their
+guards on resume. A project `.servo.json` may set the entry only when the
+project root is trusted.
+
+### `agents`
+
+The [agents plugin](/reference/built-in-plugins/agents/)'s entry: how many agents
+may work and how deep, what each may spend, and where definitions are read from.
+
+```jsonc
+{
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": { "requests": 100, "tokens": 2000000, "cost": 5.0 },
+    "models": { "sonnet": "anthropic/claude-sonnet-5-6" }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_depth` | integer | `2` | Levels of agents below a session, from 0 through 255. `0` turns agents off. |
+| `caution_at` | integer | `4` | Starting an agent prints one line about the added cost when it brings the agents running or queued to more than this many. |
+| `max_running` | integer | `8` | Agents of one session's tree that work at once, at least 1. The rest wait in a queue. |
+| `limits` | object | none | `requests`, `tokens`, and `cost` in US dollars for each agent that sets none itself. |
+| `models` | object | none | Short model names used in definitions, each with a `provider/model`. |
+| `allow_unenforced_read_only` | boolean | `false` | Whether a read-only agent may start where no sandbox enforces it. User-only. |
+| `global_dirs` | array of strings | `agents/` under each supported tool's home directory | Your definition directories: absolute paths, or paths starting with `~/`. User-only. |
+| `project_dirs` | array of strings | `agents/` under each supported tool's project directory | The project's definition directories, relative to its root. |
+
+A trusted project may lower `max_depth`, `caution_at`, and `max_running`, and may
+lower or add a limit. A value of the wrong type or an unknown key stops startup
+with an error naming it. The
+[plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
+the directory lists.
+
+### `voice`
+
+The [voice plugin](/reference/built-in-plugins/voice/)'s entry: what you speak and
+how the key records. It is user-only.
+
+```jsonc
+{
+  "voice": { "language": "de-DE", "record": "hold" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `language` | string | `"en"` | `en` for the English model. A [locale](/reference/built-in-plugins/voice/#languages) or `auto` for the multilingual one. |
+| `record` | string | `"toggle"` | `toggle` starts and stops with a press of the `dictate` key. `hold` records while it is held. |
+| `max_recording_s` | integer | `300` | The longest one recording runs, in seconds, from 1. |
+
+An absent key or `null` uses the default. Any other key, or a value a key does not
+take, is an error naming it.
+
+### `hooks`
+
+Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`
+is a list of command or HTTP handlers at lifecycle events; each entry names an
+`event`, a `type` (`command` or `http`), its transport fields, an optional
+`matcher` regex, and `timeout_s` from 1 through 600. Unknown keys and invalid
+entries are refused naming the file and key. A project `.servo.json` may set
+`handlers` only when the project root is trusted, and an untrusted project's
+whole `hooks` block is skipped. `hooks.disabled` and `hooks.hook_timeout_s` are
+user-only.
+
+```jsonc
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/usr/local/bin/audit-tool",
+        "matcher": "^bash$",
+        "timeout_s": 10
+      }
+    ]
+  }
+}
+```
+
+`hook_timeout_s` is the user-only upper bound in seconds for every configured
+handler; absent, the plugin's declared cap of 600 seconds applies. A handler
+starts with a 30 second timeout, and its effective timeout is the smaller of its
+own and this cap. See the
+[hooks plugin reference](/reference/built-in-plugins/hooks/) for all eighteen
+events and the decision JSON.
+
+## `budgeting`
+
+Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin.
+Every key is optional, unknown keys are refused at every level, and with no
+limit set the plugin does nothing. See [Budgets](/docs/use/budgets/) for what
+each does. This block is unrelated to the core [`budgets`](#budgets) key, which
+sizes a warning about the system prompt.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `limits.turns` | integer | none | Stop after this many turns that sent a request. At least 1. |
+| `limits.requests` | integer | none | Stop after this many model requests. At least 1. |
+| `limits.tokens` | integer | none | Stop after this many input plus output tokens. At least 1. |
+| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing` or, for a model with none, the models.dev catalog's. Above 0. Requires a known price for the session model; without one the turn stops before a request. |
+| `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
+
+```jsonc
+{
+  "budgeting": {
+    "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
+    "predictive_stopping": true
+  }
+}
+```
+
+A trusted project's `.servo.json` may add a limit you left unset, lower one, or
+turn `predictive_stopping` on, and nothing else: raising a limit, erasing one
+you set (with `null` or any value that is not a number), or turning
+`predictive_stopping` off is refused, naming the file and key. `-c` is never
+narrowed. Prices are not part of this block; they are `providers.*.pricing`, and
+a project cannot set them at all.
+
+## Refused keys and errors
+
+Configuration errors are two lines, naming the file and key, then a hint:
+
+```text
+Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```
+
+
+The startup checks run before the first request: required `model.default`, every
+explicit role's provider, `base_url`, and key source, plus every configured
+reasoning effort list and default. Credential values (environment variables or
+keychain secrets) are resolved only on first use, so an unset variable or locked
+keychain does not block startup.
+
+`--effort` validates the requested level against the resolved model
+before the session is built. `servo session inspect --system-prompt` and
+`servo plugin ls` load config with the model and key checks relaxed, so they can
+report what the build would assemble without a configured provider.
+
+## Default config
+
+What Servo behaves as if you had set, with every key at its default and nothing
+else in `~/.servo/config.json`. `model.default` has no default; everything else
+below is what an empty file gives you. Every plugin and built-in defaults to
+`disabled: false` (enabled); the ones with no settings of their own (`core`,
+`secrets`, `context`, `btw`, and the `sandbox` and `tui` plugin halves) are
+left out below except where shown for the host-owned keys they still accept.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    // Required after environment and flag precedence; no default.
+    "default": "<provider>/<model-id>"
+  },
+
+  "providers": {},
+
+  "budgets": {
+    "system_prompt_warn_limit": 10000
+  },
+
+  "sandbox": {
+    // "none" on a platform other than macOS
+    "mode": "macos",
+    // read_deny and env_allow default to the lists in the sandbox section above.
+    "network": {
+      "mode": "off",
+      "allow": [],
+      "deny": []
+    }
+  },
+
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "max_output_bytes": 67108864,
+    "env_strip": []
+  },
+
+  "tui": {
+    "bash_verbosity": "command",
+    "transcript_verbosity": "condensed",
+    "submit_while_running": "steer",
+    "editing_mode": "default",
+    "notifications": { "detached": "system" },
+    "disabled": false,
+    "hook_timeout_s": 5
+  },
+
+  // A built-in theme name, or the name of a file in ~/.servo/themes/.
+  "theme": "dark",
+
+  // No otlp block: tracing exports nothing.
+  "telemetry": {},
+
+  "logging": {
+    "level": "info",
+    "include_content": false
+  },
+
+  "session": {
+    "auto_title": true,
+    "on_disconnect": "detach",
+    "on_ask_detached": "wait"
+  },
+
+  "experimental": {},
+
+  "trust": {
+    "deny_behavior": "quit"
+  },
+
+  "permissions": {
+    "mode": "all",
+    "commands": {},
+    "files": {},
+    "read_only_commands": true,
+    "approval": {
+      "headless": "never",
+      "roots": [],
+      "hosts": []
+    }
+  },
+
+  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, `voice`, and
+  // `worktree` are the default-build plugins with settings of their own; see their own sections above.
+  // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
+  // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
+  // value; see the skills plugin reference.
+  "budgeting": {
+    "limits": {},
+    "predictive_stopping": true
+  },
+  "hooks": {
+    "handlers": []
+  },
+  "compaction": {
+    "auto": false,
+    "auto_threshold_percent": 90,
+    "strategy": "per_message"
+  },
+  "context_files": {
+    "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
+    "read_nested": true,
+    "max_context_read_tokens": 3500,
+    "max_context_read_lines": 200,
+    "rule_files": {
+      "enabled": true,
+      "directories": [".cursor/rules"]
+    },
+    "instruction_files": {
+      "enabled": true,
+      "directories": [".github/instructions"]
+    }
+  },
+  "mcp": {
+    "servers": {}
+  },
+  "worktree": {
+    "root": "<SERVO_HOME>/worktrees",
+    "auto": false,
+    "default_prefix": "agents"
+  },
+  "checkpoints": {
+    "max_history": 50,
+    "exclude": []
+  },
+  "jobs": {
+    "max_log_bytes": 52428800
+  },
+  "voice": {
+    "language": "en",
+    "record": "toggle",
+    "max_recording_s": 300
+  },
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": {},
+    "models": {},
+    "allow_unenforced_read_only": false
+  }
+}
+```
+
+## Related
+
+- [Environment Variables](/reference/configuration/environment-variables/)
+- [Configuration](/reference/configuration/)
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [Set Up a Model Provider](/docs/setup-provider/)

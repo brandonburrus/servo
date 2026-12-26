@@ -107,8 +107,8 @@ that covers everything but `extra_body`, including `base_url`, `api_key_env`,
 `api_key_secret`, `api`, `headers`, `pricing`, and `caching`. It also covers
 `telemetry`, `logging`, `experimental`, `trust.*`, `permissions.approval.*`,
 `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
-`tui.submit_while_running`, `tui.editing_mode`, `tui.notifications`, the
-`disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
+`tui.submit_while_running`, `tui.editing_mode`, `tui.diff_tint`,
+`tui.notifications`, the `disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
 repository cannot change how your terminal looks.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
@@ -171,7 +171,8 @@ main checkout's. When one does not, Servo names it. See
 ### What trust unlocks
 
 - **MCP servers**: a project's `mcp.servers` load only after the grant, and each
-  one also needs `servo mcp approve <name>` for its exact definition. Changing
+  one also needs your approval for its exact definition, in `/mcp` or with
+  `servo mcp approve <name>`. Changing
   the definition cancels the approval, and revoking trust removes approvals. An
   approved server runs with your rights, outside the sandbox, so read the
   definition first. `servo mcp add --scope project` needs the project trusted.
@@ -241,7 +242,7 @@ session starts or resumes; `/reload` does not apply them.
   some only to make limits tighter.
 - Project plugin settings, MCP servers, hooks, skills, and agent definitions wait
   for `servo trust grant`, and a change to one of their files asks again.
-- A project MCP server also needs `servo mcp approve`.
+- A project MCP server also needs your approval, in `/mcp` or with `servo mcp approve`.
 - Credentials live in the secret store and are never written to config.
 - Config errors name the file and key and exit with status 2.
 

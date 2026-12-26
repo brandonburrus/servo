@@ -7,18 +7,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result, SecretsHandle,
-    SessionHandle, SlashCommand,
+    CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result, SessionHandle,
+    SlashCommand,
 };
 
 use crate::admin::{self, Row, RowStatus, ToolInfo};
-use crate::config::Resolved;
-use crate::connection::Connections;
+use crate::changes;
 use crate::error::McpError;
 use crate::escape::escape_line;
+use crate::plugin::{Hub, Setup};
+use crate::screen::{Ran, Screen};
 use crate::surface::{
-    ADD_FLAGS, AddRequest, forget_removed_login, login_report, logout_report, once, parse_scope,
-    status_text, tool_listing, unknown_flag,
+    ADD_FLAGS, AddRequest, login_report, logout_report, once, parse_scope, status_text,
+    tool_listing, unknown_flag,
 };
 
 /// What failed in a `/mcp` command: the plugin's own refusal, or the host's.
@@ -40,21 +41,9 @@ impl From<Error> for Fail {
 }
 
 impl From<Fail> for Error {
-    /// A slash command fails with one message, so the hint rides in parentheses after
-    /// the problem, the way a failure handed on to someone else carries both lines.
-    ///
-    /// The plugin words its hints for the command line, where the fix is a `servo mcp`
-    /// command; here the same fix is the `/mcp` form of it.
     fn from(fail: Fail) -> Self {
         match fail {
-            Fail::Mcp(error) => {
-                let hint = if error.hint().contains("servo mcp approve") {
-                    error.hint().to_owned()
-                } else {
-                    error.hint().replace("servo mcp ", "/mcp ")
-                };
-                Self::Invalid(format!("{} ({})", error.problem(), hint))
-            }
+            Fail::Mcp(error) => changes::spoken(error),
             Fail::Host(error) => error,
         }
     }
@@ -62,25 +51,19 @@ impl From<Fail> for Error {
 
 /// `/mcp`: the same operations as `servo mcp`, against the running session.
 pub(crate) struct McpSlash {
-    connections: Arc<Connections>,
-    resolved: Resolved,
-    secrets: SecretsHandle,
-    /// Servers added or removed since this command was built. Their files no longer
-    /// match `resolved`, which only a reload refreshes, so changing one again would
-    /// be decided on stale facts.
+    setup: Arc<Setup>,
+    hub: Arc<Hub>,
+    /// Servers changed since this command was built, while the session has not taken the
+    /// change up. Their files no longer match the setup, so changing one again would be
+    /// decided on stale facts.
     changed: Mutex<BTreeSet<String>>,
 }
 
 impl McpSlash {
-    pub(crate) fn new(
-        connections: Arc<Connections>,
-        resolved: Resolved,
-        secrets: SecretsHandle,
-    ) -> Self {
+    pub(crate) fn new(setup: Arc<Setup>, hub: Arc<Hub>) -> Self {
         Self {
-            connections,
-            resolved,
-            secrets,
+            setup,
+            hub,
             changed: Mutex::new(BTreeSet::new()),
         }
     }
@@ -88,13 +71,23 @@ impl McpSlash {
     /// Where the session's servers run: its own directory once it has started.
     fn cwd(&self) -> PathBuf {
         let caller = std::env::current_dir().unwrap_or_default();
-        self.connections.cwd_or(&caller)
+        self.setup.connections.cwd_or(&caller)
     }
 
-    async fn dispatch(&self, args: &str, services: &dyn FrontendServices) -> StdResult<(), Fail> {
+    async fn dispatch(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: &Arc<dyn SessionHandle>,
+    ) -> StdResult<(), Fail> {
         let words = split_words(args)?;
         let Some((form, rest)) = words.split_first() else {
-            return self.ls(services).await;
+            let (setup, hub) = (Arc::clone(&self.setup), Arc::clone(&self.hub));
+            let screen = Screen::new(setup, hub, self.cwd(), services, Arc::clone(session));
+            return match screen.run().await? {
+                Ran::Closed => Ok(()),
+                Ran::NoPages => self.ls(services).await,
+            };
         };
         match form.as_str() {
             "ls" | "list" => {
@@ -102,8 +95,8 @@ impl McpSlash {
                 self.ls(services).await
             }
             "tools" => self.tools(rest, services).await,
-            "add" => self.add(rest, services).await,
-            "rm" | "remove" | "delete" => self.remove(rest, services).await,
+            "add" => self.add(rest, services, session.as_ref()).await,
+            "rm" | "remove" | "delete" => self.remove(rest, services, session.as_ref()).await,
             "login" => self.login(rest, services).await,
             "logout" => self.logout(rest, services).await,
             other => Err(McpError::usage(
@@ -124,9 +117,10 @@ impl McpSlash {
             .into());
         };
         let server = self
+            .setup
             .connections
             .get(name)
-            .ok_or_else(|| admin::unknown_server(&self.resolved, name))?;
+            .ok_or_else(|| admin::unknown_server(&self.setup.resolved, name))?;
         let tools: Vec<ToolInfo> = server
             .tools(&self.cwd())
             .await?
@@ -137,66 +131,65 @@ impl McpSlash {
         Ok(())
     }
 
-    /// Add a server to config, to take effect when the session reloads.
-    async fn add(&self, rest: &[String], services: &dyn FrontendServices) -> StdResult<(), Fail> {
+    /// Add a server to config and start using it.
+    async fn add(
+        &self,
+        rest: &[String],
+        services: &dyn FrontendServices,
+        session: &dyn SessionHandle,
+    ) -> StdResult<(), Fail> {
         let (def, scope) = parse_add(rest)?.build()?;
         self.ensure_unchanged(&def.name)?;
-        let edit = admin::add_edit(&self.resolved, &def, scope)?;
-        let plugins = services.plugins().ok_or_else(|| {
-            Error::Invalid("This surface cannot change plugin settings".to_owned())
-        })?;
-        let report = plugins.edit_plugin_setting(&edit).await?;
+        let file = changes::add(services, &self.setup.resolved, &def, scope).await?;
         self.mark_changed(&def.name);
+        let when = self.apply(session, "The model can use it").await;
         services.done();
         services.notice(
             NoticeKind::Feedback,
             &format!(
-                "Added MCP server {} to {}; it applies after /reload",
+                "Added MCP server {} to {}\n\n{when}",
                 def.name,
-                report.file.display()
+                file.display()
             ),
         );
         Ok(())
     }
 
-    /// Remove a server from config, to stop when the session reloads, and forget its
-    /// login when that was its last definition.
+    /// Remove a server from config and stop it, and forget its login when that was its last
+    /// definition.
     async fn remove(
         &self,
         rest: &[String],
         services: &dyn FrontendServices,
+        session: &dyn SessionHandle,
     ) -> StdResult<(), Fail> {
         let (name, scope) = parse_remove(rest)?;
         self.ensure_unchanged(&name)?;
-        let edit = admin::remove_edit(&self.resolved, &name, scope)?;
-        let plugins = services.plugins().ok_or_else(|| {
-            Error::Invalid("This surface cannot change plugin settings".to_owned())
-        })?;
-        let report = plugins.edit_plugin_setting(&edit).await?;
+        let (file, forgot) = changes::remove(services, &self.setup, &name, scope).await?;
         self.mark_changed(&name);
-        let resolved = self.resolved.clone();
-        let forgetting = edit.clone();
-        let secrets = self.secrets.clone();
-        let forgot = tokio::task::spawn_blocking(move || {
-            forget_removed_login(&resolved, &forgetting, &secrets)
-        })
-        .await
-        .map_err(|error| {
-            Fail::from(Error::Other(format!(
-                "the task deleting the stored login did not finish: {error}"
-            )))
-        })?
-        .map_err(Fail::from)?;
-        let mut text = format!(
-            "Removed MCP server {name} from {}; it stops after /reload",
-            report.file.display()
-        );
-        if forgot {
-            text.push_str("\n\nDeleted its stored login");
+        let when = self.apply(session, "The model no longer sees it").await;
+        let mut text = format!("Removed MCP server {name} from {}", file.display());
+        match forgot {
+            Ok(true) => text.push_str(" and deleted its stored login"),
+            Ok(false) => {}
+            Err(error) => text.push_str(&format!(". {}", error.message())),
         }
         services.done();
-        services.notice(NoticeKind::Feedback, &text);
+        services.notice(NoticeKind::Feedback, &format!("{text}\n\n{when}"));
         Ok(())
+    }
+
+    /// Have the session run by what was just written, and say when `what` holds. The change is
+    /// in the file whatever comes of it.
+    async fn apply(&self, session: &dyn SessionHandle, what: &str) -> String {
+        match changes::apply(&self.setup, &self.hub, session).await {
+            Ok(Some(_)) => format!("{what} from the next message"),
+            Ok(None) => format!("{what} once this turn ends"),
+            Err(error) => format!(
+                "The session does not use the change yet: {}",
+                error.message()
+            ),
+        }
     }
 
     /// Run the OAuth login for a remote server. The browser flow can take minutes, and
@@ -210,10 +203,10 @@ impl McpSlash {
             )
             .into());
         };
-        if !self.resolved.servers.contains_key(name) {
-            return Err(admin::unknown_server(&self.resolved, name).into());
+        if !self.setup.resolved.servers.contains_key(name) {
+            return Err(admin::unknown_server(&self.setup.resolved, name).into());
         }
-        let scopes = admin::login(&self.resolved, name, &self.secrets, &|text| {
+        let scopes = admin::login(&self.setup.resolved, name, &self.setup.secrets, &|text| {
             services.print(text);
         })
         .await?;
@@ -235,16 +228,7 @@ impl McpSlash {
             )
             .into());
         };
-        let (resolved, server) = (self.resolved.clone(), name.clone());
-        let secrets = self.secrets.clone();
-        // A keychain can wait on a prompt of the system.
-        let was = tokio::task::spawn_blocking(move || admin::logout(&resolved, &server, &secrets))
-            .await
-            .map_err(|error| {
-                Fail::from(Error::Other(format!(
-                    "the task deleting the stored login did not finish: {error}"
-                )))
-            })??;
+        let was = changes::log_out(&self.setup, name).await?;
         services.notice(NoticeKind::Feedback, &logout_report(name, was));
         Ok(())
     }
@@ -258,8 +242,8 @@ impl McpSlash {
     fn ensure_unchanged(&self, name: &str) -> StdResult<(), McpError> {
         if self.changed().contains(name) {
             return Err(McpError::usage(
-                format!("{name} was already changed in this session"),
-                "run /reload so the session sees the change, then try again",
+                format!("{name} was already changed, and the session does not use the change yet"),
+                "try again once this turn ends, or run /reload",
             ));
         }
         Ok(())
@@ -272,7 +256,7 @@ impl McpSlash {
     /// The session's own connections, started if they have not been, so a server that
     /// will not start is reported where it is listed.
     async fn ls(&self, services: &dyn FrontendServices) -> StdResult<(), Fail> {
-        let rows = admin::rows(&self.connections, &self.resolved, &self.cwd()).await;
+        let rows = admin::rows(&self.setup.connections, &self.setup.resolved, &self.cwd()).await;
         services.print(&table(&rows));
         Ok(())
     }
@@ -293,17 +277,13 @@ impl SlashCommand for McpSlash {
     }
 
     fn details(&self) -> &str {
-        "With no argument or `ls` it lists every configured MCP server with its status and \
-         tool count, starting any that have not started. `tools <name>` lists one server's \
-         tools. `add` and `rm` take the flags `servo mcp add` and `servo mcp rm` do: \
-         `--scope user|project`, and for `add` also `--description`, `--env KEY=VALUE`, \
-         `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, `--insecure`, \
-         `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` flags. A stdio server's program \
-         follows `--`, as in `/mcp add github --env-secret GITHUB_TOKEN=github-pat -- \
-         github-mcp-server stdio`. No flag takes a secret value: store it with `servo secret \
-         set` and name it. A change is written to config and applies after `/reload`. \
-         `login <name>` runs the OAuth flow for a remote server and waits for the browser, and \
-         `logout <name>` deletes the stored login and keeps the entry."
+        "Opens the MCP servers and what they offer: approve, log in, try again, turn on and \
+         off, add, and remove them there.\n\n\
+         - `ls` prints them with their status and tool count, starting any that have not started\n\
+         - `add` takes the flags `servo mcp add` does, and a stdio server's program after `--`\n\
+         - No flag takes a secret value: store it with `servo secret set` and name it\n\
+         - A change is written to config and applies at once, or when the running turn ends\n\
+         - `login` opens the browser for a remote server, and `logout` deletes the stored login"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -312,7 +292,7 @@ impl SlashCommand for McpSlash {
                 .with_aliases(vec!["list".to_owned()])
                 .with_details(
                     "Lists every configured MCP server with its status and tool count, starting \
-                     any that have not started. With no argument, `/mcp` does the same.",
+                     any that have not started.",
                 ),
             CommandDoc::new("tools", "List one MCP server's tools")
                 .with_usage("<name>")
@@ -323,10 +303,10 @@ impl SlashCommand for McpSlash {
             CommandDoc::new("add", "Add an MCP server to config")
                 .with_usage("<name> [flags]")
                 .with_details(
-                    "Adds an MCP server to config; it applies after `/reload`. Takes the flags \
+                    "Adds an MCP server to config and starts using it. Takes the flags \
                      `servo mcp add` does: `--scope user|project`, `--description`, \
                      `--env KEY=VALUE`, `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, \
-                     `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
+                     `--insecure`, `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
                      flags. A stdio server's program follows `--`, as in `/mcp add github \
                      --env-secret GITHUB_TOKEN=github-pat -- github-mcp-server stdio`. No flag \
                      takes a secret value: store it with `servo secret set` and name it.",
@@ -335,7 +315,7 @@ impl SlashCommand for McpSlash {
                 .with_usage("<name>")
                 .with_aliases(vec!["remove".to_owned(), "delete".to_owned()])
                 .with_details(
-                    "Removes the server from config; it stops after `/reload`. Takes \
+                    "Removes the server from config and stops it. Takes \
                      `--scope user|project`. Forgets its login when that was its last \
                      definition.",
                 ),
@@ -357,8 +337,11 @@ impl SlashCommand for McpSlash {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        self.connections.elicitation().attach(Some(session));
-        self.dispatch(args, services).await.map_err(Error::from)
+        let asks: Arc<dyn SessionHandle> = Arc::clone(&session);
+        self.setup.connections.elicitation().attach(Some(asks));
+        self.dispatch(args, services, &session)
+            .await
+            .map_err(Error::from)
     }
 }
 
@@ -653,4 +636,4 @@ fn unclosed(quote: char) -> McpError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

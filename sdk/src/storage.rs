@@ -236,5 +236,48 @@ pub fn readable_size(bytes: u64) -> String {
     }
 }
 
+/// The bytes a size such as `16GiB`, `1.5 gb`, or `100KiB` states. A number with no
+/// unit is not a size.
+#[must_use]
+pub fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+    let (number, unit) = text.split_at(split);
+    let unit = unit.trim_start().to_ascii_lowercase();
+    let (base, rest) = match unit.strip_suffix("ib") {
+        Some(rest) => (1024_u64, rest),
+        None => (1000, unit.strip_suffix('b')?),
+    };
+    let power = match rest {
+        "k" => 1,
+        "m" => 2,
+        "g" => 3,
+        "t" => 4,
+        _ => return None,
+    };
+    let scale = base.pow(power);
+    if let Ok(whole) = number.parse::<u64>() {
+        return whole.checked_mul(scale);
+    }
+    let number: f64 = number.parse().ok()?;
+    // Saturates, and a fraction of a byte is no byte.
+    Some((number * scale as f64) as u64)
+}
+
+/// What a plugin may do about the files it keeps of an open session.
+///
+/// See [`SessionCtx::storage`](crate::SessionCtx::storage).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StorageRoom {
+    /// Go on writing them.
+    Free,
+    /// The session is over its limit: drop the oldest of them, about this many bytes, and
+    /// ask again.
+    Trim(u64),
+    /// Write no more of them for now, for this reason, which completes "because".
+    Stop(String),
+}
+
 #[cfg(test)]
 mod tests;

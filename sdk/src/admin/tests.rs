@@ -9,6 +9,7 @@ fn edit(change: SettingChange, scope: ConfigScope, file: Option<&str>) -> Settin
         change,
         scope,
         file: file.map(PathBuf::from),
+        keep_trust: false,
     }
 }
 

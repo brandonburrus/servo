@@ -73,7 +73,7 @@ mod sidecars;
 mod unsaved;
 
 pub(crate) use blobs::read_blob_in;
-use blobs::{blob_matches, blob_name};
+use blobs::{blob_matches, blob_name, blob_path_in};
 #[cfg(test)]
 use codec::RawRecords;
 #[cfg(feature = "fuzz")]
@@ -88,11 +88,12 @@ pub(crate) use codec::{last_activity, raw_records};
 use deleting::remove_session;
 pub(crate) use deleting::remove_tree;
 use files::{
-    copy_private, ensure_session_tmp, has_committed_event, is_initialized, open_bounded,
-    open_private, same_workspace, sync_dir, validate_id, verify_private_dir, within_limit,
+    copy_private, has_committed_event, is_initialized, open_bounded, open_private, same_workspace,
+    sync_dir, validate_id, verify_private_dir, within_limit,
 };
 pub(crate) use files::{
-    create_dir_private, create_new_dir_private, ensure_private_dir, read_private,
+    create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
+    read_private,
 };
 #[cfg(test)]
 use forking::publish_fork;

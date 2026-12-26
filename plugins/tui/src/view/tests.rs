@@ -182,7 +182,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         preview: None,
-        queued: queued.iter().map(String::as_str).collect(),
+        queued: queued.iter().map(|line| line.as_str().into()).collect(),
         steering: Vec::new(),
         unsent: Vec::new(),
         files: 0,
@@ -190,12 +190,16 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         opens: None,
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
+        pictures: None,
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
+        help: None,
         models: None,
         form: None,
         agents: None,
+        diff: None,
+        behind: None,
         sessions: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
@@ -1235,7 +1239,7 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
     let queued = vec!["then update the docs".to_owned()];
     let status = Status::Executing;
     let view = View {
-        steering: steering.iter().map(String::as_str).collect(),
+        steering: steering.iter().map(|line| line.as_str().into()).collect(),
         ..queued_view(&blocks, &status, &queued)
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -1278,8 +1282,8 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
     let unsent = ["fix the parser", "then the docs", "and the changelog"];
     let queued = vec!["update the lockfile".to_owned()];
     let view = View {
-        unsent: unsent.to_vec(),
-        steering: vec!["use the v2 api"],
+        unsent: unsent.map(Docked::from).to_vec(),
+        steering: vec!["use the v2 api".into()],
         ..queued_view(&blocks, &Status::Executing, &queued)
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -1293,7 +1297,7 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
 
     // The label is what a narrow row keeps.
     let narrow = View {
-        unsent: vec!["a line that is longer than the row it is drawn on"],
+        unsent: vec!["a line that is longer than the row it is drawn on".into()],
         ..queued_view(&blocks, &Status::Idle, &[])
     };
     let drawn = drawn_at(&narrow, 30, 16);
@@ -1449,7 +1453,7 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
     let queued = vec!["then update the docs".to_owned()];
     let status = Status::Executing;
     let view = View {
-        steering: steering.iter().map(String::as_str).collect(),
+        steering: steering.iter().map(|line| line.as_str().into()).collect(),
         ..queued_view(&blocks, &status, &queued)
     };
     let frame = probe_at(&view, 64, 16);
@@ -2206,7 +2210,40 @@ fn file(kind: AttachmentKind, name: Option<&str>) -> Attachment {
     Attachment {
         kind,
         name: name.map(str::to_owned),
+        kept: None,
     }
+}
+
+/// An image is drawn under its name in a terminal that shows them, and in any other the
+/// message is as it was.
+#[test]
+fn an_image_is_drawn_under_its_name_where_the_terminal_shows_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("shot.png");
+    image::RgbImage::new(200, 40).save(&path).expect("an image");
+    let mut shot = file(AttachmentKind::Image, Some("shot.png"));
+    shot.kept = Some(path);
+    let blocks = [carrying("look", vec![shot]), turn("and now?")];
+    let mut view = view(&blocks, &Status::Idle);
+    let without = drawn(&view, 24);
+    assert!(!without.contains('\u{10eeee}'), "{without}");
+
+    view.pictures = Some(crate::pictures::Cell {
+        width: 10,
+        height: 20,
+    });
+    let with = drawn(&view, 24);
+    let pictured: Vec<usize> = (0..)
+        .zip(with.lines())
+        .filter(|(_, line)| line.contains('\u{10eeee}'))
+        .map(|(at, _)| at)
+        .collect();
+    let named = with
+        .lines()
+        .position(|line| line.contains("Image \u{b7} shot.png"));
+    let named = named.expect("its name");
+    assert_eq!(pictured, [named + 1, named + 2], "{with}");
+    assert!(with.contains("and now?"));
 }
 
 /// The rows a block draws at `width`, with the padding that fills them dropped.
@@ -7390,26 +7427,22 @@ fn the_keybinds_screen_over_a_painted_page_leaves_no_hole_in_it() {
 fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
     let blocks = vec![turn("run the tests")];
     let status = Status::Idle;
-    let editor = screen("", 26);
+    let editor = screen("", 27);
     let view = View {
         keybinds: Some(&editor),
         ..view(&blocks, &status)
     };
-    let drawn = drawn_at(&view, 80, 26);
+    let drawn = drawn_at(&view, 80, 27);
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(
         rows[1].starts_with('╭') && rows[1].contains("Keybinds"),
         "{drawn}"
     );
+    assert!(rows[3].contains("/ to search"), "{drawn}");
     assert!(
-        drawn.contains("Search by key, action, or context"),
-        "{drawn}"
+        rows[5].contains("Prompt") && rows[6].contains("Shift+Enter"),
+        "the place its keys work in is the heading over them: {drawn}"
     );
-    assert!(
-        drawn.contains("Shift+Enter") && drawn.contains("prompt"),
-        "{drawn}"
-    );
-    assert!(drawn.contains("Fixed"), "the fixed rows say so: {drawn}");
     assert!(
         !drawn.contains("run the tests"),
         "the transcript is covered: {drawn}"
@@ -7461,7 +7494,13 @@ fn a_narrowed_screen_lists_only_what_matches_and_counts_it() {
         ..view(&blocks, &status)
     };
     let drawn = drawn_at(&narrowed, 80, 24);
-    assert!(drawn.contains("Search scroll"), "{drawn}");
+    assert!(
+        drawn.contains("Transcript") && drawn.contains("Answer box"),
+        "each match is under its place: {drawn}"
+    );
+    assert!(!drawn.contains("Prompt"), "with no empty headings: {drawn}");
+    let status_row = drawn.lines().last().unwrap_or_default();
+    assert!(status_row.contains("Esc Back"), "{status_row}");
     // The four of the transcript and the two of the floated answer.
     assert!(
         drawn.contains(&format!("6 of {}", crate::keymap::DEFS.len())),
@@ -7528,7 +7567,7 @@ fn a_long_list_names_the_window_it_is_showing() {
     };
     let drawn = drawn_at(&view, 80, 14);
     assert!(
-        drawn.contains(&format!("1–7 of {}", crate::keymap::DEFS.len())),
+        drawn.contains(&format!("1–6 of {}", crate::keymap::DEFS.len())),
         "{drawn}"
     );
 }
@@ -7594,8 +7633,7 @@ fn the_keybinds_screen_survives_a_short_terminal() {
 
 /// A narrow box keeps what a row is for. The columns give way for the name of
 /// the action before a row leaves the box, so every row keeps its edges and the
-/// name, and the context and the mark of a fixed row are what a narrow box
-/// goes without.
+/// name, and the mark of a fixed row is what a narrow box goes without.
 #[test]
 fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
     let blocks = Vec::new();
@@ -7627,14 +7665,10 @@ fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
         "the name and the keys stay: {narrow}"
     );
     assert!(
-        !narrow.contains("transcript"),
-        "the context is what a narrow box goes without: {narrow}"
+        !narrow.contains("Fixed"),
+        "the mark is what a narrow box goes without: {narrow}"
     );
-    let wide = drawn_at(&view, 80, 40);
-    assert!(
-        wide.contains("transcript") && wide.contains("Fixed"),
-        "{wide}"
-    );
+    assert!(drawn_at(&view, 80, 40).contains("Fixed"));
 }
 
 /// What is typed gives up its front when the box is too narrow for it, so the row
@@ -7651,7 +7685,7 @@ fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
     let drawn = drawn_at(&view, 40, 24);
     let row = drawn
         .lines()
-        .find(|row| row.contains("Search"))
+        .find(|row| row.contains(" of "))
         .expect("the search line");
     assert!(row.starts_with('│') && row.ends_with('│'), "{row}");
     assert!(row.contains('…') && row.contains("long"), "{row}");

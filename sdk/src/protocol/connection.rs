@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
 use crate::browser::{Browser, Sheet};
+use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::{
     CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
     SwitchTo, Switched,
@@ -150,6 +151,7 @@ methods! {
         DropQueued => "queue.drop" -> EmptyResult,
         SendUnsent => "queue.send" -> Sent,
         Attach => "attachment" -> StagedFile,
+        ReleaseAttachment => "attachment.release" -> EmptyResult,
         Interrupt => "interrupt" -> EmptyResult,
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
@@ -165,6 +167,9 @@ methods! {
         PreviewAnswer => "page.preview" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
+        ReadChangeViews => "changes.views" -> ChangeViews,
+        ReadChanges => "changes" -> ChangeSet,
+        ReadFileChanges => "changes.file" -> FileDiff,
         ReadModels => "session.models" -> ModelOffers,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
@@ -181,6 +186,7 @@ methods! {
         Progress => "ui.progress",
         WarnParams => "ui.warn",
         SubmitParams => "ui.submit",
+        FillPrompt => "ui.fill",
         Aside => "ui.aside",
         ChangePage => "ui.page.show",
         SayOnPage => "ui.page.say",
@@ -744,6 +750,15 @@ pub struct StagedFile {
     pub attachment_id: AttachmentId,
     /// The name as the session keeps it.
     pub name: String,
+    /// Its media type, read from its first bytes.
+    #[serde(default)]
+    pub kind: String,
+    /// How large it is.
+    #[serde(default)]
+    pub bytes: u64,
+    /// The hash of its bytes, in lower-case hex.
+    #[serde(default)]
+    pub sha256: String,
 }
 
 impl StagedFile {
@@ -752,7 +767,32 @@ impl StagedFile {
         Self {
             attachment_id,
             name: name.into(),
+            kind: String::new(),
+            bytes: 0,
+            sha256: String::new(),
         }
+    }
+
+    with_fields!(
+        with_kind => kind: String,
+        with_bytes => bytes: u64,
+        with_sha256 => sha256: String,
+    );
+}
+
+/// Let go of an uploaded file that no message will name. One the host no longer holds
+/// changes nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReleaseAttachment {
+    pub attachment_id: AttachmentId,
+}
+
+impl ReleaseAttachment {
+    #[must_use]
+    pub fn new(attachment_id: AttachmentId) -> Self {
+        Self { attachment_id }
     }
 }
 
@@ -1102,6 +1142,58 @@ impl CloseAside {
     }
 }
 
+/// Read which states of the files can be compared now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadChangeViews {}
+
+/// The states of the files that can be compared, in the order to offer them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ChangeViews {
+    pub views: Vec<ChangeView>,
+}
+
+impl ChangeViews {
+    #[must_use]
+    pub fn new(views: Vec<ChangeView>) -> Self {
+        Self { views }
+    }
+}
+
+/// Read which files differ in one view, as they are now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadChanges {
+    pub view: ChangeView,
+}
+
+impl ReadChanges {
+    #[must_use]
+    pub fn new(view: ChangeView) -> Self {
+        Self { view }
+    }
+}
+
+/// Read how one file differs, as it was when the set it is from was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadFileChanges {
+    /// What [`ReadChanges`] answered, with no other file in it.
+    pub set: ChangeSet,
+}
+
+impl ReadFileChanges {
+    #[must_use]
+    pub fn new(set: ChangeSet) -> Self {
+        Self { set }
+    }
+}
+
 /// Read the models the session could ask, as
 /// [`SessionDriver::models`](crate::SessionDriver::models) does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1313,6 +1405,10 @@ pub struct SessionState {
     /// The branch checked out in `cwd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The paths that a file a person attaches may not be read from. Nothing when the host
+    /// cannot say, and then only files inside `cwd` may be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_denied: Option<Vec<PathBuf>>,
 }
 
 impl SessionState {
@@ -1323,6 +1419,7 @@ impl SessionState {
             cwd: None,
             title: None,
             branch: None,
+            read_denied: None,
         }
     }
 
@@ -1330,6 +1427,7 @@ impl SessionState {
         with_cwd => cwd: Option<PathBuf>,
         with_title => title: Option<String>,
         with_branch => branch: Option<String>,
+        with_read_denied => read_denied: Option<Vec<PathBuf>>,
     );
 }
 
@@ -1573,6 +1671,22 @@ impl Progress {
             notice,
             text: text.into(),
         }
+    }
+}
+
+/// Put `text` in the field the person types in, as if they had typed it, unless something is
+/// in it. It comes once the command has succeeded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FillPrompt {
+    pub text: String,
+}
+
+impl FillPrompt {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
     }
 }
 

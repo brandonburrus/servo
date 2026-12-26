@@ -1,5 +1,5 @@
 //! What a command puts in front of the surface and waits for the person at: a list, an
-//! ask, a page, or the keybindings screen.
+//! ask, a page, the keybindings screen, or the help.
 //!
 //! The command runs beside the loop and reads no key. The loop gives a key to what is up,
 //! here, and the command hears what that came to through the channel it left. A channel
@@ -16,6 +16,7 @@ use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
 use crate::browser::{Ask, Browser, Got};
 use crate::form::{Answer, Form};
+use crate::help;
 use crate::history::Walk;
 use crate::input::{Draft, Input};
 use crate::keybinds::{Editor, Outcome};
@@ -63,6 +64,12 @@ pub(crate) enum Shown {
         editor: Box<Editor>,
         /// A queued line opened it, under whatever the person is writing by now. It takes
         /// their keys from the first arrow on.
+        typing: bool,
+        heard: oneshot::Sender<()>,
+    },
+    Help {
+        screen: Box<help::Screen>,
+        /// As for the keybindings screen.
         typing: bool,
         heard: oneshot::Sender<()>,
     },
@@ -126,6 +133,10 @@ impl Aside {
     pub(super) fn draft(&self) -> Draft {
         self.input.draft()
     }
+
+    pub(super) fn field(&mut self) -> &mut Input {
+        &mut self.input
+    }
 }
 
 impl Shown {
@@ -139,7 +150,7 @@ impl Shown {
             Self::List { heard, .. } => heard.is_closed(),
             Self::Ask { heard, .. } => heard.is_closed(),
             Self::Page { heard, .. } => heard.is_closed(),
-            Self::Keybinds { heard, .. } => heard.is_closed(),
+            Self::Keybinds { heard, .. } | Self::Help { heard, .. } => heard.is_closed(),
             Self::Models { heard, .. } => heard.is_closed(),
             Self::Form { heard, .. } => heard.is_closed(),
         }
@@ -262,7 +273,7 @@ impl App {
 
     /// Do `act` as if no modal were up: for what was typed before it was there, and for
     /// what comes back to a line that an ask took the field from.
-    pub(super) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
         let mut up = self.modal.take();
         let mut aside = up.as_mut().and_then(|up| match &mut up.shown {
             Shown::Ask { aside, .. } => Some(aside),
@@ -293,7 +304,10 @@ impl App {
             Some(Shown::List { picker, .. }) => picker.resize(height),
             Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
             Some(Shown::Models { screen, .. }) => screen.resize(height),
-            Some(Shown::Ask { .. } | Shown::Page { .. } | Shown::Form { .. }) | None => {}
+            Some(
+                Shown::Ask { .. } | Shown::Page { .. } | Shown::Help { .. } | Shown::Form { .. },
+            )
+            | None => {}
         }
     }
 
@@ -363,6 +377,30 @@ impl App {
                     // in force from the next keypress on is what it now says.
                     Outcome::Changed(keymap) => self.keymap = keymap,
                     Outcome::Stay => {}
+                }
+            }
+            Shown::Help { screen, typing, .. } => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None if *typing => return self.write_beneath(key),
+                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                        *typing = false;
+                    }
+                    Some(KeyAction::PickerCancel) => {}
+                    Some(_) if *typing => return,
+                    _ => {}
+                }
+                // The `Enter` of a line that was being written is no answer to the screen.
+                if !settled && key.code == KeyCode::Enter {
+                    return;
+                }
+                match screen.key(keymap, key) {
+                    help::Outcome::Stay => {}
+                    help::Outcome::Close => self.close_read(),
+                    help::Outcome::Write(text) => {
+                        self.close_read();
+                        self.write_in_prompt(&text);
+                    }
                 }
             }
             Shown::Models {
@@ -471,11 +509,20 @@ impl App {
             Some(Shown::Page { heard, .. }) => {
                 let _ = heard.send(Reading::Closed);
             }
-            Some(Shown::Keybinds { heard, .. }) => {
+            Some(Shown::Keybinds { heard, .. } | Shown::Help { heard, .. }) => {
                 let _ = heard.send(());
             }
             _ => {}
         }
+    }
+
+    /// Write what the person chose to use in the field, for them to finish and send.
+    ///
+    /// Ahead of a line that is there already: a command starts its line, and what they
+    /// wrote is not lost.
+    fn write_in_prompt(&mut self, text: &str) {
+        self.input.prepend(text);
+        self.input.start_over();
     }
 
     /// The page `id` while it is up, whatever is over it, with where to say what it asks for.
@@ -560,7 +607,10 @@ impl App {
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::Ask { .. }) => self.input.paste(text),
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
-            Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
+            Some(Shown::Keybinds { typing: true, .. } | Shown::Help { typing: true, .. }) => {
+                self.input.paste(text);
+            }
+            Some(Shown::Help { screen, .. }) => screen.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
             Some(Shown::Page { pager, heard, .. }) => {
                 let asks = pager.paste(text);
@@ -603,6 +653,10 @@ impl App {
             }
             Shown::Keybinds { editor, .. } => {
                 editor.wheel(down);
+                Some(true)
+            }
+            Shown::Help { screen, .. } => {
+                screen.wheel(down, WHEEL, event.column);
                 Some(true)
             }
             Shown::Models { screen, .. } => {

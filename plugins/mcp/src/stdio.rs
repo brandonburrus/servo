@@ -3,7 +3,6 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use rmcp::transport::TokioChildProcess;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{ChildStderr, Command};
 
-use crate::client::{self, Client, ElicitationBridge, StartError};
+use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
 use crate::pids;
 
 /// How many of a server's last stderr lines are kept to explain a failure.
@@ -67,7 +66,7 @@ pub(crate) struct Start<'a> {
 pub(crate) async fn start(
     start: Start<'_>,
     project_root: Option<&Path>,
-    stale: Arc<AtomicBool>,
+    stale: Arc<Stale>,
     elicitation: Arc<ElicitationBridge>,
 ) -> Result<(Client, Arc<StderrTail>), StartError> {
     let Start {

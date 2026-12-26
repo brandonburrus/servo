@@ -20,10 +20,11 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
-    ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason, Error, EventStream,
-    HistoryPage, Input, ModelInfo, Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo,
-    ReplyEnd, Result, SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned,
-    Standing, TurnOutcome, WakeTrigger, WatchFrom, Watched, Withdrawal,
+    ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason,
+    Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId,
+    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
+    SessionHandle, SessionOps, SessionRef, Spawned, Standing, TurnOutcome, WakeTrigger, WatchFrom,
+    Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -39,6 +40,7 @@ use crate::aside::AsideSeed;
 use crate::attached_env::AttachedEnv;
 use crate::attention::{Attention, Busy, Ended, Watch};
 use crate::background::wake_prompt;
+use crate::changes::ChangeSources;
 use crate::child::{Children, SharedContext, answer_since, answered, end_reason};
 use crate::config::OnAskDetached;
 use crate::connection::Attendance;
@@ -541,6 +543,7 @@ pub(crate) fn launch(
         fanout.call(title);
     }
     let published = session.shared_context().unwrap_or_default();
+    let changes = session.change_sources();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
     if let Some(background) = session.background() {
@@ -593,6 +596,7 @@ pub(crate) fn launch(
         aside,
         names: names.clone(),
         published,
+        changes,
         hosted,
         calls,
         queue,
@@ -632,8 +636,9 @@ struct Driven {
     /// Changed here for the same reason: a mode chosen while a turn runs applies
     /// from its next command.
     permissions: Arc<Permissions>,
-    /// Reads what config says about them again, for the same reason. The session owns it:
-    /// it can lead back to this handle, and then neither would ever be let go.
+    /// Reads what config says about them again, for the same reason. The session's own:
+    /// it holds the session's files, which are to be let go when the session ends, not
+    /// when the last handle on it does.
     refresher: Option<Weak<dyn SessionRefresher>>,
     /// What a copy of the session is built from, read here for the same reason.
     aside: AsideSeed,
@@ -644,6 +649,8 @@ struct Driven {
     /// Where the names in a message are looked up.
     names: names::Lookup,
     published: SharedContext,
+    /// Who compares the files, asked here so that it answers while a turn runs.
+    changes: ChangeSources,
     calls: mpsc::UnboundedSender<Call>,
     /// What waits to be read, for a message to be taken back from.
     queue: Queue,
@@ -692,6 +699,10 @@ impl SessionRef for Driven {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.hosted.sandbox()
+    }
+
+    fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.hosted.read_denied()
     }
 
     fn background(&self) -> Option<Arc<dyn servo_agent_sdk::BackgroundProcesses>> {
@@ -935,7 +946,7 @@ impl SessionOps for Driven {
     }
 
     async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
-        Ok(self.names.complete(typed))
+        Ok(self.names.complete(typed).await)
     }
 }
 
@@ -1005,6 +1016,18 @@ impl SessionDriver for Driven {
             ));
         };
         Ok(crate::inspect::inspect_fanout(fanout).await)
+    }
+
+    async fn change_views(&self) -> Result<Vec<ChangeView>> {
+        Ok(self.changes.views(self).await)
+    }
+
+    async fn changes(&self, view: &ChangeView) -> Result<ChangeSet> {
+        self.changes.files(self, view).await
+    }
+
+    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+        self.changes.hunks(self, set, file).await
     }
 
     async fn resolve_approval(

@@ -243,6 +243,37 @@ impl ProjectContent {
         &self.digest
     }
 
+    /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
+    /// and with nothing else changed. `old` is `None` for a file that was not there.
+    pub(crate) fn changed_only(
+        &self,
+        after: &Self,
+        path: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> bool {
+        let hash = |text: &str| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
+        let Some(path) = path
+            .strip_prefix(self.root.as_path())
+            .ok()
+            .and_then(Path::to_str)
+        else {
+            return false;
+        };
+        let mut expected = self.files.clone();
+        match (expected.iter_mut().find(|(file, _)| file == path), old) {
+            (Some((_, held)), Some(old)) if *held == hash(old) => *held = hash(new),
+            (None, None) => {
+                expected.push((path.to_owned(), hash(new)));
+                expected.sort();
+            }
+            _ => return false,
+        }
+        let mut found = after.files.clone();
+        found.sort();
+        self.root == after.root && expected == found
+    }
+
     /// The files the digest covers, by their path below the root.
     pub fn files(&self) -> Vec<&str> {
         self.files.iter().map(|(path, _)| path.as_str()).collect()

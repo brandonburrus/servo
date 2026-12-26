@@ -23,9 +23,9 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::{
     AskResult, BrowserSource, CancellationToken, CommandDoc, CommandSpec, Completion, EmptyResult,
-    Error, FrontendServices, OpenPage, Page, PageAnswer, PagePart, PagePreview, PageQuestion,
-    PageRow, PickResult, Result, SessionHandle, Sheet, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, Warning,
+    Error, FrontendServices, HelpSection, OpenPage, Page, PageAnswer, PagePart, PagePreview,
+    PageQuestion, PageRow, PickResult, Result, SessionHandle, Sheet, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, Warning,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
@@ -82,7 +82,11 @@ impl Slash {
             made.commands = commands
                 .unwrap_or_default()
                 .iter()
-                .filter(|slash| CommandSpec::is_valid_spelling(&slash.doc.name))
+                .filter(|slash| {
+                    let name = &slash.doc.name;
+                    CommandSpec::is_valid_spelling(name)
+                        || CommandSpec::is_valid_sourced_spelling(name)
+                })
                 .map(|slash| stand_in(session, slash.clone()))
                 .collect();
         }
@@ -107,6 +111,7 @@ impl Slash {
             | HostSaid::Progress(_)
             | HostSaid::Warn(_)
             | HostSaid::Submit(_)
+            | HostSaid::Fill(_)
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
             | HostSaid::Page(..)
@@ -183,6 +188,9 @@ fn stand_in(session: &Weak<RemoteSession>, slash: SlashState) -> Arc<SlashComman
     if let Some(kind) = &slash.doc.kind {
         options = options.with_kind(kind);
     }
+    if let Some(topic) = slash.doc.topic {
+        options = options.topic(topic);
+    }
     let session = Weak::clone(session);
     let command = Arc::new(StandIn { session, slash });
     Arc::new(SlashCommandEntry::new(command, options))
@@ -215,6 +223,10 @@ impl SlashCommand for StandIn {
 
     fn subcommands(&self) -> Vec<CommandDoc> {
         self.slash.doc.subcommands.clone()
+    }
+
+    fn help_section(&self) -> Option<HelpSection> {
+        self.slash.doc.section.clone()
     }
 
     fn cancellable(&self) -> bool {
@@ -477,6 +489,15 @@ fn serve<'a>(
         // The host has said that it takes turns, so there is nobody to tell that this
         // surface does not.
         HostSaid::Submit(turn) => return drop(services.submit(turn.text)),
+        HostSaid::Fill(fill) => {
+            if let Err(error) = services.fill_prompt(&fill.text) {
+                services.warn(&Warning::new(
+                    crate::permissions::plain_error(&error),
+                    format!("type {} yourself", fill.text.trim_end()),
+                ));
+            }
+            return;
+        }
         HostSaid::Ask(ask, answering) => async move {
             match services.ask(&ask.question).await {
                 Ok(answer) => answering.answer(&AskResult::new(answer)),

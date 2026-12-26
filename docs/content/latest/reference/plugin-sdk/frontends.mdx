@@ -46,7 +46,8 @@ conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
-for a frontend that lists them. `args` is that text. A `Completion` is built with
+for a frontend that lists them. `args` is that text, and is empty when only the
+space after the name is typed. A `Completion` is built with
 `Completion::new(value, detail)`, and `with_label` shows something else in place
 of the value. Taking a row replaces everything after the name with `value`. The
 terminal interface asks as the person types, one question at a time, so the
@@ -113,7 +114,7 @@ line to submit as if the person had typed it), `attachments` (files for the prom
 field, which wait there with nothing sent), `notice` (a line to show for as long as
 the frontend is open, whichever session it shows), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`,
-`submit_while_running`, `editing_mode`, and `notifications`, as the user's own config sets them), and `theme`, the
+`submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -125,6 +126,7 @@ process starts, so it is the same in every workspace the surface opens
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is what became of a compaction, and `NoticeKind::Feedback` is a short status, such as what a command did or why it did nothing. The TUI draws the first behind a dim `▰` and the second behind a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
 | `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
+| `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
@@ -205,12 +207,31 @@ command with its options and answers `yields()`, `kind()`, and
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
-completed, and list that kind's commands in a table of their own. Use a
+completed, and list that kind's commands in a section of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
 
 A command is for the session unless it says otherwise, so any frontend can offer
 it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
 frontend that runs it, as the terminal's `/theme` and `/copy` do.
+
+`SlashCommandOptions::topic` takes a `HelpTopic` (`Sessions`, `Conversation`,
+`Model`, `Files`, `Background`, `Permissions`, or `Setup`), which is the group
+that `/help` lists the command in. A command without one is listed under Other:
+
+```rust
+registry.slash_command_with(
+    Arc::new(Deploy),
+    SlashCommandOptions::new().topic(HelpTopic::Files),
+);
+```
+
+`help_section` adds a list to `/help` of things a person set up and uses through
+the command. The `agents` plugin lists agent definitions this way. Return a
+`HelpSection` with a name, a sentence or two about the entries, and one
+`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`insert` text that choosing the entry writes in the prompt. `with_empty` sets
+what is shown when there are no entries. The default is `None`, which adds
+nothing.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
@@ -227,6 +248,48 @@ that returns an error sends nothing.
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values
 are lowercase names.
+
+### Commands and names that come and go
+
+`Registry::slash_command_source` installs a `SlashCommandSource`, for commands a
+plugin learns of while a session runs. The `mcp` plugin uses one for the prompts of
+its servers.
+
+```rust
+pub trait SlashCommandSource: Send + Sync + 'static {
+    fn commands(&self) -> Vec<Arc<SlashCommandEntry>>;
+}
+```
+
+- Each name is a command's spelling, a colon, and up to 128 letters, digits, and
+  any of `_`, `-`, `.`, and `/`, such as `github:review_pull_request`. Servo leaves
+  out any other name, and the second of two that are the same.
+- Servo calls `commands` several times a second. Return what you already hold, and the
+  same `Arc` for a command that did not change.
+
+`Registry::reference_source` installs a `ReferenceSource`, for what a message can
+name after `@` besides a file:
+
+```rust
+#[async_trait]
+pub trait ReferenceSource: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn claims(&self, name: &str) -> bool;
+    async fn complete(&self, typed: &str) -> Completions;
+    async fn resolve(&self, name: &str) -> Result<Reference>;
+}
+```
+
+- `claims` says from its spelling whether a name is the source's. The first source that claims a
+  name reads it, and a name no source claims is a file's.
+- `complete` gives rows for the list that opens after `@`. It runs with every key, so
+  answer from memory, and set `reading` on the `Completions` when asking again can find more.
+- `resolve` reads the name when the turn that carries the message starts. An error leaves the
+  name as typed and shows a warning.
+
+A `Reference` has a `tag`, `attributes`, and an optional `body`. Servo writes them after the
+words of the message as one `<tag name="value">` block, and escapes them so that
+the text cannot end the block.
 
 ## Prompt adornments
 
@@ -417,7 +480,7 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, `submit_while_running`, `editing_mode`, and `notifications`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
@@ -552,6 +615,7 @@ pub trait SessionRef: Send + Sync {
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
     fn hooks_active(&self, plugin: &str) -> bool;
     fn sandbox(&self) -> Option<SandboxPosture>;
+    fn read_denied(&self) -> Option<Vec<PathBuf>>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
@@ -772,6 +836,15 @@ typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A me
 started on is no longer in `queue` and is refused, so it is either edited or run. One sent
 with `with_from` can be dropped and not taken back, because sending it again would make it
 the owner's.
+
+`queue` and `unsent` describe the files of each message in `files`, as `QueuedFile` values with
+a `name`, a `kind` such as `image/png`, its size in `bytes`, and the `sha256` of its bytes.
+When the session runs in another process, a message with files can be taken back only by the
+frontend that sent them.
+
+`read_denied` lists the paths a frontend must not attach a person's file from: the protected
+paths and `sandbox.read_deny`, whatever the executor. `None` means the session cannot say.
+Then attach only files inside its folder.
 
 `unsent` holds the messages that still waited when the session was last open, as
 `UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the
@@ -1192,6 +1265,7 @@ pub struct SettingEdit {
     pub change: SettingChange,
     pub scope: ConfigScope,
     pub file: Option<PathBuf>,
+    pub keep_trust: bool,
 }
 
 pub enum SettingChange {
@@ -1212,6 +1286,7 @@ pub struct SettingEditReport {
 | `change` | `Set(value)` stores the value, replacing whatever is at the path. `Remove` deletes the key, and a key that is not there is not an error. |
 | `scope` | `ConfigScope::User` for the user config, or `ConfigScope::Project` for a project file. |
 | `file` | For `Project`, the project file to edit, which must be one the session's configuration reads. `None` writes the project root's `.servo.json`, creating it when absent. Always `None` for `User`. |
+| `keep_trust` | For `Project`, whether the project stays trusted with this change in it. Set it only for a change the person made and was shown. The edit is refused when the project is not trusted as it is, or when a command the model ran asks for it. |
 
 `SettingEditReport` names the file that was written and whether its content
 changed; writing the value that is already there reports `changed: false`.
@@ -1222,10 +1297,15 @@ and for a project that is not trusted, with a hint to run `servo trust grant`. A
 project write takes its lock under `<SERVO_HOME>/locks/`, so no lock file lands
 in the repository.
 
-The change reaches a running session on its next reload. The CLI's manager calls
+The change reaches a running session when it reloads or when you call `SessionHandle::apply_config`. The CLI's manager calls
 `servo_agent_core::edit_plugin_setting`, which `servo mcp` also calls directly.
 [`servo mcp`](/reference/commands/mcp/) and
 [`/mcp`](/reference/slash-commands/mcp/) are the plugin commands built on it.
+
+`PluginAdmin::approve_entry(plugin, name, definition)` lets a trusted project use one
+entry of a plugin's settings, such as an MCP server, while its definition has the
+given SHA-256 digest. Call it only after a person has seen the definition and agreed. It is
+refused for a command the model ran.
 
 ## Related
 

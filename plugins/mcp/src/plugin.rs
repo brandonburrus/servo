@@ -1,16 +1,20 @@
 //! The plugin: one command per effective server, and the hooks that start and stop them.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SecretsHandle, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook,
+    SessionStartInput, SlashCommandOptions,
 };
 
 use crate::command::McpCommand;
-use crate::config;
+use crate::config::{self, Resolved};
 use crate::connection::{Connections, Starter, Transports};
+use crate::prompts::PromptCommands;
+use crate::resources::Resources;
 use crate::slash::McpSlash;
 
 /// The plugin handle for the composition root.
@@ -18,6 +22,7 @@ use crate::slash::McpSlash;
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Mcp {
         starter: Arc::new(Transports),
+        hub: Arc::default(),
     })
 }
 
@@ -25,11 +30,73 @@ pub fn plugin() -> Arc<dyn Plugin> {
 /// inside the process instead of starting a program or opening a socket.
 #[cfg(test)]
 pub(crate) fn plugin_with(starter: Arc<dyn Starter>) -> Arc<dyn Plugin> {
-    Arc::new(Mcp { starter })
+    Arc::new(Mcp {
+        starter,
+        hub: Arc::default(),
+    })
 }
 
 struct Mcp {
     starter: Arc<dyn Starter>,
+    /// The host registers the same plugin again when it reloads a session.
+    hub: Arc<Hub>,
+}
+
+/// What a session has of this plugin, from one reload to the next.
+#[derive(Default)]
+pub(crate) struct Hub {
+    current: Mutex<Option<Arc<Setup>>>,
+    keep: AtomicBool,
+}
+
+/// What one registration made.
+pub(crate) struct Setup {
+    pub(crate) connections: Arc<Connections>,
+    pub(crate) resolved: Resolved,
+    pub(crate) secrets: SecretsHandle,
+}
+
+impl Hub {
+    /// Whether the next reload leaves the servers running whose entries did not change. A
+    /// reload that the person asks for starts them all again.
+    pub(crate) fn keep_running(&self, keep: bool) {
+        self.keep.store(keep, Ordering::SeqCst);
+    }
+
+    /// What was registered last. It is in use only once the reload that did so succeeded.
+    pub(crate) fn latest(&self) -> Option<Arc<Setup>> {
+        self.current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn set_up(
+        &self,
+        resolved: Resolved,
+        secrets: SecretsHandle,
+        starter: Arc<dyn Starter>,
+    ) -> Arc<Setup> {
+        let keep = self.keep.swap(false, Ordering::SeqCst);
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        let connections = match &*current {
+            Some(before) => Connections::after(
+                &before.connections,
+                keep,
+                resolved.clone(),
+                &secrets,
+                starter,
+            ),
+            None => Connections::new(resolved.clone(), &secrets, starter),
+        };
+        let setup = Arc::new(Setup {
+            connections: Arc::new(connections),
+            resolved,
+            secrets,
+        });
+        *current = Some(Arc::clone(&setup));
+        setup
+    }
 }
 
 #[async_trait]
@@ -41,11 +108,10 @@ impl Plugin for Mcp {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let resolved = config::resolve(config)?;
         let secrets = config.host().secrets();
-        let connections = Arc::new(Connections::new(
-            resolved.clone(),
-            &secrets,
-            Arc::clone(&self.starter),
-        ));
+        let setup = self
+            .hub
+            .set_up(resolved, secrets, Arc::clone(&self.starter));
+        let connections = Arc::clone(&setup.connections);
         for server in connections.servers() {
             if !server.entry().approved {
                 tracing::warn!(
@@ -60,11 +126,12 @@ impl Plugin for Mcp {
                 Arc::clone(&connections),
             )));
         }
-        registry.slash_command(Arc::new(McpSlash::new(
-            Arc::clone(&connections),
-            resolved,
-            secrets,
-        )));
+        registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
+        registry.reference_source(Arc::new(Resources::new(Arc::clone(&connections))));
+        registry.slash_command_with(
+            Arc::new(McpSlash::new(setup, Arc::clone(&self.hub))),
+            SlashCommandOptions::new().topic(HelpTopic::Setup),
+        );
         let lifecycle = Arc::new(Lifecycle {
             connections: Arc::clone(&connections),
         });

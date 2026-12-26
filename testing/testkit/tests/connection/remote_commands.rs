@@ -9,8 +9,9 @@ use std::collections::VecDeque;
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CommandDoc, OpenPage, PageAct, PageAnswer, PageChoice, PageContent, PageField, PagePreview,
-    PageQuestion, SessionDriver as _, SlashCommandOptions, StoredSession,
+    CommandDoc, HelpEntry, HelpSection, HelpTopic, OpenPage, PageAct, PageAnswer, PageChoice,
+    PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _, SlashCommandOptions,
+    StoredSession,
 };
 use tokio::sync::Notify;
 
@@ -80,6 +81,11 @@ impl FrontendServices for Person {
 
     fn submit(&self, text: String) -> Result<()> {
         self.sees(format!("submit: {text}"));
+        Ok(())
+    }
+
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        self.sees(format!("fill: {text}"));
         Ok(())
     }
 
@@ -318,6 +324,11 @@ impl SlashCommand for Rich {
         vec![CommandDoc::new("more", "Has more").with_usage("<than>")]
     }
 
+    fn help_section(&self) -> Option<HelpSection> {
+        let entry = HelpEntry::new("one", "The first").with_insert("/rich one ");
+        Some(HelpSection::new("Riches", "What there is.").with_entries(vec![entry]))
+    }
+
     fn cancellable(&self) -> bool {
         true
     }
@@ -344,7 +355,9 @@ fn plain() -> Arc<SlashCommandEntry> {
 
 #[tokio::test]
 async fn a_surface_has_the_commands_of_the_host_as_the_host_has_them() {
-    let rich = SlashCommandOptions::new().with_kind("Skill");
+    let rich = SlashCommandOptions::new()
+        .with_kind("Skill")
+        .topic(HelpTopic::Files);
     let host = Host::with(Contributed {
         commands: vec![
             plain(),
@@ -360,7 +373,8 @@ async fn a_surface_has_the_commands_of_the_host_as_the_host_has_them() {
             command.details().to_owned(),
             aliases.collect::<Vec<_>>(),
             command.kind().map(str::to_owned),
-            command.subcommands(),
+            (command.subcommands(), command.help_section()),
+            command.help_topic(),
             (command.cancellable(), command.echoed()),
             command.is_for_surface(),
         )
@@ -398,6 +412,29 @@ async fn what_a_command_says_is_said_by_the_surface_it_was_typed_at() {
         ]
     );
     ended.expect("it does");
+}
+
+#[tokio::test]
+async fn a_line_that_a_command_begins_is_in_the_field_it_was_typed_in() {
+    let begins = |fails: bool| {
+        Doing::new(move |services, _| {
+            Box::pin(async move {
+                services.fill_prompt("@docs:guide://money ")?;
+                match fails {
+                    true => Err(Error::Invalid("no such thing".to_owned())),
+                    false => Ok(()),
+                }
+            })
+        })
+    };
+    let (saw, ended) = alike(&Host::doing(begins(false)), &[]).await;
+    assert_eq!(saw, ["fill: @docs:guide://money "]);
+    ended.expect("it does");
+
+    let host = Host::doing(begins(true));
+    let person = Person::default();
+    invalid(run(&at(&host).await, &person).await, "no such thing");
+    assert!(person.saw().is_empty(), "{:?}", person.saw());
 }
 
 #[tokio::test]
@@ -978,6 +1015,8 @@ async fn a_surface_takes_no_more_from_a_host_than_it_can_use() {
         "Not One",
         &long,
         "a\u{1b}[2J",
+        "docs:a\u{1b}[2J",
+        "docs:review",
         "ok-2",
     ])])
     .await;
@@ -987,7 +1026,7 @@ async fn a_surface_takes_no_more_from_a_host_than_it_can_use() {
         .iter()
         .map(|command| command.name().to_owned())
         .collect();
-    assert_eq!(names, ["ok", "ok-2"]);
+    assert_eq!(names, ["ok", "docs:review", "ok-2"]);
 
     let many: Vec<_> = (0..5000)
         .map(|at| {

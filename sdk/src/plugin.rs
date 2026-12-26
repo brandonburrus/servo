@@ -7,12 +7,14 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
 use crate::dictation::Dictation;
 use crate::extensions::Extensions;
 use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+    SlashCommandSource,
 };
 use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
@@ -22,6 +24,7 @@ use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
+use crate::reference::ReferenceSource;
 use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
@@ -742,6 +745,30 @@ impl Registry {
         ));
     }
 
+    /// Install a source of slash commands that come and go while a session runs, such as
+    /// one for each prompt of an MCP server.
+    ///
+    /// Each of its names has a colon in it, which no command registered with
+    /// [`slash_command`](Self::slash_command) can have, so the two never meet.
+    pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>) {
+        self.contributions
+            .slash_command_sources
+            .push(Registered::new(
+                self.plugin.clone(),
+                self.priority.get(),
+                source,
+            ));
+    }
+
+    /// Install a source of names a message can hold after an `@` besides those of files.
+    pub fn reference_source(&mut self, source: Arc<dyn ReferenceSource>) {
+        self.contributions.reference_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
     /// Install an adornment a prompt surface draws around its input field.
     ///
     /// Adornments are ordered by [`PromptAdornmentSlot`], then by
@@ -870,6 +897,17 @@ impl Registry {
         ));
     }
 
+    /// Install a source of what changed in the session's files.
+    ///
+    /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
+    pub fn change_source(&mut self, source: Arc<dyn ChangeSource>) {
+        self.contributions.change_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -905,6 +943,8 @@ pub struct Contributions {
     spend_cap: Option<SpendCap>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
+    slash_command_sources: Vec<RegisteredSlashCommandSource>,
+    reference_sources: Vec<RegisteredReferenceSource>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
@@ -916,6 +956,7 @@ pub struct Contributions {
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
+    change_sources: Vec<RegisteredChangeSource>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -931,6 +972,8 @@ impl Contributions {
             spend_cap,
             frontends,
             slash_commands,
+            slash_command_sources,
+            reference_sources,
             prompt_adornments,
             secret_stores,
             redactors,
@@ -942,6 +985,7 @@ impl Contributions {
             context_policies,
             statuses,
             dictations,
+            change_sources,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -952,6 +996,8 @@ impl Contributions {
         self.spend_cap = self.spend_cap.or(spend_cap);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
+        self.slash_command_sources.extend(slash_command_sources);
+        self.reference_sources.extend(reference_sources);
         self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
@@ -963,6 +1009,7 @@ impl Contributions {
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
+        self.change_sources.extend(change_sources);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -1012,6 +1059,18 @@ impl Contributions {
         &self.slash_commands
     }
 
+    /// Every source of slash commands, in the order the plugins registered them.
+    #[must_use]
+    pub fn slash_command_sources(&self) -> &[RegisteredSlashCommandSource] {
+        &self.slash_command_sources
+    }
+
+    /// Every source of names after an `@`, in the order the plugins registered them.
+    #[must_use]
+    pub fn reference_sources(&self) -> &[RegisteredReferenceSource] {
+        &self.reference_sources
+    }
+
     /// Every prompt adornment, in the order the plugins registered them.
     #[must_use]
     pub fn prompt_adornments(&self) -> &[RegisteredPromptAdornment] {
@@ -1043,6 +1102,13 @@ impl Contributions {
     #[must_use]
     pub fn dictations(&self) -> &[RegisteredDictation] {
         &self.dictations
+    }
+
+    /// Every source of what changed in the files, in the order the plugins registered
+    /// them.
+    #[must_use]
+    pub fn change_sources(&self) -> &[RegisteredChangeSource] {
+        &self.change_sources
     }
 
     /// Every redactor, in the order the plugins registered them.
@@ -1226,6 +1292,12 @@ pub struct CommandEntry {
     command: Arc<dyn Command>,
 }
 
+impl fmt::Debug for dyn Plugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Plugin").field(&self.manifest().id).finish()
+    }
+}
+
 impl fmt::Debug for CommandEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CommandEntry")
@@ -1286,6 +1358,10 @@ pub type RegisteredFrontend = Registered<dyn Frontend>;
 /// A [`SlashCommand`] with its registration options, and the plugin that
 /// registered it.
 pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
+/// A [`SlashCommandSource`] and the plugin that registered it.
+pub type RegisteredSlashCommandSource = Registered<dyn SlashCommandSource>;
+/// A [`ReferenceSource`] and the plugin that registered it.
+pub type RegisteredReferenceSource = Registered<dyn ReferenceSource>;
 /// A [`PromptAdornment`] and the plugin that registered it.
 pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.
@@ -1296,6 +1372,9 @@ pub type RegisteredStatus = Registered<dyn StatusContribution>;
 
 /// A [`Dictation`] source and the plugin that registered it.
 pub type RegisteredDictation = Registered<dyn Dictation>;
+
+/// A [`ChangeSource`] and the plugin that registered it.
+pub type RegisteredChangeSource = Registered<dyn ChangeSource>;
 
 /// A [`SecretStore`] and the plugin that registered it.
 pub type RegisteredSecretStore = Registered<dyn SecretStore>;

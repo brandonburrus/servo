@@ -3110,25 +3110,32 @@ fn storage(storage: serde_json::Value) -> Result<StorageConfig, ConfigError> {
 fn session_storage_reads_each_key_over_its_default() {
     let default = StorageConfig::default();
     assert_eq!(default.limit, Some(16 << 30));
+    assert_eq!(default.session_limit, Some(1 << 30));
     assert_eq!(default.over_limit, OverLimit::Trim);
     assert_eq!(default.trim, ["checkpoints", "outputs", "jobs"]);
     assert_eq!(default.trim_after_days, Some(30));
     assert_eq!(storage(json!({})).expect("loads"), default);
 
     let read = storage(json!({
-        "limit": "2GB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
+        "limit": "2GB", "session_limit": "300MiB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
     }));
     let wanted = StorageConfig {
         limit: Some(2_000_000_000),
+        session_limit: Some(300 << 20),
         over_limit: OverLimit::Warn,
         trim: vec!["jobs".to_owned()],
         trim_after_days: Some(7),
     };
     assert_eq!(read.expect("loads"), wanted);
 
-    let off = storage(json!({ "limit": "none", "trim": [], "trim_after_days": 0 }));
+    let off = storage(json!({
+        "limit": "none", "session_limit": "none", "trim": [], "trim_after_days": 0
+    }));
     let off = off.expect("loads");
-    assert_eq!((off.limit, off.trim_after_days), (None, None));
+    assert_eq!(
+        (off.limit, off.session_limit, off.trim_after_days),
+        (None, None, None)
+    );
     assert!(off.trim.is_empty());
 }
 
@@ -3185,7 +3192,7 @@ fn session_storage_refuses_what_it_does_not_know() {
             "session.storage.trim_after_days",
         ),
         (
-            json!({ "session_limit": "1GiB" }),
+            json!({ "session_limit": "1 gigabyte" }),
             "session.storage.session_limit",
         ),
     ] {
@@ -6381,6 +6388,75 @@ fn read_json(path: &Path) -> Value {
         .expect("the file is JSON")
 }
 
+fn is_trusted(sources: &Sources) -> bool {
+    let content = ProjectContent::resolve(&sources.cwd).expect("the project");
+    let store = TrustStore::for_env(&sources.env).expect("the store");
+    store.status(&content).expect("its trust")
+}
+
+#[test]
+fn a_change_the_person_made_can_keep_the_project_trusted() {
+    for existing in [None, Some(r#"{ "hello": { "servers": {} } }"#)] {
+        let files: Vec<_> = existing
+            .map(|text| ("repo/.servo.json", text))
+            .into_iter()
+            .collect();
+        let dir = trusted_project(&files);
+        let sources = project_sources(&dir);
+        let set = |name: &str| {
+            let value = set_to(json!({ "url": "https://a.test" }));
+            setting_edit(ConfigScope::Project, &["servers", name], value, None)
+        };
+        edit_plugin_setting(&sources, &set("one").with_keep_trust(true)).expect("written");
+        assert!(is_trusted(&sources));
+        let gone = setting_edit(
+            ConfigScope::Project,
+            &["servers", "one"],
+            SettingChange::Remove,
+            None,
+        );
+        edit_plugin_setting(&sources, &gone.with_keep_trust(true)).expect("removed");
+        assert!(is_trusted(&sources));
+        edit_plugin_setting(&sources, &set("two")).expect("written");
+        assert!(!is_trusted(&sources), "it was not asked to keep it");
+    }
+}
+
+#[test]
+fn trust_is_not_renewed_for_what_the_person_did_not_change() {
+    let dir = trusted_project(&[("repo/.servo.json", "{}")]);
+    let sources = project_sources(&dir);
+    let file = dir.path().join("repo/.servo.json");
+    fs::write(&file, r#"{ "hello": { "other": 1 } }"#).expect("somebody writes");
+    let value = set_to(json!({ "url": "https://a.test" }));
+    let edit = setting_edit(ConfigScope::Project, &["servers", "one"], value, None);
+    edit_plugin_setting(&sources, &edit.with_keep_trust(true)).expect_err("it changed");
+    assert_eq!(read_json(&file), json!({ "hello": { "other": 1 } }));
+    assert!(!is_trusted(&sources));
+}
+
+#[test]
+fn an_entry_is_approved_only_in_a_trusted_project() {
+    let dir = trusted_project(&[("repo/.servo.json", "{}")]);
+    let sources = project_sources(&dir);
+    let digest = servo_agent_sdk::Sha256Hex::new("a".repeat(64));
+    assert!(approve_plugin_entry(&sources, "hello", "one", &digest).expect("approved"));
+    let content = ProjectContent::resolve(&sources.cwd).expect("the project");
+    let store = TrustStore::for_env(&sources.env).expect("the store");
+    let approvals = store.approvals(&content).expect("the approvals");
+    assert_eq!(approvals[0].entry(), "one");
+    assert_eq!(approvals[0].definition_sha256(), &digest);
+
+    fs::write(dir.path().join("repo/.servo.json"), "{ }").expect("somebody writes");
+    let refused = approve_plugin_entry(&sources, "hello", "two", &digest);
+    assert!(
+        refused
+            .expect_err("it changed")
+            .to_string()
+            .contains("not trusted")
+    );
+}
+
 #[test]
 fn a_user_edit_sets_a_nested_value_in_the_user_file() {
     let dir = tree(&[("home/config.json", user_config_with_model())]);
@@ -7589,4 +7665,24 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
     for list in [&refused, &skipped] {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
+}
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
 }

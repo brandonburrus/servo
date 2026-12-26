@@ -518,7 +518,7 @@ impl Pen<'_> {
         ];
         // Whose it is, for one that belongs to a level further in.
         if row.within != browser.within
-            && (head || browser.sort.is_some() || row.under.is_none())
+            && (head || browser.sort.is_some() || browser.head(row).is_none())
             && let Some(level) = row.within
         {
             let whose = &browser.page.rows[level];

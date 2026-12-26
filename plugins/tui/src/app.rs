@@ -37,13 +37,14 @@ use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
-use crate::mention;
+use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
-use crate::view::WEDGE;
+use crate::view::{Docked, WEDGE};
 use servo_agent_sdk::palette::Palette;
 use tokio::sync::oneshot;
 
+use attaching::Reads;
 pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
@@ -113,15 +114,19 @@ pub(crate) struct Attachment {
     pub(crate) kind: AttachmentKind,
     /// What the log called it, usually the file name. An image may have none.
     pub(crate) name: Option<String>,
+    /// Where an image is, for a terminal that shows it.
+    pub(crate) kept: Option<PathBuf>,
 }
 
 impl Attachment {
-    /// The attachment a part of a message is, when it is one.
-    fn of(part: &ContentPart) -> Option<Self> {
+    /// The attachment a part of a message is, when it is one. `folder` is that of the
+    /// session it is in.
+    fn of(part: &ContentPart, folder: Option<&Path>) -> Option<Self> {
         match part {
-            ContentPart::Image { name, .. } => Some(Self {
+            ContentPart::Image { name, blob, .. } => Some(Self {
                 kind: AttachmentKind::Image,
                 name: name.clone(),
+                kept: folder.and_then(|folder| crate::pictures::kept(folder, blob)),
             }),
             ContentPart::Document {
                 media_type, name, ..
@@ -131,10 +136,12 @@ impl Attachment {
                     _ => AttachmentKind::Document,
                 },
                 name: Some(name.clone()),
+                kept: None,
             }),
             ContentPart::Audio { name, .. } => Some(Self {
                 kind: AttachmentKind::Audio,
                 name: Some(name.clone()),
+                kept: None,
             }),
             _ => None,
         }
@@ -949,6 +956,7 @@ pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 pub(crate) enum Front {
     Startup,
     Modal,
+    Diff,
     Approval,
     Leaving,
     Permission,
@@ -1027,6 +1035,9 @@ fn named(line: &str) -> String {
 
 /// Why a line stays in the field that would run a command and has a file on it.
 const NO_FILE: &str = "A command line cannot carry a file";
+
+/// What to do about it.
+const REMOVE_FILE: &str = "remove the file, or send the line as a message";
 
 /// Why lines were not sent when what went wrong is printed right above the notice.
 pub(crate) const ERROR_ABOVE: &str = "of the error above";
@@ -1451,6 +1462,8 @@ pub(crate) struct App {
     pub(crate) front: bool,
     /// The message that waits and is open in the prompt, while one is.
     editing: Option<Editing>,
+    /// What is being read for the prompt.
+    reads: Reads,
     /// Whether the person has sent a line with this on screen. One that was sent while the
     /// session was opening goes to it all the same, and says nothing of what they have read.
     seen: bool,
@@ -1508,6 +1521,10 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/diff` screen, while it is over the surface.
+    pub(crate) diff: Option<crate::diff::Screen>,
+    /// Whether `/diff` fills changed lines with a color.
+    pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
     /// The transcript as the view last drew it.
@@ -1640,6 +1657,7 @@ impl App {
             notice: None,
             unsent: None,
             sending: None,
+            reads: Reads::default(),
             front: false,
             editing: None,
             seen: false,
@@ -1659,6 +1677,8 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            diff: None,
+            diff_tint: true,
             sessions: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
@@ -1735,6 +1755,7 @@ impl App {
         self.edit_with(hands);
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
+        self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
         self.closed = from.closed;
         // Whoever is asked whether to leave is asked still.
@@ -1822,7 +1843,7 @@ impl App {
         let answer = match event {
             crossterm::event::Event::Key(key) => self.startup_key(key),
             crossterm::event::Event::Paste(text) => {
-                self.input.paste(text);
+                self.paste_into_prompt(text);
                 None
             }
             _ => None,
@@ -1957,6 +1978,9 @@ impl App {
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }
+        if let Some(screen) = &mut self.diff {
+            changed |= screen.spin(crate::agents::now_ms());
+        }
         if let Some(screen) = &mut self.sessions {
             changed |= screen.spin(crate::agents::now_ms());
         }
@@ -2048,6 +2072,8 @@ impl App {
             () if self.held_back => Front::Prompt,
             () if self.startup.is_some() => Front::Startup,
             () if self.modal.is_some() => Front::Modal,
+            // It holds every key, so nothing typed at it answers a question that comes up.
+            () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -2106,7 +2132,11 @@ impl App {
     /// Whether an owner question took the keyboard from the prompt, so that what was typed
     /// before it was there is the line's.
     fn covers_the_prompt(&self) -> bool {
-        self.agents.is_none() && self.sessions.is_none() && !self.force_stop && self.aside.is_none()
+        self.agents.is_none()
+            && self.sessions.is_none()
+            && self.diff.is_none()
+            && !self.force_stop
+            && self.aside.is_none()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -2200,6 +2230,11 @@ impl App {
         }
         if let Some(moved) = self.modal_wheel(event) {
             return moved;
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            return screen.wheel(event);
         }
         // A question goes over a screen and gives the place back.
         let asked = self.startup.is_some()
@@ -2362,6 +2397,12 @@ impl App {
             Some(false) => return self.beneath_modal(|app| app.paste(text)),
             None => {}
         }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            screen.paste(text);
+            return;
+        }
         if self.approval.is_some() || self.leaving.is_some() {
             return;
         }
@@ -2370,7 +2411,7 @@ impl App {
         } else if let Some(question) = &mut self.question {
             if !question.standing.seen() {
                 if self.covers_the_prompt() {
-                    self.input.paste(text);
+                    self.paste_into_prompt(text);
                 }
             } else if question.is_choice() {
                 if question.context_focused {
@@ -2386,7 +2427,7 @@ impl App {
             screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
             self.stop_dictation();
-            self.input.paste(text);
+            self.paste_into_prompt(text);
         }
     }
 
@@ -2412,7 +2453,7 @@ impl App {
         let files = std::mem::take(&mut self.input.files);
         self.input.clear();
         // A command takes none, so they stay for the words that are sent after it.
-        match line.is_command() {
+        match self.takes_no_files(&line) {
             true => self.input.files = files,
             false => line.draft.files = files,
         }
@@ -2443,12 +2484,17 @@ impl App {
         Action::None
     }
 
-    /// Say that `line` is a command that a file is on, which only a message carries. It stays
-    /// in the field.
+    /// Whether `line` is a command, or loads a skill as one does. Only a message carries files.
+    fn takes_no_files(&self, line: &Line) -> bool {
+        let names = || mention::names(&line.draft, &self.candidates);
+        line.is_command() || !skill_names(&line.draft.words(), &names()).is_empty()
+    }
+
+    /// Say that `line` has a file on it that it cannot carry. It stays in the field.
     fn keeps_its_files(&mut self, line: &Line) -> bool {
-        let keeps = line.is_command() && !line.draft.placed.is_empty();
+        let keeps = !line.draft.placed.is_empty() && self.takes_no_files(line);
         if keeps {
-            self.warning(NO_FILE, "remove the file, or send the line as a message");
+            self.warning(NO_FILE, REMOVE_FILE);
         }
         keeps
     }
@@ -2514,6 +2560,14 @@ impl App {
         // and what the docks show.
         self.expand = mention::names(&draft, &self.candidates);
         let names_skills = !skill_names(&draft.words(), &self.expand).is_empty();
+        // Sent before it was known which words are skills.
+        if names_skills && !draft.attached().is_empty() {
+            self.warning(NO_FILE, REMOVE_FILE);
+            self.sending = None;
+            self.expand.clear();
+            self.input.restore_ahead(draft);
+            return Action::None;
+        }
         let line = draft.text;
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
@@ -2539,20 +2593,24 @@ impl App {
             .insert(&line.replace("\r\n", "\n").replace('\r', "\n"));
         let draft = self.input.take_draft();
         self.waiting.push(Line {
-            draft,
+            draft: draft.not_typed_here(),
             alternate: false,
         });
     }
 
     /// What goes to the session for `line`, the line the surface just handed to
     /// the frontend: the line, where it names files and skills, and the files it came with.
+    /// With it are the files among those names, which may be ones to attach.
     ///
     /// Every way of sending a line goes through here, or what it names is lost.
-    pub(crate) fn wire(&mut self, line: &str) -> servo_agent_sdk::Input {
+    pub(crate) fn wire(&mut self, line: &str) -> (servo_agent_sdk::Input, Vec<Mention>) {
         let draft = self.typed(line).draft;
-        servo_agent_sdk::Input::new(draft.words())
-            .with_expand(std::mem::take(&mut self.expand))
-            .with_attachments(draft.attachments())
+        let expand = std::mem::take(&mut self.expand);
+        let mentions = mention::mentions(&draft, &expand);
+        let input = servo_agent_sdk::Input::new(draft.words())
+            .with_expand(expand)
+            .with_attachments(draft.attachments());
+        (input, mentions)
     }
 
     /// The line read last goes to the session as `input`. The ticket is for its answer.
@@ -2589,6 +2647,14 @@ impl App {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
+    }
+
+    /// The line that is sent once the session is where it belongs, for the dock.
+    pub(crate) fn line_placed(&self) -> Option<Docked<'_>> {
+        let placing = self.placing.as_deref()?;
+        let read = self.sending.as_ref().map(|line| &line.draft);
+        let typed = read.filter(|draft| draft.words() == placing);
+        Some(typed.map_or_else(|| Docked::from(placing), Docked::from))
     }
 
     /// The line read last, if it is `line` or those are the words of it, as it was typed.
@@ -2831,6 +2897,16 @@ impl App {
         self.input.start_over();
     }
 
+    /// Begin a line with `text` for the person to go on with, unless they began one.
+    pub(crate) fn fill(&mut self, text: &str) {
+        self.beneath_modal(|app| {
+            if app.input.is_empty() {
+                app.input.replace(text);
+                app.input.start_over();
+            }
+        });
+    }
+
     /// Put commands that will not be run in the input history, and say so.
     fn keep_to_recall(&mut self, commands: &[String], why: Option<&str>) {
         if commands.is_empty() {
@@ -2856,6 +2932,7 @@ impl App {
             || !self.permissions.is_empty()
             || self.question.is_some()
             || self.agents.is_some()
+            || self.diff.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
@@ -3126,6 +3203,14 @@ impl App {
             // It was typed at what was there before.
             Some(false) => return self.beneath_modal(|app| app.handle(key)),
             None => {}
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            if screen.key(&keymap, &key) == crate::diff::Outcome::Close {
+                self.diff = None;
+            }
+            return Action::None;
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
@@ -3531,6 +3616,7 @@ impl App {
         }
         let (picked, first) = match self.walk {
             Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                menu.marked = true;
                 (picked, first)
             }
             _ => (0, 0),
@@ -3558,7 +3644,10 @@ impl App {
             picked: menu.picked,
             first: menu.first,
         };
-        window.step(menu.rows.len(), menu.height(), down);
+        // With no row marked yet, the first one down is the first there is.
+        if menu.marked || !down {
+            window.step(menu.rows.len(), menu.height(), down);
+        }
         self.walk = Some((
             self.input.edits(),
             menu.range.start,
@@ -3622,17 +3711,27 @@ impl App {
                 _ => {}
             }
         }
-        // The answer to an ask is written in the same field, and is no message.
-        let editing = self.editing.is_some() && self.modal.is_none();
         match keymap.focus(key) {
-            Some(KeyAction::Submit) if editing => self.submit_edit(false),
-            Some(KeyAction::SubmitAlternate) if editing => self.submit_edit(true),
-            Some(KeyAction::Interrupt | KeyAction::Cancel) if editing => self.leave_edit(),
-            Some(action) => self.perform(action),
+            // What the line is to carry is not known yet, so the key waits.
+            Some(action) if self.waits_for_a_file(action) => Action::None,
+            Some(action) => self.press(action),
             None => {
                 self.type_key(key);
                 Action::None
             }
+        }
+    }
+
+    /// Do what a key of the prompt is bound to, for the message that is open in it when one
+    /// is.
+    fn press(&mut self, action: KeyAction) -> Action {
+        // The answer to an ask is written in the same field, and is no message.
+        let editing = self.editing.is_some() && self.modal.is_none();
+        match action {
+            KeyAction::Submit if editing => self.submit_edit(false),
+            KeyAction::SubmitAlternate if editing => self.submit_edit(true),
+            KeyAction::Interrupt | KeyAction::Cancel if editing => self.leave_edit(),
+            action => self.perform(action),
         }
     }
 
@@ -3750,6 +3849,7 @@ impl App {
             // The editor is the key `End` is not: the end of a line has `End`, and
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
+            KeyAction::AttachClipboard => self.attach_clipboard(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::Dictate => return Action::Dictate,
             KeyAction::Sessions => return Action::ShowSessions,
@@ -3829,6 +3929,18 @@ impl App {
             | KeyAction::AgentsOpen
             | KeyAction::AgentsStop
             | KeyAction::AgentsClose
+            | KeyAction::DiffPrevious
+            | KeyAction::DiffNext
+            | KeyAction::DiffOpen
+            | KeyAction::DiffNextView
+            | KeyAction::DiffPreviousView
+            | KeyAction::DiffPreviousFile
+            | KeyAction::DiffNextFile
+            | KeyAction::DiffPreviousChange
+            | KeyAction::DiffNextChange
+            | KeyAction::DiffFind
+            | KeyAction::DiffRefresh
+            | KeyAction::DiffClose
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen
@@ -4224,6 +4336,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod agent_steps;
+pub(crate) mod attaching;
 mod blocks;
 mod conversation;
 pub(crate) mod editing;

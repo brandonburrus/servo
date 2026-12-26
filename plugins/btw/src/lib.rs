@@ -5,7 +5,9 @@ mod command;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+};
 
 use command::SideQuestion;
 
@@ -33,7 +35,10 @@ impl Plugin for Btw {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        registry.slash_command(Arc::new(SideQuestion));
+        registry.slash_command_with(
+            Arc::new(SideQuestion),
+            SlashCommandOptions::new().topic(HelpTopic::Conversation),
+        );
         Ok(())
     }
 

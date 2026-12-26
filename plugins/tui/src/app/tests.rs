@@ -5,6 +5,7 @@ use servo_agent_sdk::{
     SessionId, Sha256Hex, StoppedBy, TurnId,
 };
 
+use crate::attach::Read;
 use crate::held::Ahead;
 
 fn app() -> App {
@@ -2663,7 +2664,7 @@ fn turn_id(id: &str) -> TurnId {
 }
 
 /// The words of the lines waiting in the steering dock, oldest first.
-fn waiting(app: &App) -> Vec<&str> {
+fn waiting(app: &App) -> Vec<&crate::queue::Labelled> {
     app.queue.steering()
 }
 
@@ -2838,6 +2839,7 @@ fn attachment(kind: AttachmentKind, name: Option<&str>) -> Attachment {
     Attachment {
         kind,
         name: name.map(str::to_owned),
+        kept: None,
     }
 }
 
@@ -3791,7 +3793,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
 
 /// The names in the line just sent, as the session is told of them.
 fn named_in(app: &mut App, line: &str) -> Vec<String> {
-    let input = app.wire(line);
+    let input = app.wire(line).0;
     assert_eq!(input.text, line);
     let names = input.expand.into_iter();
     names.map(|range| line[range].to_owned()).collect()
@@ -3837,7 +3839,7 @@ fn a_skill_named_mid_prompt_is_loaded_rather_than_sent_as_typed() {
     }
 
     app.input.replace("What is ");
-    app.paste("/okf ?");
+    pastes(&mut app, "/okf ?");
     assert!(
         matches!(pressed(&mut app, KeyCode::Enter), Action::Send(ref line) if line == "What is /okf ?"),
         "a pasted slash names no skill"
@@ -3868,7 +3870,7 @@ fn the_files_of_a_line_that_names_a_skill_are_shown_once_they_were_read() {
     chars(&mut app, line);
     let sent = pressed(&mut app, KeyCode::Enter);
     assert!(matches!(sent, Action::InlineSkills { .. }), "{sent:?}");
-    let input = app.wire(line);
+    let input = app.wire(line).0;
     assert_eq!(input.expand, [8..12, 19..29, 34..46]);
     app.echoed(&input);
     let shown = |app: &App| match app.blocks.get(1) {
@@ -3937,7 +3939,7 @@ fn a_line_whose_skill_cannot_be_loaded_failed() {
     let line = "use /okf now";
     chars(&mut app, line);
     pressed(&mut app, KeyCode::Enter);
-    let input = app.wire(line);
+    let input = app.wire(line).0;
     app.echoed(&input);
     app.sent_by_command(line, &line.into());
     app.waiting.bar(Ahead::Work(Work::Turn));
@@ -4256,7 +4258,7 @@ fn the_list_is_the_one_the_line_in_the_field_opens() {
 #[test]
 fn a_pasted_slash_is_text_for_the_model_and_a_typed_one_is_a_command() {
     let mut app = commands();
-    app.paste("/Users/me/project/src/main.rs");
+    pastes(&mut app, "/Users/me/project/src/main.rs");
     assert_eq!(named(&app), None, "a pasted slash opens no list");
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
@@ -4278,7 +4280,7 @@ fn a_pasted_slash_is_text_for_the_model_and_a_typed_one_is_a_command() {
     // Pasting after typing a slash does not make the pasted words a command's
     // arguments by sneaking past the check, and the line is still typed.
     chars(&mut app, "/model ");
-    app.paste("some/model");
+    pastes(&mut app, "some/model");
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
         Action::Slash("/model some/model".to_owned())
@@ -4511,12 +4513,20 @@ fn holding(lines: &[&str]) -> App {
     app
 }
 
+/// Paste `text`, which is found to name no file.
+fn pastes(app: &mut App, text: &str) {
+    app.paste(text);
+    for (read, _) in app.take_reads() {
+        assert_eq!(app.read_came(read, Read::Nothing), Action::None);
+    }
+}
+
 /// The lines the dock shows as waiting.
 fn docked(app: &App) -> Vec<String> {
     crate::view::View::from(app)
         .queued
         .iter()
-        .map(|line| (*line).to_owned())
+        .map(|line| line.text().to_owned())
         .collect()
 }
 
@@ -4569,7 +4579,7 @@ fn each_held_line_keeps_the_names_typed_in_it() {
 #[test]
 fn a_held_line_is_read_as_the_session_it_goes_to_reads_it() {
     let mut app = holding(&["use /okf on it", "/model x"]);
-    app.paste("/x");
+    pastes(&mut app, "/x");
     assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
 
     app.candidates = vec![skill("okf")];
@@ -4633,7 +4643,7 @@ fn the_command_that_leaves_is_never_held() {
         assert_eq!(docked(&app), ["fix it"], "{line}");
     }
     let mut app = holding(&[]);
-    app.paste("/quit");
+    pastes(&mut app, "/quit");
     assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
     assert_eq!(docked(&app), ["/quit"], "a paste is text");
 }
@@ -4713,7 +4723,7 @@ fn nothing_held_goes_while_the_person_is_leaving() {
 #[test]
 fn a_line_that_comes_back_goes_ahead_of_the_draft_with_what_waited_behind_it() {
     let mut app = holding(&["one", "two"]);
-    app.paste("/x");
+    pastes(&mut app, "/x");
     pressed(&mut app, KeyCode::Enter);
     chars(&mut app, "draft");
     key(&mut app, KeyCode::Left);
@@ -8958,11 +8968,11 @@ fn an_echoed_command_marks_its_name_only_when_the_build_has_it() {
 fn a_sent_line_marks_the_skills_it_typed_and_none_it_pasted() {
     let mut app = skills();
     chars(&mut app, "use /okf and ");
-    app.paste("/review");
+    pastes(&mut app, "/review");
     let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
         panic!("a typed skill loads");
     };
-    let input = app.wire(&line);
+    let input = app.wire(&line).0;
     app.echoed(&input);
     assert_eq!(
         newest_marks(&app),
@@ -9091,11 +9101,22 @@ fn enter_runs_typed_arguments_and_takes_a_row_only_once_it_was_moved_to() {
         Action::Slash("/resume fix".to_owned())
     );
 
-    let mut app = listing();
-    pressed(&mut app, KeyCode::Down);
-    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
-    assert_eq!(app.input.text(), "/resume 01BBB");
-    assert!(app.list().is_none(), "nothing is left to choose");
+    // No row is marked before one is moved to, so the first key marks the nearest end.
+    assert!(!listing().list().expect("a list").marked);
+    for (keys, taken) in [
+        (vec![KeyCode::Down], "/resume 01AAA"),
+        (vec![KeyCode::Down, KeyCode::Down], "/resume 01BBB"),
+        (vec![KeyCode::Up], "/resume 01BBB"),
+    ] {
+        let mut app = listing();
+        for key in keys {
+            pressed(&mut app, key);
+        }
+        assert!(app.list().expect("a list").marked);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), taken);
+        assert!(app.list().is_none(), "nothing is left to choose");
+    }
 
     let mut app = listing();
     pressed(&mut app, KeyCode::Tab);
@@ -9696,12 +9717,11 @@ fn a_message_takes_its_files_and_the_history_keeps_its_words() {
         panic!("a line with a file is a message");
     };
     assert_eq!(line, "[Image: shot.png] what is this");
-    let input = app.wire(&line);
+    let input = app.wire(&line).0;
     assert_eq!(input.text, "what is this");
     assert_eq!(input.attachments, [png("shot.png")]);
     app.sent(&input);
-    // As the session lists it later.
-    assert_eq!(app.queue.queued(), ["what is this"]);
+    assert_eq!(app.queue.queued(), ["[Image: shot.png] what is this"]);
     pressed(&mut app, KeyCode::Up);
     assert_eq!(app.input.text(), "what is this");
 }
@@ -9720,7 +9740,7 @@ fn a_refused_message_comes_back_with_its_files() {
             Action::Send(line) | Action::Steer(line) => line,
             other => panic!("a message, not {other:?}"),
         };
-        let input = app.wire(&line);
+        let input = app.wire(&line).0;
         let ticket = match steers {
             false => app.sent(&input),
             true => app.handing(&line),
@@ -9754,53 +9774,43 @@ fn a_file_alone_is_a_message() {
     let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
         panic!("a message of a file");
     };
-    let input = app.wire(&line);
+    let input = app.wire(&line).0;
     assert_eq!((input.text.as_str(), input.attachments.len()), ("", 1));
     app.sent(&input);
-    assert_eq!(app.queue.queued(), ["shot.png"]);
+    assert_eq!(app.queue.queued(), ["[Image: shot.png] "]);
 }
 
 /// What a line names is read by the session, which gets its words without the labels.
 #[test]
-fn a_line_with_a_file_says_where_its_words_name_a_skill() {
+fn a_line_with_a_file_says_where_its_words_name_another() {
     let mut app = app();
-    app.candidates = skills().candidates;
     app.input.attach(png("shot.png"));
-    chars(&mut app, "é /okf on @a.md");
-    let Action::InlineSkills { line, .. } = pressed(&mut app, KeyCode::Enter) else {
-        panic!("a line that names a skill");
+    chars(&mut app, "\u{e9} is on @a.md");
+    let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+        panic!("a message");
     };
-    let input = app.wire(&line);
-    assert_eq!(input.text, "é /okf on @a.md");
+    let (input, mentions) = app.wire(&line);
+    assert_eq!(input.text, "\u{e9} is on @a.md");
     let named: Vec<&str> = input
         .expand
         .iter()
         .map(|name| &input.text[name.clone()])
         .collect();
-    assert_eq!(named, ["/okf", "@a.md"]);
+    assert_eq!(named, ["@a.md"]);
     assert_eq!(input.attachments, [png("shot.png")]);
-    // It is on screen as the session will say it, and gets its file when that does.
-    app.echoed(&input);
-    app.sent_by_command(&input.text, &input);
-    assert_eq!(app.queue.queued(), ["é /okf on @a.md"]);
-    assert_eq!(turns(&app), [("é /okf on @a.md", [].as_slice())]);
-    let said = format!(
-        "<skill name=\"okf\">\nUse OKF.\n</skill>\n\nARGUMENTS: {}",
-        input.text
-    );
-    app.apply(user_message_of(
-        vec![image(Some("shot.png")), words(&said)],
-        false,
-    ));
-    let shown = attachment(AttachmentKind::Image, Some("shot.png"));
-    assert_eq!(turns(&app), [("é /okf on @a.md", [shown].as_slice())]);
+    let [mention] = &mentions[..] else {
+        panic!("one file is named: {mentions:?}");
+    };
+    assert_eq!(mention.range, input.expand[0]);
+    assert_eq!(mention.paths, ["a.md"]);
+    assert!(mention.typed_here);
 }
 
 #[test]
 fn a_command_line_keeps_the_file_in_the_field_and_says_so() {
     let mut app = app();
     app.candidates = skills().candidates;
-    for typed in ["/help", "!ls"] {
+    for typed in ["/help", "!ls", "look with /okf at"] {
         app.input.clear();
         chars(&mut app, typed);
         app.input.insert(" ");

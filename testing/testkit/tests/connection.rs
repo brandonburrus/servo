@@ -10,6 +10,8 @@ mod agent_questions;
 mod agents;
 #[path = "connection/attendance.rs"]
 mod attendance;
+#[path = "connection/changes.rs"]
+mod changes;
 #[path = "connection/commands.rs"]
 mod commands;
 #[path = "connection/completing.rs"]
@@ -50,8 +52,8 @@ use servo_agent_core::{
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
     DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, Open, Phase, ReadData, ReadDetail,
-    Reload, RunShell, RunSlash, SendInput, Set, ShownContent, SlashOutcome, State, SteerInput,
-    Stop, TakeQueued, Welcome,
+    ReleaseAttachment, Reload, RunShell, RunSlash, SendInput, Set, ShownContent, SlashOutcome,
+    State, SteerInput, Stop, TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
@@ -240,6 +242,10 @@ impl SessionRef for Hosted {
 
     fn cwd(&self) -> Option<PathBuf> {
         Some(self.cwd.clone())
+    }
+
+    fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        Some(vec![self.cwd.join("secrets")])
     }
 
     fn sandbox(&self) -> Option<SandboxPosture> {
@@ -444,6 +450,8 @@ struct Contributed {
     /// What decides the commands, for a session whose owner is asked.
     permissions: Option<PermissionsConfig>,
     config: Option<Arc<dyn ConfigAdmin>>,
+    /// Who compares the files.
+    changes: servo_agent_core::ChangeSources,
 }
 
 impl Host {
@@ -513,6 +521,7 @@ impl Host {
             listing: Arc::clone(&listing),
         });
         session.share_context(&servo_agent_core::SharedContext::default());
+        session.share_change_sources(&contributed.changes);
         session.set_slash_commands(contributed.commands.clone());
         if let Some(first) = contributed.first {
             session.set_first_names(first);
@@ -1373,6 +1382,28 @@ async fn a_file_is_kept_until_a_message_names_it() {
     invalid(surface.client.call(look(&file)).await, file.as_str());
     let taken = surface.client.call(look(&other)).await;
     taken.expect("the other one is still there");
+}
+
+/// A client learns what the host made of a file, and can have it let go of. Doing so again, or
+/// for one that a message took, is no error: the client cannot know which was first.
+#[tokio::test]
+async fn a_file_is_described_and_let_go_of_when_it_is_not_wanted() {
+    let host = Host::start();
+    let surface = host.join().await;
+    let file = Attach::new("a.png", STANDARD.encode(PNG));
+    let staged = surface.client.call(file).await.expect("a picture");
+    assert_eq!(staged.kind, "image/png");
+    assert_eq!(staged.bytes, PNG.len() as u64);
+    assert_eq!(staged.sha256.len(), 64);
+    for _ in 0..2 {
+        let release = ReleaseAttachment::new(staged.attachment_id.clone());
+        surface.client.call(release).await.expect("it is gone");
+    }
+    let look = SendInput::new("look").with_attachments(vec![staged.attachment_id.clone()]);
+    invalid(
+        surface.client.call(look).await,
+        staged.attachment_id.as_str(),
+    );
 }
 
 /// Naming one twice would have the host copy one large file many times over for a small

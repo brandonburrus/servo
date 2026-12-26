@@ -2162,3 +2162,29 @@ async fn commands_and_jobs_have_what_the_attached_surface_lends() {
     drop(surface);
     assert_eq!(run(&shell, "5").await, both("[][own][][]"));
 }
+
+#[tokio::test]
+async fn no_full_output_is_saved_while_the_disk_is_nearly_full() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let outputs = root.path().join("outputs");
+    let mut shell = saving_shell(root.path(), &outputs);
+    let room = Room::new(
+        crate::SessionStore::new(root.path()),
+        crate::storage::Kinds::default(),
+        crate::StorageConfig::default(),
+        servo_agent_sdk::SessionId::from("sess_1"),
+    );
+    shell.set_room(Arc::new(room.with_free(|| Some(1000))));
+
+    let outcome = shell
+        .run(call("seq 1 100", 30), &CancellationToken::new())
+        .await
+        .expect("the command still runs");
+
+    let why = "full output was not saved, because the disk has less than 1.0 GiB free";
+    assert_eq!(outcome.output_warning.as_deref(), Some(why));
+    assert!(outcome.output.contains(why), "{}", outcome.output);
+    assert!(!outputs.join("bash-1.txt").exists());
+    let text = "a line\n".repeat(100);
+    assert!(shell.shortened("message", &text).await.contains(why));
+}

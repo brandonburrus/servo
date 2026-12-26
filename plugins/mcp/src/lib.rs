@@ -2,6 +2,7 @@
 
 mod admin;
 mod args;
+mod changes;
 mod client;
 mod command;
 mod config;
@@ -11,10 +12,14 @@ pub use escape::escape_json;
 mod escape;
 mod http;
 mod oauth;
+mod offers;
 mod pids;
 mod plugin;
+mod prompts;
 mod remote;
 mod render;
+mod resources;
+mod screen;
 mod slash;
 mod sse;
 mod stdio;

@@ -278,6 +278,8 @@ pub(crate) struct Shared {
     dictations: Mutex<Vec<Arc<dyn Dictation>>>,
     /// Set by a command that asked for a recording, until it has returned.
     dictate: AtomicBool,
+    /// What a command has for the prompt, held until it has returned.
+    fill: Mutex<Option<String>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -329,6 +331,7 @@ impl Shared {
             statuses: Mutex::new(Vec::new()),
             dictations: Mutex::new(Vec::new()),
             dictate: AtomicBool::new(false),
+            fill: Mutex::default(),
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
@@ -544,6 +547,14 @@ impl Shared {
         self.dictate.swap(false, Ordering::AcqRel)
     }
 
+    /// What the command that has returned had for the prompt.
+    pub(crate) fn take_fill(&self) -> Option<String> {
+        self.fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+    }
+
     /// The first status a plugin reports, as a single clean line.
     fn current_status(&self) -> Option<String> {
         let statuses = self
@@ -588,6 +599,7 @@ impl Shared {
             terminal.resize(size.into()).map_err(terminal_error)?;
         }
         let mut settled = view::Settled::default();
+        let mut more = false;
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
@@ -606,8 +618,18 @@ impl Shared {
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
+                // Ahead of the frame, which is written when this returns.
+                let (pictures, unsent) =
+                    crate::pictures::show(frame.buffer_mut(), &self.board.changed);
+                more = unsent;
+                if !pictures.is_empty() {
+                    screen.tell(&pictures);
+                }
             })
             .map_err(terminal_error)?;
+        if more {
+            self.ask_for_frame();
+        }
         screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
@@ -1045,6 +1067,21 @@ impl Shared {
         }
     }
 
+    /// Show the `/help` screen, until it is closed. `redact` hides what the session would
+    /// not show, since a file can say anything of itself.
+    pub(crate) async fn help(&self, redact: impl Fn(&str) -> String) {
+        let clean = |text: &str| redact(&servo_agent_sdk::display_safe(text));
+        let (heard, closed) = oneshot::channel();
+        let shown = Shown::Help {
+            screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
+            typing: self.app().released,
+            heard,
+        };
+        if self.wait_at(shown, closed).await.is_ok() {
+            seen::done();
+        }
+    }
+
     /// How many rows the terminal has, for a box that has to be sized before the
     /// frame that draws it is built.
     ///
@@ -1280,6 +1317,20 @@ impl FrontendServices for Shared {
         Ok(())
     }
 
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        if !self.app().beneath_modal(|app| app.input.is_empty()) {
+            return Err(Error::Invalid(
+                "something is in the prompt already".to_owned(),
+            ));
+        }
+        seen::done();
+        *self
+            .fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(text.to_owned());
+        Ok(())
+    }
+
     /// Float a box for `reply` and return at once.
     ///
     /// The reply is parked for the loop, which polls it beside everything else and drops it
@@ -1476,23 +1527,7 @@ fn adopted(mut app: App, commands: &[Arc<SlashCommandEntry>], level: CommandLeve
 /// a command and not a second one, so it belongs on that command's entry rather
 /// than as a peer: see [`crate::commands::listing`], which is where it is named.
 pub(crate) fn listed(commands: &[Arc<SlashCommandEntry>]) -> Vec<CommandDoc> {
-    commands
-        .iter()
-        .map(|command| {
-            CommandDoc::new(command.name(), command.summary())
-                .with_usage(command.usage())
-                .with_kind(command.kind().map(str::to_owned))
-                .with_details(command.details())
-                .with_aliases(
-                    command
-                        .aliases()
-                        .iter()
-                        .map(|alias| (*alias).to_owned())
-                        .collect(),
-                )
-                .with_subcommands(command.subcommands())
-        })
-        .collect()
+    commands.iter().map(|command| command.doc()).collect()
 }
 
 /// Whether a terminal report is something the person at the keyboard did.
