@@ -162,7 +162,7 @@ impl Shared {
         let untested = choices.iter().filter(|choice| choice.untested).count();
         if untested > 0 {
             form = form.hint(format!(
-                "Searching also finds {untested} more that nobody has tested with Servo."
+                "Searching also finds {untested} more from the public models.dev catalog."
             ));
         }
         let form = form
@@ -229,8 +229,8 @@ impl Shared {
             .say(format!("Your key for {title} will be sent to:"))
             .say(choice.base_url.clone())
             .hint(
-                "The address comes from the public models.dev catalog, and nobody has tested \
-                 this provider with Servo. Check that it is the right one.",
+                "The address comes from the public models.dev catalog. Check that it is the \
+                 right one.",
             )
             .rows(vec![Choice::new("It is right"), Choice::new("Go back")])
             .verb("Choose");
@@ -569,7 +569,7 @@ fn listed(choice: &ProviderChoice) -> Choice {
         false => Choice::new(format!("{} ({})", choice.title, choice.name)),
     };
     if choice.untested {
-        row = row.note("Untested").searched();
+        row = row.note("From models.dev").searched();
     } else if choice.running {
         row = row.note("Running").good();
     } else if choice.local {

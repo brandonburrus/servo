@@ -9,6 +9,8 @@
   the open questions of `S798`.
 - xAI's URL in the approved presets was wrong, and is `https://api.x.ai/v1`. Z.ai's two plans are two choices, and so are OpenCode's
   (`opencode-go`), which the first try with real providers asked for.
+- The lists of `/model` and of provider setup open with the keyboard on the list, and `/` starts a search
+  ([provider setup](tech/provider-setup.md#choosing-a-model)). The owner asked for it after trying them, as in the sessions list.
 - What `F103` was to do for the reviewer of [auto mode](tech/auto-permissions.md#systemone) is a feature of its own (`F179`).
   Decision models are left out of `/model`, also where `api_by_model` puts one behind a gateway.
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript

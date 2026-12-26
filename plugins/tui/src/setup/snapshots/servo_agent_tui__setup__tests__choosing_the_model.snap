@@ -3,7 +3,7 @@ source: plugins/tui/src/setup/tests.rs
 expression: band(&desk)
 ---
 ╭ Add a provider › Anthropic › Model ──────────────────────────── Only so much ╮
-│ Type to search                                                               │
+│ / to search                                                                  │
 │ anthropic                                                                    │
 │   large                                                                      │
 │   small                                                                      │

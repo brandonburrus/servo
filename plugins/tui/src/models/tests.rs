@@ -111,7 +111,7 @@ fn it_opens_on_the_model_in_use_with_the_newest_of_each_provider() {
         lines.join("\n"),
         "\
 ╭ Models ────────────────────────────────────────── In use: anthropic/opus-5-6 ╮
-│ Type to search                                                               │
+│ / to search                                                                  │
 │ anthropic                                                                    │
 │ ● opus-5-6                                                     1M   $4 / $20 │
 │   sonnet-5-6                                                   1M   $2 / $10 │
@@ -191,7 +191,7 @@ fn the_rest_of_a_provider_is_shown_and_hidden_again() {
     down(&mut screen, 4);
     shows(
         &screen,
-        &["3 more from anthropic", "Typing searches these too."],
+        &["3 more from anthropic", "A search finds these too."],
     );
     screen.key(&press(KeyCode::Enter));
     shows(&screen, &["haiku-4-5", "Show fewer"]);
@@ -204,29 +204,50 @@ fn the_rest_of_a_provider_is_shown_and_hidden_again() {
 #[test]
 fn a_search_finds_every_model_by_all_its_words() {
     let mut screen = screen();
-    typed(&mut screen, "anth 4-5");
+    typed(&mut screen, "/anth 4-5");
     shows(
         &screen,
         &["1 of 7", "haiku-4-5", "1 match", "anthropic/haiku-4-5"],
     );
     assert!(!page(&screen).contains("Add a provider"));
-    // Escape goes back to the model in use, and then out.
+    // Escape goes back to the list, on the model that was found, and then out.
     assert_eq!(screen.key(&press(KeyCode::Esc)), Outcome::Stay);
+    shows(&screen, &["Show fewer", "sonnet-5-6"]);
     assert_eq!(
         screen.key(&press(KeyCode::Enter)),
-        Outcome::Picked(ModelPick::new("anthropic/opus-5-6").with_effort(Some("high".to_owned())))
+        Outcome::Picked(ModelPick::new("anthropic/haiku-4-5"))
     );
-    typed(&mut screen, "nothing");
+    typed(&mut screen, "/nothing");
     shows(&screen, &["No model matches", "0 matches"]);
     assert_eq!(screen.key(&press(KeyCode::Enter)), Outcome::Stay);
     screen.key(&ctrl('u'));
+    assert_eq!(screen.key(&press(KeyCode::Esc)), Outcome::Stay);
     assert_eq!(screen.key(&press(KeyCode::Esc)), Outcome::Close);
+}
+
+/// The list has the keyboard until a search is started, and a letter is text only in one.
+#[test]
+fn letters_move_in_the_list_until_a_search_starts() {
+    let mut screen = screen();
+    typed(&mut screen, "jjk");
+    screen.key(&press(KeyCode::Backspace));
+    screen.search("pasted");
+    assert_eq!(screen.at, At::Model("anthropic/sonnet-5-6".to_owned()));
+    assert!(screen.query.is_empty());
+    typed(&mut screen, "/");
+    screen.key(&press(KeyCode::Esc));
+    assert_eq!(screen.at, At::Model("anthropic/sonnet-5-6".to_owned()));
+    // One that the list hides also in full cannot be stayed on.
+    typed(&mut screen, "/gemma3");
+    screen.key(&press(KeyCode::Esc));
+    assert_eq!(screen.at, At::Model("anthropic/opus-5-6".to_owned()));
+    assert!(screen.open.is_empty());
 }
 
 #[test]
 fn a_model_that_cannot_be_used_says_why_and_is_not_taken() {
     let mut screen = screen();
-    typed(&mut screen, "qwen");
+    typed(&mut screen, "/qwen");
     shows(
         &screen,
         &[

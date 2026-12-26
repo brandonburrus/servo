@@ -18,7 +18,7 @@ reports the error. Where no list can be shown, `/model` alone reports the curren
 ## The list
 
 Models are grouped by provider. A group with many models shows the main ones, and a row that shows the
-rest. Typing searches all of them by provider and model name.
+rest. Press `/` to search all of them by provider and model name.
 
 | Column or line | Meaning |
 |---|---|
@@ -30,11 +30,13 @@ rest. Typing searches all of them by provider and model name.
 
 | Key | What it does |
 |---|---|
+| `↑` `↓` or `k` `j` | Move in the list |
+| `/` | Search |
 | `Enter` | Use the model in this session |
 | `Ctrl+S` | Use it, and start new sessions on it |
 | `←` `→` | Change its effort level |
 | `Ctrl+R` | Ask the providers for their lists again |
-| `Esc` | Clear the search, then close the list |
+| `Esc` | End the search and stay on the model it found, then close the list |
 
 **+ Add a provider**, the last row, opens the setup that
 [`/provider add`](/reference/slash-commands/provider/) does and comes back to the list.

@@ -95,7 +95,8 @@ key, and none is sent one unless the entry names it.
 
 ### Everything else
 
-Searching in setup also finds the providers in the models.dev catalog, marked **untested**.
+Searching in setup also finds the providers in the models.dev catalog, marked
+**From models.dev**.
 Servo fills in the URL and key variable from there and uses `chat_completions`, or `messages`
 where the catalog says the provider speaks it. **Another address** takes any URL and asks which
 API it speaks, what to call it, and whether it needs a key.
@@ -218,7 +219,7 @@ switches without it. The owner approved it as a
 
 ```
 ╭ Models ───────────────────────────────────── In use: anthropic/claude-opus-5-6 ╮
-│ Type to search                                                                 │
+│ / to search                                                                    │
 │ anthropic                                                                      │
 │ ● claude-opus-5-6                                            1M       $4 / $20 │
 │   claude-haiku-5-5                                           1M  $0.10 / $0.50 │
@@ -237,7 +238,9 @@ switches without it. The owner approved it as a
   [ADR-0053](../adr/0053-discover-models-and-capabilities.md#decision) caches. Opening it refreshes a list
   that is over a day old, where the key was already read. A provider that cannot list shows the
   catalog's models for it, or those the config names, and says which.
-- `Enter` uses a model, `Ctrl+S` also makes it the default, the arrows change its effort, and
+- The list has the keyboard when it opens, here and in setup: the arrows or `j` and `k` move, and `/`
+  starts a search. `Esc` ends the search and stays on the row it found, then leaves.
+- `Enter` uses a model, `Ctrl+S` also makes it the default, `←` and `→` change its effort, and
   `Ctrl+R` asks the providers again.
 - A provider that cannot be used has one row that says why: no key, a refused key, a server that is
   not running, or no answer.

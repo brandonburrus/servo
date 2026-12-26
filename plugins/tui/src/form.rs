@@ -50,7 +50,7 @@ impl std::fmt::Debug for Answer {
 pub(crate) enum Field {
     #[default]
     None,
-    /// It narrows the rows.
+    /// It narrows the rows, once `/` gives it the keyboard.
     Search,
     /// It is an answer, which this names.
     Text(&'static str),
@@ -102,6 +102,8 @@ pub(crate) struct Form {
     said: Vec<(String, Role)>,
     field: Field,
     text: String,
+    /// Whether what is typed goes to the search. The search is empty otherwise.
+    searching: bool,
     rows: Vec<Choice>,
     /// Where the cursor is and what the list starts at, both among the rows shown.
     window: list::Window,
@@ -123,6 +125,7 @@ impl Form {
             said: Vec::new(),
             field: Field::None,
             text: String::new(),
+            searching: false,
             rows: Vec::new(),
             window: list::Window::default(),
             room: usize::MAX,
@@ -200,9 +203,35 @@ impl Form {
             .collect()
     }
 
+    /// Whether a letter is text here, and not a key that moves in the rows.
+    fn takes_text(&self) -> bool {
+        match self.field {
+            Field::None => false,
+            Field::Search => self.searching,
+            Field::Text(_) | Field::Secret(_) => true,
+        }
+    }
+
+    /// Go back to the whole list, with the cursor on the row it is on now.
+    fn ends_search(&mut self) {
+        let on = self.shown().get(self.window.picked).copied();
+        self.searching = false;
+        if self.text.is_empty() {
+            return;
+        }
+        self.text.clear();
+        self.window = list::Window::default();
+        if let Some(on) = on {
+            // One that only a search finds has been found.
+            self.rows[on].searched = false;
+            let shown = self.shown();
+            self.window.picked = shown.iter().position(|&row| row == on).unwrap_or(0);
+        }
+    }
+
     /// Text typed or pasted into the field.
     pub(crate) fn write(&mut self, text: &str) {
-        if self.busy || self.field == Field::None {
+        if self.busy || !self.takes_text() {
             return;
         }
         self.text
@@ -247,15 +276,14 @@ impl Form {
         let alt = event.modifiers.contains(KeyModifiers::ALT);
         match event.code {
             KeyCode::Char('c') if ctrl => return Some(Answer::Leave),
-            KeyCode::Esc if self.field == Field::Search && !self.text.is_empty() => {
-                self.text.clear();
-                self.written();
+            KeyCode::Esc if self.searching => {
+                self.ends_search();
                 return None;
             }
             KeyCode::Esc => return Some(Answer::Back),
             _ if self.busy => return None,
             KeyCode::Enter => return self.answer(),
-            KeyCode::Char('u') if ctrl => {
+            KeyCode::Char('u') if ctrl && self.takes_text() => {
                 self.text.clear();
                 self.written();
                 return None;
@@ -273,9 +301,15 @@ impl Form {
             }
             KeyCode::Home => self.window.picked = 0,
             KeyCode::End => self.window.picked = len.saturating_sub(1),
-            KeyCode::Backspace => {
+            KeyCode::Backspace if self.takes_text() => {
                 self.text.pop();
                 self.written();
+            }
+            KeyCode::Char(letter @ ('j' | 'k')) if !ctrl && !alt && !self.takes_text() => {
+                self.window.step(len, len, letter == 'j');
+            }
+            KeyCode::Char('/') if self.field == Field::Search && !self.searching => {
+                self.searching = true;
             }
             KeyCode::Char(character) if !ctrl && !alt => {
                 self.write(character.encode_utf8(&mut [0; 4]));
@@ -300,11 +334,10 @@ impl Form {
         if !self.busy {
             hints.push((&["Enter"], self.verb));
         }
-        let clears = self.field == Field::Search && !self.text.is_empty();
         hints.push((
             &["Esc"],
-            match (clears, self.path.len()) {
-                (true, _) => "Clear",
+            match (self.searching, self.path.len()) {
+                (true, _) => "End search",
                 (false, 0 | 1) => "Leave",
                 (false, _) => "Back",
             },
@@ -419,7 +452,8 @@ pub(crate) fn draw(
                 };
                 (list::fit(&format!("{count} {noun}"), room), "Paste it here")
             }
-            Field::Search => (tail_fit(&form.text, room), "Type to search"),
+            Field::Search if form.searching => (tail_fit(&form.text, room), "Type a name"),
+            Field::Search => (String::new(), "/ to search"),
             _ => (tail_fit(&form.text, room), "Type it here"),
         };
         let shown = match form.text.is_empty() {
@@ -481,7 +515,7 @@ pub(crate) fn draw(
     });
     lines.push(picker::seam('╰', '╯', Vec::new(), behind, width, palette));
     frame.render_widget(Paragraph::new(lines), area);
-    caret.filter(|_| !form.busy)
+    caret.filter(|_| !form.busy && form.takes_text())
 }
 
 #[cfg(test)]

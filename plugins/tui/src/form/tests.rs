@@ -39,7 +39,7 @@ fn providers() -> Form {
                 .note("ANTHROPIC_API_KEY is set")
                 .good(),
             Choice::new("OpenAI"),
-            Choice::new("Acme AI").note("Untested").searched(),
+            Choice::new("Acme AI").note("From models.dev").searched(),
             Choice::new("Another address"),
         ])
         .verb("Choose")
@@ -49,25 +49,43 @@ fn providers() -> Form {
 fn a_step_shows_where_it_is_what_it_asks_and_its_rows() {
     let (screen, caret) = drawn(&providers().at(1), 60, 9);
     insta::assert_snapshot!(screen);
-    assert_eq!(caret, Some((2, 3)));
+    assert_eq!(caret, None, "the list has the keyboard");
 }
 
 #[test]
 fn a_search_finds_what_is_only_there_when_it_is_searched_for() {
     let mut form = providers();
     assert_eq!(form.shown(), [0, 1, 3]);
-    typed(&mut form, "ai a");
+    typed(&mut form, "/ai a");
+    assert_eq!(drawn(&form, 60, 9).1, Some((6, 3)));
     assert_eq!(form.shown(), [1, 2]);
     form.key(&press(KeyCode::Down));
     assert_eq!(form.key(&press(KeyCode::Enter)), Some(Answer::Row(2)));
 
-    assert_eq!(form.key(&press(KeyCode::Esc)), None, "it clears the search");
-    assert_eq!(form.shown(), [0, 1, 3]);
+    assert_eq!(form.key(&press(KeyCode::Esc)), None, "it ends the search");
+    assert_eq!(form.shown(), [0, 1, 2, 3], "what was found stays");
+    assert_eq!(form.key(&press(KeyCode::Enter)), Some(Answer::Row(2)));
     assert_eq!(form.key(&press(KeyCode::Esc)), Some(Answer::Back));
 
-    typed(&mut form, "nobody");
+    typed(&mut form, "/nobody");
     assert_eq!(form.key(&press(KeyCode::Enter)), None);
     assert!(drawn(&form, 60, 9).0.contains("Nothing matches that"));
+}
+
+/// The list has the keyboard until a search is started, and a letter is text only in one.
+#[test]
+fn letters_move_in_a_list_until_a_search_starts() {
+    let mut form = providers();
+    typed(&mut form, "jjk");
+    form.key(&press(KeyCode::Backspace));
+    form.write("pasted");
+    assert_eq!((form.window.picked, form.text.as_str()), (1, ""));
+    typed(&mut form, "/");
+    assert_eq!(form.window.picked, 1, "nothing is searched for yet");
+    assert_eq!(form.key(&press(KeyCode::Esc)), None);
+    assert_eq!(form.key(&press(KeyCode::Enter)), Some(Answer::Row(1)));
+    typed(&mut form, "/j/k");
+    assert_eq!(form.text, "j/k");
 }
 
 /// A key is never on screen, and never in what a log prints of the answer.
@@ -145,7 +163,7 @@ fn a_long_list_scrolls_by_every_key_that_scrolls() {
 fn a_small_terminal_keeps_the_field_and_a_row() {
     let form = providers().hint("Long enough to take a second and a third row of the box here");
     let (screen, _) = drawn(&form, 30, 5);
-    assert!(screen.contains("Type to search"), "{screen}");
+    assert!(screen.contains("/ to search"), "{screen}");
     assert!(screen.contains("Anthropic"), "{screen}");
     let (nothing, caret) = drawn(&form, 30, 2);
     assert!(!nothing.contains("Anthropic"));

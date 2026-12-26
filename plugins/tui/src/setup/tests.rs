@@ -314,10 +314,11 @@ async fn a_server_on_this_machine_is_asked_for_no_key_and_can_be_kept_for_later(
 async fn an_untested_provider_shows_where_the_key_goes_before_it_is_used() {
     let admin = Arc::new(Admin::with(vec![anthropic(), cloud()]));
     let (desk, doing) = led(&admin, Purpose::ForItsModels).await;
-    desk.step("1 more that nobody has tested").await;
+    desk.step("1 more from the public models.dev catalog").await;
     assert!(!desk.screen().contains("Cloudy"));
+    desk.press(KeyCode::Char('/'), KeyModifiers::NONE);
     desk.writes("cloud");
-    desk.until("found", |desk| desk.screen().contains("Untested"))
+    desk.until("found", |desk| desk.screen().contains("From models.dev"))
         .await;
     desk.enter();
     desk.step("needs your ACCOUNT").await;
@@ -330,9 +331,10 @@ async fn an_untested_provider_shows_where_the_key_goes_before_it_is_used() {
     assert!(desk.screen().contains("https://me.cloud.test/v1"));
     desk.press(KeyCode::Down, KeyModifiers::NONE);
     desk.enter();
-    desk.step("1 more that nobody has tested").await;
+    desk.step("1 more from the public models.dev catalog").await;
     assert!(admin.heard().is_empty());
 
+    desk.press(KeyCode::Char('/'), KeyModifiers::NONE);
     desk.writes("cloud");
     desk.enter();
     desk.step("needs your ACCOUNT").await;

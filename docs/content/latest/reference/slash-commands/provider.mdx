@@ -22,12 +22,13 @@ session is not, so run [`/reload`](/reference/slash-commands/reload/) when the t
 Leads you through setting a provider up: which one, its key, a check that costs nothing, and
 a model. Servo with no model configured opens the same steps when it starts.
 
+- The arrows or `j` and `k` move in a list. `/` searches the providers, and `Esc` ends the search.
 - `Esc` goes back one step, and leaves from the first. Nothing is written before the last.
 - A pasted key is stored in the OS keychain as `provider/<name>`. The field shows only how
   many characters it holds. Without a keychain, Servo asks for the name of an environment
   variable.
 - When the check fails, you can try again, go back, or continue without it.
-- A provider from the models.dev catalog is marked as untested. Its address is shown for you
+- A provider from the models.dev catalog is marked **From models.dev**. Its address is shown for you
   to confirm before a key is sent there. An address that is not HTTPS is not offered, except
   for this machine.
 - A built-in provider whose name is taken is added as `<name>-2`.

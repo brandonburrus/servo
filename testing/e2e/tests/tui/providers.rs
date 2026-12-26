@@ -60,7 +60,7 @@ fn at_step(surface: &mut Surface, text: &str, keys: &[&str]) {
 
 /// Go through the setup of the stand-in as a provider at another address.
 fn set_up(surface: &mut Surface, world: &World, name: &str) {
-    at_step(surface, "Type to search", &[END, ENTER]);
+    at_step(surface, "/ to search", &[END, ENTER]);
     let url = world.mock.base_url();
     at_step(surface, "Where is the provider?", &[&url, ENTER]);
     at_step(surface, "Which API does it speak?", &[ENTER]);
@@ -80,7 +80,7 @@ fn the_first_start_sets_a_provider_up_and_goes_on_to_a_conversation() {
     set_up(&mut surface, &world, "mine");
     surface.wait_for("mine/alpha");
     assert!(!surface.raw.contains(KEY), "the key is never drawn");
-    at_step(&mut surface, "mine/alpha", &["beta", ENTER]);
+    at_step(&mut surface, "mine/alpha", &["/beta", ENTER]);
     surface.wait_until_ready();
     surface.type_at("hi\r");
     surface.wait_for("hello from beta");
@@ -135,7 +135,7 @@ fn a_provider_is_added_switched_to_and_removed_in_a_session() {
 
     surface.type_at("/model\r");
     surface.wait_for("In use: first/one");
-    at_step(&mut surface, "+ Add a provider", &["second alpha"]);
+    at_step(&mut surface, "+ Add a provider", &["/second alpha"]);
     at_step(&mut surface, "second/alpha", &[ENTER]);
     surface.wait_until_ready();
     surface.type_at("hi\r");

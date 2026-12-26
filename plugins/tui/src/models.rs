@@ -3,7 +3,7 @@
 //!
 //! The screen changes nothing itself. It says what was chosen, and the command that
 //! asked applies it. Its keys are not bindings, for the reason the `/keybinds` screen's
-//! are not: typing is the search, so a letter cannot also be a command.
+//! are not: once `/` starts a search every letter is text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -109,6 +109,8 @@ pub(crate) struct Models {
     keymap: Arc<Keymap>,
     offers: ModelOffers,
     query: String,
+    /// Whether what is typed goes to the search. The search is empty otherwise.
+    searching: bool,
     at: At,
     /// The first row the list draws.
     first: usize,
@@ -150,6 +152,7 @@ impl Models {
             keymap,
             offers,
             query: String::new(),
+            searching: false,
             first: 0,
             room: room((height as usize).saturating_sub(CHROME)),
             open: BTreeSet::new(),
@@ -218,6 +221,9 @@ impl Models {
 
     /// Text typed or pasted into the search.
     pub(crate) fn search(&mut self, text: &str) {
+        if !self.searching {
+            return;
+        }
         self.query
             .extend(text.chars().filter(|character| !character.is_control()));
         self.query = self.query.trim_start().to_owned();
@@ -241,6 +247,36 @@ impl Models {
             }
         };
         self.settle();
+    }
+
+    /// Go back to the whole list, with the cursor on the model it is on now.
+    fn ends_search(&mut self) {
+        self.searching = false;
+        if self.query.is_empty() {
+            return;
+        }
+        let on = self
+            .selected()
+            .map(|(provider, model)| (provider.name.clone(), name(provider, model)));
+        self.clear();
+        let Some((provider, model)) = on else {
+            return;
+        };
+        let found = At::Model(model);
+        let listed = |screen: &Self| {
+            screen
+                .rows()
+                .iter()
+                .any(|row| row.at().as_ref() == Some(&found))
+        };
+        // It may be one of those that the row for the rest stands for.
+        if !listed(self) && self.open.insert(provider.clone()) && !listed(self) {
+            self.open.remove(&provider);
+        }
+        if listed(self) {
+            self.at = found;
+            self.settle();
+        }
     }
 
     fn words(&self) -> Vec<String> {
@@ -376,6 +412,15 @@ impl Models {
         self.settle();
     }
 
+    /// Move by one row. The ends meet.
+    fn step_by(&mut self, down: bool) {
+        self.go(|now, last| match down {
+            true if now == last => 0,
+            true => now + 1,
+            false => now.checked_sub(1).unwrap_or(last),
+        });
+    }
+
     pub(crate) fn wheel(&mut self, down: bool) {
         self.go(|now, _| match down {
             true => now + 1,
@@ -418,22 +463,26 @@ impl Models {
         }
         match event.code {
             KeyCode::Char('c') if ctrl => return Outcome::Close,
-            KeyCode::Esc if self.query.is_empty() => return Outcome::Close,
-            KeyCode::Esc => self.clear(),
-            KeyCode::Char('u') if ctrl => self.clear(),
+            KeyCode::Esc if self.searching => self.ends_search(),
+            KeyCode::Esc => return Outcome::Close,
+            KeyCode::Char('u') if ctrl && self.searching => self.clear(),
             KeyCode::Char('s' | 'r') if ctrl && self.step.is_some() => {}
             KeyCode::Char('s') if ctrl => return self.take(true),
             KeyCode::Char('r') if ctrl => return self.ask(Asking::Every),
             KeyCode::Enter => return self.take(false),
-            KeyCode::Up => self.go(|now, last| now.checked_sub(1).unwrap_or(last)),
-            KeyCode::Down => self.go(|now, last| if now == last { 0 } else { now + 1 }),
+            KeyCode::Up => self.step_by(false),
+            KeyCode::Down => self.step_by(true),
+            KeyCode::Char(letter @ ('j' | 'k')) if !ctrl && !alt && !self.searching => {
+                self.step_by(letter == 'j');
+            }
+            KeyCode::Char('/') if !self.searching => self.searching = true,
             KeyCode::PageUp => self.go(|now, _| now.saturating_sub(PAGE)),
             KeyCode::PageDown => self.go(|now, _| now + PAGE),
             KeyCode::Home => self.go(|_, _| 0),
             KeyCode::End => self.go(|_, last| last),
             KeyCode::Left => self.turn(false),
             KeyCode::Right => self.turn(true),
-            KeyCode::Backspace => {
+            KeyCode::Backspace if self.searching => {
                 self.query.pop();
                 self.searched();
             }
@@ -561,9 +610,9 @@ impl Models {
         }
         hints.push((
             &["Esc"],
-            match self.query.is_empty() {
-                true => "Back",
-                false => "Clear",
+            match self.searching {
+                true => "End search",
+                false => "Back",
             },
         ));
         hints
@@ -595,7 +644,7 @@ impl Models {
         let (provider, model) = match on {
             None | Some(Row::Group(..) | Row::Blank) => {
                 return vec![said(
-                    "No model matches. Check the spelling, or press Esc to clear the search.",
+                    "No model matches. Check the spelling, or press Esc to end the search.",
                     dim,
                 )];
             }
@@ -613,7 +662,7 @@ impl Models {
                     0 => "Show fewer".to_owned(),
                     hidden => format!("{hidden} more from {}", provider.name),
                 };
-                return vec![said(&title, prose), said("Typing searches these too.", dim)];
+                return vec![said(&title, prose), said("A search finds these too.", dim)];
             }
             Some(Row::Problem(provider, problem)) => {
                 return vec![
@@ -861,7 +910,7 @@ const NAME_MIN: usize = 24;
 
 /// Draw the screen over `area`: the band between the title and the status row.
 ///
-/// Returns where the search's caret goes.
+/// Returns where the search's caret goes, while it has the keyboard.
 pub(crate) fn draw(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -901,9 +950,10 @@ pub(crate) fn draw(
     ));
     let typed = tail_fit(&screen.query, inner.saturating_sub(1));
     let caret = list::cells(&typed);
-    let search = match screen.query.is_empty() {
-        true => Span::styled("Type to search", faint),
-        false => Span::styled(typed, prose),
+    let search = match (screen.searching, screen.query.is_empty()) {
+        (false, _) => Span::styled("/ to search", faint),
+        (true, true) => Span::styled("Type a provider or a model", faint),
+        (true, false) => Span::styled(typed, prose),
     };
     lines.push(list::row(width, vec![search], Vec::new(), false, palette));
 
@@ -1032,7 +1082,9 @@ pub(crate) fn draw(
     };
     lines.push(picker::seam('╰', '╯', ahead, behind, width, palette));
     frame.render_widget(Paragraph::new(lines), area);
-    Some((area.x + 2 + caret as u16, area.y + 1))
+    screen
+        .searching
+        .then_some((area.x + 2 + caret as u16, area.y + 1))
 }
 
 #[cfg(test)]
