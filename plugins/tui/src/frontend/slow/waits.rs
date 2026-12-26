@@ -103,6 +103,10 @@ async fn reading_a_row_of_a_page_does_not_hold_the_surface() {
     desk.gates.hold(Call::Detail);
     desk.sends("/rows");
     desk.shows(ROW).await;
+    desk.until("a page that takes keys", |desk| {
+        desk.shared.app().modal_takes_keys()
+    })
+    .await;
     desk.press(KeyCode::Enter);
     desk.until_stuck(Call::Detail).await;
     desk.shows("Esc back").await;
