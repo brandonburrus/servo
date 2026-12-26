@@ -13,6 +13,8 @@ pub(crate) enum Value {
     OneOf(&'static [&'static str]),
     /// A stored session's id.
     Session,
+    /// The id of one that is archived.
+    Archived,
     /// A model the config names.
     Model,
     /// A provider the config names.
@@ -81,6 +83,7 @@ pub(crate) const LISTS_SESSIONS: Takes = takes(
     &[
         switch(&["--all"]),
         switch(&["--running"]),
+        switch(&["--archived"]),
         JSON,
         always(&["--limit"], Value::Text),
     ],

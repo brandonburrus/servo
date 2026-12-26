@@ -129,6 +129,7 @@ impl Invocation {
             self.command = Command::Session(SessionArgs::Ls {
                 all: false,
                 running: false,
+                archived: false,
                 json: false,
                 limit: None,
             });
@@ -382,6 +383,11 @@ pub(crate) enum SessionArgs {
         id: String,
         off: bool,
     },
+    /// Put sessions out of sight, or bring them back.
+    Archive {
+        ids: Vec<String>,
+        archived: bool,
+    },
     /// Give a stored session another folder.
     Move {
         id: String,
@@ -391,6 +397,8 @@ pub(crate) enum SessionArgs {
         all: bool,
         /// `--running`: only the sessions that run now, wherever they work.
         running: bool,
+        /// `--archived`: only the sessions that are archived.
+        archived: bool,
         json: bool,
         /// `--limit`: only this many of the newest.
         limit: Option<usize>,
@@ -786,6 +794,8 @@ pub(crate) enum HelpTopic {
     SessionRename,
     SessionMove,
     SessionKeep,
+    SessionArchive,
+    SessionUnarchive,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -2219,12 +2229,13 @@ pub(crate) fn session(line: &mut Line<'_>) -> Result<Command, Fail> {
     if line.parser.raw_args()?.peek().is_none() {
         return Ok(Command::Session(SessionArgs::Browse));
     }
-    group(line, "ls", &["all", "running", "json", "limit"])
+    group(line, "ls", &["all", "running", "archived", "json", "limit"])
 }
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
     let mut running = line.lead == Some("running");
+    let mut archived = line.lead == Some("archived");
     let mut json = line.lead == Some("json");
     let mut limit = None;
     if line.lead == Some("limit") {
@@ -2234,6 +2245,7 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Long("all") => all = true,
             Long("running") => running = true,
+            Long("archived") => archived = true,
             Long("json") => json = true,
             Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
@@ -2243,6 +2255,7 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Ls {
         all,
         running,
+        archived,
         json,
         limit,
     }))
@@ -2609,6 +2622,38 @@ pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
             "such as servo session keep 01MAN5; see servo session ls",
         )),
     }
+}
+
+/// `servo session archive <id>...`.
+pub(crate) fn session_archive(line: &mut Line<'_>) -> Result<Command, Fail> {
+    archives(line, true)
+}
+
+/// `servo session unarchive <id>...`.
+pub(crate) fn session_unarchive(line: &mut Line<'_>) -> Result<Command, Fail> {
+    archives(line, false)
+}
+
+fn archives(line: &mut Line<'_>, archived: bool) -> Result<Command, Fail> {
+    let mut ids = Vec::new();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) => ids.push(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if ids.is_empty() || ids.iter().any(String::is_empty) {
+        let (verb, listing) = match archived {
+            true => ("archive", "servo session ls"),
+            false => ("unarchive", "servo session ls --archived"),
+        };
+        return Err(Fail::new(
+            format!("session {verb} takes the ids of sessions"),
+            format!("such as servo session {verb} 01MAN5; see {listing}"),
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Archive { ids, archived }))
 }
 
 /// `servo session rename <id> <name>...`.
@@ -3841,6 +3886,8 @@ Sub-commands:
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
+  archive <id>...    Hide sessions from the lists until you go on in them
+  unarchive <id>...  Bring archived sessions back
   keep <id> [--off]  Never remove this session's files to free disk space
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
@@ -3856,6 +3903,7 @@ Aliases: `list`.
 Options:
   --all        List sessions from every directory
   --running    List only the sessions that are running, from every directory
+  --archived   List only the archived sessions, which are left out otherwise
   --limit N    List only the N newest of them
   --json       Print one JSON object per session
 ";
@@ -4036,6 +4084,31 @@ Arguments:
 
 Options:
   --off    Stop keeping it
+";
+
+pub(crate) const SESSION_ARCHIVE_HELP: &str = "\
+Usage: servo session archive <id>...
+
+Hide sessions and their agents from `servo session ls` and from /sessions, and pass
+over them when a session is resumed without an id. Nothing is deleted. A search
+still finds them, and going on in one brings it back. A running session cannot be
+archived.
+
+Arguments:
+  <id>     A session id, or enough of one to name it
+
+`servo session ls --archived` lists them, and `servo session unarchive` brings one
+back without opening it.
+";
+
+pub(crate) const SESSION_UNARCHIVE_HELP: &str = "\
+Usage: servo session unarchive <id>...
+
+Bring archived sessions back into the lists.
+
+Arguments:
+  <id>     A session id, or enough of one to name it, as `servo session ls
+           --archived` prints it
 ";
 
 pub(crate) const SESSION_MOVE_HELP: &str = "\

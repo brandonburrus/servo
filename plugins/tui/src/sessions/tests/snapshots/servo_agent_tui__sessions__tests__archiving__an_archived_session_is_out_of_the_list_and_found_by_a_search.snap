@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests/archiving.rs
+expression: "surface.frame(80, 24)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ docs                                                           Every project │
+│                                                                              │
+│ Titles                                                                       │
+│   Docs search                                               Archived  Dec 20 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+/work/servo  Enter Open  Right Preview  Tab This project  Ctrl+K More  Esc Clear

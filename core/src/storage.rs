@@ -7,6 +7,7 @@
 //! Nothing here touches a session that is open, that the person keeps, or that a crash
 //! left with commands that may still run. See `spec/tech/storage.md`.
 
+mod archiving;
 mod index;
 mod kinds;
 mod record;
@@ -23,6 +24,7 @@ use crate::clock::{millis_of, rfc3339_millis};
 use crate::config::{OverLimit, StorageConfig};
 use crate::store::{LockedDir, SessionStore, StoreError, last_activity};
 
+pub use archiving::{Marks, archive, marks};
 use index::Index;
 pub use index::Sizes;
 pub(crate) use index::trimming;
@@ -682,8 +684,21 @@ impl Held<'_> {
 ///
 /// There is no such session, it is an agent's, or the record cannot be written.
 pub fn keep(store: &SessionStore, id: &SessionId, kept: bool) -> Result<bool, TrimRefusal> {
+    whole(store, id)?;
     let dir = store.dir(id)?;
-    if !dir.is_dir() {
+    let mut changed = false;
+    Record::update(&dir, |record| {
+        changed = record.kept != kept;
+        record.kept = kept;
+    })
+    .map_err(|source| StoreError::Io { path: dir, source })?;
+    Ok(changed)
+}
+
+/// The session `id` with its agents, itself first. An agent is refused: it goes with the
+/// session that started it.
+fn whole(store: &SessionStore, id: &SessionId) -> Result<Vec<SessionId>, TrimRefusal> {
+    if !store.dir(id)?.is_dir() {
         return Err(StoreError::NotFound(id.clone()).into());
     }
     let listed = store.list(None)?.entries;
@@ -699,13 +714,9 @@ pub fn keep(store: &SessionStore, id: &SessionId, kept: bool) -> Result<bool, Tr
             top,
         });
     }
-    let mut changed = false;
-    Record::update(&dir, |record| {
-        changed = record.kept != kept;
-        record.kept = kept;
-    })
-    .map_err(|source| StoreError::Io { path: dir, source })?;
-    Ok(changed)
+    let agents = listed.into_iter().map(|meta| meta.id);
+    let agents = agents.filter(|other| other != id && top_of(other, &parents, &stored) == *id);
+    Ok(std::iter::once(id.clone()).chain(agents).collect())
 }
 
 /// The space that is free for this person on the disk that holds `path`.

@@ -314,6 +314,10 @@ impl SessionLibrary for SlowHost {
         Ok(name.to_owned())
     }
 
+    async fn archive(&self, _: &SessionId, _: bool) -> Result<bool> {
+        Ok(true)
+    }
+
     async fn stop(&self, _: &SessionId) -> Result<()> {
         self.gates.pass(Call::StopSession).await
     }

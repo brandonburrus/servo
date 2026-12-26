@@ -202,6 +202,22 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if commands::SESSIONS.contains(&&*name)
+            && self.shared.library().is_some()
+            && let Some(act) = commands::stored::Act::of(args)
+        {
+            self.begins(Job::command(line, name.clone(), false), None);
+            self.on_a_thread(Ran::died, move |shared, session| async move {
+                let acting = seen::acting_on(Arc::clone(&session), act.run(&shared, session));
+                let (failure, saw) = seen::watch(caught(&name, acting)).await;
+                Ran::Finished {
+                    failure,
+                    saw,
+                    warned: false,
+                }
+            });
+            return;
+        }
         if name == commands::DETACH {
             self.detach();
             return;

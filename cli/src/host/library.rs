@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
-use servo_agent_core::{SessionStore, StoreError, rfc3339_millis};
+use servo_agent_core::{SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
     AttentionKind, Ended, Error, HistoryPage, Input, ListFilter, Preview, Result, RunningSession,
     RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary, SessionOps as _,
@@ -61,7 +61,11 @@ impl SessionLibrary for Hosted {
                     ended.push((meta.id.clone(), what));
                 }
             }
-            Ok(StoredList::new(listing).with_ended(ended))
+            let marks = storage::marks(&store, &listing.entries);
+            Ok(StoredList::new(listing)
+                .with_ended(ended)
+                .with_archived(marks.archived.into_iter().collect())
+                .with_kept(marks.kept.into_iter().collect()))
         })
         .await
     }
@@ -86,6 +90,14 @@ impl SessionLibrary for Hosted {
         self.at_home("the session", move |_, store| {
             let renamed = store.rename(&id, &name);
             renamed.map_err(|error| failed(sessions::fail(error)))
+        })
+        .await
+    }
+
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
+        let id = id.clone();
+        self.at_home("the session", move |_, store| {
+            storage::archive(&store, &id, archived).map_err(crate::storage::refused)
         })
         .await
     }

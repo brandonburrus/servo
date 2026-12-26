@@ -18,6 +18,8 @@ use servo_agent_sdk::{
     SlashCommandEntry, SlashCommandOptions, ThemeList, Warning, WatchFrom,
 };
 
+pub(crate) mod stored;
+
 use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::keymap::{Key, KeyAction};
@@ -968,8 +970,10 @@ impl SlashCommand for Copy {
 struct GoTo;
 
 /// The words of `/sessions` that are no title, and what each does.
-const WORDS: [(&str, &str); 3] = [
+const WORDS: [(&str, &str); 5] = [
     ("search", "Search what was said in every session"),
+    ("archive", "Hide another session from the list"),
+    ("unarchive", "Bring an archived session back"),
     ("keep", "Keep this session's files from being trimmed"),
     ("keep off", "Stop keeping this session's files"),
 ];
@@ -1043,7 +1047,7 @@ impl SlashCommand for GoTo {
     }
 
     fn usage(&self) -> &str {
-        "[title | search | keep]"
+        "[title | cmd]"
     }
 
     fn details(&self) -> &str {
@@ -1063,7 +1067,14 @@ impl SlashCommand for GoTo {
                     "Looks through titles, what you typed, replies, and commands. Every word \
                      has to be in one message, and quotes keep words together.",
                 ),
-            CommandDoc::new("keep", WORDS[1].1)
+            CommandDoc::new("archive", WORDS[1].1)
+                .with_usage("[title]")
+                .with_details(
+                    "Nothing is deleted: a search still finds it, and going on in it brings it \
+                     back. A running session cannot be archived.",
+                ),
+            CommandDoc::new("unarchive", WORDS[2].1).with_usage("[title]"),
+            CommandDoc::new("keep", WORDS[3].1)
                 .with_usage("[off]")
                 .with_details(
                     "The daily cleanup and `/storage trim` leave its files alone. With `off`, \
@@ -1081,9 +1092,10 @@ impl SlashCommand for GoTo {
         let line = args.trim();
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
-            ["search", ..] => {
+            // The surface does these itself.
+            ["search" | "archive" | "unarchive", ..] => {
                 return Err(Error::Invalid(
-                    "there is no list of sessions to search here".to_owned(),
+                    "there is no list of sessions to look in here".to_owned(),
                 ));
             }
             ["keep"] => return keep(services, &session.id(), true).await,
@@ -1213,18 +1225,28 @@ impl Stored {
         services: &dyn FrontendServices,
         sessions: Vec<&SessionMeta>,
     ) -> Result<Option<String>> {
+        let place = match self.checkouts.is_empty() {
+            true => "directory",
+            false => "repository",
+        };
+        let none = format!("There is no session in this {place} to open");
+        self.choose(services, sessions, "Open which session?", &none)
+            .await
+    }
+
+    /// Ask `question` about `sessions`, or say `none` when there is not one.
+    async fn choose(
+        &self,
+        services: &dyn FrontendServices,
+        sessions: Vec<&SessionMeta>,
+        question: &str,
+        none: &str,
+    ) -> Result<Option<String>> {
         // A session the walk had to leave out is named before the list is shown:
         // the one the person is looking for may be the one that could not be read.
         say_warnings(services, &self.warnings);
         if sessions.is_empty() {
-            let place = match self.checkouts.is_empty() {
-                true => "directory",
-                false => "repository",
-            };
-            services.notice(
-                NoticeKind::Feedback,
-                &format!("There is no session in this {place} to open"),
-            );
+            services.notice(NoticeKind::Feedback, none);
             return Ok(None);
         }
         let items = sessions
@@ -1238,7 +1260,7 @@ impl Stored {
                     .with_trailing(meta.id.to_string())
             })
             .collect();
-        let Some(at) = services.pick("Open which session?", items).await? else {
+        let Some(at) = services.pick(question, items).await? else {
             return Ok(None);
         };
         Ok(sessions.get(at).map(|meta| meta.id.to_string()))

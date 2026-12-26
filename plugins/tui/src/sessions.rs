@@ -55,6 +55,16 @@ pub(crate) enum Ask {
         name: String,
     },
     Seen(SessionId),
+    /// Keep its files from every cleanup, or stop that.
+    Keep {
+        id: SessionId,
+        kept: bool,
+    },
+    /// Put it out of sight, or back.
+    Archive {
+        id: SessionId,
+        archived: bool,
+    },
     Send(Box<Sending>),
     Answer {
         id: SessionId,
@@ -73,6 +83,8 @@ pub(crate) struct Chosen {
     pub(crate) dir: Option<PathBuf>,
     /// What was found in it, when that is why it is opened.
     pub(crate) place: Option<Place>,
+    /// Whether it is archived, which it is not any more once it is open.
+    pub(crate) archived: bool,
 }
 
 /// What a keypress did to the screen.
@@ -119,6 +131,8 @@ enum Act {
     Scope,
     Rename,
     Seen,
+    Keep,
+    Archive,
 }
 
 /// What is over the list.
@@ -184,6 +198,8 @@ impl Found {
 pub(crate) struct Saved {
     pub(crate) meta: SessionMeta,
     pub(crate) here: bool,
+    pub(crate) archived: bool,
+    pub(crate) kept: bool,
 }
 
 /// The `/sessions` screen.
@@ -533,6 +549,7 @@ impl Screen {
         let (id, title) = (preview.id.clone(), preview.title.clone());
         let dir = (!preview.runs()).then(|| preview.cwd.clone());
         let place = preview.found.clone();
+        let archived = self.rows.iter().any(|row| row.id == id && row.archived);
         match did {
             Did::Stay => Outcome::Stay,
             Did::Back => {
@@ -550,6 +567,7 @@ impl Screen {
                     title,
                     dir,
                     place,
+                    archived,
                 }),
             },
             Did::Send {
@@ -623,6 +641,7 @@ impl Screen {
             id: row.id.clone(),
             title: row.title.clone(),
             dir: (!row.runs).then(|| row.cwd.clone()),
+            archived: row.archived,
         };
         self.opens(chosen)
     }
@@ -643,7 +662,10 @@ impl Screen {
             acts.push(Act::Seen);
         }
         if row.is_some() {
-            acts.push(Act::Rename);
+            acts.extend([Act::Rename, Act::Keep]);
+        }
+        if row.is_some_and(|row| !row.runs && !self.is_current(&row.id)) {
+            acts.push(Act::Archive);
         }
         acts.push(Act::Scope);
         acts
@@ -651,6 +673,8 @@ impl Screen {
 
     fn more(&mut self, keymap: &Keymap) {
         let acts = self.acts();
+        let is = |said: fn(&Row) -> bool| self.selected().is_some_and(said);
+        let (kept, archived) = (is(|row| row.kept), is(|row| row.archived));
         let items = acts.iter().map(|act| {
             let (label, key) = match act {
                 Act::Scope if self.searching && self.only => {
@@ -662,6 +686,10 @@ impl Screen {
                 Act::Stop => ("Stop", Some(KeyAction::SessionsStop)),
                 Act::Seen => ("Mark as seen", None),
                 Act::Rename => ("Rename", None),
+                Act::Keep if kept => ("Stop keeping its files", None),
+                Act::Keep => ("Keep its files", None),
+                Act::Archive if archived => ("Unarchive", None),
+                Act::Archive => ("Archive", None),
                 Act::Scope if self.everywhere => {
                     ("Show only this project", Some(KeyAction::SessionsScope))
                 }
@@ -712,6 +740,14 @@ impl Screen {
                 });
             }
             Act::Seen => return Outcome::Ask(Ask::Seen(id)),
+            Act::Keep => {
+                let kept = !row.kept;
+                return Outcome::Ask(Ask::Keep { id, kept });
+            }
+            Act::Archive => {
+                let archived = !row.archived;
+                return Outcome::Ask(Ask::Archive { id, archived });
+            }
             Act::Scope => {}
         }
         Outcome::Stay
@@ -874,6 +910,23 @@ impl Screen {
                 if let Some(problem) = came.problem() {
                     self.refuse(&format!("{title}: {problem}"));
                 }
+            }
+            Told::Kept(kept, Ok(_)) => self.say(match kept {
+                true => "Its files are kept from every cleanup".to_owned(),
+                false => "A cleanup may remove its files again".to_owned(),
+            }),
+            Told::Kept(_, Err(error)) => {
+                self.refuse(&format!("That could not be changed: {}", why(&error)));
+            }
+            Told::Archived(archived, Ok(_)) => self.say(match archived {
+                true => "Archived. A search still finds it".to_owned(),
+                false => "Not archived any more".to_owned(),
+            }),
+            Told::Archived(true, Err(error)) => {
+                self.refuse(&format!("It was not archived: {}", why(&error)));
+            }
+            Told::Archived(false, Err(error)) => {
+                self.refuse(&format!("It is still archived: {}", why(&error)));
             }
             Told::Seen(Ok(())) => {}
             Told::Seen(Err(error)) => {

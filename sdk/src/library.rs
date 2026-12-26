@@ -110,20 +110,27 @@ pub struct StoredList {
     /// What the work in some of them came to that the owner has not seen, for at most seven
     /// days.
     pub ended: Vec<(SessionId, Ended)>,
+    /// The ones that are archived, which are out of sight until someone looks for them.
+    pub archived: Vec<SessionId>,
+    /// The ones whose files the owner keeps from every cleanup.
+    pub kept: Vec<SessionId>,
 }
 
 impl StoredList {
-    /// The sessions of `listing`, with nothing in them that is still to be seen.
+    /// The sessions of `listing`, with nothing in them that is still to be seen, and none
+    /// archived or kept.
     #[must_use]
     pub fn new(listing: Listing) -> Self {
         Self {
             listing,
-            ended: Vec::new(),
+            ..Self::default()
         }
     }
 
     with_fields!(
         with_ended => ended: Vec<(SessionId, Ended)>,
+        with_archived => archived: Vec<SessionId>,
+        with_kept => kept: Vec<SessionId>,
     );
 }
 
@@ -241,6 +248,8 @@ pub struct FoundSession {
     pub matches: Vec<FoundLine>,
     /// How many more lines match.
     pub more: usize,
+    /// Whether it is archived.
+    pub archived: bool,
 }
 
 impl FoundSession {
@@ -250,8 +259,13 @@ impl FoundSession {
             meta,
             matches,
             more,
+            archived: false,
         }
     }
+
+    with_fields!(
+        with_archived => archived: bool,
+    );
 }
 
 /// A session that a search could not read.
@@ -300,6 +314,9 @@ pub trait SessionLibrary: Send + Sync + 'static {
     async fn mark_seen(&self, id: &SessionId) -> Result<()>;
     /// Give the session a name, also while it runs, and return the name as it is kept.
     async fn rename(&self, id: &SessionId, name: &str) -> Result<String>;
+    /// Archive a session with its agents, or bring it back, and say whether that changed
+    /// anything. One that runs cannot be archived, and going on in one brings it back.
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool>;
     /// End a session that runs. One that does not is left as it is.
     async fn stop(&self, id: &SessionId) -> Result<()>;
     /// Look at a session without opening it. A host that does not answer is an error, after

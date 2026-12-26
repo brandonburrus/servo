@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
+use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError, storage};
 use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
@@ -132,7 +132,8 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
             "a child session is never the latest; resume one by its id, which servo session ls lists, while the session that started it is still stored"
         }
         StoreError::NothingToResume { .. } => {
-            "start one without --resume; servo session ls --all shows every session"
+            "start one without --resume; servo session ls --all shows every session, and \
+             --archived those that are archived"
         }
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Unsaved(_) => {
@@ -257,7 +258,7 @@ fn warn(what: std::fmt::Arguments<'_>) {
     crate::style::say(crate::style::stderr(format_args!("warning: {what}")));
 }
 
-/// Print the stored sessions, newest first, or those of them that are running.
+/// Print the stored sessions, newest first, or those of them that are running or archived.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
 /// listing: the rest of the store is still what the person asked to see. `limit`
@@ -265,6 +266,7 @@ fn warn(what: std::fmt::Arguments<'_>) {
 pub(crate) fn ls(
     all: bool,
     only_running: bool,
+    only_archived: bool,
     json: bool,
     limit: Option<usize>,
     access: Access,
@@ -299,10 +301,20 @@ pub(crate) fn ls(
     if only_running {
         listed.entries.retain(|meta| running.of(&meta.id).is_some());
     }
+    let archived = storage::marks(&store, &listed.entries).archived;
+    // One that runs is there to be seen, whatever was said of it before.
+    let archived =
+        |meta: &SessionMeta| archived.contains(&meta.id) && running.of(&meta.id).is_none();
+    listed
+        .entries
+        .retain(|meta| archived(meta) == only_archived);
     let newest = limit.map_or(listed.entries.len(), |limit| {
         limit.min(listed.entries.len())
     });
-    let rows = rows(&listed.entries[..newest], &running);
+    let mut rows = rows(&listed.entries[..newest], &running);
+    for row in &mut rows {
+        row.archived = only_archived;
+    }
     let mut out = Out::stdout();
     if json {
         for row in &rows {
@@ -337,6 +349,8 @@ struct Row<'a> {
     branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     running: Option<Now<'a>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    archived: bool,
     /// The word for it, which `--json` says in keys of their own.
     #[serde(skip)]
     status: &'static str,
@@ -355,6 +369,7 @@ fn rows<'a>(metas: &'a [SessionMeta], running: &'a Running) -> Vec<Row<'a>> {
             meta,
             branch: git::branch_at(Path::new(&meta.cwd)),
             running: running.now(&meta.id),
+            archived: false,
             status: running.status(meta),
         })
         .collect()
@@ -556,6 +571,7 @@ fn status_text(status: SessionStatus) -> &'static str {
     }
 }
 
+pub(crate) mod archiving;
 pub(crate) mod moving;
 pub(crate) mod resuming;
 pub(crate) mod running;

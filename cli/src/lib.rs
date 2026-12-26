@@ -250,6 +250,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::Archive { ids, archived }) => {
+            match sessions::archiving::run(&ids, archived) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -351,9 +357,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Command::Session(SessionArgs::Ls {
             all,
             running,
+            archived,
             json,
             limit,
-        }) => match sessions::ls(all, running, json, limit, access) {
+        }) => match sessions::ls(all, running, archived, json, limit, access) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

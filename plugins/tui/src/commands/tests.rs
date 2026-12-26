@@ -324,7 +324,7 @@ pub(crate) fn meta(id: &str, title: Option<&str>) -> SessionMeta {
 }
 
 /// A surface that only remembers what it was told.
-struct Said {
+pub(super) struct Said {
     manager: Arc<dyn Sessions>,
     pick: Option<usize>,
     said: Mutex<Vec<String>>,
@@ -340,7 +340,7 @@ impl Said {
         Self::over(Arc::new(NoManager))
     }
 
-    fn over(manager: Arc<dyn Sessions>) -> Self {
+    pub(super) fn over(manager: Arc<dyn Sessions>) -> Self {
         Self {
             manager,
             pick: None,
@@ -355,12 +355,12 @@ impl Said {
 
     /// The same surface, with the person taking row `at` of whatever it is
     /// asked to choose between.
-    fn picking(mut self, at: usize) -> Self {
+    pub(super) fn picking(mut self, at: usize) -> Self {
         self.pick = Some(at);
         self
     }
 
-    fn said(&self) -> Vec<String> {
+    pub(super) fn said(&self) -> Vec<String> {
         self.said
             .lock()
             .expect("the record is not poisoned")
@@ -548,7 +548,7 @@ fn help_is_a_table_without_headers() {
     );
     assert!(
         said.lines()
-            .any(|line| line.starts_with("| `/sessions [title \\| search \\| keep]` | ")),
+            .any(|line| line.starts_with("| `/sessions [title \\| cmd]` | ")),
         "the row says what the command takes: {said}"
     );
     assert!(
@@ -1008,10 +1008,7 @@ fn a_terminal_with_no_room_to_cut_to_cuts_nothing() {
 fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
-    assert!(
-        said.starts_with("**`/sessions [title | search | keep]`**"),
-        "{said}"
-    );
+    assert!(said.starts_with("**`/sessions [title | cmd]`**"), "{said}");
     assert!(
         said.contains("then the saved ones of this project"),
         "the detail says what the list is: {said}"
@@ -1215,7 +1212,7 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/sessions [title | search | keep]`**"),
+        said[0].starts_with("**`/sessions [title | cmd]`**"),
         "{:?}",
         said[0]
     );

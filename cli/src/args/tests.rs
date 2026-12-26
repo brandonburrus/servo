@@ -529,6 +529,7 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         Command::Session(SessionArgs::Ls {
             all: true,
             running: false,
+            archived: false,
             json: false,
             limit: None
         })
@@ -1248,6 +1249,7 @@ fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
         running: false,
+        archived: false,
         json: false,
         limit: None,
     });
@@ -1257,6 +1259,7 @@ fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
         Command::Session(SessionArgs::Ls {
             all: true,
             running: false,
+            archived: false,
             json: true,
             limit: None
         })
@@ -1266,6 +1269,7 @@ fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
         Command::Session(SessionArgs::Ls {
             all: true,
             running: false,
+            archived: false,
             json: true,
             limit: None
         })
@@ -1278,6 +1282,7 @@ fn the_running_sessions_are_asked_for_with_and_without_ls() {
         Command::Session(SessionArgs::Ls {
             all: false,
             running: true,
+            archived: false,
             json,
             limit: None,
         })
@@ -2146,7 +2151,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, keep, rename, and inspect"
+        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, archive, unarchive, keep, rename, and inspect"
     );
 }
 
@@ -3620,6 +3625,7 @@ fn a_session_listing_takes_a_limit_of_at_least_one() {
     let limited = Command::Session(SessionArgs::Ls {
         all: false,
         running: false,
+        archived: false,
         json: false,
         limit: Some(3),
     });
@@ -3781,5 +3787,32 @@ fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
     ] {
         let refused = parsed(line).expect_err(line);
         assert!(refused.contains(problem), "{line}: {refused}");
+    }
+}
+
+#[test]
+fn sessions_are_archived_and_brought_back_by_their_ids() {
+    for (verb, archived) in [("archive", true), ("unarchive", false)] {
+        assert_eq!(
+            parse_args(&["session", verb, "01MAN5", "01MAN6"]).unwrap(),
+            Command::Session(SessionArgs::Archive {
+                ids: vec!["01MAN5".to_owned(), "01MAN6".to_owned()],
+                archived,
+            })
+        );
+        for none in [&["session", verb][..], &["session", verb, "a", ""]] {
+            let refused = parse_args(none).expect_err("no id");
+            assert!(refused.problem.contains(verb), "{}", refused.problem);
+        }
+    }
+    for args in [
+        &["session", "ls", "--archived"][..],
+        &["session", "--archived"],
+    ] {
+        let parsed = parse_args(args).unwrap();
+        assert!(matches!(
+            parsed,
+            Command::Session(SessionArgs::Ls { archived: true, .. })
+        ));
     }
 }

@@ -1,0 +1,96 @@
+//! Putting a session aside, and keeping its files.
+
+use servo_agent_sdk::FoundKind;
+
+use super::super::fake::found;
+use super::*;
+
+/// Put the cursor on the session `id`.
+fn goes_to(surface: &mut Surface, id: &str) {
+    for _ in 0..16 {
+        if surface.picked() == id {
+            return;
+        }
+        surface.press(KeyCode::Down);
+    }
+    panic!("{id} is not listed: {:?}", surface.ids());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_archived_session_is_out_of_the_list_and_found_by_a_search() {
+    let mut surface = Surface::over(a_day()).await;
+    goes_to(&mut surface, "old");
+    surface.does("Archive");
+    surface.until("Archived. A search still finds it").await;
+    while surface.ids().contains(&"old") {
+        surface.turn().await;
+    }
+    // Nor is it there with the sessions of every project.
+    surface.does("Show all projects");
+    assert!(!surface.ids().contains(&"old"));
+
+    surface.finds("docs");
+    assert_eq!(surface.ids(), ["old"]);
+    insta::assert_snapshot!(surface.frame(80, 24));
+    let chosen = surface.press(KeyCode::Enter).expect("it opens");
+    assert!(chosen.archived);
+    surface
+        .app
+        .sessions
+        .as_mut()
+        .expect("it is up")
+        .not_opened();
+
+    surface.does("Unarchive");
+    surface.until("Not archived any more").await;
+    surface.ctrl('c');
+    while !surface.ids().contains(&"old") {
+        surface.turn().await;
+    }
+}
+
+/// The host finds one that the list was read without.
+#[tokio::test(start_paused = true)]
+async fn what_the_host_finds_says_whether_it_is_archived() {
+    let library = a_day();
+    let gone = saved("gone", "Gone", HERE, "2026-12-01T12:00:00.000Z");
+    let gone = found(gone, 4, FoundKind::Reply, "The zebra is out.", 0);
+    library
+        .finds
+        .lock()
+        .expect("not poisoned")
+        .push(gone.with_archived(true));
+    let mut surface = Surface::over(library).await;
+    surface.finds("zebra");
+    let frame = surface.until("The zebra is out.").await;
+    assert!(frame.contains("Archived  Dec 1"), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_files_of_a_session_are_kept_until_that_is_taken_back() {
+    let mut surface = Surface::over(a_day()).await;
+    goes_to(&mut surface, "new");
+    surface.does("Keep its files");
+    surface.until("Its files are kept from every cleanup").await;
+    let frame = surface.until("Kept  Dec 25").await;
+    assert_eq!(frame.matches("Kept").count(), 1, "{frame}");
+    surface.does("Stop keeping its files");
+    surface.until("A cleanup may remove its files again").await;
+    while surface.frame(80, 24).contains("Kept") {
+        surface.turn().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_refused_says_why() {
+    let mut surface = Surface::over(a_day()).await;
+    goes_to(&mut surface, "new");
+    for (label, said) in [
+        ("Archive", "It was not archived: it is open"),
+        ("Keep its files", "That could not be changed: it is open"),
+    ] {
+        surface.library.refuses("it is open");
+        surface.does(label);
+        surface.until(said).await;
+    }
+}

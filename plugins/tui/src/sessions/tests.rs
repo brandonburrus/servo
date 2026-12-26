@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions};
+use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions, StorageAdmin};
 use std::sync::Arc;
 
 use super::fake::{FakeLibrary, failed, finished, runs, saved};
@@ -11,6 +11,7 @@ use crate::history::History;
 use crate::surface::Shared;
 use crate::view::View;
 
+mod archiving;
 mod preview;
 mod searching;
 
@@ -46,7 +47,8 @@ impl Surface {
         let shared = Shared::detached_with(
             App::new(String::new(), History::at(None)),
             FrontendHost::new(Arc::clone(&library) as Arc<dyn Sessions>)
-                .with_library(Arc::clone(&library) as Arc<dyn SessionLibrary>),
+                .with_library(Arc::clone(&library) as Arc<dyn SessionLibrary>)
+                .with_storage(Arc::clone(&library) as Arc<dyn StorageAdmin>),
         );
         app.sessions = Some(Screen::new(&app, HERE.into(), open, shared.drafts()));
         app.sessions.as_mut().expect("it is up").now_ms = NOW;
@@ -128,6 +130,8 @@ impl Surface {
             "Stop" => Act::Stop,
             "Mark as seen" => Act::Seen,
             "Rename" => Act::Rename,
+            "Keep its files" | "Stop keeping its files" => Act::Keep,
+            "Archive" | "Unarchive" => Act::Archive,
             _ => Act::Scope,
         };
         let at = self
@@ -580,12 +584,18 @@ async fn a_session_is_renamed() {
 async fn the_other_actions_are_those_that_fit_the_session() {
     let mut surface = Surface::over(a_day()).await;
     let acts = |surface: &Surface| surface.screen().acts();
-    assert_eq!(acts(&surface), [Act::Stop, Act::Rename, Act::Scope]);
+    assert_eq!(
+        acts(&surface),
+        [Act::Stop, Act::Rename, Act::Keep, Act::Scope]
+    );
     surface.finds("screen");
-    assert_eq!(acts(&surface), [Act::Rename, Act::Scope]);
+    assert_eq!(acts(&surface), [Act::Rename, Act::Keep, Act::Scope]);
     surface.ctrl('c');
     surface.finds("flaky");
-    assert_eq!(acts(&surface), [Act::Seen, Act::Rename, Act::Scope]);
+    assert_eq!(
+        acts(&surface),
+        [Act::Seen, Act::Rename, Act::Keep, Act::Archive, Act::Scope]
+    );
     surface.ctrl('c');
     surface.finds("nothing like it");
     assert_eq!(acts(&surface), [Act::Scope]);

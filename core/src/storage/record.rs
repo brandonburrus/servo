@@ -1,4 +1,4 @@
-//! `storage.json`: what was trimmed from a session, and whether it is kept.
+//! `storage.json`: what was trimmed from a session, and what the person said of it.
 //!
 //! It is beside the log and not in it, because an event would make the session look
 //! used, and not in `meta.json`, because that is rebuilt from the log.
@@ -22,6 +22,9 @@ pub(crate) struct Record {
     /// Whether nothing is to be removed from the session by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) kept: bool,
+    /// When the person archived it. It is out of sight while its log has nothing later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) archived: Option<String>,
     /// What was removed, by kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) trimmed: BTreeMap<String, Trimmed>,

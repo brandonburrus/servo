@@ -1,0 +1,120 @@
+use super::super::tests::Said;
+use super::*;
+use crate::sessions::fake::{FakeLibrary, saved};
+
+/// Three sessions of this folder, of which `old` is archived.
+fn library() -> Arc<FakeLibrary> {
+    let here = here().expect("a folder").display().to_string();
+    let used = "2026-12-24T12:00:00.000Z";
+    let library = FakeLibrary::of(
+        [],
+        [
+            saved("new1", "Theme colors", &here, used),
+            saved("next1", "Theme names", &here, used),
+            saved("old1", "Docs search", &here, used),
+            saved("open1", "This one", &here, used),
+        ],
+    );
+    library
+        .archived
+        .lock()
+        .expect("not poisoned")
+        .push(SessionId::new("old1"));
+    library
+}
+
+async fn act(library: &Arc<FakeLibrary>, surface: &Said, args: &str) -> Result<()> {
+    let Some(Act::Archive { words, archived }) = Act::of(args) else {
+        panic!("{args} archives nothing");
+    };
+    let current = SessionId::new("open1");
+    archive(surface, &**library, &current, &words, archived).await
+}
+
+fn archived(library: &FakeLibrary) -> Vec<String> {
+    let archived = library.archived.lock().expect("not poisoned");
+    archived.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn only_its_own_words_act_on_a_session() {
+    for other in ["", "search archive", "keep", "archived docs", "theme"] {
+        assert_eq!(Act::of(other), None, "{other}");
+    }
+    let words = "docs search".to_owned();
+    let archived = true;
+    assert_eq!(
+        Act::of(" archive  docs search "),
+        Some(Act::Archive { words, archived })
+    );
+}
+
+#[tokio::test]
+async fn a_session_is_archived_and_brought_back_by_its_title() {
+    let library = library();
+    let surface = Said::over(Arc::clone(&library) as Arc<_>);
+    act(&library, &surface, "archive colors")
+        .await
+        .expect("done");
+    assert_eq!(archived(&library), ["old1", "new1"]);
+    act(&library, &surface, "unarchive docs")
+        .await
+        .expect("done");
+    assert_eq!(archived(&library), ["new1"]);
+    assert_eq!(
+        surface.said(),
+        ["Archived. A search still finds it", "Not archived any more"]
+    );
+    // Only the ones that can be changed are looked through.
+    let refused = act(&library, &surface, "archive colors").await;
+    let refused = refused.expect_err("it is archived already").to_string();
+    assert!(refused.contains("not archived"), "{refused}");
+    let refused = act(&library, &surface, "archive this").await;
+    refused.expect_err("this one is open here");
+}
+
+#[tokio::test]
+async fn the_person_picks_when_no_words_say_which() {
+    let library = library();
+    let surface = Said::over(Arc::clone(&library) as Arc<_>).picking(1);
+    act(&library, &surface, "archive").await.expect("done");
+    act(&library, &surface, "archive theme")
+        .await
+        .expect("the one that is left");
+    assert_eq!(archived(&library), ["old1", "next1", "new1"]);
+    act(&library, &surface, "archive")
+        .await
+        .expect("nothing to do");
+    let said = surface.said();
+    let last = said.last().expect("it is said");
+    assert_eq!(last, "There is no other session here to archive");
+
+    let gone = Said::over(Arc::clone(&library) as Arc<_>);
+    act(&library, &gone, "unarchive")
+        .await
+        .expect("nothing was picked");
+    assert_eq!(archived(&library).len(), 3);
+    library.refuses("the disk is full");
+    let refused = act(&library, &surface, "unarchive docs").await;
+    refused.expect_err("it was refused");
+}
+
+#[tokio::test]
+async fn what_is_offered_leaves_out_what_is_archived() {
+    let library = library();
+    let surface = Said::over(Arc::clone(&library) as Arc<_>);
+    let current = SessionId::new("open1");
+    let every = || ["new1", "old1"].map(|id| Completion::new(id, "")).to_vec();
+    let offered = async |args: &str| -> Vec<String> {
+        let offers = offers(args, &surface, &*library, &current, every()).await;
+        offers.into_iter().map(|offer| offer.value).collect()
+    };
+    assert_eq!(offered("").await, ["new1"]);
+    // Whoever types looks for one, wherever it is.
+    assert_eq!(offered("docs").await, ["new1", "old1"]);
+    assert_eq!(offered("arch").await.len(), 2);
+    assert_eq!(offered("archive").await.len(), 2);
+    assert_eq!(offered("archive ").await, ["archive new1", "archive next1"]);
+    assert_eq!(offered("archive names").await, ["archive next1"]);
+    assert_eq!(offered("unarchive ").await, ["unarchive old1"]);
+}
