@@ -2,14 +2,18 @@
 
 ## 2026-12-26
 
-- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
-  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
-  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
+- A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
+  under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
+  [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
+  [editing from /inspect](tech/inspect-editing.md) had planned.
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.
 - `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
   `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted

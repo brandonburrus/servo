@@ -12,6 +12,7 @@ use crate::{
     BrowserRowKind, BrowserSource, BrowserView, Completion, PagePart, PageRow, PermissionEntry,
     PermissionModeSource, ProjectMode, Role, StoredSession,
 };
+use crate::{PageAction, PageChoice, PageField, PageKey, PagePreview};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -836,4 +837,150 @@ fn a_piece_of_the_worst_text_still_fits_a_line() {
     let piece = Piece::new(u64::MAX, "\"".repeat(PIECE_SIZE), false);
     let line = serde_json::to_string(&piece).unwrap();
     assert!(line.len() + 128 < LINE_LIMIT, "{}", line.len());
+}
+
+#[test]
+fn what_is_done_on_a_page_has_its_shapes() {
+    struct Nothing;
+    impl BrowserSource for Nothing {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            Vec::new()
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            Vec::new()
+        }
+    }
+    let views = vec![BrowserView::new("All", Vec::new())];
+    let rows = vec![
+        BrowserRow::new("Runs", BrowserCell::default(), vec![0]).with_kind(BrowserRowKind::Label),
+        BrowserRow::new("make", BrowserCell::default(), vec![0])
+            .with_id("make".into())
+            .with_follow(true)
+            .with_actions(vec![PageAction::new(
+                "change",
+                Some(PageKey::Enter),
+                "Change",
+            )])
+            .with_sheets(vec![Sheet::Whole]),
+    ];
+    let browser = Browser::new(views, Vec::new(), rows)
+        .with_empty(vec![PagePart::note("No rule yet")])
+        .with_actions(vec![
+            PageAction::new("add", Some(PageKey::Letter('a')), "Add"),
+            PageAction::new("save", Some(PageKey::Ctrl('S')), "Save"),
+            PageAction::new("export", None, "Export"),
+        ]);
+    let page = Page::browser("Rules", browser, Nothing);
+    let content = json!({"type": "browser", "browser": {
+        "views": [{"name": "All"}],
+        "rows": [
+            {"kind": "label", "text": "Runs", "mark": {"tone": "faint"}, "views": [0], "sheets": ["details"]},
+            {
+                "kind": "item", "text": "make", "mark": {"tone": "faint"}, "views": [0],
+                "sheets": ["whole"], "id": "make", "follow": true,
+                "actions": [{"id": "change", "key": "enter", "label": "Change"}],
+            },
+        ],
+        "start": 0,
+        "empty": [{"type": "note", "text": "No rule yet"}],
+        "actions": [
+            {"id": "add", "key": {"letter": "a"}, "label": "Add"},
+            {"id": "save", "key": {"ctrl": "S"}, "label": "Save"},
+            {"id": "export", "label": "Export"},
+        ],
+    }});
+    called(
+        &ShowPage::new(4, &page).with_open(true),
+        "ui.page",
+        json!({"page_id": 4, "title": "Rules", "content": content.clone(), "open": true}),
+    );
+    assert_eq!(ChangePage::METHOD, "ui.page.show");
+    shaped(
+        &ChangePage::new(4, &page),
+        json!({"page_id": 4, "title": "Rules", "content": content}),
+    );
+    shaped(&ChangePage::close(4), json!({"page_id": 4}));
+    assert_eq!(SayOnPage::METHOD, "ui.page.say");
+    shaped(
+        &SayOnPage::new(4, "Saved"),
+        json!({"page_id": 4, "text": "Saved"}),
+    );
+
+    let act = PageAct::new("change", vec!["make".into()]);
+    assert_eq!(act.row(), Some("make"));
+    called(
+        &ActOnPage::new(4, act),
+        "page.act",
+        json!({"page_id": 4, "action": "change", "rows": ["make"]}),
+    );
+    let add = PageAct::new("add", Vec::new());
+    assert_eq!(add.row(), None);
+    shaped(
+        &ActOnPage::new(4, add),
+        json!({"page_id": 4, "action": "add"}),
+    );
+}
+
+#[test]
+fn a_question_on_a_page_has_its_shapes() {
+    let field = PageField::new("git").with_hint("npm test".into());
+    let choices = vec![
+        PageChoice::new("Ask me first").with_note("It waits".into()),
+        PageChoice::new("Run it"),
+    ];
+    let question = PageQuestion::new("Which command?")
+        .with_text(vec![PagePart::note("It covers more")])
+        .with_field(Some(field.clone().with_secret(true)))
+        .with_choices(choices)
+        .with_start(1)
+        .with_path(vec!["Rules".into(), "Add".into()])
+        .with_error(Some("Say which".into()))
+        .with_verb(Some("Next".into()));
+    called(
+        &AskOnPage::new(4, question),
+        "ui.page.ask",
+        json!({"page_id": 4, "question": {
+            "title": "Which command?",
+            "text": [{"type": "note", "text": "It covers more"}],
+            "field": {"text": "git", "hint": "npm test", "secret": true},
+            "choices": [{"label": "Ask me first", "note": "It waits"}, {"label": "Run it"}],
+            "start": 1,
+            "path": ["Rules", "Add"],
+            "error": "Say which",
+            "verb": "Next",
+        }}),
+    );
+
+    // What a text comes to is asked for, so only that there is something is sent.
+    let preview = PagePreview::new(|text| vec![PagePart::text(text)]);
+    assert_eq!(format!("{preview:?}"), "PagePreview");
+    assert_eq!(preview, preview.clone());
+    assert_ne!(preview, PagePreview::new(|text| vec![PagePart::text(text)]));
+    let previewed = PageQuestion::new("").with_field(Some(field.with_preview(Some(preview))));
+    let sent = serde_json::to_value(AskOnPage::new(4, previewed)).expect("it is written");
+    assert_eq!(
+        sent,
+        json!({
+            "page_id": 4,
+            "question": {"field": {"text": "git", "hint": "npm test"}, "start": 0},
+            "previews": true,
+        })
+    );
+    called(
+        &PreviewAnswer::new(4, "git push"),
+        "page.preview",
+        json!({"page_id": 4, "text": "git push"}),
+    );
+
+    shaped(&PageAnswered::new(None), json!({}));
+    shaped(
+        &PageAnswered::new(Some(PageAnswer::Chosen(1))),
+        json!({"answer": {"chosen": 1}}),
+    );
+    let typed = PageAnswer::Typed("sk-1".into());
+    assert!(!format!("{typed:?}").contains("sk-1"), "it may be a secret");
+    shaped(
+        &PageAnswered::new(Some(typed)),
+        json!({"answer": {"typed": "sk-1"}}),
+    );
 }
