@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-26
+
+- Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
+  agent only when it starts with that mention and names no other agent, and the main session handles the rest.
+  Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
+
 ## 2026-12-25
 
 - Drafted [GitHub references](tech/github.md) (`F95`, [ADR-0099](adr/0099-github-references-resolve-through-gh.md)). The owner approved a removable
