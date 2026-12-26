@@ -357,7 +357,7 @@ pub use spend::{
 #[cfg(feature = "plugin")]
 pub use spending::{
     SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage, SpendingReport,
-    SpendingSession, SpendingSource,
+    SpendingSession, SpendingSource, SpendingTotals,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

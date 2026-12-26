@@ -1,7 +1,7 @@
-use servo_agent_sdk::protocol::{CommittedPayload, TurnId, TurnReason};
+use servo_agent_sdk::protocol::{CommittedPayload, MsgId, TurnId, TurnReason};
 use servo_agent_sdk::{
     ChangeSet, ChangeStatus, ChangedFile, Presentation, Row, RowEntry, RowTemplate, Rows,
-    SpendingEntry, SpendingLimit, SpendingSession,
+    SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingReport, SpendingSession,
 };
 
 use super::*;
@@ -88,9 +88,9 @@ async fn a_part_of_the_cost_is_not_given_as_the_whole() {
     assert_eq!(surface.app.figures.cost_limit, Some(50));
     let mut unread = report(&[Some(3)]);
     unread.unreadable = vec![SessionId::new("agent")];
-    assert_eq!(spent(&unread), None);
+    assert_eq!(unread.totals().cost, None);
     assert_eq!(
-        spent(&report(&[Some(0)])),
+        report(&[Some(0)]).totals().cost,
         Some(0),
         "a price of zero is one"
     );

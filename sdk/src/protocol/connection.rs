@@ -40,7 +40,7 @@ use crate::session::{
     ApprovalReport, ConfigApplied, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport,
     StreamItem, TurnOutcome,
 };
-use crate::spending::SpendingReport;
+use crate::spending::{SpendingReport, SpendingTotals};
 use crate::warning::Warning;
 
 mod surface_env;
@@ -173,6 +173,7 @@ methods! {
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
         ReadSpending => "spending" -> Spent,
+        ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
@@ -1202,6 +1203,29 @@ impl Spent {
     #[must_use]
     pub fn new(report: Option<SpendingReport>) -> Self {
         Self { report }
+    }
+}
+
+/// Read the sums of what the session and everything below it spent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSpendingTotals {}
+
+/// The sums of what the session and everything below it spent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SpentTotals {
+    /// Absent when no plugin keeps count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totals: Option<SpendingTotals>,
+}
+
+impl SpentTotals {
+    #[must_use]
+    pub fn new(totals: Option<SpendingTotals>) -> Self {
+        Self { totals }
     }
 }
 

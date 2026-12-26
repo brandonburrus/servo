@@ -462,6 +462,8 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
   git did not give never reaches git.
 - `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
   A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
+  `spending_totals` and `spending.totals` give `SpendingTotals`, its sums alone (`cost`, `cost_limit`, and `messages`), which
+  stay small in a long session. The terminal asks for them after each reply.
   Money is in trillionths of a dollar, and `Pricing::spending_of` splits what a reply cost.
 - `Browser::view` is the view a page to look through opens on, which is how `/inspect cost` does.
 - `Palette::tint(role)` gives the fill of a changed line, and `Presentation::diff_tint` says whether to draw it.

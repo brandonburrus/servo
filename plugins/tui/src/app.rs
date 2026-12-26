@@ -22,7 +22,7 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity, TurnOutcome,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -172,7 +172,7 @@ pub(crate) struct TurnEnd {
 
 impl TurnEnd {
     /// Add up what its messages cost. Says whether that is new.
-    pub(super) fn costs(&mut self, costs: &HashMap<MsgId, u64>) -> bool {
+    pub(super) fn costs(&mut self, costs: &BTreeMap<MsgId, u64>) -> bool {
         let each = self.messages.iter().map(|message| costs.get(message));
         let cost = each
             .sum::<Option<u64>>()

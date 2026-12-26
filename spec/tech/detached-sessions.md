@@ -393,6 +393,7 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/storage` |
 | What changed in the files, for `/diff` | Host | `changes.views`, `changes`, and `changes.file` |
 | What the session and those below it spent, for `/cost` | Host | `spending` |
+| The sums of that, for the title line and the row that closes a turn | Host | `spending.totals` |
 | Leaving and ending | Host | `leave`, `stop` |
 | Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
 | Opening and listing sessions, and the trust question | Client | Nothing, or `ui.switch` |

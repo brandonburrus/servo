@@ -4,6 +4,8 @@
 //! through the session ([`SessionDriver::spending_report`](crate::SessionDriver::spending_report)).
 //! The source gives the facts, and each surface groups them its own way.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -232,6 +234,62 @@ pub struct SpendingReport {
     /// The sessions whose logs could not be read, so what they used is not in here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable: Vec<SessionId>,
+}
+
+impl SpendingReport {
+    /// The sums that a surface shows all the time.
+    #[must_use]
+    pub fn totals(&self) -> SpendingTotals {
+        let top = self.sessions.first().map(|session| &session.id);
+        let cost_limit = self
+            .limits
+            .iter()
+            .find(|limit| Some(&limit.session) == top && limit.kind == SpendingLimitKind::Cost)
+            .map(|limit| limit.limit);
+        let mut totals = SpendingTotals {
+            cost_limit,
+            ..SpendingTotals::default()
+        };
+        if self.entries.is_empty() || !self.unreadable.is_empty() {
+            return totals;
+        }
+        let mut whole = Some(0u64);
+        let mut messages: BTreeMap<&MsgId, Option<u64>> = BTreeMap::new();
+        for entry in &self.entries {
+            let more = entry.cost.as_ref().map(SpendingCost::total);
+            let add = |sum: Option<u64>| sum.zip(more).map(|(sum, more)| sum.saturating_add(more));
+            whole = add(whole);
+            if let Some(message) = &entry.message {
+                let cost = messages.entry(message).or_insert(Some(0));
+                *cost = add(*cost);
+            }
+        }
+        totals.cost = whole;
+        totals.messages = messages
+            .into_iter()
+            .filter_map(|(message, cost)| Some((message.clone(), cost?)))
+            .collect();
+        totals
+    }
+}
+
+/// The sums of a [`SpendingReport`], which stay small in a long session. Amounts are in
+/// trillionths of a US dollar.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SpendingTotals {
+    /// What the session and everything below it cost. Absent before the first request, with
+    /// a model that has no known price, and when a log could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<u64>,
+    /// The cost limit of the session itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_limit: Option<u64>,
+    /// What each message of the person's cost, with everything the agents did for it. One
+    /// whose cost is not known is left out, as all are when a log could not be read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub messages: BTreeMap<MsgId, u64>,
 }
 
 /// Something that keeps count of what sessions spend.

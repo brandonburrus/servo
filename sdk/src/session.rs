@@ -27,7 +27,7 @@ use crate::protocol::{
     QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
     StoppedBy, TurnId, TurnReason, UnsentInput,
 };
-use crate::spending::SpendingReport;
+use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
 
 use crate::warning::Warning;
@@ -879,6 +879,13 @@ pub trait SessionDriver: SessionOps {
     /// `None` when no plugin keeps count.
     async fn spending_report(&self) -> Result<Option<SpendingReport>> {
         Ok(None)
+    }
+
+    /// The sums of [`SessionDriver::spending_report`] alone, for what is shown all the time:
+    /// the report of a long session is large, and one in another process sends it over.
+    async fn spending_totals(&self) -> Result<Option<SpendingTotals>> {
+        let report = self.spending_report().await?;
+        Ok(report.map(|report| report.totals()))
     }
 
     /// How the file at index `file` of `set` differs, as it was when the set was made.

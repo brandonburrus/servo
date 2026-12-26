@@ -5,16 +5,11 @@
 //! files, so that is done only while the title line or the status line shows them, and never
 //! while a frame is drawn or a request waits.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::MsgId;
-use servo_agent_sdk::{
-    ChangeSet, ChangeView, RowValue, SessionHandle, SessionId, SpendingCost, SpendingLimitKind,
-    SpendingReport,
-};
+use servo_agent_sdk::{ChangeSet, ChangeView, RowValue, SessionHandle, SessionId, SpendingTotals};
 
 use crate::app::App;
 use crate::readout::wants;
@@ -73,7 +68,7 @@ pub(crate) struct Beats {
 #[derive(Default)]
 pub(crate) struct Watch {
     session: Option<SessionId>,
-    cost: Asked<Spent>,
+    cost: Asked<SpendingTotals>,
     lines: Asked<Option<Lines>>,
 }
 
@@ -120,28 +115,9 @@ impl<T> Asked<T> {
     }
 }
 
-/// What a report says of costs.
-#[derive(Debug, Default)]
-pub(crate) struct Spent {
-    total: Option<u64>,
-    limit: Option<u64>,
-    /// By the message that the work was for, those with a known price alone.
-    messages: HashMap<MsgId, u64>,
-}
-
-impl Spent {
-    fn of(report: &SpendingReport) -> Self {
-        Self {
-            total: spent(report),
-            limit: limit(report),
-            messages: by_message(report),
-        }
-    }
-}
-
 /// A figure that arrived.
 pub(crate) enum News {
-    Cost(Spent),
+    Cost(SpendingTotals),
     Lines(Option<Lines>),
 }
 
@@ -166,10 +142,8 @@ impl Watch {
                     tokio::time::sleep(AGAIN).await;
                 }
                 // With no answer there is nothing to show, and the next reply asks again.
-                match session.spending_report().await {
-                    Ok(Some(report)) => Spent::of(&report),
-                    _ => Spent::default(),
-                }
+                let totals = session.spending_totals().await;
+                totals.ok().flatten().unwrap_or_default()
             }));
         }
         let shown = [
@@ -199,51 +173,12 @@ pub(crate) fn heard(app: &mut App, news: News) -> bool {
     let mut turns = false;
     match news {
         News::Cost(spent) => {
-            (figures.cost, figures.cost_limit) = (spent.total, spent.limit);
+            (figures.cost, figures.cost_limit) = (spent.cost, spent.cost_limit);
             turns = app.turns_cost(spent.messages);
         }
         News::Lines(lines) => figures.lines = lines,
     }
     std::mem::replace(&mut app.figures, figures) != figures || turns
-}
-
-fn spent(report: &SpendingReport) -> Option<u64> {
-    if report.entries.is_empty() || !report.unreadable.is_empty() {
-        return None;
-    }
-    let mut total = SpendingCost::default();
-    for entry in &report.entries {
-        total.add(entry.cost.as_ref()?);
-    }
-    Some(total.total())
-}
-
-/// What each message cost, with everything the agents did for it. One that a model without a
-/// known price worked on is left out, and so are all when a log could not be read.
-fn by_message(report: &SpendingReport) -> HashMap<MsgId, u64> {
-    let mut costs: HashMap<&MsgId, Option<u64>> = HashMap::new();
-    if report.unreadable.is_empty() {
-        for entry in &report.entries {
-            let Some(message) = &entry.message else {
-                continue;
-            };
-            let cost = costs.entry(message).or_insert(Some(0));
-            let more = entry.cost.as_ref().map(SpendingCost::total);
-            *cost = cost.zip(more).map(|(cost, more)| cost.saturating_add(more));
-        }
-    }
-    costs
-        .into_iter()
-        .filter_map(|(message, cost)| Some((message.clone(), cost?)))
-        .collect()
-}
-
-fn limit(report: &SpendingReport) -> Option<u64> {
-    let top = report.sessions.first()?;
-    let mut limits = report.limits.iter();
-    limits
-        .find(|limit| limit.session == top.id && limit.kind == SpendingLimitKind::Cost)
-        .map(|limit| limit.limit)
 }
 
 async fn changed(session: &dyn SessionHandle) -> Option<Lines> {

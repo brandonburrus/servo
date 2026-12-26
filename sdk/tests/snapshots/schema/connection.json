@@ -8350,6 +8350,10 @@
       "description": "Read what the session and everything below it spent.",
       "type": "object"
     },
+    "ReadSpendingTotals": {
+      "description": "Read the sums of what the session and everything below it spent.",
+      "type": "object"
+    },
     "ReapOutcome": {
       "description": "What opening a session did with a process group a dead process left behind.",
       "oneOf": [
@@ -9797,6 +9801,39 @@
       ],
       "type": "object"
     },
+    "SpendingTotals": {
+      "description": "The sums of a [`SpendingReport`], which stay small in a long session. Amounts are in\ntrillionths of a US dollar.",
+      "properties": {
+        "cost": {
+          "description": "What the session and everything below it cost. Absent before the first request, with\na model that has no known price, and when a log could not be read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_limit": {
+          "description": "The cost limit of the session itself.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "What each message of the person's cost, with everything the agents did for it. One\nwhose cost is not known is left out, as all are when a log could not be read.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "Spent": {
       "description": "What the session and everything below it spent.",
       "properties": {
@@ -9804,6 +9841,23 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SpendingReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no plugin keeps count."
+        }
+      },
+      "type": "object"
+    },
+    "SpentTotals": {
+      "description": "The sums of what the session and everything below it spent.",
+      "properties": {
+        "totals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpendingTotals"
             },
             {
               "type": "null"
@@ -11088,6 +11142,14 @@
       },
       "reply": {
         "$ref": "#/$defs/Spent"
+      }
+    },
+    "spending.totals": {
+      "params": {
+        "$ref": "#/$defs/ReadSpendingTotals"
+      },
+      "reply": {
+        "$ref": "#/$defs/SpentTotals"
       }
     },
     "state": {

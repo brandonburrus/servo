@@ -1239,6 +1239,10 @@
             },
             "type": "object"
           },
+          "display_name": {
+            "description": "What Servo calls the provider where a person reads it. Commands, flags, and this file keep its name here. Default: The provider's own name, when Servo knows it.",
+            "type": "string"
+          },
           "extra_body": {
             "default": {},
             "description": "Merged into every request body.",
@@ -1368,6 +1372,10 @@
                 },
                 "default_reasoning_effort": {
                   "description": "The reasoning level asked for unless a session picks one.",
+                  "type": "string"
+                },
+                "display_name": {
+                  "description": "What Servo calls the model where a person reads it, such as the status line. Default: The model's own name, when Servo knows it, else its ID.",
                   "type": "string"
                 },
                 "flag_above": {
@@ -1790,6 +1798,366 @@
           ],
           "type": "string"
         },
+        "components": {
+          "additionalProperties": false,
+          "description": "What the title line and the status line show. A project may arrange values, and only user config may name a program.",
+          "properties": {
+            "statusline": {
+              "additionalProperties": false,
+              "description": "The last row of the terminal.",
+              "properties": {
+                "args": {
+                  "description": "The arguments of that program.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "center": {
+                  "default": [],
+                  "description": "Templates in the middle, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "command": {
+                  "description": "The absolute path of a program that prints the whole line, in place of the three lists.",
+                  "type": "string"
+                },
+                "every_s": {
+                  "description": "Run it again after this many seconds though nothing it reads has changed, 1 to 3600.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "left": {
+                  "default": [
+                    "{vim}",
+                    "{model}",
+                    "{effort}"
+                  ],
+                  "description": "Templates at the left edge, such as `\"{model}\"`, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "refresh_s": {
+                  "description": "The fewest seconds between two runs, 1 to 3600. 5 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "right": {
+                  "default": [
+                    "{hints}"
+                  ],
+                  "description": "Templates at the right edge, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "timeout_s": {
+                  "description": "The seconds after which a run is stopped, 1 to 30. 2 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "titleline": {
+              "additionalProperties": false,
+              "description": "The first row of the terminal.",
+              "properties": {
+                "args": {
+                  "description": "The arguments of that program.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "center": {
+                  "default": [],
+                  "description": "Templates in the middle, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "command": {
+                  "description": "The absolute path of a program that prints the whole line, in place of the three lists.",
+                  "type": "string"
+                },
+                "every_s": {
+                  "description": "Run it again after this many seconds though nothing it reads has changed, 1 to 3600.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "left": {
+                  "default": [
+                    "{cwd} {branch}"
+                  ],
+                  "description": "Templates at the left edge, such as `\"{model}\"`, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "refresh_s": {
+                  "description": "The fewest seconds between two runs, 1 to 3600. 5 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "right": {
+                  "default": [
+                    "{context.percent} context",
+                    "{cost}"
+                  ],
+                  "description": "Templates at the right edge, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "timeout_s": {
+                  "description": "The seconds after which a run is stopped, 1 to 30. 2 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
         "diff_tint": {
           "default": true,
           "description": "Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens.",
@@ -1814,6 +2182,28 @@
           "description": "Seconds a hook may run before it is disabled for the session.",
           "minimum": 0,
           "type": "integer"
+        },
+        "max_completions": {
+          "default": 8,
+          "description": "The most options the list over the prompt shows at once while you type a command, a skill, or a file, up to 32. The rest scroll. `0` turns the list off.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_width": {
+          "anyOf": [
+            {
+              "minimum": 60,
+              "type": "integer"
+            },
+            {
+              "enum": [
+                "full"
+              ],
+              "type": "string"
+            }
+          ],
+          "default": 120,
+          "description": "The most columns the conversation takes, 60 or more. In a wider terminal it sits in the middle. `\"full\"` takes the whole width. A screen that a command opens, such as `/diff`, always takes the whole width."
         },
         "notifications": {
           "additionalProperties": false,
@@ -1881,6 +2271,20 @@
             "queue"
           ],
           "type": "string"
+        },
+        "thinking_verbosity": {
+          "default": "line",
+          "description": "How much of a thought shows while the model has it. `line` keeps to one row and shows the start of the thought's newest line; `block` shows the thought as it arrives, in at most half the height of the terminal.",
+          "enum": [
+            "line",
+            "block"
+          ],
+          "type": "string"
+        },
+        "tips": {
+          "default": true,
+          "description": "Whether a new session shows a tip above the prompt until the first message.",
+          "type": "boolean"
         },
         "transcript_verbosity": {
           "default": "condensed",

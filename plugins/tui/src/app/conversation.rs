@@ -86,7 +86,7 @@ pub(crate) struct Conversation {
     /// The messages of the turn that runs, or of the next one.
     pub(super) heard: Vec<MsgId>,
     /// What each message cost, as last told.
-    pub(super) costs: HashMap<MsgId, u64>,
+    pub(super) costs: BTreeMap<MsgId, u64>,
     pub(crate) thinking: Option<Instant>,
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
@@ -242,7 +242,7 @@ impl Conversation {
             turn_began: None,
             beats: Default::default(),
             heard: Vec::new(),
-            costs: HashMap::new(),
+            costs: BTreeMap::new(),
             thinking: None,
             turn_ms: None,
             background_jobs: 0,
@@ -1817,7 +1817,7 @@ impl Conversation {
 
     /// Say on the row that each turn ended on what it cost, now that the messages cost
     /// `costs`. Says whether one is new.
-    pub(crate) fn turns_cost(&mut self, costs: HashMap<MsgId, u64>) -> bool {
+    pub(crate) fn turns_cost(&mut self, costs: BTreeMap<MsgId, u64>) -> bool {
         if self.costs == costs {
             return false;
         }
