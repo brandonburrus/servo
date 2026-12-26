@@ -286,3 +286,105 @@ fn a_reply_without_any_provider_data_is_not_marked_for_its_producer() {
     memory.apply(&answered("r", blocks));
     assert!(marks(&memory, request(&messages), &to).is_empty());
 }
+
+/// Chat Completions echoes by the shape its dialect declares, and a thought from
+/// another API needs one declared.
+#[test]
+fn chat_completions_sent_thinking_follows_its_declared_echo() {
+    use servo_agent_sdk::{Dialect, ReasoningEcho, ReasoningField};
+    let to = Recipient {
+        api: "chat_completions",
+        ..TO
+    };
+    let memory = ThinkingMemory::default();
+    let sends = |message: Message, echo| {
+        let mut request = request(&[Message::user("go"), message]);
+        request.dialect = Dialect::default().with_reasoning_echo(echo);
+        !memory
+            .sent_thinking(&request, &to)
+            .expect("a request is json")
+            .is_empty()
+    };
+    let reply = |field, text: Option<&str>| Message::Assistant {
+        blocks: text
+            .map(|text| vec![AssistantBlock::reasoning(text, None)])
+            .unwrap_or_default(),
+        reasoning_details: None,
+        reasoning_field: field,
+        name: None,
+    };
+    let texted = || reply(None, Some("thinking"));
+    for echo in [
+        ReasoningEcho::Undeclared,
+        ReasoningEcho::ReasoningContent,
+        ReasoningEcho::Reasoning,
+    ] {
+        assert!(sends(texted(), echo), "{echo:?}");
+    }
+    assert!(!sends(texted(), ReasoningEcho::ReasoningDetails));
+    assert!(!sends(texted(), ReasoningEcho::None));
+    let native = reply(Some(ReasoningField::Native), Some("thinking"));
+    assert!(!sends(native.clone(), ReasoningEcho::Undeclared));
+    assert!(sends(native, ReasoningEcho::ReasoningContent));
+    let detailed = Message::Assistant {
+        blocks: Vec::new(),
+        reasoning_details: Some(vec![json!({"type": "reasoning.text", "text": "hm"})]),
+        reasoning_field: None,
+        name: None,
+    };
+    assert!(sends(detailed.clone(), ReasoningEcho::ReasoningDetails));
+    assert!(!sends(detailed, ReasoningEcho::Undeclared));
+    let empty = Message::Assistant {
+        blocks: vec![AssistantBlock::reasoning("", None)],
+        reasoning_details: None,
+        reasoning_field: None,
+        name: None,
+    };
+    assert!(sends(empty.clone(), ReasoningEcho::Undeclared));
+    assert!(!sends(empty, ReasoningEcho::None));
+}
+
+/// A switch keeps thinking on `messages` within one provider entry, leaves it
+/// out across provider entries, and the first request checks again only when
+/// the preview kept all of it.
+#[test]
+fn a_switch_answers_what_it_leaves_out_and_what_it_waits_to_check() {
+    let (memory, messages) = remembered(&TO, &["a"]);
+    let req = || request(&messages);
+    let other_model = Recipient {
+        model: "another",
+        ..TO
+    };
+    let other_provider = Recipient {
+        provider: "work",
+        ..TO
+    };
+    let one = BTreeSet::from([hash_of(&reply("a")).expect("json")]);
+    assert_eq!(
+        memory
+            .switch(&req(), &TO, &req(), &other_model)
+            .expect("json"),
+        Switch::Pending(one.clone())
+    );
+    assert_eq!(
+        memory
+            .switch(&req(), &TO, &req(), &other_provider)
+            .expect("json"),
+        Switch::LeavesOut
+    );
+    assert_eq!(
+        memory.switch(&req(), &TO, &req(), &TO).expect("json"),
+        Switch::Pending(one.clone())
+    );
+    let empty = ThinkingMemory::default();
+    assert_eq!(
+        empty
+            .switch(&req(), &TO, &req(), &other_provider)
+            .expect("json"),
+        Switch::None
+    );
+    assert!(memory.keeps(&req(), &TO, &one).expect("json"));
+    let mut changed = req();
+    changed.system_prompt.push_str(" changed");
+    assert!(!memory.keeps(&changed, &TO, &one).expect("json"));
+}
