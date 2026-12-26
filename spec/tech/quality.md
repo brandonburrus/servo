@@ -31,6 +31,8 @@ What the build promises, how it is measured, and what happens when a component f
 | A piece of a reply, from the session to a client of its [connection](protocols.md#session-connection) | ≤2ms p95 | criterion bench `connection/piece` in `core/benches/connection.rs` |
 | Joining a 10,000-message session over its connection | ≤300ms p95 | criterion bench `connection/attach_10k_rows`, the same file |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench `sessions/1k_list` in `core/benches/sessions.rs` (`S178`) |
+| First result of `servo session search` in 1 GB of logs, files in memory | ≤300ms | criterion bench `sessions/1gb_search_first`, the same file |
+| All results of the same | ≤1s | criterion bench `sessions/1gb_search_all`, the same file |
 
 The cold start was measured on a quiet macOS machine against a release build in a 120x40 pty, as
 median / p95 in milliseconds:

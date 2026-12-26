@@ -359,6 +359,19 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
     }
 }
 
+/// What `servo session search` looks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SearchArgs {
+    pub(crate) text: String,
+    /// `--here`: only the sessions of this project.
+    pub(crate) here: bool,
+    /// `--since`: only what was said on this UTC day or later.
+    pub(crate) since: Option<Day>,
+    /// `--limit`: at most this many sessions.
+    pub(crate) limit: Option<usize>,
+    pub(crate) json: bool,
+}
+
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
@@ -382,6 +395,8 @@ pub(crate) enum SessionArgs {
         /// `--limit`: only this many of the newest.
         limit: Option<usize>,
     },
+    /// Find sessions by what was said in them.
+    Search(SearchArgs),
     /// Bring a stored session back in the terminal, as `servo --resume` does.
     Resume(TerminalArgs),
     /// End the running sessions that `ids` name, or with `all` every one.
@@ -762,6 +777,7 @@ pub(crate) enum HelpTopic {
     Run,
     Session,
     SessionLs,
+    SessionSearch,
     SessionResume,
     SessionStop,
     SessionSend,
@@ -2232,6 +2248,62 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     }))
 }
 
+/// `servo session search <text> [--here] [--since DATE] [--limit N] [--json]`.
+pub(crate) fn session_search(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut words: Vec<String> = Vec::new();
+    let (mut here, mut json) = (false, false);
+    let (mut since, mut limit) = (None, None);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionSearch)),
+            Long("here") => here = true,
+            Long("json") => json = true,
+            Long("limit") => session_limit(&mut limit, parser)?,
+            Long("since") => since_day(&mut since, parser)?,
+            Value(value) => words.push(value.into_string().map_err(|_| {
+                Fail::new(
+                    "what to search for has to be text",
+                    "see servo session search --help",
+                )
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let text = words.join(" ");
+    if text.trim().is_empty() {
+        return Err(Fail::new(
+            "session search needs the words to look for",
+            "such as servo session search token bucket",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Search(SearchArgs {
+        text,
+        here,
+        since,
+        limit,
+        json,
+    })))
+}
+
+/// Read the day after `--since`, which is given once.
+fn since_day(since: &mut Option<Day>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let text = parser.value()?.into_string().unwrap_or_default();
+    let day = Day::parse(&text).ok_or_else(|| {
+        Fail::new(
+            format!("--since {text} is not a date"),
+            "write it as YYYY-MM-DD, such as --since 2026-12-18",
+        )
+    })?;
+    if since.replace(day).is_some() {
+        return Err(Fail::new(
+            "--since was given twice",
+            "pass the one day to count from",
+        ));
+    }
+    Ok(())
+}
+
 /// Read the number after `--limit`, which is given once.
 fn session_limit(limit: &mut Option<usize>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
     const HINT: &str = "pass how many sessions to list, such as --limit 10";
@@ -3034,21 +3106,7 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     ));
                 }
             }
-            Long("since") => {
-                let text = parser.value()?.into_string().unwrap_or_default();
-                let day = Day::parse(&text).ok_or_else(|| {
-                    Fail::new(
-                        format!("--since {text} is not a date"),
-                        "write it as YYYY-MM-DD, such as --since 2026-12-18",
-                    )
-                })?;
-                if args.since.replace(day).is_some() {
-                    return Err(Fail::new(
-                        "--since was given twice",
-                        "pass the one day to count from",
-                    ));
-                }
-            }
+            Long("since") => since_day(&mut args.since, parser)?,
             Value(_) => {
                 return Err(Fail::new(
                     "usage takes no arguments",
@@ -3773,6 +3831,7 @@ is no terminal.
 
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)
+  search <text>      Find sessions of every project by what was said in them
   resume [session]   Open a session in the terminal, running or stored
   stop <id>...       End running sessions
   send <id> <message|->
@@ -3800,6 +3859,29 @@ Options:
   --running    List only the sessions that are running, from every directory
   --limit N    List only the N newest of them
   --json       Print one JSON object per session
+";
+
+pub(crate) const SESSION_SEARCH_HELP: &str = "\
+Usage: servo session search <text> [options]
+
+Find sessions by their titles, what you typed, what the model replied, and the
+commands that ran. Sessions of this repository come first, then those last used.
+Output of commands, thinking, and the contents of files are not searched.
+
+Arguments:
+  <text>          The words to look for, in any order and in any case. All of them
+                  have to be in one message. Quotes keep words together, so quote
+                  them for your shell too: '\"token bucket\" refill'
+
+Options:
+  --here          Search only the sessions of this repository and its worktrees, or
+                  of this directory outside Git
+  --since <date>  Search only what was said on this UTC day or later, written
+                  YYYY-MM-DD
+  --limit N       Find at most N sessions (default: 50)
+  --json          Print one JSON object for each matching line
+
+Shows the newest three matching lines of each session. Exits 0 when nothing matches.
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\

@@ -160,6 +160,19 @@ afterwards. See
 [Run without keeping a session](/reference/commands/run/#run-without-keeping-a-session)
 for what happens to worktrees and to a run that is killed.
 
+## Find a session by what was said
+
+When you remember a few words but not the session, search for them:
+
+```sh
+servo session search token bucket
+```
+
+This looks through the titles, your messages, the replies, and the commands of every project.
+Each session is shown with the lines that match and its ID, which `servo -r` opens. Add `--here`
+to stay in this project, or `--since 2026-12-01` to leave out what is older. The
+[reference](/reference/commands/session/#servo-session-search-text-options) has the rest.
+
 ## List and name sessions
 
 List sessions for the project you are in, or for every directory:

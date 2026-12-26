@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
+  Searching in `/sessions` waits for the owner's review of a mock.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
