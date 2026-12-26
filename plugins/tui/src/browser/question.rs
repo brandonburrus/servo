@@ -13,11 +13,11 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{PageAct, PageAnswer, PageChoice, PagePart, PagePreview, PageQuestion};
+use servo_agent_sdk::{PageAct, PageAnswer, PageChoice, PagePreview, PageQuestion};
 use tokio::sync::oneshot;
 
 use super::Ask;
-use super::lay::{self, Layout, Way};
+use super::lay::{Layout, Read, Way};
 use crate::app::Standing;
 use crate::keymap::{By, Context, Keymap};
 use crate::list::{self, GAP, cells, fit};
@@ -57,7 +57,7 @@ struct Typed {
     secret: bool,
     preview: Option<PagePreview>,
     /// What the preview said last, and whether it is being asked now.
-    says: Vec<PagePart>,
+    says: Read,
     said_of: Option<String>,
     asking: bool,
 }
@@ -99,7 +99,7 @@ impl Typed {
 
 pub(crate) struct Question {
     title: String,
-    text: Vec<PagePart>,
+    text: Read,
     field: Option<Typed>,
     choices: Vec<PageChoice>,
     path: Vec<String>,
@@ -149,7 +149,7 @@ impl Question {
                 hint: one_line(&field.hint),
                 secret: field.secret,
                 preview: field.preview,
-                says: Vec::new(),
+                says: Read::default(),
                 said_of: None,
                 asking: false,
             }
@@ -164,7 +164,7 @@ impl Question {
         let last = choices.len().checked_sub(1);
         Self {
             title: one_line(&question.title),
-            text: question.text.into_iter().map(lay::spelled).collect(),
+            text: Read::of(question.text),
             on: match field {
                 Some(_) => None,
                 None => last.map(|last| question.start.min(last)),
@@ -208,10 +208,10 @@ impl Question {
     }
 
     /// `text` comes to `says`.
-    pub(crate) fn previewed(&mut self, text: String, says: Vec<PagePart>) -> Vec<Ask> {
+    pub(crate) fn previewed(&mut self, text: String, says: Read) -> Vec<Ask> {
         if let Some(field) = &mut self.field {
             field.asking = false;
-            field.says = says.into_iter().map(lay::spelled).collect();
+            field.says = says;
             field.said_of = Some(text);
         }
         self.wants()
@@ -397,15 +397,16 @@ impl Question {
     fn lines(&self, width: usize, palette: &Palette) -> Drawn {
         let mut drawn = Drawn::default();
         let ink = |role: Role| palette.style(role);
-        let laid = |parts: &[PagePart]| -> Vec<Vec<Span<'static>>> {
+        let laid = |read: &Read| -> Vec<Vec<Span<'static>>> {
             let way = Way {
                 width,
                 all: false,
                 turned: &Default::default(),
                 lines: false,
                 chrome: Chrome::new(palette),
+                read,
             };
-            let mut lines: Vec<_> = Layout::of(parts, &way)
+            let mut lines: Vec<_> = Layout::of(&way)
                 .lines
                 .into_iter()
                 .map(|strip| {

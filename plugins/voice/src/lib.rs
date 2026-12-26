@@ -77,12 +77,8 @@ struct VoicePlugin;
 #[async_trait::async_trait]
 impl Plugin for VoicePlugin {
     fn manifest(&self) -> Manifest {
-        Manifest::new(
-            ID,
-            env!("CARGO_PKG_VERSION"),
-            "Voice input: speech becomes editable text in the prompt field, on this machine",
-        )
-        .with_narrow(&NARROW)
+        Manifest::new(ID, env!("CARGO_PKG_VERSION"), "Lets you speak a message.")
+            .with_narrow(&NARROW)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

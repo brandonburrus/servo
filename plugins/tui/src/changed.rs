@@ -1,4 +1,5 @@
-//! The lines of one changed file, made ready to draw.
+//! The lines of one changed file, made ready to draw. `/diff` shows them, and so does a
+//! page that a command opens.
 //!
 //! Made once when the file arrives, off the thread that draws: a long file takes longer
 //! to color than a frame has.
@@ -8,11 +9,13 @@ use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 
 use servo_agent_sdk::palette::Code;
-use servo_agent_sdk::{ChangedFile, FileDiff, Hunk, LineSide, is_invisible};
+use servo_agent_sdk::{FileDiff, Hunk, LineSide, is_invisible};
 use unicode_width::UnicodeWidthChar;
 
 use crate::highlight::Highlighter;
 use crate::markdown::syntaxes;
+
+pub(crate) mod draw;
 
 /// What a tab becomes: a terminal's own tab stop would count from the edge of the
 /// screen and not from where the line starts.
@@ -28,13 +31,13 @@ const SHARED: f64 = 0.35;
 /// A changed file as it is drawn.
 #[derive(Debug)]
 pub(crate) struct Body {
-    pub(super) shown: Shown,
+    pub(crate) shown: Shown,
     /// Its name and its changed lines in lower case, for what is looked for.
-    pub(super) searched: String,
+    pub(crate) searched: String,
 }
 
 #[derive(Debug)]
-pub(super) enum Shown {
+pub(crate) enum Shown {
     Lines(Lines),
     Binary,
     Filtered,
@@ -45,18 +48,18 @@ pub(super) enum Shown {
 
 /// The rows of a file with lines.
 #[derive(Debug)]
-pub(super) struct Lines {
-    pub(super) rows: Vec<Row>,
+pub(crate) struct Lines {
+    pub(crate) rows: Vec<Row>,
     /// The first row of each change.
-    pub(super) changes: Vec<usize>,
+    pub(crate) changes: Vec<usize>,
     /// The cells that the longest line number takes.
-    pub(super) digits: usize,
+    pub(crate) digits: usize,
     /// Where each row starts at a width, for the last width it was asked for.
     starts: Mutex<(usize, Vec<usize>)>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Row {
+pub(crate) enum Row {
     /// Lines that did not change are left out here. It has the line the next ones are
     /// under, when there is one.
     Gap(String),
@@ -64,29 +67,30 @@ pub(super) enum Row {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Line {
-    pub(super) side: LineSide,
+pub(crate) struct Line {
+    pub(crate) side: LineSide,
     /// In the older file for a line that is gone, and in the newer one for any other.
-    pub(super) number: u64,
+    pub(crate) number: u64,
     /// Which change it belongs to, counted from zero. None for one that did not change.
-    pub(super) change: Option<usize>,
-    pub(super) runs: Vec<Run>,
+    pub(crate) change: Option<usize>,
+    pub(crate) runs: Vec<Run>,
     /// Whether the file ends here without a line break.
-    pub(super) unended: bool,
+    pub(crate) unended: bool,
 }
 
 /// Characters next to each other that are drawn alike.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Run {
-    pub(super) text: String,
-    pub(super) code: Option<Code>,
+pub(crate) struct Run {
+    pub(crate) text: String,
+    pub(crate) code: Option<Code>,
     /// Whether this is the part that makes the line differ from the one it replaced.
-    pub(super) marked: bool,
+    pub(crate) marked: bool,
 }
 
 impl Body {
-    pub(super) fn of(file: &ChangedFile, diff: FileDiff) -> Self {
-        let mut searched = file.path.to_lowercase();
+    /// The file at `path`, which differs by `diff`.
+    pub(crate) fn of(path: &str, diff: FileDiff) -> Self {
+        let mut searched = path.to_lowercase();
         let shown = match diff {
             FileDiff::Hunks { hunks } => {
                 for line in hunks.iter().flat_map(|hunk| &hunk.lines) {
@@ -95,7 +99,7 @@ impl Body {
                         searched.push_str(&line.text.to_lowercase());
                     }
                 }
-                Shown::Lines(Lines::of(&file.path, &hunks))
+                Shown::Lines(Lines::of(path, &hunks))
             }
             FileDiff::Binary => Shown::Binary,
             FileDiff::Filtered => Shown::Filtered,
@@ -105,7 +109,7 @@ impl Body {
         Self { shown, searched }
     }
 
-    pub(super) fn lines(&self) -> Option<&Lines> {
+    pub(crate) fn lines(&self) -> Option<&Lines> {
         match &self.shown {
             Shown::Lines(lines) if !lines.rows.is_empty() => Some(lines),
             _ => None,
@@ -114,6 +118,14 @@ impl Body {
 }
 
 impl Lines {
+    /// The first row that says `text`, which is in lower case.
+    pub(crate) fn saying(&self, text: &str) -> Option<usize> {
+        self.rows.iter().position(|row| match row {
+            Row::Gap(_) => false,
+            Row::Line(line) => line.text().to_lowercase().contains(text),
+        })
+    }
+
     fn of(path: &str, hunks: &[Hunk]) -> Self {
         let total: usize = hunks.iter().map(|hunk| hunk.lines.len()).sum();
         // A file that ends its lines the way Windows does would show it on every line.
@@ -178,7 +190,7 @@ impl Lines {
     }
 
     /// The rows that are lines.
-    pub(super) fn lines(&self) -> impl Iterator<Item = (usize, &Line)> {
+    pub(crate) fn lines(&self) -> impl Iterator<Item = (usize, &Line)> {
         self.rows
             .iter()
             .enumerate()
@@ -190,7 +202,7 @@ impl Lines {
 
     /// The number that the line at `row` has in the newer file. One that is gone from it has
     /// that of the line that follows.
-    pub(super) fn newer(&self, row: usize) -> Option<u64> {
+    pub(crate) fn newer(&self, row: usize) -> Option<u64> {
         let is_newer = |(_, line): &(usize, &Line)| line.side != LineSide::Before;
         let after = self.lines().skip_while(|(at, _)| *at < row).find(is_newer);
         let last = || self.lines().filter(is_newer).last();
@@ -198,7 +210,7 @@ impl Lines {
     }
 
     /// The first row at or after `row`, or else before it, that is a line.
-    pub(super) fn line_near(&self, row: usize) -> usize {
+    pub(crate) fn line_near(&self, row: usize) -> usize {
         let is_line = |row: &usize| matches!(self.rows.get(*row), Some(Row::Line(_)));
         (row..self.rows.len())
             .find(is_line)
@@ -208,13 +220,13 @@ impl Lines {
 
     /// The cells that a line's text has in `width`: the number, the sign, and a space
     /// after each stand in front of it.
-    pub(super) fn room(&self, width: usize) -> usize {
+    pub(crate) fn room(&self, width: usize) -> usize {
         width.saturating_sub(self.digits + 4).max(1)
     }
 
     /// Give `read` where each row starts when the text has `room` cells, with where the
     /// last one ends behind them.
-    pub(super) fn starts<T>(&self, room: usize, read: impl FnOnce(&[usize]) -> T) -> T {
+    pub(crate) fn starts<T>(&self, room: usize, read: impl FnOnce(&[usize]) -> T) -> T {
         let mut cache = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.0 != room || cache.1.is_empty() {
             let mut at = 0;
@@ -236,7 +248,7 @@ impl Lines {
 impl Line {
     /// The line in pieces of `room` cells. There is always one, which is empty for an
     /// empty line.
-    pub(super) fn wrapped(&self, room: usize) -> Vec<Vec<Run>> {
+    pub(crate) fn wrapped(&self, room: usize) -> Vec<Vec<Run>> {
         let mut pieces = vec![Vec::new()];
         let mut used = 0;
         for run in &self.runs {
@@ -305,7 +317,7 @@ fn colored(text: String, colors: Option<&mut Highlighter>) -> Vec<Run> {
 
 /// `text` with every character that a terminal would act on, or draw as nothing, spelled
 /// out in its place, so that what is read here is what the file has.
-pub(super) fn spelled(text: &str) -> String {
+pub(crate) fn spelled(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -372,7 +384,7 @@ fn differs(older: &str, newer: &str) -> Option<(Range<usize>, Range<usize>)> {
 }
 
 impl Line {
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.runs.iter().map(|run| run.text.as_str()).collect()
     }
 

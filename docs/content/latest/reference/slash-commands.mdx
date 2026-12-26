@@ -24,15 +24,15 @@ command available in your build, including commands added by plugins.
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/mcp [command]` | Open the page of MCP servers and what they offer, or run one of its typed forms (contributed by the `mcp` plugin) |
 | `/<server>:<prompt> [arguments]` | Send a message that an MCP server words, one command for each prompt it offers (contributed by the `mcp` plugin) |
-| `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/worktree [command]` | Look through the repository's git worktrees, go to the session in one, create one and switch to it, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
-| `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
+| `/undo` | Show what going back to before a change does to your files, restore them once you confirm, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/diff [view]` | Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and comment on how each one changed |
 | `/cost` | Show what the session and its agents have spent, by agent, by message, or by model, and how much of each limit is used |
 | `/btw [question]` | Ask the model a side question about the conversation, answered in a sidebar that leaves no trace, or open the last one again (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/voice` | Speak into the prompt field, or stop (from the [voice plugin](/reference/built-in-plugins/voice/)) |
 | `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
-| `/jobs [list [--only agents\|commands]\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/jobs [list\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | Look through this session's background jobs and their logs, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
 | `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
 | `/permissions [command]` | Look through and change what decides a command before it runs (`ls` or `list`, the default), set the mode with `all`, `auto`, or `manual`, or take back an answer with `forget` |
@@ -106,12 +106,11 @@ commits `session.reloaded`.
 session they open loaded, so a plugin turned off or on since the previous
 session was opened is off or on there.
 
-`/plugin` lists installed plugins and turns them on or off in your user config
-with the same validation and refusals as
-[`servo plugin`](/reference/commands/plugin/). A change to a plugin's own
-contributions applies after `/reload`; a plugin that owns a frontend takes
-effect in the next session. `/reload` does not rebuild changes that require a
-new surface.
+`/plugin` opens a page of the plugins and turns them on or off in your user
+config, with the same validation and refusals as
+[`servo plugin`](/reference/commands/plugin/). A change applies at once, or when
+the running turn ends, so it needs no `/reload`. A plugin that owns a frontend
+takes effect in the next session, because neither replaces the surface.
 
 ## Command pages
 

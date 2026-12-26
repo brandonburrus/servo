@@ -1,40 +1,71 @@
 ---
 title: /plugin
-description: "List installed plugins, or enable or disable one from the terminal surface."
+description: "See what each plugin does, and turn plugins on and off, without leaving the session."
 order: 37
 ---
 
-`/plugin` exposes the same listing and enable/disable operations as
-[`servo plugin`](/reference/commands/plugin/) inside a session.
+`/plugin` opens a page with every plugin Servo has, so you can see what each one
+gives you and turn off what you don't want.
 
 ```text
 /plugin
 /plugin ls
-/plugin list
 /plugin enable <name>
 /plugin disable <name>
 ```
 
-With no argument, `ls`, or `list`, it prints a table of installed plugins with
-their state, every contribution kind (including prompt adornments), and when a
-change would apply. `enable` and `disable` update `<name>.disabled` in user
-config with the same surgical JSONC writer, candidate validation, and refusals
-as the CLI.
+Plugins that are on come first, marked `✓`. Plugins that are off are at the
+bottom, marked `–`. The details of the selected plugin are beside the list, or
+behind `Enter` when the terminal is narrower than 110 columns.
 
-The running session supplies the active frontend, selected provider `api`,
-executor id, and any provider key read from the secret store, so the refusal
-names what the session depends on. These are what the session started with or
-last reloaded: editing the config releases none of them until `/reload`.
+| Detail | What it says |
+|---|---|
+| State | `on` or `off`. |
+| From | Where the plugin comes from. All of them are built into Servo today. |
+| For you | The slash commands it adds. |
+| For the model | The commands it gives the model. |
+| Settings | The keys it reads from your config. |
 
-The candidate is checked against the project config of the directory the session
-runs in, which after `/sessions` need not be where Servo was started.
+`/` searches. It also finds a plugin by the commands it adds, so `/` and then
+`undo` finds `checkpoints`.
 
-A plugin without a frontend applies to the running session after `/reload`. A
-plugin that owns a frontend takes effect in the next session; `/reload` rebuilds
-the rest of the plugin set without replacing the active surface.
+## Turn a plugin on or off
+
+`Enter` turns the selected plugin on, or asks before it turns one off. The
+question says what you lose, such as the commands that go away. Your settings for
+the plugin are kept for when you turn it on again.
+
+The change is saved as `<name>.disabled` in your user config, and this session
+uses it at once. If a turn is running, it applies when that turn ends. A plugin
+that supplies the interface itself, such as `tui`, changes in your next session.
+
+Some plugins can't be turned off, and their details say why:
+
+- Servo does not start without it.
+- You are looking at it, as with `tui`.
+- It reaches the model this session uses.
+- This session runs its commands through it, as with `sandbox` on macOS.
+- It holds the key of the provider this session uses, as with `secrets`.
+
+If you turn off `commands`, you lose `/plugin` with it. Run
+`servo plugin enable commands` in a shell to get it back.
+
+## Change its settings
+
+`s` opens the settings of the selected plugin, on the same page
+[`/config`](/reference/slash-commands/config/) uses. `Esc` brings you back to the
+plugin.
+
+## Without the page
+
+`/plugin enable <name>` and `/plugin disable <name>` make the same change
+directly, without asking first, and say what they did. `/plugin ls` prints the
+plugins as a table. For a table with every hook, prompt, and other contribution,
+run [`servo plugin ls`](/reference/commands/plugin/) in a shell.
 
 ## See also
 
 - [Slash commands](/reference/slash-commands/)
 - [servo plugin](/reference/commands/plugin/)
 - [Plugins](/docs/customize/plugins/)
+- [Keys on a page](/reference/configuration/keybinds/#page)

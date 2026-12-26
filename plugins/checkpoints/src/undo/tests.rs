@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
-use crate::testing::{Project, Shape, Surface};
+use crate::testing::{Does, Project, Shape, Surface};
 
 async fn run(project: &Project, surface: &Surface, args: &str) {
     let handle: Arc<dyn SessionHandle> = project.handle.clone();
@@ -34,45 +34,6 @@ fn an_age_is_the_largest_whole_unit() {
     assert_eq!(age(now, now - 86_399), "23h ago");
     assert_eq!(age(now, now - 86_400), "1d ago");
     assert_eq!(age(now, now + 500), "0s ago", "a clock that ran backwards");
-}
-
-#[tokio::test]
-async fn the_picker_names_each_change_with_its_size_prompt_and_age() {
-    let project = after_one_edit().await;
-    let surface = Surface::choosing(None);
-    run(&project, &surface, "").await;
-
-    let offered = surface.offered.lock().unwrap();
-    assert_eq!(offered.len(), 1);
-    assert_eq!(offered[0].label, "Edit the readme");
-    assert_eq!(
-        offered[0].detail.as_deref(),
-        Some("2 files \u{b7} \"fix the readme\"")
-    );
-    assert!(
-        offered[0]
-            .trailing
-            .as_deref()
-            .is_some_and(|age| age.ends_with("s ago")),
-        "{:?}",
-        offered[0].trailing
-    );
-}
-
-#[tokio::test]
-async fn one_file_and_no_prompt_read_plainly() {
-    let row = Row {
-        seq: 1,
-        label: "x".to_owned(),
-        kind: crate::shadow::Kind::Call,
-        call: None,
-        prompt: None,
-        files: 1,
-        at: 0,
-        before: String::new(),
-        after: String::new(),
-    };
-    assert_eq!(item(&row, 0).detail.as_deref(), Some("1 file"));
 }
 
 #[tokio::test]
@@ -115,16 +76,14 @@ async fn an_undo_can_itself_be_undone() {
     // Newest first: the undo is the top row, and picking it brings the changes back.
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
-    let offered: Vec<String> = surface
-        .offered
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|item| item.label.clone())
-        .collect();
     assert_eq!(
-        offered,
-        ["/undo to before Edit the readme", "Edit the readme"]
+        surface.pages()[0].1,
+        [
+            "Between your messages",
+            "/undo to before Edit the readme",
+            "\u{201c}fix the readme\u{201d}",
+            "Edit the readme"
+        ]
     );
     assert_eq!(project.read("README").as_deref(), Some("changed\n"));
     assert_eq!(project.read("new.txt").as_deref(), Some("made\n"));
@@ -164,7 +123,7 @@ async fn pressing_escape_changes_nothing() {
     let surface = Surface::choosing(None);
     run(&project, &surface, "").await;
     assert_eq!(project.read("README").as_deref(), Some("changed\n"));
-    assert!(surface.text().contains("Nothing was changed"));
+    assert_eq!(surface.text(), "", "the page was all it showed");
     assert_eq!(Notes::shared().take(&project.plugin_dir()), None, "no note");
 }
 
@@ -173,35 +132,92 @@ async fn a_picked_change_is_restored_only_after_a_second_answer() {
     let project = after_one_edit().await;
     // Keep, which is the row an Enter would take, and Esc.
     for answer in [Some(0), None] {
-        let surface = Surface::answering([Some(0), answer]);
-        run(&project, &surface, "").await;
+        for does in [vec![Does::Restore(0)], vec![Does::See(0), Does::Restore(1)]] {
+            let surface = Surface::doing(does, [answer]);
+            run(&project, &surface, "").await;
 
-        let asked = surface.asked.lock().unwrap();
-        let (title, rows) = asked.as_ref().expect("asked before restoring");
-        assert_eq!(title, "Restore the files to before this change?");
-        assert_eq!(rows[0].label, "Keep");
-        assert_eq!(rows[1].label, "Restore");
-        assert_eq!(
-            rows[1].detail.as_deref(),
-            Some("to just before: Edit the readme")
-        );
-        assert_eq!(project.read("README").as_deref(), Some("changed\n"));
-        assert!(surface.text().contains("Nothing was changed"));
-        assert_eq!(Notes::shared().take(&project.plugin_dir()), None, "no note");
+            let asked = surface.asked();
+            assert_eq!(asked.len(), 1, "asked before restoring");
+            assert_eq!(asked[0].title, "Restore the files to before this change?");
+            let choices: Vec<&str> = asked[0]
+                .choices
+                .iter()
+                .map(|choice| choice.label.as_str())
+                .collect();
+            assert_eq!(choices, ["Keep", "Restore"]);
+            assert_eq!(asked[0].start, 0);
+            assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+            assert_eq!(surface.text(), "");
+            assert_eq!(Notes::shared().take(&project.plugin_dir()), None, "no note");
+        }
     }
 }
 
+/// `Enter` is the key of most that can be taken back, so on a change it only looks.
 #[tokio::test]
-async fn a_pick_that_is_not_in_the_list_changes_nothing() {
+async fn the_files_of_a_change_are_a_page_of_their_own_that_can_restore_too() {
     let project = after_one_edit().await;
-    let surface = Surface::choosing(Some(7));
+    let surface = Surface::doing([Does::See(0), Does::Leave, Does::See(0)], []);
     run(&project, &surface, "").await;
-    assert_eq!(project.read("README").as_deref(), Some("changed\n"));
-    assert!(
-        surface.text().contains("not in the list"),
-        "{}",
-        surface.text()
+    let files = (
+        "Edit the readme".to_owned(),
+        vec!["README".to_owned(), "new.txt".to_owned()],
     );
+    let pages = surface.pages();
+    assert_eq!(pages[0].0, "Undo");
+    assert_eq!(pages[1..], [files.clone(), files]);
+    assert!(surface.asked().is_empty());
+    assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+
+    let surface = Surface::doing([Does::See(0), Does::Restore(1)], [Some(1)]);
+    run(&project, &surface, "").await;
+    assert_eq!(project.read("README").as_deref(), Some("hello\n"));
+    assert_eq!(
+        project.read("new.txt"),
+        None,
+        "every file, not the one it was at"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_starts_while_the_question_is_up_refuses_the_undo() {
+    let project = after_one_edit().await;
+    let handle = project.handle.clone();
+    let surface =
+        Surface::choosing(Some(0)).meanwhile(move || handle.busy.store(true, Ordering::SeqCst));
+    run(&project, &surface, "").await;
+    assert!(
+        surface.told().contains("running a turn"),
+        "{}",
+        surface.told()
+    );
+    assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+}
+
+/// The person agreed to what they were shown, and this is something else.
+#[tokio::test]
+async fn files_that_changed_while_the_question_was_up_are_shown_again() {
+    let project = after_one_edit().await;
+    let made = project.root.join("later.txt");
+    let surface = Surface::doing(
+        [Does::See(0), Does::Restore(0), Does::Restore(0)],
+        [Some(1), Some(1)],
+    )
+    .meanwhile(move || std::fs::write(made, "later\n").expect("written"));
+    run(&project, &surface, "").await;
+    assert!(
+        surface
+            .told()
+            .contains("Your files changed in the meantime"),
+        "{}",
+        surface.told()
+    );
+    let pages = surface.pages();
+    assert_eq!(pages.len(), 3, "the list, the files, and the list again");
+    assert_eq!(surface.asked().len(), 2);
+    // The second answer was to what is there now.
+    assert_eq!(project.read("README").as_deref(), Some("hello\n"));
+    assert_eq!(project.read("later.txt"), None);
 }
 
 #[tokio::test]
@@ -220,13 +236,14 @@ async fn an_undo_that_changes_no_file_says_so_and_leaves_the_model_no_note() {
     assert_eq!(Notes::shared().take(&project.plugin_dir()), None, "no note");
 }
 
-/// Whether `/undo <args>` says that it did its work, answering its lists with `picks`.
-async fn did_its_work<const N: usize>(
+/// Whether `/undo <args>` says that it did its work, restoring the change `at` and answering `answer`.
+async fn did_its_work(
     project: &Project,
     args: &str,
-    picks: [Option<usize>; N],
+    at: Option<usize>,
+    answer: Option<usize>,
 ) -> bool {
-    let surface = Surface::answering(picks);
+    let surface = Surface::doing(at.map(Does::Restore), [answer]);
     run(project, &surface, args).await;
     surface.done.into_inner()
 }
@@ -236,9 +253,9 @@ async fn did_its_work<const N: usize>(
 #[tokio::test]
 async fn files_that_are_as_they_were_before_the_change_are_work_done() {
     let project = after_one_edit().await;
-    assert!(did_its_work(&project, "", [Some(0), Some(1)]).await);
+    assert!(did_its_work(&project, "", Some(0), Some(1)).await);
     assert_eq!(project.read("README").as_deref(), Some("hello\n"));
-    assert!(did_its_work(&project, "", [Some(1), Some(1)]).await);
+    assert!(did_its_work(&project, "", Some(1), Some(1)).await);
     assert_eq!(project.read("README").as_deref(), Some("hello\n"));
 }
 
@@ -246,27 +263,27 @@ async fn files_that_are_as_they_were_before_the_change_are_work_done() {
 #[tokio::test]
 async fn files_that_were_not_put_back_are_not_work_done() {
     let project = after_one_edit().await;
-    assert!(!did_its_work(&project, "3", []).await, "arguments");
-    assert!(!did_its_work(&project, "", [None]).await, "nothing picked");
+    assert!(!did_its_work(&project, "3", None, None).await, "arguments");
     assert!(
-        !did_its_work(&project, "", [Some(7), Some(1)]).await,
+        !did_its_work(&project, "", None, None).await,
+        "nothing picked"
+    );
+    assert!(
+        !did_its_work(&project, "", Some(7), Some(1)).await,
         "no such row"
     );
-    assert!(
-        !did_its_work(&project, "", [Some(0), Some(0)]).await,
-        "kept"
-    );
-    assert!(!did_its_work(&project, "", [Some(0), None]).await, "kept");
+    assert!(!did_its_work(&project, "", Some(0), Some(0)).await, "kept");
+    assert!(!did_its_work(&project, "", Some(0), None).await, "kept");
     project.handle.busy.store(true, Ordering::SeqCst);
     assert!(
-        !did_its_work(&project, "", [Some(0), Some(1)]).await,
+        !did_its_work(&project, "", Some(0), Some(1)).await,
         "a turn runs"
     );
     assert_eq!(project.read("README").as_deref(), Some("changed\n"));
 
     let untouched = Project::new();
     assert!(
-        !did_its_work(&untouched, "", [Some(0), Some(1)]).await,
+        !did_its_work(&untouched, "", Some(0), Some(1)).await,
         "nothing to undo"
     );
 }
@@ -283,10 +300,7 @@ async fn a_running_turn_refuses_the_undo() {
         surface.text()
     );
     assert_eq!(project.read("README").as_deref(), Some("changed\n"));
-    assert!(
-        surface.offered.lock().unwrap().is_empty(),
-        "no picker was shown"
-    );
+    assert!(surface.pages().is_empty(), "no page was shown");
 }
 
 #[tokio::test]
@@ -304,10 +318,7 @@ async fn a_session_whose_checkpoint_hooks_are_off_refuses_the_undo_and_changes_n
     assert!(said.contains("Nothing was changed"), "{said}");
     assert_eq!(project.read("README").as_deref(), Some("changed\n"));
     assert_eq!(project.read("new.txt").as_deref(), Some("made\n"));
-    assert!(
-        surface.offered.lock().unwrap().is_empty(),
-        "no picker was shown"
-    );
+    assert!(surface.pages().is_empty(), "no page was shown");
     assert_eq!(
         Notes::shared().take(&project.plugin_dir()),
         None,
@@ -344,9 +355,9 @@ async fn before_any_call_there_is_nothing_to_undo_and_no_repository_is_made() {
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
     assert!(
-        surface.text().contains("Nothing to undo yet"),
+        surface.nothing().contains("nothing to undo yet"),
         "{}",
-        surface.text()
+        surface.nothing()
     );
     assert!(!project.plugin_dir().join("repo").exists());
 }
@@ -365,10 +376,7 @@ async fn changes_from_an_interrupted_first_call_can_be_picked_and_undone() {
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
 
-    let offered = surface.offered.lock().unwrap();
-    assert_eq!(offered.len(), 1);
-    assert_eq!(offered[0].label, "Changes since the last checkpoint");
-    drop(offered);
+    assert_eq!(surface.pages()[0].1[1], "Changes since the last checkpoint");
     assert_eq!(project.read("README").as_deref(), Some("hello\n"));
     assert_eq!(project.read("new.txt"), None);
     assert!(surface.text().contains("Restored"), "{}", surface.text());
@@ -382,9 +390,9 @@ async fn a_session_that_only_looked_has_nothing_to_undo() {
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
     assert!(
-        surface.text().contains("Nothing to undo yet"),
+        surface.nothing().contains("nothing to undo yet"),
         "{}",
-        surface.text()
+        surface.nothing()
     );
 }
 
@@ -413,18 +421,19 @@ async fn restore_points_that_were_removed_to_free_space_are_said_to_be_gone() {
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
     let gone = "older restore points were removed to free disk space";
-    assert!(surface.text().contains(gone), "{}", surface.text());
+    assert!(surface.nothing().contains(gone), "{}", surface.nothing());
 
     // A new history does not hide it, with nothing in it and with a point in it.
     project.turn("look").await;
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
-    assert!(surface.text().contains(gone), "{}", surface.text());
+    assert!(surface.nothing().contains(gone), "{}", surface.nothing());
     project
         .call("Edit the readme", "sed", |p| p.write("README", "again\n"))
         .await;
-    let surface = Surface::answering([Some(0), Some(1)]);
+    let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
+    assert!(surface.told().contains("Older points were removed"));
     assert_eq!(project.read("README").as_deref(), Some("changed\n"));
 }
 

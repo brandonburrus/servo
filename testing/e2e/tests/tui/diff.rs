@@ -11,7 +11,7 @@ const TAB: &str = "\t";
 const CTRL_R: &str = "\u{12}";
 
 /// A project with a file of code in it, on a branch of its own.
-fn shop() -> Workspace {
+pub(super) fn shop() -> Workspace {
     let workspace = Workspace::repo();
     workspace.configure(&json!({"sandbox": {"mode": "none"}}));
     workspace.write(

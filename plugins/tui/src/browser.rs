@@ -27,6 +27,7 @@ mod lay;
 mod question;
 
 pub(crate) use draw::draw;
+pub(crate) use lay::Read;
 use lay::{Act, Layout};
 pub(crate) use question::{Question, Said, draw as draw_question};
 
@@ -53,16 +54,16 @@ pub(crate) enum Ask {
 /// The answer to an [`Ask`].
 #[derive(Debug)]
 pub(crate) enum Got {
-    Sheet(usize, Sheet, Vec<PagePart>),
+    Sheet(usize, Sheet, Read),
     Found(String, Vec<usize>),
-    Previewed(String, Vec<PagePart>),
+    Previewed(String, Read),
 }
 
 /// What is behind a row, as it was answered.
 struct Held {
     row: usize,
     sheet: Sheet,
-    parts: Vec<PagePart>,
+    read: Read,
     /// Whether the page was shown anew since, so that it is asked again. It is on screen
     /// until then.
     stale: bool,
@@ -182,6 +183,10 @@ pub(crate) struct Browser {
     act: Option<PageAct>,
 
     held: Vec<Held>,
+    /// What is said while there are no rows.
+    empty: Read,
+    /// Whether changed lines have a tint.
+    tint: bool,
     asked: HashSet<(usize, Sheet)>,
     asked_find: Option<String>,
     /// Whether what was found is of the page as it was before it was shown anew.
@@ -205,7 +210,10 @@ impl Browser {
             column.name = one_line(&column.name);
             column.sorted = column.sorted.as_deref().map(one_line);
         }
-        page.empty = page.empty.into_iter().map(lay::spelled).collect();
+        if page.empty.is_empty() {
+            page.empty = vec![PagePart::note("There is nothing here")];
+        }
+        let empty = Read::of(std::mem::take(&mut page.empty));
         page.actions.iter_mut().for_each(spell_action);
         for row in &mut page.rows {
             spell_row(row);
@@ -226,6 +234,7 @@ impl Browser {
             within: page.rows.get(at).and_then(|row| row.within),
             view: page.view.min(page.views.len() - 1),
             page,
+            empty,
             holds,
             sheets,
             at,
@@ -246,6 +255,7 @@ impl Browser {
             told: None,
             act: None,
             held: Vec::new(),
+            tint: true,
             asked: HashSet::new(),
             asked_find: None,
             stale_find: false,
@@ -263,6 +273,11 @@ impl Browser {
         browser
     }
 
+    /// Leave the tint of changed lines out unless `tint`.
+    pub(crate) fn set_tint(&mut self, tint: bool) {
+        self.tint = tint;
+    }
+
     /// Be the page `page`, where the person was on this one.
     pub(crate) fn show(&mut self, title: String, page: sdk::Browser, sheets: BrowserSheets) {
         let starts = page.start;
@@ -270,6 +285,7 @@ impl Browser {
         to.shape = Cell::new(self.shape.get());
         to.told = self.told.take();
         to.trail = std::mem::take(&mut self.trail);
+        to.tint = self.tint;
         let old = std::mem::replace(self, to);
         // Where each row is now, by its id. One without is itself while its place says the
         // same.
@@ -299,7 +315,7 @@ impl Browser {
                 held.push(Held {
                     row,
                     sheet: old.sheet,
-                    parts: old.parts.clone(),
+                    read: old.read.clone(),
                     stale: true,
                 });
             }
@@ -554,13 +570,29 @@ impl Browser {
             .find(|held| held.row == at && held.sheet == sheet)
     }
 
-    fn parts(&self) -> Option<&[PagePart]> {
-        self.held().map(|held| held.parts.as_slice())
+    fn read(&self) -> Option<&Read> {
+        self.held().map(|held| &held.read)
+    }
+
+    /// Have `width` columns, which decides what `Enter` does and is taught to do. Says
+    /// whether the rows have all of them.
+    pub(crate) fn at_width(&self, width: u16) -> bool {
+        let narrow = usize::from(width) < BESIDE;
+        self.shape.set(Shape {
+            narrow,
+            ..self.shape.get()
+        });
+        narrow
+    }
+
+    /// The row the person is on.
+    pub(crate) fn on(&self) -> Option<&BrowserRow> {
+        self.row(self.at).filter(|_| !self.stops().is_empty())
     }
 
     /// What can be done now, those of the row first.
     pub(crate) fn actions(&self) -> Vec<&PageAction> {
-        let row = self.row(self.at).filter(|_| !self.stops().is_empty());
+        let row = self.on();
         let mut actions: Vec<&PageAction> = row.iter().flat_map(|row| &row.actions).collect();
         for action in &self.page.actions {
             let taken = |other: &&PageAction| action.key.is_some() && other.key == action.key;
@@ -682,7 +714,7 @@ impl Browser {
                 self.held.push(Held {
                     row,
                     sheet,
-                    parts: parts.into_iter().map(lay::spelled).collect(),
+                    read: parts,
                     stale: false,
                 });
                 self.laid.borrow_mut().take();
@@ -824,7 +856,7 @@ impl Browser {
                 self.turned();
             }
             'c' if self.raw != Raw::No => {
-                if let Some(text) = self.parts().map(lay::copied) {
+                if let Some(text) = self.read().map(|read| lay::copied(&read.parts)) {
                     return Control::Copy(text);
                 }
             }
@@ -1365,7 +1397,9 @@ impl Browser {
             || self.sent.is_some()
             || self.raw != Raw::No
             || self.finding()
-            || self.within.is_some();
+            || self.within.is_some()
+            // There is a page under this one.
+            || !self.trail.is_empty();
         hints.push(hint("Esc", if back { "Back" } else { "Close" }));
         hints
     }
