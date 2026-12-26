@@ -32,7 +32,7 @@ use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionPattern, PermissionReport, Result};
+use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -469,6 +469,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot edit its context".to_owned(),
         ))
     }
+    /// Keep `warning` in the log as a `session.warning` under `code`, which is the id of
+    /// the plugin that warns.
+    ///
+    /// It is for what a person has to be able to look up later, such as why something
+    /// they asked for did not happen. A handle that cannot answers with an error.
+    async fn log_warning(&self, _code: &str, _warning: &Warning) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep a warning".to_owned(),
+        ))
+    }
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -605,6 +615,13 @@ pub trait SessionDriver: SessionOps {
     async fn permissions(&self) -> Result<PermissionReport> {
         Err(crate::Error::Invalid(
             "this session handle cannot report its permissions".to_owned(),
+        ))
+    }
+    /// Say what would happen to `line` if the model ran it now, with the mode the session
+    /// is in and what the owner allowed for it. Nothing of it is run.
+    async fn check_permissions(&self, _line: &str) -> Result<PermissionCheck> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot check a command".to_owned(),
         ))
     }
     /// Choose the permission mode for this session and the sessions it started,
@@ -765,6 +782,19 @@ pub trait SessionDriver: SessionOps {
             "this session cannot be reloaded from this handle".to_owned(),
         ))
     }
+    /// Have a config that was just changed apply, without waiting for a turn that runs.
+    ///
+    /// An idle session [`reload`](Self::reload)s before this returns. A busy one reloads
+    /// when its work ends, before the next message is read, and once however often it was
+    /// asked meanwhile. What it says about permissions applies to the next command
+    /// either way. A config that does not load is refused at once where that shows, and
+    /// one that fails later leaves the session as it was, with a `config_not_applied`
+    /// warning in its log.
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        Err(crate::Error::Other(
+            "this session cannot be reloaded from this handle".to_owned(),
+        ))
+    }
     /// Run `command` for the person driving this session, outside any turn, and
     /// return its id as soon as it has started.
     ///
@@ -823,11 +853,18 @@ pub trait SessionDriver: SessionOps {
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Inspection {
     /// One per message the log committed, in the order it did.
     pub messages: Vec<InspectedMessage>,
+    /// Everything the session did, in the order it did it. Every record of the log is on
+    /// at least one step.
+    pub steps: Vec<crate::InspectedStep>,
+    /// The agents the session started and the ones those started, each with its own steps.
+    pub agents: Vec<crate::InspectedAgent>,
+    /// What the session sent to its model.
+    pub sent: crate::SentRequests,
     /// What is wrong with the log on disk, when something is: it could not be read, it
     /// is gone, the session keeps none, or some of its lines are not records. Every
     /// record's `json` is `None` when it could not be read at all, and only some are
@@ -908,6 +945,10 @@ pub struct StoredRecord {
     /// disk has no such line to give. Shared between records that come from the same
     /// line, so a context edit naming many messages does not copy it for each one.
     pub json: Option<Arc<str>>,
+    /// When it was written, in milliseconds since the Unix epoch, when that was asked.
+    pub at_ms: Option<u64>,
+    /// The same instant as a clock in this place shows it: `18:22:26`.
+    pub clock: String,
 }
 
 impl StoredRecord {
@@ -918,6 +959,8 @@ impl StoredRecord {
             seq,
             kind: kind.into(),
             json,
+            at_ms: None,
+            clock: String::new(),
         }
     }
 }
@@ -1098,6 +1141,18 @@ impl ReloadReport {
         self.attention = attention;
         self
     }
+}
+
+/// When a changed config applies, for [`SessionDriver::apply_config`].
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "when", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConfigApplied {
+    /// It applies already.
+    Now(ReloadReport),
+    /// It applies when the work that is running ends.
+    AfterTurn,
 }
 
 /// One item from a [`SessionHandle`]'s event stream.
@@ -1400,6 +1455,9 @@ pub enum ReplyEnd {
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }
+
+/// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
+pub const COMPACTION_PURPOSE: &str = "compaction";
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

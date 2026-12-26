@@ -22,8 +22,8 @@ and is the default executor on macOS.
   `0700` directory and `0600` file without following symlinks. A failed append
   emits a `warning` event with code `sandbox.audit` carrying a redacted message.
 
-The [`/sandbox`](/reference/slash-commands/sandbox/) slash command, which reports
-this posture, belongs to the `tui` plugin, so it stays when `sandbox` is
+The [`/sandbox`](/reference/slash-commands/sandbox/) slash command, which shows
+these limits, belongs to the `commands` plugin, so it stays when `sandbox` is
 disabled.
 
 ## Availability
@@ -319,9 +319,8 @@ executor prints the redacted warning to stderr.
 Commands executed inside the harness run in the sandbox. Hosted plugin commands
 that the harness invokes over its hosted boundary run outside this containment;
 `servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
-no session, so it always reports `escalation_grants: 0`;
-[`/permissions`](/reference/slash-commands/permissions/) lists what a session
-was granted. File entries do not hold for hosted commands.
+no session, so it always reports `escalation_grants: 0`; `/sandbox` lists what a
+session was granted. File entries do not hold for hosted commands.
 
 ## Settings
 

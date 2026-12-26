@@ -196,6 +196,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         models: None,
         form: None,
         agents: None,
+        sessions: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
@@ -3388,7 +3389,8 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
     assert!(View::from(&app).page.is_none());
     let (heard, closed) = tokio::sync::mpsc::unbounded_channel();
     app.show_modal(crate::app::modal::Shown::Page {
-        pager: inspected(),
+        id: crate::app::modal::PageId::next(),
+        pager: Box::new(inspected()),
         heard,
     });
     assert!(View::from(&app).page.is_some());
@@ -7388,12 +7390,12 @@ fn the_keybinds_screen_over_a_painted_page_leaves_no_hole_in_it() {
 fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
     let blocks = vec![turn("run the tests")];
     let status = Status::Idle;
-    let editor = screen("", 24);
+    let editor = screen("", 26);
     let view = View {
         keybinds: Some(&editor),
         ..view(&blocks, &status)
     };
-    let drawn = drawn_at(&view, 80, 24);
+    let drawn = drawn_at(&view, 80, 26);
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(
         rows[1].starts_with('╭') && rows[1].contains("Keybinds"),

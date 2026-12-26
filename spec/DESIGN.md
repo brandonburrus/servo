@@ -922,8 +922,9 @@ inferred from the words, and the kinds never trade places.
   not drawn while it is up.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
-- `/resume` is this box; a command hands over rows and waits, the surface draws
-  and moves it. It offers every checkout of the repository, and a row from another
+- `/sessions` with words that fit several titles is this box, while the whole list
+  is [a screen](tech/sessions-screen.md). A command hands over rows and waits, the
+  surface draws and moves it. It offers every checkout of the repository, and a row from another
   checkout starts its detail with that checkout's folder name.
 
 ### Aside box
@@ -1300,10 +1301,67 @@ at the size of the band, so the two read as one kind of object.
   is still named and no text is ever covered.
 - **It never reaches the model or the log.** A page is looked at and left.
 
+#### A page to look through
+
+`/inspect` is a list with what is behind the chosen row beside it. It is the page's box and
+its rules hold here, with these of its own:
+
+- **The path is the first line:** `Session › Fix the build › Run tests › Records`, in `DIM`
+  with the last part bold. A message and a step give way when it does not fit, down to 12
+  cells. What a person went into is never cut. Each part is a way back.
+- **The views are on a line under it**, each with its count, the one in use bold and
+  underlined. A search stands at the end of that line in the steer tone, and what it found
+  is reversed in the `WARN` tone.
+- **The top edge has the totals** of the level a person is at. The facts before a problem
+  give way first.
+- **110 columns hold both.** The list has five twelfths of the width, or half under
+  headings, and ` │ ` stands between them. A narrower page has the list alone, and `Enter`
+  puts what is behind the row in its place, as it does on a wide page.
+- **A message is bold with a blank row before it**, and its steps are two cells in. An
+  agent's name is in the paste tone, which no other words on the page have.
+- **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
+  it, so that the steps one summary replaced read as one stretch. Its mark and how it came
+  out keep their tone. A compaction or a drop is `▰` in the steer tone,
+  refused thinking is `▰` in the `WARN` tone, and a compaction that failed is `▲`.
+- **A turn that ended early says so at its end,** in a row of its own: `■` for one that was
+  stopped and `✗` for one that failed. What Servo added to a message is `FAINT` at the end of
+  its row (`+ skill`), and never in the words of the person.
+- **The status row has the keys**, since the top edge has the totals. When they do not all
+  fit, `Enter`, `Tab`, `/` and `Esc` stay the longest.
+- **A heading in the details is never in the ink of what it heads.** It is bold in the steer
+  tone, and a `FAINT` `─` rule goes from its end to the edge, so it stays a heading without
+  colour. What a row is called and the type of a record have the same form, with their time
+  after the rule. A heading that tells how something came out keeps the tone of that.
+- **Details read from the top down:** headings, fields with their names in one `FAINT`
+  column, a bar for a share of time, and a link in the accent.
+- **A record is laid out by field:** its type as a heading, its time and `seq` at the right, names
+  in `FAINT`, numbers in the accent, hashes in `FAINT`, and text of several lines behind a
+  `│`.
+- **What is behind a row is asked for, not waited for.** It is empty until it is there, and
+  every key works meanwhile.
+- **A label names a group of rows.** It is no stop for the cursor, is not counted, and goes when
+  no row under it is shown.
+- **A page with one view has no line of views.** An empty one says why in the command's words, or
+  `There is nothing here`.
+
+##### Acting on a page
+
+- **The status row teaches the actions of the row and of the page**, four at most, after moving and
+  `Enter`. `Ctrl+K More` lists all of them with their keys, when some are not taught.
+- **`Enter` does the row's own action.** Where the details have no room beside the list, the first
+  press opens them and the next one acts, so nothing is changed unread.
+- **A choice about one row is a small list** under that row, or over it at the foot of the screen.
+- **A question is a box over the page.** One step of several has the whole page, with the path to
+  it on the first line, and `Esc` goes back one step.
+- **What was typed before a question was drawn answers nothing.**
+- **An answer that is refused stays in the field**, with the reason in the `ALERT` tone under it until
+  the next key.
+- **While the command is at work the page can still be read**, and takes no other action.
+
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,
-  typed exactly as it is typed — arguments included, `` `/resume [title | session-id]` ``
+  typed exactly as it is typed — arguments included, `` `/sessions [title | id | keep]` ``
   — and its summary in the second. The name takes the accent and the arguments
   after it take the dim tone, so the column still reads as one clean list of what
   to type while what comes after the name stays visibly optional. The header row is empty on purpose — a command
@@ -1356,7 +1414,7 @@ at the size of the band, so the two read as one kind of object.
   hint, and who may invoke it, and then its reference files (`./…`, the files a
   load would name, bounded and sorted). It does not repeat the description as
   detail.
-- **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
+- **The order is the order a session is used:** `/new`, `/sessions`, `/fork`,
   `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
   `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered
   is none of these, so it keeps its registered place after them rather than being
@@ -1717,7 +1775,7 @@ at the size of the band, so the two read as one kind of object.
   `index`, and `---`/`+++` before the first hunk) take `PreProc`, a `@@` hunk line
   `Type`, and a context line `Normal`.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
-  space — `` `/resume [title | session-id]` `` — which takes `DIM`: the name is what you
+  space — `` `/sessions [title | id | keep]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
   the arguments stop competing with it. Code that merely contains a bracket
   (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is

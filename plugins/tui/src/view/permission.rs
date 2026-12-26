@@ -70,6 +70,13 @@ pub(super) fn rows(view: &View<'_>, ask: &Ask, width: usize, most: usize) -> usi
     (body + foot).clamp(1, most.max(1))
 }
 
+/// Whether all of the line and every answer to it fit in `most` rows at once.
+pub(super) fn fits(view: &View<'_>, ask: &Ask, width: usize, most: usize) -> bool {
+    let inner = question_inner(width);
+    let body = body(ask, inner, view.palette).len();
+    body + foot(ask, inner, view.palette, 0, true).rows.len() <= most
+}
+
 /// Draw the box, and tell the question how much of it the reader has seen.
 pub(super) fn draw(
     frame: &mut Frame<'_>,
@@ -113,13 +120,13 @@ pub(super) fn hints(view: &View<'_>, ask: &Ask) -> Vec<Hint> {
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
-            verb,
+            verb: verb.into(),
         })
     };
-    let tab = |verb| {
+    let tab = |verb: &'static str| {
         Some(Hint {
             keys: vec!["Tab".to_owned()],
-            verb,
+            verb: verb.into(),
         })
     };
     let no = hint(KeyAction::ApprovalDeny, "No");

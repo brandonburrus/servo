@@ -20,13 +20,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
+use crate::browser::{Browser, Sheet};
 use crate::frontend::{
     CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
     SwitchTo, Switched,
 };
 use crate::manager::Presentation;
 use crate::offers::ModelOffers;
-use crate::permissions::{PermissionAnswer, PermissionReport};
+use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
+use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
     PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
@@ -34,8 +36,8 @@ use crate::protocol::{
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
-    ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
-    TurnOutcome,
+    ApprovalReport, ConfigApplied, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport,
+    StreamItem, TurnOutcome,
 };
 use crate::warning::Warning;
 
@@ -152,11 +154,16 @@ methods! {
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
+        Apply => "apply" -> ConfigApplied,
+        CheckPermissions => "permissions.check" -> PermissionCheck,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
         Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
+        FindInPage => "page.find" -> FoundRows,
+        ActOnPage => "page.act" -> EmptyResult,
+        PreviewAnswer => "page.preview" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
         ReadModels => "session.models" -> ModelOffers,
@@ -165,6 +172,7 @@ methods! {
         AskParams => "ui.ask" -> AskResult,
         PickParams => "ui.pick" -> PickResult,
         ShowPage => "ui.page" -> EmptyResult,
+        AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
     }
     tells {
@@ -175,6 +183,8 @@ methods! {
         WarnParams => "ui.warn",
         SubmitParams => "ui.submit",
         Aside => "ui.aside",
+        ChangePage => "ui.page.show",
+        SayOnPage => "ui.page.say",
         AgentClosed => "agent.closed",
         Piece => "piece",
     }
@@ -815,6 +825,28 @@ pub enum Set {
 #[non_exhaustive]
 pub struct Reload {}
 
+/// Have a config that was just changed apply, when the work that is running ends at the
+/// latest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Apply {}
+
+/// Ask what would happen to a line if the model ran it now. Nothing of it is run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckPermissions {
+    pub line: String,
+}
+
+impl CheckPermissions {
+    #[must_use]
+    pub fn new(line: impl Into<String>) -> Self {
+        Self { line: line.into() }
+    }
+}
+
 /// Answer the one request it names. A request that is not pending is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -951,12 +983,92 @@ pub struct ReadDetail {
     pub page_id: u64,
     /// The row, counted from zero.
     pub row: usize,
+    /// Which of the things behind a row of a browser. A table has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<Sheet>,
 }
 
 impl ReadDetail {
     #[must_use]
     pub fn new(page_id: u64, row: usize) -> Self {
-        Self { page_id, row }
+        Self {
+            page_id,
+            row,
+            sheet: None,
+        }
+    }
+
+    with_fields!(with_sheet => sheet: Option<Sheet>);
+}
+
+/// Look for text in everything behind the rows of a browser.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FindInPage {
+    pub page_id: u64,
+    pub text: String,
+}
+
+impl FindInPage {
+    #[must_use]
+    pub fn new(page_id: u64, text: impl Into<String>) -> Self {
+        Self {
+            page_id,
+            text: text.into(),
+        }
+    }
+}
+
+/// Do something on a page that is [`ShowPage::open`]. It is answered once the command has
+/// done it, and the page takes no other act until then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ActOnPage {
+    pub page_id: u64,
+    #[serde(flatten)]
+    pub act: PageAct,
+}
+
+impl ActOnPage {
+    #[must_use]
+    pub fn new(page_id: u64, act: PageAct) -> Self {
+        Self { page_id, act }
+    }
+}
+
+/// Read what a text comes to that is being typed in answer to an [`AskOnPage`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PreviewAnswer {
+    pub page_id: u64,
+    pub text: String,
+}
+
+impl PreviewAnswer {
+    #[must_use]
+    pub fn new(page_id: u64, text: impl Into<String>) -> Self {
+        Self {
+            page_id,
+            text: text.into(),
+        }
+    }
+}
+
+/// The rows that say it, in ascending order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FoundRows {
+    pub rows: Vec<usize>,
+}
+
+impl FoundRows {
+    #[must_use]
+    pub fn new(rows: Vec<usize>) -> Self {
+        Self { rows }
     }
 }
 
@@ -965,13 +1077,29 @@ impl ReadDetail {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct DetailText {
+    /// What is behind a row of a table.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// What is behind a row of a browser.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PagePart>,
 }
 
 impl DetailText {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            parts: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn parts(parts: Vec<PagePart>) -> Self {
+        Self {
+            text: String::new(),
+            parts,
+        }
     }
 }
 
@@ -1507,6 +1635,9 @@ pub struct ShowPage {
     pub page_id: u64,
     pub title: String,
     pub content: ShownContent,
+    /// Whether the command goes on while the page is up, and takes an [`ActOnPage`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl ShowPage {
@@ -1514,27 +1645,108 @@ impl ShowPage {
     /// read when the person opens the row.
     #[must_use]
     pub fn new(page_id: u64, page: &Page) -> Self {
-        let content = match &page.content {
-            PageContent::Text(text) => ShownContent::Text { text: text.clone() },
-            PageContent::Parts(parts) => ShownContent::Parts {
-                parts: parts.clone(),
-            },
-            PageContent::Table { columns, rows } => ShownContent::Table {
-                columns: columns.clone(),
-                rows: rows
-                    .iter()
-                    .map(|row| ShownRow {
-                        cells: row.cells.clone(),
-                        has_detail: row.detail.is_some(),
-                    })
-                    .collect(),
-            },
-        };
         Self {
             page_id,
             title: page.title.clone(),
-            content,
+            content: ShownContent::new(&page.content),
+            open: false,
         }
+    }
+
+    with_fields!(with_open => open: bool);
+}
+
+/// Show another page in place of one that is [`ShowPage::open`], or close that one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ChangePage {
+    pub page_id: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// What it holds now. The command is done with the page when there is nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ShownContent>,
+}
+
+impl ChangePage {
+    /// `page`, sent as [`ShowPage`] sends one.
+    #[must_use]
+    pub fn new(page_id: u64, page: &Page) -> Self {
+        Self {
+            page_id,
+            title: page.title.clone(),
+            content: Some(ShownContent::new(&page.content)),
+        }
+    }
+
+    #[must_use]
+    pub fn close(page_id: u64) -> Self {
+        Self {
+            page_id,
+            title: String::new(),
+            content: None,
+        }
+    }
+}
+
+/// Say something on a page that is [`ShowPage::open`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SayOnPage {
+    pub page_id: u64,
+    pub text: String,
+}
+
+impl SayOnPage {
+    #[must_use]
+    pub fn new(page_id: u64, text: impl Into<String>) -> Self {
+        Self {
+            page_id,
+            text: text.into(),
+        }
+    }
+}
+
+/// Ask something on a page that is [`ShowPage::open`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AskOnPage {
+    pub page_id: u64,
+    pub question: PageQuestion,
+    /// Whether [`PreviewAnswer`] has something for what is typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previews: bool,
+}
+
+impl AskOnPage {
+    #[must_use]
+    pub fn new(page_id: u64, question: PageQuestion) -> Self {
+        let field = question.field.as_ref();
+        Self {
+            page_id,
+            previews: field.is_some_and(|field| field.preview.is_some()),
+            question,
+        }
+    }
+}
+
+/// The answer to an [`AskOnPage`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PageAnswered {
+    /// Nothing when the person went back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<PageAnswer>,
+}
+
+impl PageAnswered {
+    #[must_use]
+    pub fn new(answer: Option<PageAnswer>) -> Self {
+        Self { answer }
     }
 }
 
@@ -1554,6 +1766,33 @@ pub enum ShownContent {
         columns: Vec<String>,
         rows: Vec<ShownRow>,
     },
+    Browser {
+        browser: Browser,
+    },
+}
+
+impl ShownContent {
+    fn new(content: &PageContent) -> Self {
+        match content {
+            PageContent::Text(text) => Self::Text { text: text.clone() },
+            PageContent::Parts(parts) => Self::Parts {
+                parts: parts.clone(),
+            },
+            PageContent::Table { columns, rows } => Self::Table {
+                columns: columns.clone(),
+                rows: rows
+                    .iter()
+                    .map(|row| ShownRow {
+                        cells: row.cells.clone(),
+                        has_detail: row.detail.is_some(),
+                    })
+                    .collect(),
+            },
+            PageContent::Browser { browser, .. } => Self::Browser {
+                browser: browser.clone(),
+            },
+        }
+    }
 }
 
 /// One row of a table page.

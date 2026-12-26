@@ -82,7 +82,7 @@ when Servo could not start or quit because you declined to trust the project, th
 line is in your input history the next time.
 
 The same goes for a line you send while a slash command runs: keep typing, and it
-goes out when the command has done its work. Behind `/new` or `/resume`, it goes to
+goes out when the command has done its work. Behind `/new`, or `/sessions` with a title, it goes to
 the session that opens.
 
 ## Ask a side question
@@ -144,16 +144,16 @@ every setting.
 Lines that start with `/` control the terminal interface instead of reaching the
 model. Common ones include:
 
-- `/new` or `/resume` to change sessions.
+- `/new` or `/sessions` to change sessions.
 - `/detach` to leave the session running and close the terminal interface.
 - `/btw` to ask a side question.
 - `/model` and `/effort` to change the model or reasoning effort between turns.
 - `/permissions` to see what decides a command, switch the permission mode, or take
   back an answer.
-- `/sandbox` to see what confines the session's commands.
+- `/sandbox` to see what the session's commands can change and reach.
 - `/theme` and `/keybinds` to change colors or keys.
 - `/system-prompt` to see the prompt the model reads.
-- `/inspect` to see the session's stored messages and the records behind them.
+- `/inspect` to look through everything that happened in the session, with its cost and time.
 - `/help` to list every command.
 
 The [slash commands reference](/reference/slash-commands/) covers every built-in

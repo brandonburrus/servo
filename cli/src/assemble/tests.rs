@@ -1307,6 +1307,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
         CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),

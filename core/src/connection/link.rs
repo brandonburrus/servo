@@ -5,9 +5,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{Call, DetailText, ReadDetail, Tell};
-use servo_agent_sdk::{Error, Page, PageContent, Result, RpcError, SessionId};
-use tokio::sync::oneshot;
+use servo_agent_sdk::protocol::connection::{
+    ActOnPage, Call, DetailText, FindInPage, FoundRows, PreviewAnswer, ReadDetail, Tell,
+};
+use servo_agent_sdk::{
+    BrowserSheets, Error, Page, PageAct, PageContent, PageDetail, PagePreview, Result, RpcError,
+    SessionId, Sheet,
+};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use super::wire::{Lane, Outbound, encode_call, encode_tell};
@@ -32,9 +37,31 @@ struct Open {
     /// Calls the client has not answered.
     asked: HashMap<u64, oneshot::Sender<Answered>>,
     /// Pages the client is showing, for the details behind their rows.
-    pages: HashMap<u64, Page>,
+    pages: HashMap<u64, Shown>,
     /// The work behind each aside the client is showing.
     asides: HashMap<u64, AbortHandle>,
+}
+
+/// A page the client is showing.
+struct Shown {
+    page: Page,
+    /// Where the command hears what is done on it, if it goes on while the page is up.
+    acts: Option<mpsc::UnboundedSender<Act>>,
+    /// What says what a text comes to that is typed in answer to a question on it.
+    preview: Option<PagePreview>,
+}
+
+/// Something the person did on a page. Dropping it tells the client that the command is
+/// done with it.
+pub(super) struct Act {
+    pub(super) act: PageAct,
+    _done: oneshot::Sender<()>,
+}
+
+/// What is behind a row.
+enum Behind {
+    Text(PageDetail),
+    Sheet(BrowserSheets, Sheet),
 }
 
 /// Why the client gave no answer.
@@ -109,31 +136,128 @@ impl Link {
         }
     }
 
-    pub(super) fn show(&self, page_id: u64, page: Page) {
-        self.open().pages.insert(page_id, page);
+    /// Keep `page` for as long as the client shows it. What is done on it goes to `acts`.
+    pub(super) fn show(&self, page_id: u64, page: Page, acts: Option<mpsc::UnboundedSender<Act>>) {
+        let shown = Shown {
+            page,
+            acts,
+            preview: None,
+        };
+        self.open().pages.insert(page_id, shown);
     }
 
-    pub(super) fn hide(&self, page_id: u64) {
-        self.open().pages.remove(&page_id);
+    /// Have `page` in place of what the page is. Says whether the client still shows it.
+    pub(super) fn change(&self, page_id: u64, page: Page) -> bool {
+        let mut open = self.open();
+        let Some(shown) = open.pages.get_mut(&page_id) else {
+            return false;
+        };
+        shown.page = page;
+        true
+    }
+
+    /// Have `preview` answer for what is typed on the page.
+    pub(super) fn previews(&self, page_id: u64, preview: Option<PagePreview>) {
+        if let Some(shown) = self.open().pages.get_mut(&page_id) {
+            shown.preview = preview;
+        }
+    }
+
+    /// Give the command what the person did on a page, and wait until it has done it.
+    pub(super) async fn act(&self, asked: ActOnPage) -> Result<()> {
+        let (done, until) = oneshot::channel();
+        let act = Act {
+            act: asked.act,
+            _done: done,
+        };
+        let sent = {
+            let open = self.open();
+            let shown = open.pages.get(&asked.page_id);
+            let acts = shown.and_then(|shown| shown.acts.as_ref());
+            acts.is_some_and(|acts| acts.send(act).is_ok())
+        };
+        if !sent {
+            return Err(Error::Invalid(format!(
+                "page {} takes no action",
+                asked.page_id
+            )));
+        }
+        // It is only ever dropped, which is what says that the act is done.
+        let _ = until.await;
+        Ok(())
+    }
+
+    /// What a text comes to that is typed in answer to a question on a page.
+    pub(super) fn preview(&self, asked: &PreviewAnswer) -> Result<DetailText> {
+        let preview = {
+            let open = self.open();
+            let shown = open.pages.get(&asked.page_id);
+            shown.and_then(|shown| shown.preview.clone())
+        };
+        let preview = preview.ok_or_else(|| {
+            Error::Invalid(format!("page {} asks for no such text", asked.page_id))
+        })?;
+        Ok(DetailText::parts(preview.read(&asked.text)))
+    }
+
+    /// Forget a page. Says whether the client still showed it.
+    pub(super) fn hide(&self, page_id: u64) -> bool {
+        let shown = self.open().pages.remove(&page_id);
+        shown.is_some()
     }
 
     /// What opening a row of a page the client is showing says.
     pub(super) fn detail(&self, asked: ReadDetail) -> Result<DetailText> {
         let detail = {
             let open = self.open();
-            let page = open
+            let shown = open
                 .pages
                 .get(&asked.page_id)
                 .ok_or_else(|| Error::Invalid(format!("page {} is not open", asked.page_id)))?;
-            let PageContent::Table { rows, .. } = &page.content else {
-                return Err(Error::Invalid("a page of text has no rows".to_owned()));
-            };
-            rows.get(asked.row)
-                .and_then(|row| row.detail.clone())
-                .ok_or_else(|| Error::Invalid(format!("row {} has nothing behind it", asked.row)))?
+            let nothing = || Error::Invalid(format!("row {} has nothing behind it", asked.row));
+            match &shown.page.content {
+                PageContent::Table { rows, .. } => Behind::Text(
+                    rows.get(asked.row)
+                        .and_then(|row| row.detail.clone())
+                        .ok_or_else(nothing)?,
+                ),
+                PageContent::Browser { browser, sheets } => {
+                    let sheet = asked.sheet.unwrap_or_default();
+                    browser
+                        .rows
+                        .get(asked.row)
+                        .filter(|row| row.sheets.contains(&sheet))
+                        .ok_or_else(nothing)?;
+                    Behind::Sheet(sheets.clone(), sheet)
+                }
+                _ => return Err(Error::Invalid("a page of text has no rows".to_owned())),
+            }
         };
         // Made after the lock is let go: a detail can take as long as reading a file.
-        Ok(DetailText::new(detail.text()))
+        Ok(match detail {
+            Behind::Text(detail) => DetailText::new(detail.text()),
+            Behind::Sheet(sheets, sheet) => DetailText::parts(sheets.read(asked.row, sheet)),
+        })
+    }
+
+    /// The rows of a page the client is showing that say something.
+    pub(super) fn find(&self, asked: &FindInPage) -> Result<FoundRows> {
+        let sheets = match self
+            .open()
+            .pages
+            .get(&asked.page_id)
+            .map(|shown| &shown.page.content)
+        {
+            Some(PageContent::Browser { sheets, .. }) => sheets.clone(),
+            Some(_) => return Err(Error::Invalid("this page cannot be searched".to_owned())),
+            None => {
+                return Err(Error::Invalid(format!(
+                    "page {} is not open",
+                    asked.page_id
+                )));
+            }
+        };
+        Ok(FoundRows::new(sheets.find(&asked.text)))
     }
 
     /// Remember the work behind an aside, so closing it stops the work.

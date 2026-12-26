@@ -1,18 +1,20 @@
 //! The session, managers, and surface the commands are tested against.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
-    FrontendServices, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind, Page,
-    PickItem, PluginAdmin, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp,
-    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
-    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
-    TurnReason, Warning,
+    ApprovalRecord, ApprovalReport, ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts,
+    EndReason, Error, EventStream, ForkOpts, FrontendServices, Inspection, ListFilter, ModelInfo,
+    ModelOffers, ModelPick, NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion,
+    PermissionCheck, PermissionMode, PermissionReport, PickItem, PluginAdmin, PriceTable,
+    PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport,
+    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps,
+    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
+    Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -33,7 +35,7 @@ pub(crate) async fn does_its_work(
     surface: &Said,
     session: Arc<dyn SessionHandle>,
 ) -> bool {
-    let commands = crate::builtins();
+    let commands = crate::builtins(PriceTable::default());
     let command = named(&commands, name).expect("a command");
     command
         .run(args, surface, session)
@@ -48,7 +50,7 @@ pub(crate) async fn does_its_work(
 /// Busy is "`wait_idle` is pending", which is the question `running` asks and
 /// the one a startup hook turn answers the same way: the turn has started as
 /// far as the session is concerned, whether or not `turn.started` is logged.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Fake {
     pub(crate) busy: bool,
     /// How many surfaces show it, when it does not end with the one it is in.
@@ -71,69 +73,36 @@ pub(crate) struct Fake {
     pub(crate) inspection: Option<Inspection>,
     /// The models it offers.
     pub(crate) offers: Option<ModelOffers>,
+    /// What decides its commands, which can be changed.
+    pub(crate) deciding: Option<servo_agent_sdk::testing::FakeSession>,
+    /// What it says would become of any command.
+    pub(crate) check: Option<PermissionCheck>,
+    pub(crate) approvals: Vec<ApprovalRecord>,
+    pub(crate) reruns: Option<ApprovalReport>,
+    /// How often it was told to go by the config again, and whether it refuses to.
+    pub(crate) applied: AtomicUsize,
+    pub(crate) refuse_config: bool,
 }
 
 impl Fake {
     pub(crate) fn ready() -> Arc<Self> {
-        Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            offers: None,
-        })
+        Arc::new(Self::default())
     }
 
     /// An idle session that would ask a model and has sent no turn yet,
     /// which is what `/model` with nothing after it reports.
     pub(crate) fn showing(provider: &str, model: &str) -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
             current: Some((provider.to_owned(), model.to_owned())),
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            offers: None,
+            ..Self::default()
         })
     }
 
     /// An idle session with a turn behind it, so there is something to fork.
     pub(crate) fn worked() -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
             finished: true,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            offers: None,
+            ..Self::default()
         })
     }
 
@@ -151,20 +120,7 @@ impl Fake {
     pub(crate) fn mid_turn() -> Arc<Self> {
         Arc::new(Self {
             busy: true,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            offers: None,
+            ..Self::default()
         })
     }
 
@@ -172,28 +128,9 @@ impl Fake {
     /// do with the name it was given.
     pub(crate) fn refusing() -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
             refuse: true,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            offers: None,
+            ..Self::default()
         })
-    }
-
-    pub(crate) fn postured(posture: servo_agent_sdk::SandboxPosture) -> Arc<Self> {
-        let mut session = Self::ready();
-        Arc::get_mut(&mut session).expect("unique fake").posture = Some(posture);
-        session
     }
 
     pub(crate) fn reload_failing() -> Arc<Self> {
@@ -207,25 +144,12 @@ impl Fake {
     /// when one is given.
     pub(crate) fn effort(effort: Option<&str>, supported: &[&str]) -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
             reasoning: Mutex::new(
                 ReasoningInfo::default()
                     .with_effort(effort.map(str::to_owned))
                     .with_supported(supported.iter().map(|level| (*level).to_owned()).collect()),
             ),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            offers: None,
-            reload_error: false,
+            ..Self::default()
         })
     }
 
@@ -293,6 +217,10 @@ impl SessionRef for Fake {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.posture.clone()
+    }
+
+    fn approval_report(&self) -> Option<ApprovalReport> {
+        self.reruns.clone()
     }
 
     // A session that will not take a model is one whose log will not take a
@@ -363,6 +291,7 @@ impl SessionDriver for Fake {
     }
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         let mut snapshot = SessionSnapshot::default();
+        snapshot.approvals.clone_from(&self.approvals);
         if self.finished {
             snapshot.turns.push(servo_agent_sdk::TurnRecord::new(
                 TurnId::new("turn_1"),
@@ -370,6 +299,45 @@ impl SessionDriver for Fake {
             ));
         }
         Ok(snapshot)
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        match &self.deciding {
+            Some(session) => session.permissions().await,
+            None => Err(Error::Other("this session has no permissions".into())),
+        }
+    }
+
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        match &self.deciding {
+            Some(session) => session.set_permission_mode(mode).await,
+            None => Err(Error::Other("this session has no permissions".into())),
+        }
+    }
+
+    async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
+        match &self.deciding {
+            Some(session) => session.forget_permission(pattern).await,
+            None => Ok(0),
+        }
+    }
+
+    async fn check_permissions(&self, _line: &str) -> Result<PermissionCheck> {
+        self.check
+            .clone()
+            .ok_or_else(|| Error::Invalid("this session checks nothing".into()))
+    }
+
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        if self.refuse_config {
+            return Err(Error::Invalid("model.default is not set".into()));
+        }
+        self.applied.fetch_add(1, Ordering::SeqCst);
+        let hash = "a".repeat(64);
+        Ok(ConfigApplied::Now(ReloadReport::new(
+            servo_agent_sdk::Sha256Hex::new(hash.clone()),
+            servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+        )))
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -624,6 +592,66 @@ impl Sessions for Manager {
 
 impl SessionSurfaces for Manager {}
 
+/// What the person does on a page that is kept open.
+#[derive(Clone, Debug)]
+pub(crate) enum Does {
+    Act(PageAct),
+    /// An answer to what it asks, or none by going back.
+    Answer(Option<PageAnswer>),
+}
+
+/// What a page that is kept open did.
+#[derive(Clone, Debug)]
+pub(crate) enum Seen {
+    Page(Page),
+    Asked(PageQuestion),
+    Said(String),
+}
+
+/// A page on which the person does what the test says and then closes it.
+struct Opened {
+    does: Arc<Mutex<VecDeque<Does>>>,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Opened {
+    fn saw(&self, what: Seen) {
+        let mut seen = self.seen.lock().expect("the record is not poisoned");
+        seen.push(what);
+    }
+
+    fn does(&self) -> Option<Does> {
+        let mut does = self.does.lock().expect("the script is not poisoned");
+        does.pop_front()
+    }
+}
+
+#[async_trait]
+impl OpenPage for Opened {
+    async fn next(&self) -> Option<PageAct> {
+        match self.does()? {
+            Does::Act(act) => Some(act),
+            Does::Answer(answer) => panic!("nothing was asked for {answer:?}"),
+        }
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        self.saw(Seen::Asked(question.clone()));
+        match self.does()? {
+            Does::Answer(answer) => answer,
+            Does::Act(act) => panic!("{question:?} was still asked at {act:?}"),
+        }
+    }
+
+    fn show(&self, page: Page) {
+        self.saw(Seen::Page(page));
+    }
+
+    fn say(&self, text: &str) {
+        self.saw(Seen::Said(text.to_owned()));
+    }
+}
+
 /// A surface that only remembers what it was told.
 pub(crate) struct Said {
     pub(crate) manager: Arc<dyn Sessions>,
@@ -652,6 +680,10 @@ pub(crate) struct Said {
     /// The row the person takes of a list, and what the lists were called.
     pub(crate) takes: Option<usize>,
     pub(crate) offered: Mutex<Vec<String>>,
+    /// What the person does on a page that is kept open, in order.
+    pub(crate) does: Arc<Mutex<VecDeque<Does>>>,
+    /// What such a page showed, asked, and said.
+    pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
 }
@@ -681,6 +713,8 @@ impl Said {
             set_up: None,
             takes: None,
             offered: Mutex::new(Vec::new()),
+            does: Arc::default(),
+            seen: Arc::default(),
             done: AtomicUsize::new(0),
         }
     }
@@ -842,6 +876,16 @@ impl FrontendServices for Said {
             .expect("the record is not poisoned")
             .push(page);
         Ok(())
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        self.page(page.clone()).await?;
+        let up = Opened {
+            does: Arc::clone(&self.does),
+            seen: Arc::clone(&self.seen),
+        };
+        up.saw(Seen::Page(page));
+        Ok(Box::new(up))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {

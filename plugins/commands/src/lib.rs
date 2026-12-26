@@ -27,7 +27,7 @@ mod turn;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, Registry, Result, SlashCommand, SlashCommandOptions,
+    Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SlashCommand, SlashCommandOptions,
 };
 
 /// The plugin id, which is also the config entry it is switched off under.
@@ -54,7 +54,9 @@ impl Plugin for Commands {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        for command in builtins() {
+        // A price change reaches a session with a reload, like every other setting.
+        let prices = config.host().extension::<PriceTable>();
+        for command in builtins(prices.cloned().unwrap_or_default()) {
             let options = match command.name() {
                 // What they put up is drawn by the terminal's own process, and what they need
                 // of the session they ask it.
@@ -72,14 +74,13 @@ impl Plugin for Commands {
 }
 
 /// The commands this plugin contributes, in the order it registers them.
-fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+fn builtins(prices: PriceTable) -> Vec<Arc<dyn SlashCommand>> {
     vec![
         Arc::new(fork::Fork),
         Arc::new(rename::Rename),
-        Arc::new(storage::Sessions),
         Arc::new(model::Model),
         Arc::new(system_prompt::SystemPrompt),
-        Arc::new(inspect::Inspect),
+        Arc::new(inspect::Inspect { prices }),
         Arc::new(effort::Effort),
         Arc::new(provider::Provider),
         Arc::new(plugin::Plugin),

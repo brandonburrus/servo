@@ -789,25 +789,8 @@ impl Record {
     }
 
     /// Where a page of about `limit` events that ends at index `end` starts.
-    ///
-    /// A page is folded on its own, so it may not start inside a call. It starts at a
-    /// turn or a person's command where one is near enough, and otherwise, in a turn
-    /// longer than a page, at one of its requests: by then every call before it has its
-    /// result.
     fn page_start(&self, end: usize, limit: usize) -> usize {
-        let target = end.saturating_sub(limit.max(1));
-        let far = target.saturating_sub(limit);
-        let nearest = |from: usize, starts: fn(&EventPayload) -> bool| {
-            (from..=target)
-                .rev()
-                .find(|at| starts(&self.committed[*at].event.payload))
-        };
-        if target == 0 {
-            return 0;
-        }
-        nearest(far, opens_work)
-            .or_else(|| nearest(0, |payload| opens_work(payload) || asks_anew(payload)))
-            .unwrap_or(0)
+        page_start(|at| &self.committed[at].event.payload, end, limit)
     }
 
     /// The committed events in the slots `(first, last]`, which are the ones a
@@ -828,6 +811,34 @@ impl Record {
             .map(|recorded| (*recorded.event).clone())
             .collect()
     }
+}
+
+/// Where a page of about `limit` events that ends at index `end` starts, `at` being what is
+/// at an index.
+///
+/// A page is folded on its own, so it may not start inside a call. It starts at a turn or a
+/// person's command where one is near enough, and otherwise, in a turn longer than a page,
+/// at one of its requests: by then every call before it has its result.
+fn page_start<'a>(at: impl Fn(usize) -> &'a EventPayload, end: usize, limit: usize) -> usize {
+    let target = end.saturating_sub(limit.max(1));
+    let far = target.saturating_sub(limit);
+    let nearest = |from: usize, starts: fn(&EventPayload) -> bool| {
+        (from..=target).rev().find(|index| starts(at(*index)))
+    };
+    if target == 0 {
+        return 0;
+    }
+    nearest(far, opens_work)
+        .or_else(|| nearest(0, |payload| opens_work(payload) || asks_anew(payload)))
+        .unwrap_or(0)
+}
+
+/// The page of about `limit` of the newest `events`, or fewer that are long, which are all
+/// that a log holds.
+pub(crate) fn newest_page(mut events: Vec<Event>, limit: usize) -> HistoryPage {
+    let start = page_start(|at| &events[at].payload, events.len(), limit);
+    let events: Vec<_> = events.drain(start..).map(Arc::new).collect();
+    page_of(&events, start > 0)
 }
 
 /// Whether this event opens a turn or a person's command, so nothing before it is
@@ -1017,7 +1028,23 @@ impl Fanout {
     #[must_use]
     pub fn snapshot(&self) -> SessionSnapshot {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        record.transcript.snapshot()
+        let mut snapshot = record.transcript.snapshot();
+        if snapshot.approvals.is_empty() {
+            return snapshot;
+        }
+        // The transcript is folded from payloads, and only the events say when.
+        for recorded in &record.committed {
+            let EventPayload::ApprovalRequested { approval_id, .. } = &recorded.event.payload
+            else {
+                continue;
+            };
+            let mut approvals = snapshot.approvals.iter_mut();
+            if let Some(approval) = approvals.find(|one| one.approval_id == *approval_id) {
+                let stamp = recorded.event.stamp.as_ref();
+                approval.at_unix_ms = stamp.and_then(|at| crate::clock::millis_of(&at.ts));
+            }
+        }
+        snapshot
     }
 
     /// What the session is doing now, in a few words, from the last thing it

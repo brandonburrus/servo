@@ -47,7 +47,7 @@ Servo when the schema is newer.
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `thinking.dropped` | Yes | `req_id`, `through` (the `msg_id` of the last reply whose thinking is no longer sent) |
 | `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to a model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary and `review` for a [permission review](#permissions). It belongs to no turn and nothing of it is in the transcript |
-| `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
+| `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?`, `allowed?` (`by`, `mode?`, `entry?`, `source?`: [what let it run](#permissions)) |
 | `tool.output` | No | `call_id`, `data` |
 | `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
@@ -80,7 +80,7 @@ Servo when the schema is newer.
 | `plugin.error` | Yes | `plugin`, `point`, `message`; emitted once per plugin per session for its first hook fault |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`} |
-| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `mention_unread` right after a `user.message` that names files with `@` which could not be read, with each name and reason; `skill_not_loaded` when a message was not sent because a skill it names could not be loaded; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session; `reasoning_effort` when a reasoning level is sent that no source lists for the model, once per model, or when the endpoint rejected one and the session went back to the level before it; `truncated` when a reply with no calls stopped at the output token limit; `turn.failed` when a turn ended in `error`, with why in `message`; `commands.left-running` when a turn that broke off left a command that could not be stopped; `background_jobs` when a resume cannot verify a background job or read its guard record) |
+| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `mention_unread` right after a `user.message` that names files with `@` which could not be read, with each name and reason; `skill_not_loaded` when a message was not sent because a skill it names could not be loaded; `config_not_applied` when a config that was changed during a turn could not be applied after it, so the session kept its settings; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session; `reasoning_effort` when a reasoning level is sent that no source lists for the model, once per model, or when the endpoint rejected one and the session went back to the level before it; `truncated` when a reply with no calls stopped at the output token limit; `turn.failed` when a turn ended in `error`, with why in `message`; `commands.left-running` when a turn that broke off left a command that could not be stopped; `background_jobs` when a resume cannot verify a background job or read its guard record) |
 | `session.notice` | Yes | `kind`, `message` (`kind: "compaction"` when automatic compaction replaced messages with summaries; `/compact` shows its outcome in the terminal interface and records no `session.notice`; carries no label, hint, or warning semantics) |
 | `session.progress` | No | `kind`, `message`. Something a plugin is busy with now, such as an automatic compaction. A `session.notice` of the same kind or a `session.warning` says how it went |
 | `session.attention` | No | `kind` (`needs_you` \| `error` \| `finished`), `line`, `work_ms?`, `agents?`. A session that a person has open wants their attention: something waits for them, a turn stopped with an error, or the work they asked for is over. `line` is fixed text, such as `Needs you: permission` or `Finished in 4m 12s`, and never holds a command, a question, or an answer. `finished` carries `work_ms`, how long the work took since the person's last message, to the session or to an agent, or the last agent they started, and `agents`, how many agents ended during it. A headless run sends none |
@@ -233,6 +233,9 @@ In `auto` mode, `permission.reviewed` comes before `permission.requested` or
 - `req_ids` name the `model.side_request` records that hold the model and usage.
 - `error` says what went wrong when `result` is `failed`.
 
+What each request asked is kept in the session folder as
+[`reviews/<req_id>.json`](/reference/session-files/).
+
 A resume restores the counts of flagged commands from these events.
 
 `by` is `user` when a person answered, including by interrupting, `hook` when a
@@ -244,6 +247,23 @@ A `session` answer is followed by one `permission.remembered` for each glob. An
 `always` answer is not, because its entry is in the user config. A resume reads
 the answers and the mode back from these events. A fork keeps the mode and
 leaves out the answers.
+
+`tool.started` has `allowed`, which says what let the line run. `by` is one of
+these:
+
+| `by` | The line ran because |
+|---|---|
+| `read_only` | It only reads. |
+| `entry` | An entry allows it. `entry` is the glob, and `source` is the config file or `-c`. |
+| `session` | You allowed it for the session. `entry` is what you allowed. |
+| `mode` | The permission mode is `all`. |
+| `project_edit` | It only edits files in the project, and a checkpoint can undo that. |
+| `reviewer` | The reviewer allowed it. |
+| `owner` | You were asked and said yes. |
+
+When the parts of a line had different reasons, `by` is the last of them in this
+table. `mode` is the permission mode at the time. `allowed` is absent in logs from
+older versions, and when a plugin's `permission_request` handler answered.
 
 A refused line has no `tool.started`. Its `tool.vetoed` has the `plugin`
 `permissions` and the reason the model reads. A refused `rerun` keeps the

@@ -88,7 +88,8 @@ async fn only_a_persons_screen_is_counted_as_a_surface() {
 
     let script = at.connect(ClientKind::Script).await;
     let _preview = at.connect(ClientKind::Preview).await;
-    assert_eq!(at.until(|now| now.arriving == 0).await.surfaces, 0);
+    let now = at.until(|now| now.arriving == 0).await;
+    assert_eq!((now.surfaces, now.previews, now.anybody()), (0, 1, false));
     let mut surface = at.host.join().await;
     let _second = at.host.join().await;
     at.until(|now| now.surfaces == 2).await;

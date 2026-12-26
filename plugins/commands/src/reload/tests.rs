@@ -1,4 +1,4 @@
-use servo_agent_sdk::{PromptAdornment, SlashCommandEntry, StatusContribution};
+use servo_agent_sdk::{PriceTable, PromptAdornment, SlashCommandEntry, StatusContribution};
 
 use super::*;
 use crate::builtins;
@@ -79,7 +79,7 @@ impl SessionSurfaces for Rebuilt {
 #[tokio::test]
 async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
     let surface = Said::new().with_surfaces(Arc::new(Rebuilt));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let reload = named(&commands, "reload").expect("`/reload` is a command");
     reload
         .run("", &surface, Fake::ready())
@@ -115,7 +115,7 @@ async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
 
 #[tokio::test]
 async fn reload_keeps_what_is_installed_when_the_host_cannot_say() {
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let reload = named(&commands, "reload").expect("`/reload` is a command");
     // A host with no surface data at all, and one that has none for this session.
     for surface in [Said::new(), Said::new().with_surfaces(Arc::new(NoManager))] {
@@ -133,7 +133,7 @@ async fn reload_keeps_what_is_installed_when_the_host_cannot_say() {
 #[tokio::test]
 async fn reload_reports_a_failure_and_keeps_the_session_and_rejects_arguments() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let reload = named(&commands, "reload").expect("`/reload` is a command");
     let error = reload
         .run("", &surface, Fake::reload_failing())
@@ -166,7 +166,7 @@ async fn a_reload_that_was_made_is_work_done() {
 /// It fails with an error, which a surface goes on whatever was said before it.
 #[tokio::test]
 async fn a_reload_that_failed_is_not_work_done() {
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "reload").expect("a command");
     let surface = Said::new();
     command

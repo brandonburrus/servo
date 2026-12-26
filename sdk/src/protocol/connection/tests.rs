@@ -8,9 +8,11 @@ use crate::protocol::{
     QueuedInput, SpendLimits, ToolDefinition, TransientPayload,
 };
 use crate::{
-    AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
-    PermissionModeSource, ProjectMode, Role, StoredSession,
+    AgentInfo, AgentLoad, AgentSent, AgentState, BrowserCell, BrowserColumn, BrowserRow,
+    BrowserRowKind, BrowserSource, BrowserView, Completion, PagePart, PageRow, PermissionCause,
+    PermissionCheckPart, PermissionEntry, PermissionModeSource, ProjectMode, Role, StoredSession,
 };
+use crate::{PageAction, PageChoice, PageField, PageKey, PagePreview};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -379,6 +381,53 @@ fn a_state_says_what_decides_the_commands() {
 }
 
 #[test]
+fn a_line_is_checked_part_by_part() {
+    called(
+        &CheckPermissions {
+            line: "ls && git push".to_owned(),
+        },
+        "permissions.check",
+        json!({"line": "ls && git push"}),
+    );
+    shaped(
+        &PermissionCheck::new(PermissionVerdict::Allow, Vec::new()),
+        json!({"verdict": "allow"}),
+    );
+    let push = PermissionCause::entry("git push", Some("-c".to_owned()));
+    let parts = vec![
+        PermissionCheckPart::new("ls", None, PermissionVerdict::Allow, None),
+        PermissionCheckPart::new("git push", None, PermissionVerdict::Ask, Some(push)),
+        PermissionCheckPart::new(
+            "a.txt",
+            Some(PermissionAccess::Write),
+            PermissionVerdict::Ask,
+            Some(PermissionCause::mode(PermissionMode::Auto, None)),
+        ),
+    ];
+    shaped(
+        &PermissionCheck::new(PermissionVerdict::Ask, parts)
+            .with_reviewed(true)
+            .with_unreadable(Some("$x".to_owned())),
+        json!({
+            "verdict": "ask",
+            "reviewed": true,
+            "unreadable": "$x",
+            "parts": [
+                {"text": "ls", "verdict": "allow"},
+                {
+                    "text": "git push", "verdict": "ask",
+                    "cause": {"type": "entry", "entry": "git push", "source": "-c"},
+                },
+                {
+                    "text": "a.txt", "access": "write", "verdict": "ask",
+                    "cause": {"type": "mode", "mode": "auto"},
+                },
+            ],
+        }),
+    );
+}
+
+#[test]
 fn an_answer_names_the_request_it_is_for() {
     called(
         &Answer::Approval {
@@ -536,6 +585,137 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
             {"type": "text", "text": "words", "marker": "[core.base]"},
             {"type": "text", "text": "more"},
         ]}}),
+    );
+}
+
+#[test]
+fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
+    struct Source;
+    impl BrowserSource for Source {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            panic!("nobody opened a row")
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            panic!("nobody searched")
+        }
+    }
+    let cell = |text: &str| BrowserCell::new(text, Role::Dim);
+    let rows = vec![
+        BrowserRow::new("Session", cell("◆"), vec![0])
+            .with_kind(BrowserRowKind::Whole)
+            .with_name(Some("Top".into()))
+            .with_facts(vec![cell("2s")]),
+        BrowserRow::new("Build", cell("$"), vec![0, 1])
+            .with_other(Some("make".into()))
+            .with_title(Some("Build it".into()))
+            .with_quiet(true)
+            .with_at("10:00".into())
+            .with_cells(vec![
+                cell("2s").with_value(Some(2000)),
+                BrowserCell::default(),
+            ])
+            .with_under(Some(0))
+            .with_within(Some(0))
+            .with_sheets(vec![Sheet::Details, Sheet::RequestBody]),
+    ];
+    let views = vec![
+        BrowserView::new("All", vec![0]),
+        BrowserView::new("Cost", vec![0])
+            .with_headings(true)
+            .with_within(true)
+            .with_other(true),
+    ];
+    let columns = vec![
+        BrowserColumn::new("Time").with_sorted(Some("Slowest".into())),
+        BrowserColumn::new("Result"),
+    ];
+    let browser = Browser::new(views, columns, rows).with_start(1);
+    called(
+        &ShowPage::new(4, &Page::browser("Inspect", browser, Source)),
+        "ui.page",
+        json!({"page_id": 4, "title": "Inspect", "content": {"type": "browser", "browser": {
+            "views": [
+                {"name": "All", "columns": [0]},
+                {"name": "Cost", "columns": [0], "headings": true, "within": true, "other": true},
+            ],
+            "columns": [{"name": "Time", "sorted": "Slowest"}, {"name": "Result"}],
+            "rows": [
+                {
+                    "kind": "whole", "text": "Session", "name": "Top",
+                    "mark": {"text": "◆", "tone": "dim"}, "views": [0], "sheets": ["details"],
+                    "facts": [{"text": "2s", "tone": "dim"}],
+                },
+                {
+                    "kind": "item", "text": "Build", "other": "make", "title": "Build it",
+                    "mark": {"text": "$", "tone": "dim"}, "quiet": true, "at": "10:00",
+                    "cells": [{"text": "2s", "tone": "dim", "value": 2000}, {"tone": "faint"}],
+                    "views": [0, 1], "under": 0, "within": 0,
+                    "sheets": ["details", "request_body"],
+                },
+            ],
+            "start": 1,
+        }}}),
+    );
+    called(
+        &ReadDetail::new(4, 1).with_sheet(Some(Sheet::Records)),
+        "page.detail",
+        json!({"page_id": 4, "row": 1, "sheet": "records"}),
+    );
+    called(
+        &FindInPage::new(4, "make"),
+        "page.find",
+        json!({"page_id": 4, "text": "make"}),
+    );
+    shaped(&FoundRows::new(vec![1]), json!({"rows": [1]}));
+    shaped(&DetailText::new("one"), json!({"text": "one"}));
+    let parts = vec![
+        PagePart::heading_with("Time", "2s", Role::Prose),
+        PagePart::field("Folder", "/work"),
+        PagePart::Command {
+            text: "make".into(),
+        },
+        PagePart::Output { text: "ok".into() },
+        PagePart::Bar {
+            name: "Model".into(),
+            fill: vec![(0, 500)],
+            value: "1s".into(),
+            tone: Role::Accent,
+        },
+        PagePart::Link {
+            text: "To it".into(),
+            row: Some(1),
+            sheet: Some(Sheet::Request),
+        },
+        PagePart::Record {
+            seq: 3,
+            kind: "tool.started".into(),
+            clock: "10:00:00".into(),
+            json: Some("{}".into()),
+        },
+        PagePart::Fold {
+            name: "User".into(),
+            preview: "fix".into(),
+            size: "1 token".into(),
+            new: true,
+            open: true,
+            parts: vec![PagePart::text("fix")],
+        },
+    ];
+    shaped(
+        &DetailText::parts(parts),
+        json!({"parts": [
+            {"type": "heading", "text": "Time", "note": "2s", "tone": "prose"},
+            {"type": "field", "name": "Folder", "value": "/work", "tone": "prose"},
+            {"type": "command", "text": "make"},
+            {"type": "output", "text": "ok"},
+            {"type": "bar", "name": "Model", "fill": [[0, 500]], "value": "1s", "tone": "accent"},
+            {"type": "link", "text": "To it", "row": 1, "sheet": "request"},
+            {"type": "record", "seq": 3, "kind": "tool.started", "clock": "10:00:00", "json": "{}"},
+            {
+                "type": "fold", "name": "User", "preview": "fix", "size": "1 token", "new": true,
+                "open": true, "parts": [{"type": "text", "text": "fix"}],
+            },
+        ]}),
     );
 }
 
@@ -704,4 +884,150 @@ fn a_piece_of_the_worst_text_still_fits_a_line() {
     let piece = Piece::new(u64::MAX, "\"".repeat(PIECE_SIZE), false);
     let line = serde_json::to_string(&piece).unwrap();
     assert!(line.len() + 128 < LINE_LIMIT, "{}", line.len());
+}
+
+#[test]
+fn what_is_done_on_a_page_has_its_shapes() {
+    struct Nothing;
+    impl BrowserSource for Nothing {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            Vec::new()
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            Vec::new()
+        }
+    }
+    let views = vec![BrowserView::new("All", Vec::new())];
+    let rows = vec![
+        BrowserRow::new("Runs", BrowserCell::default(), vec![0]).with_kind(BrowserRowKind::Label),
+        BrowserRow::new("make", BrowserCell::default(), vec![0])
+            .with_id("make".into())
+            .with_follow(true)
+            .with_actions(vec![PageAction::new(
+                "change",
+                Some(PageKey::Enter),
+                "Change",
+            )])
+            .with_sheets(vec![Sheet::Whole]),
+    ];
+    let browser = Browser::new(views, Vec::new(), rows)
+        .with_empty(vec![PagePart::note("No rule yet")])
+        .with_actions(vec![
+            PageAction::new("add", Some(PageKey::Letter('a')), "Add"),
+            PageAction::new("save", Some(PageKey::Ctrl('S')), "Save"),
+            PageAction::new("export", None, "Export"),
+        ]);
+    let page = Page::browser("Rules", browser, Nothing);
+    let content = json!({"type": "browser", "browser": {
+        "views": [{"name": "All"}],
+        "rows": [
+            {"kind": "label", "text": "Runs", "mark": {"tone": "faint"}, "views": [0], "sheets": ["details"]},
+            {
+                "kind": "item", "text": "make", "mark": {"tone": "faint"}, "views": [0],
+                "sheets": ["whole"], "id": "make", "follow": true,
+                "actions": [{"id": "change", "key": "enter", "label": "Change"}],
+            },
+        ],
+        "start": 0,
+        "empty": [{"type": "note", "text": "No rule yet"}],
+        "actions": [
+            {"id": "add", "key": {"letter": "a"}, "label": "Add"},
+            {"id": "save", "key": {"ctrl": "S"}, "label": "Save"},
+            {"id": "export", "label": "Export"},
+        ],
+    }});
+    called(
+        &ShowPage::new(4, &page).with_open(true),
+        "ui.page",
+        json!({"page_id": 4, "title": "Rules", "content": content.clone(), "open": true}),
+    );
+    assert_eq!(ChangePage::METHOD, "ui.page.show");
+    shaped(
+        &ChangePage::new(4, &page),
+        json!({"page_id": 4, "title": "Rules", "content": content}),
+    );
+    shaped(&ChangePage::close(4), json!({"page_id": 4}));
+    assert_eq!(SayOnPage::METHOD, "ui.page.say");
+    shaped(
+        &SayOnPage::new(4, "Saved"),
+        json!({"page_id": 4, "text": "Saved"}),
+    );
+
+    let act = PageAct::new("change", vec!["make".into()]);
+    assert_eq!(act.row(), Some("make"));
+    called(
+        &ActOnPage::new(4, act),
+        "page.act",
+        json!({"page_id": 4, "action": "change", "rows": ["make"]}),
+    );
+    let add = PageAct::new("add", Vec::new());
+    assert_eq!(add.row(), None);
+    shaped(
+        &ActOnPage::new(4, add),
+        json!({"page_id": 4, "action": "add"}),
+    );
+}
+
+#[test]
+fn a_question_on_a_page_has_its_shapes() {
+    let field = PageField::new("git").with_hint("npm test".into());
+    let choices = vec![
+        PageChoice::new("Ask me first").with_note("It waits".into()),
+        PageChoice::new("Run it"),
+    ];
+    let question = PageQuestion::new("Which command?")
+        .with_text(vec![PagePart::note("It covers more")])
+        .with_field(Some(field.clone().with_secret(true)))
+        .with_choices(choices)
+        .with_start(1)
+        .with_path(vec!["Rules".into(), "Add".into()])
+        .with_error(Some("Say which".into()))
+        .with_verb(Some("Next".into()));
+    called(
+        &AskOnPage::new(4, question),
+        "ui.page.ask",
+        json!({"page_id": 4, "question": {
+            "title": "Which command?",
+            "text": [{"type": "note", "text": "It covers more"}],
+            "field": {"text": "git", "hint": "npm test", "secret": true},
+            "choices": [{"label": "Ask me first", "note": "It waits"}, {"label": "Run it"}],
+            "start": 1,
+            "path": ["Rules", "Add"],
+            "error": "Say which",
+            "verb": "Next",
+        }}),
+    );
+
+    // What a text comes to is asked for, so only that there is something is sent.
+    let preview = PagePreview::new(|text| vec![PagePart::text(text)]);
+    assert_eq!(format!("{preview:?}"), "PagePreview");
+    assert_eq!(preview, preview.clone());
+    assert_ne!(preview, PagePreview::new(|text| vec![PagePart::text(text)]));
+    let previewed = PageQuestion::new("").with_field(Some(field.with_preview(Some(preview))));
+    let sent = serde_json::to_value(AskOnPage::new(4, previewed)).expect("it is written");
+    assert_eq!(
+        sent,
+        json!({
+            "page_id": 4,
+            "question": {"field": {"text": "git", "hint": "npm test"}, "start": 0},
+            "previews": true,
+        })
+    );
+    called(
+        &PreviewAnswer::new(4, "git push"),
+        "page.preview",
+        json!({"page_id": 4, "text": "git push"}),
+    );
+
+    shaped(&PageAnswered::new(None), json!({}));
+    shaped(
+        &PageAnswered::new(Some(PageAnswer::Chosen(1))),
+        json!({"answer": {"chosen": 1}}),
+    );
+    let typed = PageAnswer::Typed("sk-1".into());
+    assert!(!format!("{typed:?}").contains("sk-1"), "it may be a secret");
+    shaped(
+        &PageAnswered::new(Some(typed)),
+        json!({"answer": {"typed": "sk-1"}}),
+    );
 }

@@ -1,0 +1,768 @@
+//! The `/sessions` screen: every session that runs, whatever its project, then the stored
+//! ones of this project, and one of them to open.
+//!
+//! It is a screen in the surface's own loop, as [`crate::agents`] is, because the session
+//! behind it goes on. [`Screen`] is what is drawn and what a key does to it, and [`Watch`]
+//! is what the loop waits on for it. It also comes up before there is a session, from
+//! [`crate::opening::choose`].
+
+mod drafts;
+mod draw;
+#[cfg(test)]
+pub(crate) mod fake;
+mod looking;
+mod preview;
+mod rows;
+mod watch;
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+
+use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
+use servo_agent_sdk::{Ended, Error, PickItem, Result, RunningSession, SessionId, SessionMeta};
+
+use crate::app::{App, notch, plain};
+use crate::input::Input;
+use crate::keymap::{Context, Key, KeyAction, Keymap};
+use crate::list;
+use crate::picker::{self, Picker};
+
+pub(crate) use drafts::Drafts;
+pub(crate) use draw::draw;
+pub(crate) use preview::{Answer, Foot, Sending};
+use preview::{Did, Look, Preview};
+use rows::{Group, Row};
+pub(crate) use watch::{Told, Watch};
+
+/// What a key asks for one of the sessions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Open(Chosen),
+    Stop {
+        id: SessionId,
+        title: String,
+    },
+    Rename {
+        id: SessionId,
+        name: String,
+    },
+    Seen(SessionId),
+    Send(Box<Sending>),
+    Answer {
+        id: SessionId,
+        title: String,
+        answer: Answer,
+    },
+}
+
+/// The session that is to be opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Chosen {
+    pub(crate) id: SessionId,
+    pub(crate) title: String,
+    /// The folder it works in, unless it runs already. Its project may have to be trusted
+    /// first, which one that runs has settled.
+    pub(crate) dir: Option<PathBuf>,
+}
+
+/// What a keypress did to the screen.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Stay,
+    Close,
+    Ask(Ask),
+}
+
+/// What has the keyboard, for the keys the status row teaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// The list, and whether there is a session in it to act on.
+    List { any: bool },
+    /// The search, and whether it has found a session.
+    Search { any: bool },
+    /// The question whether to stop a session.
+    Confirm,
+    /// The list of everything else that can be done.
+    More,
+    /// The new name of a session.
+    Rename,
+    /// One session in place of the list, and what is at its foot.
+    Preview(Foot),
+    /// A session is being opened, and whether that can be left.
+    Opening { left: bool },
+}
+
+/// What `Ctrl+K` lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Stop,
+    Scope,
+    Rename,
+    Seen,
+}
+
+/// What is over the list.
+enum Over {
+    Confirm {
+        id: SessionId,
+        title: String,
+    },
+    More {
+        picker: Picker,
+        acts: Vec<Act>,
+    },
+    Rename {
+        id: SessionId,
+        was: String,
+        name: Input,
+    },
+    Opening(String),
+}
+
+/// A line about what just happened.
+struct Notice {
+    text: String,
+    /// Whether it says something was refused rather than done.
+    refused: bool,
+}
+
+/// The stored sessions, and which of them are this project's.
+#[derive(Default)]
+pub(crate) struct Stored {
+    pub(crate) sessions: Vec<Saved>,
+    /// How the work in some ended, which the owner has not seen.
+    pub(crate) ended: Vec<(SessionId, Ended)>,
+    /// How many could not be read.
+    pub(crate) unread: usize,
+}
+
+pub(crate) struct Saved {
+    pub(crate) meta: SessionMeta,
+    pub(crate) here: bool,
+}
+
+/// The `/sessions` screen.
+pub(crate) struct Screen {
+    /// The session that the screen is over.
+    current: Option<SessionId>,
+    /// The project whose stored sessions are listed.
+    project: PathBuf,
+    /// Both are `None` until they were read once.
+    running: Option<Vec<RunningSession>>,
+    stored: Option<Stored>,
+    search: Input,
+    /// Whether what is typed goes to the search. The search is empty otherwise.
+    searching: bool,
+    /// Whether the stored sessions of every project are listed.
+    everywhere: bool,
+    /// What the list shows now, in its order.
+    rows: Vec<Row>,
+    picked: usize,
+    /// The first line that the last draw showed, and how many sessions it had room for.
+    first: Cell<usize>,
+    room: Cell<usize>,
+    /// Whether the person has moved to a row, which then keeps the cursor.
+    moved: bool,
+    /// The session that is shown in place of the list.
+    preview: Option<Box<Preview>>,
+    over: Option<Over>,
+    notice: Option<Notice>,
+    /// How the surface draws and edits, for the preview.
+    look: Look,
+    drafts: Drafts,
+    now_ms: u64,
+    ticks: u8,
+}
+
+impl Screen {
+    /// The screen on the surface of `app` for `project`, over the session `current` if there
+    /// is one.
+    pub(crate) fn new(
+        app: &App,
+        project: PathBuf,
+        current: Option<SessionId>,
+        drafts: Drafts,
+    ) -> Self {
+        Self {
+            current,
+            project,
+            running: None,
+            stored: None,
+            search: Input::default(),
+            searching: false,
+            everywhere: false,
+            rows: Vec::new(),
+            picked: 0,
+            first: Cell::default(),
+            room: Cell::new(1),
+            moved: false,
+            preview: None,
+            over: None,
+            notice: None,
+            look: Look::of(app),
+            drafts,
+            now_ms: crate::agents::now_ms(),
+            ticks: 0,
+        }
+    }
+
+    pub(crate) fn project(&self) -> &Path {
+        &self.project
+    }
+
+    pub(crate) fn mode(&self) -> Mode {
+        let any = self.selected().is_some();
+        if let (None, Some(preview)) = (&self.over, &self.preview) {
+            return Mode::Preview(preview.foot());
+        }
+        match &self.over {
+            None if self.searching => Mode::Search { any },
+            None => Mode::List { any },
+            Some(Over::Confirm { .. }) => Mode::Confirm,
+            Some(Over::More { .. }) => Mode::More,
+            Some(Over::Rename { .. }) => Mode::Rename,
+            Some(Over::Opening(_)) => Mode::Opening {
+                left: self.current.is_none(),
+            },
+        }
+    }
+
+    /// The surface of the session that is shown in place of the list.
+    pub(crate) fn preview(&self) -> Option<&App> {
+        self.preview.as_deref().map(Preview::app)
+    }
+
+    /// The folder of the session under the cursor, for the status row.
+    pub(crate) fn folder(&self) -> String {
+        if let Some(preview) = &self.preview {
+            return preview.place.clone();
+        }
+        self.selected()
+            .map_or_else(String::new, |row| row.place.clone())
+    }
+
+    fn selected(&self) -> Option<&Row> {
+        self.rows.get(self.picked)
+    }
+
+    fn is_current(&self, id: &SessionId) -> bool {
+        self.current.as_ref() == Some(id)
+    }
+
+    pub(crate) fn say(&mut self, text: String) {
+        self.notice = Some(Notice {
+            text,
+            refused: false,
+        });
+    }
+
+    pub(crate) fn refuse(&mut self, text: &str) {
+        self.notice = Some(Notice {
+            text: plain(text),
+            refused: true,
+        });
+    }
+
+    /// Nothing is being opened any more, and the list takes keys again.
+    pub(crate) fn not_opened(&mut self) {
+        self.over = None;
+    }
+
+    pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
+        self.notice = None;
+        match &mut self.over {
+            None if self.preview.is_some() => self.key_preview(keymap, key),
+            None => self.key_list(keymap, key),
+            // Over a session it is only waited for. At a start, whoever goes back is not
+            // taken to the one that opens.
+            Some(Over::Opening(_)) => match keymap.sessions(key) {
+                Some(KeyAction::SessionsClose) if self.current.is_none() => Outcome::Close,
+                _ => Outcome::Stay,
+            },
+            Some(Over::Confirm { id, title }) => {
+                // A held key repeats, and a repeat is no answer to a question that came
+                // after it was pressed.
+                if key.kind != KeyEventKind::Press {
+                    return Outcome::Stay;
+                }
+                match keymap.sessions(key) {
+                    Some(KeyAction::SessionsOpen) => {
+                        let ask = Ask::Stop {
+                            id: id.clone(),
+                            title: title.clone(),
+                        };
+                        let said = format!("Stopping {title}");
+                        self.over = None;
+                        self.say(said);
+                        Outcome::Ask(ask)
+                    }
+                    Some(KeyAction::SessionsClose) => {
+                        self.over = None;
+                        Outcome::Stay
+                    }
+                    _ => Outcome::Stay,
+                }
+            }
+            Some(Over::More { picker, acts }) => {
+                if let Some(scroll) = keymap.scroll(key, Context::Picker) {
+                    picker.scroll(scroll);
+                    return Outcome::Stay;
+                }
+                match keymap.picker(key) {
+                    Some(KeyAction::PickerPrevious) => picker.step(false),
+                    Some(KeyAction::PickerNext) => picker.step(true),
+                    Some(KeyAction::PickerCancel) => self.over = None,
+                    Some(KeyAction::PickerChoose) => {
+                        let act = picker.picked().and_then(|at| acts.get(at)).copied();
+                        self.over = None;
+                        return act.map_or(Outcome::Stay, |act| self.act(act));
+                    }
+                    _ => {}
+                }
+                Outcome::Stay
+            }
+            Some(Over::Rename { id, name, .. }) => {
+                match keymap.sessions(key) {
+                    Some(KeyAction::SessionsClose) => self.over = None,
+                    Some(KeyAction::SessionsOpen) => {
+                        let ask = Ask::Rename {
+                            id: id.clone(),
+                            name: name.text().trim().to_owned(),
+                        };
+                        self.over = None;
+                        return match &ask {
+                            Ask::Rename { name, .. } if name.is_empty() => Outcome::Stay,
+                            _ => Outcome::Ask(ask),
+                        };
+                    }
+                    _ => edit(name, keymap, key),
+                }
+                Outcome::Stay
+            }
+        }
+    }
+
+    fn key_list(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
+        // A letter moves in the list, and is text in the search.
+        let typed = self.searching && Key::of(key).is_typing();
+        match keymap.sessions(key).filter(|_| !typed) {
+            Some(KeyAction::SessionsClose) => {
+                if !self.searching {
+                    return Outcome::Close;
+                }
+                self.ends_search();
+            }
+            Some(KeyAction::SessionsSearch) => self.searching = true,
+            Some(KeyAction::SessionsPrevious) => self.step(false),
+            Some(KeyAction::SessionsNext) => self.step(true),
+            Some(KeyAction::SessionsOpen) => return self.open(),
+            Some(KeyAction::SessionsPreview) if self.search_ends() => self.previews(),
+            Some(KeyAction::SessionsScope) => return self.act(Act::Scope),
+            Some(KeyAction::SessionsStop) => return self.act(Act::Stop),
+            Some(KeyAction::SessionsMore) => self.more(keymap),
+            _ => {
+                if let Some(scroll) = keymap.scroll(key, Context::Sessions) {
+                    let mut window = list::Window {
+                        picked: self.picked,
+                        first: 0,
+                    };
+                    window.scroll(self.rows.len(), self.room.get(), scroll);
+                    self.goes_to(window.picked);
+                    return Outcome::Stay;
+                }
+                if !self.searching {
+                    return Outcome::Stay;
+                }
+                let before = self.search.edits();
+                edit(&mut self.search, keymap, key);
+                if self.search.edits() != before {
+                    self.searched();
+                }
+            }
+        }
+        Outcome::Stay
+    }
+
+    /// Whether the caret is at the end of the search, where a key that moves it to the right
+    /// has nothing to do there.
+    fn search_ends(&self) -> bool {
+        self.search.cursor() == self.search.text().len()
+    }
+
+    /// Show the session under the cursor in place of the list.
+    fn previews(&mut self) {
+        let Some(row) = self.selected() else {
+            return;
+        };
+        if self.is_current(&row.id) {
+            return self.refuse("This session is open in this terminal. Press Enter to go to it");
+        }
+        self.preview = Some(Box::new(Preview::new(
+            row.id.clone(),
+            row.title.clone(),
+            (row.cwd.clone(), row.place.clone()),
+            row.runs,
+            self.look.clone(),
+            self.drafts.clone(),
+        )));
+        // Going back is to the same session.
+        self.moved = true;
+    }
+
+    fn key_preview(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
+        let Some(preview) = &mut self.preview else {
+            return Outcome::Stay;
+        };
+        let did = preview.key(keymap, key);
+        let (id, title) = (preview.id.clone(), preview.title.clone());
+        let dir = (!preview.runs()).then(|| preview.cwd.clone());
+        match did {
+            Did::Stay => Outcome::Stay,
+            Did::Back => {
+                self.preview = None;
+                Outcome::Stay
+            }
+            Did::Refuse(why) => {
+                self.refuse(why);
+                Outcome::Stay
+            }
+            Did::Open => self.opens(Chosen { id, title, dir }),
+            Did::Send {
+                input,
+                steer,
+                draft,
+            } => {
+                if dir.is_some() {
+                    self.say(format!("Starting {title}"));
+                }
+                Outcome::Ask(Ask::Send(Box::new(Sending {
+                    id,
+                    title,
+                    dir,
+                    input,
+                    steer,
+                    draft,
+                })))
+            }
+            Did::Answer(answer) => Outcome::Ask(Ask::Answer { id, title, answer }),
+        }
+    }
+
+    fn step(&mut self, down: bool) {
+        let len = self.rows.len();
+        if len > 0 {
+            self.goes_to(match down {
+                true => (self.picked + 1) % len,
+                false => (self.picked + len - 1) % len,
+            });
+        }
+    }
+
+    fn goes_to(&mut self, row: usize) {
+        self.moved = true;
+        self.picked = row;
+    }
+
+    /// Go back to the whole list, with the cursor on the session it is on now.
+    fn ends_search(&mut self) {
+        self.searching = false;
+        if !self.search.is_empty() {
+            self.search.clear();
+            self.moved = self.selected().is_some();
+            self.arrange();
+        }
+    }
+
+    /// What was found for other words is another list, with its own first row.
+    fn searched(&mut self) {
+        self.moved = false;
+        self.arrange();
+    }
+
+    fn open(&mut self) -> Outcome {
+        let Some(row) = self.selected() else {
+            return Outcome::Stay;
+        };
+        if self.is_current(&row.id) {
+            return Outcome::Close;
+        }
+        let chosen = Chosen {
+            id: row.id.clone(),
+            title: row.title.clone(),
+            dir: (!row.runs).then(|| row.cwd.clone()),
+        };
+        self.opens(chosen)
+    }
+
+    fn opens(&mut self, chosen: Chosen) -> Outcome {
+        self.over = Some(Over::Opening(chosen.title.clone()));
+        Outcome::Ask(Ask::Open(chosen))
+    }
+
+    /// What can be done now besides opening, in the order that it is listed.
+    fn acts(&self) -> Vec<Act> {
+        let row = self.selected();
+        let mut acts = Vec::new();
+        if row.is_some_and(|row| row.runs && !self.is_current(&row.id)) {
+            acts.push(Act::Stop);
+        }
+        if row.is_some_and(|row| row.group == Group::Finished) {
+            acts.push(Act::Seen);
+        }
+        if row.is_some() {
+            acts.push(Act::Rename);
+        }
+        acts.push(Act::Scope);
+        acts
+    }
+
+    fn more(&mut self, keymap: &Keymap) {
+        let acts = self.acts();
+        let items = acts.iter().map(|act| {
+            let (label, key) = match act {
+                Act::Stop => ("Stop", Some(KeyAction::SessionsStop)),
+                Act::Seen => ("Mark as seen", None),
+                Act::Rename => ("Rename", None),
+                Act::Scope if self.everywhere => {
+                    ("Show only this project", Some(KeyAction::SessionsScope))
+                }
+                Act::Scope => ("Show all projects", Some(KeyAction::SessionsScope)),
+            };
+            let item = PickItem::new(label);
+            match key.and_then(|key| keymap.first(key)) {
+                Some(key) => item.with_trailing(key.spelled()),
+                None => item,
+            }
+        });
+        let title = self.selected().map_or("Sessions", |row| &row.title);
+        let picker = Picker::new(title, items.collect(), acts.len());
+        self.over = Some(Over::More { picker, acts });
+    }
+
+    fn act(&mut self, act: Act) -> Outcome {
+        if act == Act::Scope {
+            self.everywhere = !self.everywhere;
+            self.arrange();
+            return Outcome::Stay;
+        }
+        let Some(row) = self.selected() else {
+            return Outcome::Stay;
+        };
+        let (id, title) = (row.id.clone(), row.title.clone());
+        match act {
+            Act::Stop if self.is_current(&id) => {
+                self.refuse("This session is open here, and /quit ends it");
+            }
+            Act::Stop if !row.runs => self.refuse(&format!("{title} is not running")),
+            Act::Stop => self.over = Some(Over::Confirm { id, title }),
+            Act::Rename => {
+                let mut name = Input::default();
+                name.insert(&title);
+                self.over = Some(Over::Rename {
+                    id,
+                    was: title,
+                    name,
+                });
+            }
+            Act::Seen => return Outcome::Ask(Ask::Seen(id)),
+            Act::Scope => {}
+        }
+        Outcome::Stay
+    }
+
+    pub(crate) fn paste(&mut self, text: &str) {
+        if let Some(preview) = self.preview.as_mut().filter(|_| self.over.is_none()) {
+            return preview.paste(text);
+        }
+        // A field of one line.
+        let text = text.lines().collect::<Vec<_>>().join(" ");
+        match &mut self.over {
+            None if self.searching => {
+                self.search.insert(&text);
+                self.searched();
+            }
+            None => {}
+            Some(Over::Rename { name, .. }) => name.insert(&text),
+            Some(_) => {}
+        }
+    }
+
+    /// Move the cursor, which stops at the ends. Says whether that moved it.
+    pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if let Some(preview) = &mut self.preview {
+            return self.over.is_none() && preview.wheel(event);
+        }
+        let Some(down) = notch(event) else {
+            return false;
+        };
+        let at_the_end = match down {
+            true => self.picked + 1 >= self.rows.len(),
+            false => self.picked == 0,
+        };
+        if at_the_end || self.over.is_some() {
+            return false;
+        }
+        self.step(down);
+        true
+    }
+
+    /// Move the clocks to `now_ms` and turn the marks. Says whether anything drawn changed.
+    pub(crate) fn spin(&mut self, now_ms: u64) -> bool {
+        const EVERY: u8 = 4;
+        let ticked = self.now_ms / 60_000 != now_ms / 60_000;
+        self.now_ms = now_ms;
+        self.ticks = self.ticks.wrapping_add(1);
+        if let Some(preview) = &mut self.preview {
+            return preview.spin();
+        }
+        let turns = self.rows.iter().any(Row::turns) && self.ticks.is_multiple_of(EVERY);
+        ticked || turns
+    }
+
+    /// Take where the last draw left the preview.
+    pub(crate) fn settle(&mut self) {
+        if let Some(preview) = &mut self.preview {
+            preview.settle();
+        }
+    }
+
+    /// Nothing waits to be read, as [`App::caught_up`] says it.
+    pub(crate) fn caught_up(&mut self) {
+        if let Some(preview) = &mut self.preview {
+            preview.caught_up();
+        }
+    }
+
+    /// Take the sessions that run now. Says whether that changed anything.
+    fn runs(&mut self, running: Result<Vec<RunningSession>>) -> bool {
+        match running {
+            Ok(running) if self.running.as_ref() == Some(&running) => false,
+            Ok(running) => {
+                self.running = Some(running);
+                self.arrange();
+                true
+            }
+            Err(error) => {
+                self.refuse(&format!(
+                    "The running sessions could not be read: {}",
+                    why(&error)
+                ));
+                true
+            }
+        }
+    }
+
+    fn stored(&mut self, stored: Result<Stored>) {
+        match stored {
+            Ok(stored) => {
+                self.stored = Some(stored);
+                self.arrange();
+            }
+            Err(error) => {
+                self.refuse(&format!(
+                    "The saved sessions could not be read: {}",
+                    why(&error)
+                ));
+            }
+        }
+    }
+
+    /// Whether a session that ran before is not among `running`, or has another name now:
+    /// what is stored has changed then.
+    fn has_ended_one(&self, running: &[RunningSession]) -> bool {
+        let before = self.running.as_deref().unwrap_or_default();
+        before.iter().any(|was| {
+            let now = running.iter().find(|now| now.id == was.id);
+            now.is_none_or(|now| now.title != was.title)
+        })
+    }
+
+    fn arrange(&mut self) {
+        let held = self.selected().map(|row| row.id.clone());
+        self.rows = rows::of(self);
+        let place = |id: &SessionId| self.rows.iter().position(|row| row.id == *id);
+        let kept = held.filter(|_| self.moved).as_ref().and_then(place);
+        // The session that is open here is not one to go to.
+        let other = || self.rows.iter().position(|row| !self.is_current(&row.id));
+        self.picked = match (kept, self.moved) {
+            (Some(row), _) => row,
+            (None, true) => self.picked.min(self.rows.len().saturating_sub(1)),
+            (None, false) => other().unwrap_or(0),
+        };
+        if let Some(preview) = &mut self.preview
+            && let Some(row) = self.rows.iter().find(|row| row.id == preview.id)
+        {
+            preview.title.clone_from(&row.title);
+            preview.listed = row.runs;
+        }
+    }
+
+    /// Say what came of what was asked.
+    fn told(&mut self, told: Told) {
+        match told {
+            Told::Stopped { title, stopped } => match stopped {
+                Ok(()) => self.say(format!("{title} was stopped")),
+                Err(error) => {
+                    self.refuse(&format!("{title} could not be stopped: {}", why(&error)))
+                }
+            },
+            Told::Renamed(Ok(name)) => self.say(format!("It is called {} now", plain(&name))),
+            Told::Renamed(Err(error)) => {
+                self.refuse(&format!("It was not renamed: {}", why(&error)))
+            }
+            Told::Sent { sent: Ok(()), .. } => self.notice = None,
+            Told::Sent {
+                id,
+                title,
+                draft,
+                sent: Err(error),
+            } => {
+                self.refuse(&format!("{title} did not take it: {}", why(&error)));
+                match self.preview.as_mut().filter(|preview| preview.id == id) {
+                    Some(preview) => preview.give_back(draft),
+                    None => self.drafts.give_back(&id, draft),
+                }
+            }
+            Told::Answered { title, came } => {
+                if let Some(problem) = came.problem() {
+                    self.refuse(&format!("{title}: {problem}"));
+                }
+            }
+            Told::Seen(Ok(())) => {}
+            Told::Seen(Err(error)) => {
+                self.refuse(&format!("It could not be marked as seen: {}", why(&error)));
+            }
+        }
+    }
+}
+
+/// Why something was refused, in the words of whoever refused it.
+pub(crate) fn why(error: &Error) -> String {
+    match error {
+        Error::Invalid(why) | Error::Locked(why) | Error::Other(why) => why.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Edit a field of one line with a key of the prompt.
+fn edit(field: &mut Input, keymap: &Keymap, key: &KeyEvent) {
+    match keymap.focus(key) {
+        Some(KeyAction::CursorLeft) => drop(field.left()),
+        Some(KeyAction::CursorRight) => drop(field.right()),
+        Some(KeyAction::LineStart) => drop(field.line_start()),
+        Some(KeyAction::LineEnd) => drop(field.line_end()),
+        Some(KeyAction::DeleteBackward) => drop(field.backspace()),
+        Some(KeyAction::DeleteForward) => drop(field.delete()),
+        Some(KeyAction::DeleteWord) => drop(field.delete_word()),
+        Some(_) => {}
+        None => field.type_key(key),
+    }
+}
+
+/// The rows of a list that is `room` lines high, for the note on its edge.
+fn range(first: usize, last: usize, total: usize) -> Option<String> {
+    picker::range(first, last, total)
+}
+
+#[cfg(test)]
+mod tests;

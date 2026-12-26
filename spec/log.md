@@ -5,6 +5,33 @@
 - The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
   `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
   `jev-1.13`. Choosing a reviewer waits for the owner's word on its mock.
+- `/permissions` is a page where the owner changes the mode and their rules and checks a command, and `/sandbox` opens
+  its last part (`S837`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
+  [wire](tech/protocols.md), and reviews and reruns say when they were.
+- A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
+  under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
+  [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
+  [editing from /inspect](tech/inspect-editing.md) had planned.
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
+- `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
+  model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
+  now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
+  `tool.started` records as `allowed`.
+- The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
+  and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
+  ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
+  surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
+  The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).
+  The list has the keyboard when it opens, and `/` begins a search.
+- `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
+  answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first

@@ -25,6 +25,7 @@
 use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
 use std::future::{Future, poll_fn};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -40,14 +41,14 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    ModelOffers, ModelPick, NoticeKind, NotifyMethod, OwnerNotice, Page, PickItem, PluginAdmin,
-    PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle,
-    SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin, StreamItem,
-    Warning, WorktreeAdmin,
+    ListFilter, ModelOffers, ModelPick, NoticeKind, NotifyMethod, OpenPage, OwnerNotice, Page,
+    PickItem, PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
+    SessionHandle, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
+    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::app::modal::{Reading, Row, Shown};
+use crate::app::modal::{PageId, Row, Shown};
 use crate::app::{App, Block, Compactor};
 use crate::editor::{self, Edited};
 use crate::frontend::here;
@@ -56,12 +57,14 @@ use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
 use crate::models::{self, Models};
 use crate::notify::{Known, Presence};
-use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
+use crate::sessions::Drafts;
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
+
+mod page;
 
 /// The terminal a surface draws on.
 ///
@@ -93,6 +96,10 @@ pub(crate) fn nowhere() -> Tty {
     )
     .expect("a fixed viewport needs no terminal")
 }
+
+/// Why the list of sessions is still there after a person said no to a project.
+pub(crate) const NOT_TRUSTED: &str =
+    "The session was not opened, because its project is not trusted";
 
 /// More bytes than a full frame of a large terminal comes to.
 const FRAME: usize = 256 * 1024;
@@ -234,9 +241,34 @@ impl Signals {
     }
 }
 
+/// The app and the bell that has it drawn, for what goes on beside the loop.
+#[derive(Clone)]
+pub(crate) struct Board {
+    app: Arc<Mutex<App>>,
+    /// Told when something beside the loop changed what is to be shown.
+    changed: Arc<Notify>,
+}
+
+impl Board {
+    fn new(app: App) -> Self {
+        Self {
+            app: Arc::new(Mutex::new(app)),
+            changed: Arc::default(),
+        }
+    }
+
+    pub(crate) fn app(&self) -> MutexGuard<'_, App> {
+        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn ask_for_frame(&self) {
+        self.changed.notify_one();
+    }
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
-    app: Mutex<App>,
+    board: Board,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
     keys: Mutex<Keyboard>,
@@ -250,6 +282,8 @@ pub(crate) struct Shared {
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
     host: FrontendHost,
+    /// What was written and not sent in the sessions that are not on screen.
+    drafts: Drafts,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
@@ -259,8 +293,6 @@ pub(crate) struct Shared {
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
-    /// Told when something beside the loop changed what is to be shown.
-    changed: Notify,
     frames: Mutex<Frames>,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
@@ -288,7 +320,7 @@ impl Shared {
         let level = app.commands;
         let app = adopted(app, &commands, level);
         Self {
-            app: Mutex::new(app),
+            board: Board::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: Mutex::new(Keyboard::reading(keys)),
@@ -299,12 +331,12 @@ impl Shared {
             dictate: AtomicBool::new(false),
             level: Mutex::new(level),
             host,
+            drafts: Drafts::default(),
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
             warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
-            changed: Notify::new(),
             frames: Mutex::new(Frames::new()),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
@@ -343,17 +375,12 @@ impl Shared {
         self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
-        // Both buffers are emptied by swapping twice: `Terminal::clear` asks the
-        // terminal where its cursor is first, which a terminal that does not answer
-        // makes wait out a timeout and then give up before it has reset anything.
-        {
-            let mut terminal = self
+        forget_drawn(
+            &mut self
                 .terminal
                 .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            terminal.swap_buffers();
-            terminal.swap_buffers();
-        }
+                .unwrap_or_else(|poison| poison.into_inner()),
+        );
         resumed.map_err(|error| {
             (
                 format!("the terminal could not be taken back: {error}"),
@@ -392,7 +419,7 @@ impl Shared {
 
     /// The app, for a caller that might be holding nothing else.
     pub(crate) fn app(&self) -> MutexGuard<'_, App> {
-        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.board.app()
     }
 
     /// Ask the terminal how it reports keys, once the first frame is up.
@@ -456,12 +483,12 @@ impl Shared {
     /// Have the loop draw what changed, which it does at its next tick: a command that
     /// prints a hundred lines is one frame, as a reply that comes in a hundred pieces is.
     pub(crate) fn ask_for_frame(&self) {
-        self.changed.notify_one();
+        self.board.ask_for_frame();
     }
 
     /// Wait until something beside the loop asked for a frame.
     pub(crate) async fn frame_asked(&self) {
-        self.changed.notified().await;
+        self.board.changed.notified().await;
     }
 
     /// Give the terminal back for good, whatever still holds this surface.
@@ -550,7 +577,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if screen.reclaim() {
-            terminal.clear().map_err(terminal_error)?;
+            forget_drawn(&mut terminal);
         }
         let mut settled = view::Settled::default();
         // A frame in an untraced run is not timed at all: two clock reads and a
@@ -782,6 +809,104 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         named(&commands, name).cloned()
+    }
+
+    /// Open the session that `to` names, for the loop to show once what asked for it is over.
+    pub(crate) async fn open(&self, to: SwitchTo) -> Result<Switched> {
+        let sessions = self.host.sessions();
+        let opening = Raised::new(&self.opening);
+        let opened = match to {
+            SwitchTo::Stored(stored) => {
+                sessions
+                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
+                    .await?
+            }
+            SwitchTo::New(new) => {
+                let mut opts = CreateOpts::none();
+                opts.cwd = new.cwd;
+                opts.worktree = new.worktree;
+                sessions.create(opts).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface cannot open what the command asked for".to_owned(),
+                ));
+            }
+        };
+        drop(opening);
+        for warning in &opened.warnings {
+            self.warn(warning);
+        }
+        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
+        // Held until the loop has caught up: the session is open here and shown
+        // there, and the loop is the one that can close what it replaces.
+        let unshown = self
+            .switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .replace(opened.session);
+        if let Some(unshown) = unshown {
+            self.discard(unshown).await;
+        }
+        seen::done();
+        Ok(switched)
+    }
+
+    /// Where the stored session `id` works, when its project may have to be asked about: one
+    /// that runs has settled that.
+    async fn works_in(&self, id: &str) -> Option<PathBuf> {
+        let running = self.host.library()?.running().await.unwrap_or_default();
+        if running.iter().any(|session| session.id.as_str() == id) {
+            return None;
+        }
+        let all = ListFilter::all().with_limit(usize::MAX);
+        let listed = self.host.sessions().list(all).await.ok()?;
+        // The start of an id is enough for the store, which refuses one that two have.
+        let mut entries = listed.entries.into_iter();
+        let named = entries.find(|meta| meta.id.as_str().starts_with(id))?;
+        Some(PathBuf::from(named.cwd))
+    }
+
+    /// Settle what a session in `dir` may be given of its project, asking the person when
+    /// that has to be. It is an error when they say no.
+    pub(crate) async fn settle_in(&self, dir: &Path) -> Result<()> {
+        let Some(control) = self.host.control() else {
+            return Ok(());
+        };
+        let answer = match control.startup_in(dir).await? {
+            StartupStep::Ready(answer) => answer,
+            StartupStep::Ask(question) => {
+                seen::asked();
+                let (reply, answered) = oneshot::channel();
+                self.app().asking_here(question, reply);
+                self.ask_for_frame();
+                // Nobody is there to say yes any more.
+                let accept = answered.await.unwrap_or(false);
+                control.answer_startup(accept).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface does not know what the session asks for".to_owned(),
+                ));
+            }
+        };
+        for warning in &answer.warnings {
+            self.warn(warning);
+        }
+        match answer.proceed {
+            true => Ok(()),
+            false => Err(Error::Invalid(NOT_TRUSTED.to_owned())),
+        }
+    }
+
+    /// What was written and not sent in the sessions that are not on screen.
+    pub(crate) fn drafts(&self) -> Drafts {
+        self.drafts.clone()
+    }
+
+    /// Every session there is, when the host can say.
+    pub(crate) fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
+        self.host.library()
     }
 
     /// Put `shown` up and wait at it, for as long as the caller goes on waiting.
@@ -1116,38 +1241,29 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
-        let (heard, mut keys) = mpsc::unbounded_channel();
-        let pager = Pager::new(page, self.height());
-        let closed = async move {
-            // The detail of the row opened last. One that was left is nothing to wait for.
-            let mut reading = OptionFuture::default();
-            loop {
-                tokio::select! {
-                    key = keys.recv() => match key {
-                        Some(Reading::Opened(row, detail)) => {
-                            let read = move || (row, detail.text().into_owned());
-                            reading = Some(tokio::task::spawn_blocking(read)).into();
-                        }
-                        Some(Reading::Closed) => return true,
-                        None => return false,
-                    },
-                    Some(read) = &mut reading => {
-                        reading = OptionFuture::default();
-                        // What fails in the command's own code fails the command.
-                        match read.map_err(tokio::task::JoinError::try_into_panic) {
-                            Ok((row, text)) => self.app().page_read(row, &text),
-                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
-                            Err(Err(_)) => return false,
-                        }
-                        self.ask_for_frame();
-                    }
-                }
-            }
-        };
-        if self.wait_at(Shown::Page { pager, heard }, closed).await {
-            seen::printed();
+        let id = PageId::next();
+        let (shown, readings) = page::shown(id, page, self.height());
+        let closed = page::attend(self.board.clone(), id, readings, None);
+        match self.wait_at(shown, closed).await {
+            Ok(true) => seen::printed(),
+            Ok(false) => {}
+            // What fails in the command's own code fails the command.
+            Err(panic) => std::panic::resume_unwind(panic),
         }
         Ok(())
+    }
+
+    /// Show the page and go on. One that nothing can be done on counts as looked at, like
+    /// one that was closed. The command says itself what came of any other.
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        if !page::has_actions(&page) {
+            seen::printed();
+        }
+        Ok(Box::new(page::Up::open(
+            self.board.clone(),
+            page,
+            self.height(),
+        )))
     }
 
     fn submit(&self, text: String) -> Result<()> {
@@ -1205,43 +1321,12 @@ impl FrontendServices for Shared {
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
-        let sessions = self.host.sessions();
-        let opening = Raised::new(&self.opening);
-        let opened = match to {
-            SwitchTo::Stored(stored) => {
-                sessions
-                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
-                    .await?
-            }
-            SwitchTo::New(new) => {
-                let mut opts = CreateOpts::none();
-                opts.cwd = new.cwd;
-                opts.worktree = new.worktree;
-                sessions.create(opts).await?
-            }
-            _ => {
-                return Err(Error::Invalid(
-                    "this surface cannot open what the command asked for".to_owned(),
-                ));
-            }
-        };
-        drop(opening);
-        for warning in &opened.warnings {
-            self.warn(warning);
+        if let SwitchTo::Stored(stored) = &to
+            && let Some(dir) = self.works_in(&stored.id).await
+        {
+            self.settle_in(&dir).await?;
         }
-        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
-        // Held until the loop has caught up: the session is open here and shown
-        // there, and the loop is the one that can close what it replaces.
-        let unshown = self
-            .switched
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .replace(opened.session);
-        if let Some(unshown) = unshown {
-            self.discard(unshown).await;
-        }
-        seen::done();
-        Ok(switched)
+        self.open(to).await
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {
@@ -1558,6 +1643,16 @@ async fn survived(reply: BoxFuture<'static, Result<String>>) -> Result<String> {
 
 /// The rows a terminal is assumed to have when it will not say.
 const DEFAULT_ROWS: u16 = 24;
+
+/// Have the next frame drawn in full, on a screen that has come back blank.
+///
+/// Both buffers are emptied by swapping twice. `Terminal::clear` first asks the terminal
+/// where its cursor is, and the thread that reads the keys can take that answer, or the
+/// terminal can give none. It then waits two seconds and fails.
+fn forget_drawn<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) {
+    terminal.swap_buffers();
+    terminal.swap_buffers();
+}
 
 /// A terminal that cannot be driven is a surface that cannot run.
 pub(crate) fn terminal_error(error: io::Error) -> Error {

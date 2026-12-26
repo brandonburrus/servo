@@ -9,7 +9,8 @@ use std::collections::VecDeque;
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CommandDoc, PageContent, PagePart, SessionDriver as _, SlashCommandOptions, StoredSession,
+    CommandDoc, OpenPage, PageAct, PageAnswer, PageChoice, PageContent, PageField, PagePreview,
+    PageQuestion, SessionDriver as _, SlashCommandOptions, StoredSession,
 };
 use tokio::sync::Notify;
 
@@ -21,15 +22,15 @@ use super::*;
 /// and then nothing more.
 #[derive(Default)]
 pub(super) struct Person {
-    saw: Mutex<Vec<String>>,
-    does: Mutex<VecDeque<&'static str>>,
+    saw: Arc<Mutex<Vec<String>>>,
+    does: Arc<Mutex<VecDeque<&'static str>>>,
     asides: Mutex<Vec<BoxFuture<'static, Result<String>>>>,
 }
 
 impl Person {
     fn who(does: &[&'static str]) -> Self {
         Self {
-            does: Mutex::new(does.iter().copied().collect()),
+            does: Arc::new(Mutex::new(does.iter().copied().collect())),
             ..Self::default()
         }
     }
@@ -105,6 +106,21 @@ impl FrontendServices for Person {
                 self.sees(format!("page: {} {}", page.title, columns.join(", ")));
                 rows.clone()
             }
+            PageContent::Browser { browser, sheets } => {
+                self.sees(format!("page: {} {browser:?}", page.title));
+                loop {
+                    let does = match self.next().await {
+                        "close" => return Ok(()),
+                        does => does,
+                    };
+                    let sheets = sheets.clone();
+                    let read = tokio::task::spawn_blocking(move || match does.parse() {
+                        Ok(row) => format!("{:?}", sheets.read(row, Sheet::Records)),
+                        Err(_) => format!("{does} is in {:?}", sheets.find(does)),
+                    });
+                    self.sees(read.await.unwrap());
+                }
+            }
             content => {
                 self.sees(format!("page: {} {content:?}", page.title));
                 Vec::new()
@@ -122,6 +138,17 @@ impl FrontendServices for Person {
             });
             self.sees(detail.await.unwrap());
         }
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        self.sees(format!("opens: {}", page.title));
+        if page.title == "Too much" {
+            return Err(Error::Invalid("there is no room".to_owned()));
+        }
+        Ok(Box::new(Looking {
+            saw: Arc::clone(&self.saw),
+            does: Arc::clone(&self.does),
+        }))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {
@@ -142,6 +169,73 @@ impl FrontendServices for Person {
 
     fn quit(&self) {
         self.sees("quit");
+    }
+}
+
+/// A page that is up in front of a [`Person`]. What they do is the action and its row, or
+/// the answer to what is asked.
+struct Looking {
+    saw: Arc<Mutex<Vec<String>>>,
+    does: Arc<Mutex<VecDeque<&'static str>>>,
+}
+
+impl Looking {
+    fn sees(&self, what: String) {
+        self.saw.lock().unwrap().push(what);
+    }
+
+    async fn does(&self) -> &'static str {
+        let does = self.does.lock().unwrap().pop_front();
+        match does {
+            Some(does) => does,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+#[async_trait]
+impl OpenPage for Looking {
+    async fn next(&self) -> Option<PageAct> {
+        match self.does().await {
+            "close" => None,
+            does => {
+                let (action, row) = does.split_once(' ').unwrap();
+                Some(PageAct::new(action, vec![row.to_owned()]))
+            }
+        }
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        let choices: Vec<_> = question
+            .choices
+            .iter()
+            .map(|choice| &choice.label)
+            .collect();
+        self.sees(format!(
+            "asks: {} {choices:?} {:?}",
+            question.title, question.error
+        ));
+        let typed = self.does().await;
+        if let Some(preview) = question.field.and_then(|field| field.preview) {
+            let read = tokio::task::spawn_blocking(move || preview.read(typed));
+            self.sees(format!("{:?}", read.await.unwrap()));
+            return Some(PageAnswer::Typed(typed.to_owned()));
+        }
+        typed.parse().ok().map(PageAnswer::Chosen)
+    }
+
+    fn show(&self, page: Page) {
+        self.sees(format!("shows: {} {:?}", page.title, page.content));
+    }
+
+    fn say(&self, text: &str) {
+        self.sees(format!("says: {text}"));
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.sees("it is down".to_owned());
     }
 }
 
@@ -381,6 +475,129 @@ async fn a_page_reads_what_is_behind_a_row_when_the_person_opens_it() {
     let (saw, ended) = alike(&host, &does).await;
     assert_eq!(saw[1], "m1, user opens Some(\"the record\")");
     invalid(ended, "there is no room");
+}
+
+/// What is behind the rows of a page to look through is read and searched where the
+/// session is, and only when the person does it.
+#[tokio::test]
+async fn a_page_to_look_through_is_the_same_page_from_afar() {
+    let source = Behind::default();
+    let read = Arc::clone(&source.0);
+    let host = Host::doing(Doing::new(move |services, _| {
+        let page = Page::browser("Look", behind(), source.clone());
+        Box::pin(async move { services.page(page).await })
+    }));
+    let (saw, ended) = alike(&host, &["0", "said", "close"]).await;
+    assert_eq!(ended, Ok(()));
+    assert!(saw[1].contains("Records of 0"), "{saw:?}");
+    assert_eq!(saw[2], "said is in [1]");
+    assert_eq!(read.load(Ordering::Relaxed), 4, "twice in each process");
+}
+
+/// What the person does on a page that stays up reaches the command, and what the command
+/// asks, shows and says there reaches them.
+#[tokio::test]
+async fn a_command_goes_on_while_its_page_is_up() {
+    let host = Host::doing(Doing::new(|services, _| {
+        Box::pin(async move {
+            let page = services
+                .open_page(Page::browser("Look", behind(), Behind::default()))
+                .await?;
+            while let Some(act) = page.next().await {
+                let row = act.row().unwrap_or_default().to_owned();
+                let choices = vec![PageChoice::new("Yes"), PageChoice::new("No")];
+                let sure = PageQuestion::new(format!("{} {row}?", act.action));
+                let chosen = page.ask(sure.with_choices(choices)).await;
+                page.say(&format!("{chosen:?}"));
+                let says = |text: &str| vec![PagePart::note(format!("{text} is new"))];
+                let field = PageField::new("").with_preview(Some(PagePreview::new(says)));
+                let name = PageQuestion::new("Name?")
+                    .with_field(Some(field))
+                    .with_error(Some("Say it".to_owned()));
+                if let Some(PageAnswer::Typed(name)) = page.ask(name).await {
+                    page.show(Page::text(name, "words"));
+                }
+            }
+            Ok(())
+        })
+    }));
+    let does = ["stop one", "1", "Ada", "stop two", "never", "Bob", "close"];
+    let (saw, ended) = alike(&host, &does).await;
+    assert_eq!(ended, Ok(()));
+    assert_eq!(
+        saw[..6],
+        [
+            "opens: Look",
+            "asks: stop one? [\"Yes\", \"No\"] None",
+            "says: Some(Chosen(1))",
+            "asks: Name? [] Some(\"Say it\")",
+            "[Note { text: \"Ada is new\" }]",
+            "shows: Ada Text(\"words\")",
+        ]
+    );
+    assert_eq!(saw[7], "says: None", "they went back");
+    assert_eq!(saw.last().map(String::as_str), Some("it is down"));
+}
+
+/// Dropping the page takes it down while the command goes on. A surface that cannot show
+/// one says so, and the command hears that nobody looks at it.
+#[tokio::test]
+async fn a_page_goes_when_the_command_is_done_with_it() {
+    let host = Host::doing(Doing::new(|services, _| {
+        Box::pin(async move {
+            let page = services.open_page(Page::text("One", "words")).await?;
+            page.say("bye");
+            drop(page);
+            services.print("still at it");
+            Ok(())
+        })
+    }));
+    let person = Person::default();
+    run(&at(&host).await, &person).await.expect("it goes on");
+    let saw = person.saw();
+    assert_eq!(saw[..2], ["opens: One", "says: bye"]);
+    for seen in ["still at it", "it is down"] {
+        assert!(saw.iter().any(|saw| saw == seen), "{saw:?}");
+    }
+
+    let host = Host::doing(Doing::new(|services, _| {
+        Box::pin(async move {
+            let page = services.open_page(Page::text("Too much", "words")).await?;
+            let act = page.next().await;
+            services.print(&format!("{act:?}"));
+            Ok(())
+        })
+    }));
+    let person = Person::default();
+    run(&at(&host).await, &person).await.expect("it goes on");
+    let saw = person.saw();
+    assert!(saw[1].contains("there is no room"), "{saw:?}");
+    assert_eq!(saw[2], "None");
+}
+
+/// A command that waits for the person and for something else at once misses nothing the
+/// person does.
+#[tokio::test]
+async fn an_act_is_not_lost_to_a_wait_that_was_dropped() {
+    let host = Host::doing(Doing::new(|services, _| {
+        Box::pin(async move {
+            let page = services.open_page(Page::text("One", "words")).await?;
+            loop {
+                tokio::select! {
+                    biased;
+                    () = tokio::task::yield_now() => {}
+                    act = page.next() => match act {
+                        Some(act) => services.print(&act.action),
+                        None => return Ok(()),
+                    },
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    }));
+    let person = Person::who(&["a 1", "b 1", "c 1", "close"]);
+    run(&at(&host).await, &person).await.expect("it ends");
+    assert_eq!(person.saw(), ["opens: One", "a", "b", "c", "it is down"]);
 }
 
 /// The person who runs a command sees whether it did its work as they would have in one
@@ -660,9 +877,13 @@ async fn an_aside_whose_host_is_lost_says_so() {
 
 #[tokio::test]
 async fn the_commands_change_when_the_session_loads_its_plugins_again() {
-    let host = Host::doing(Doing::new(|services, _| {
+    let go = Arc::new(Notify::new());
+    let gate = Arc::clone(&go);
+    let host = Host::doing(Doing::new(move |services, _| {
+        let gate = Arc::clone(&gate);
         Box::pin(async move {
             services.print("first");
+            gate.notified().await;
             Ok(())
         })
     }));
@@ -672,11 +893,15 @@ async fn the_commands_change_when_the_session_loads_its_plugins_again() {
     assert!(Arc::ptr_eq(&before[0], &same[0]), "nothing changed");
 
     let gone = command(&session, "do");
+    let person = Arc::new(Person::default());
+    let running = start(&session, &person);
+    eventually("it runs", || person.saw() == ["first"]).await;
+    // The host looks at them again after any command, and can have done so before that.
     let rich = Arc::new(SlashCommandEntry::ordinary(Arc::new(Rich)));
     *host.owner.commands.lock().unwrap() = vec![rich];
-    // The host looks at them again after any command.
-    let person = Person::default();
-    run(&session, &person).await.expect("it is still there");
+    go.notify_one();
+    let ended = soon("it ends", running).await.expect("it did not panic");
+    ended.expect("it was there when it began");
     let names = |commands: Vec<Arc<SlashCommandEntry>>| {
         let names = commands.iter().map(|command| command.name().to_owned());
         names.collect::<Vec<_>>()
@@ -686,7 +911,7 @@ async fn the_commands_change_when_the_session_loads_its_plugins_again() {
     assert_eq!(person.saw(), ["first", "rich"]);
 
     let own = Arc::clone(&session) as Arc<dyn SessionHandle>;
-    let refused = gone.run("it well", &person, own).await;
+    let refused = gone.run("it well", &*person, own).await;
     invalid(refused, "there is no /do");
 }
 
@@ -933,4 +1158,44 @@ async fn a_session_that_moved_has_ended_once_nothing_of_it_goes_on() {
     assert!(!session.activity().ended, "it goes on elsewhere");
     session.hang_up(true);
     assert!(session.activity().ended, "its host was lost");
+}
+
+/// A page to look through says why a row of it cannot be read, and that a search which
+/// failed found nothing.
+#[tokio::test]
+async fn a_page_to_look_through_says_what_it_cannot_read() {
+    let (mut host, session) = Scripted::join().await;
+    host.say(&[commands(&["do"])]).await;
+    eventually("it is told", || session.slash_commands().len() == 1).await;
+    let person = Arc::new(Person::who(&["0", "said", "close"]));
+    let running = start(&session, &person);
+    host.asked("slash.run").await;
+    let content = serde_json::json!({"type": "browser", "browser": behind()});
+    let page = serde_json::json!({"page_id": 4, "title": "Look", "content": content});
+    host.say(&[serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "ui.page", "params": page,
+    })])
+    .await;
+    for (method, params) in [
+        (
+            "page.detail",
+            serde_json::json!({"page_id": 4, "row": 0, "sheet": "records"}),
+        ),
+        (
+            "page.find",
+            serde_json::json!({"page_id": 4, "text": "said"}),
+        ),
+    ] {
+        let asked = host.asked(method).await;
+        assert_eq!(asked["params"], params);
+        let refused = serde_json::json!({
+            "jsonrpc": "2.0", "id": asked["id"], "error": {"code": -32000, "message": "it is gone"},
+        });
+        host.say(&[refused]).await;
+    }
+    eventually("it says so", || person.saw().len() == 3).await;
+    let saw = person.saw();
+    assert!(saw[1].contains("it is gone"), "{saw:?}");
+    assert_eq!(saw[2], "said is in []");
+    running.abort();
 }

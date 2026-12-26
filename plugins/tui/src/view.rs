@@ -40,10 +40,11 @@ use crate::app::{
     group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
+use crate::browser::Browser;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
@@ -169,6 +170,8 @@ pub(crate) struct View<'a> {
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/sessions` screen, while it is what has the keyboard.
+    pub(crate) sessions: Option<&'a crate::sessions::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -382,6 +385,7 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
@@ -577,6 +581,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none_or(|open| open.typing)
                 && !view.on_a_screen()
                 && view.agents.is_none()
+                && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -615,6 +620,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
+    }
+    if let Some(screen) = view.sessions
+        && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
+    {
+        frame.set_cursor_position(caret);
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
@@ -895,6 +905,17 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if let Some((sign, role)) = view.dictation {
         left.push(vec![Span::styled(sign, palette.style(role))]);
     }
+    // What the row says of the session behind the list would be read as said of the one
+    // under the cursor.
+    if let Some(screen) = view.sessions {
+        left.push(vec![Span::styled(
+            screen.folder(),
+            palette.style(Role::Dim),
+        )]);
+        let hints = control_hints(view);
+        let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
+        return draw_row(frame, area, GAP, left, keys);
+    }
     left.push(vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
@@ -936,11 +957,28 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
+    if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
+        let told = vec![Span::styled(told.to_owned(), palette.style(Role::Prose))];
+        let around = pieces_width(&left, GAP) + GAP;
+        // It is gone with the next key, so what always stands here makes way for it.
+        if around + pieces_width(std::slice::from_ref(&told), GAP) > usize::from(area.width) {
+            left.clear();
+        }
+        left.push(told);
+    }
     let keys = control_hints(view)
         .iter()
-        .map(|hint| hint_piece(palette, hint))
+        .map(|hint| {
+            let piece = hint_piece(palette, hint);
+            let sheds = view.page.and_then(Pager::browser).is_some()
+                && !hint.keys.iter().any(|key| Browser::keeps(key));
+            match sheds {
+                true => RightPiece::sheds_first(piece),
+                false => RightPiece::durable(piece),
+            }
+        })
         .collect();
-    draw_row(frame, area, GAP, left, keys);
+    draw_row_inner(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
@@ -954,7 +992,10 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
         piece.push(Span::styled(key.clone(), palette.style(Role::Prose)));
     }
     piece.push(Span::raw(" "));
-    piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
+    piece.push(Span::styled(
+        hint.verb.to_string(),
+        palette.style(Role::Dim),
+    ));
     piece
 }
 
@@ -963,7 +1004,7 @@ struct Hint {
     /// Each cap of the chord, joined with `+` when it is drawn.
     keys: Vec<String>,
     /// What it does, one word, in the dim tone behind the caps.
-    verb: &'static str,
+    verb: Cow<'static, str>,
 }
 
 /// The keys worth teaching right now, at most four, chosen by what has the
@@ -995,7 +1036,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(editor) = view.keybinds {
         let piece = |keys: &[&str], verb: &'static str| Hint {
             keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+            verb: verb.into(),
         };
         return match editor.mode() {
             crate::keybinds::Mode::Browse => vec![
@@ -1013,14 +1054,14 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(hints) = screen.or_else(|| view.form.map(crate::form::Form::hints)) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+            verb: verb.into(),
         });
         return hints.collect();
     }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
-            verb,
+            verb: verb.into(),
         })
     };
     if view.startup.is_some() {
@@ -1055,7 +1096,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         // What grants something can come up under a line being typed, where `j` and `k`
         // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, view.leaving).map(|hint| Hint { verb: mark, ..hint }),
+            moving(keys, previous, next, view.leaving).map(|hint| Hint {
+                verb: mark.into(),
+                ..hint
+            }),
             // With no choice marked there is nothing for the key to take.
             hint(choose, take).filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
@@ -1077,7 +1121,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                     hint(KeyAction::QuestionNewline, "Newline"),
                     Some(Hint {
                         keys: vec!["Tab".to_owned()],
-                        verb: "Choices",
+                        verb: "Choices".into(),
                     }),
                     hint(KeyAction::QuestionSubmit, "Submit"),
                     decline,
@@ -1088,16 +1132,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
             let move_hint = Some(Hint {
                 keys: vec!["j".to_owned(), "k".to_owned()],
-                verb: "Move",
+                verb: "Move".into(),
             });
             let context = Some(Hint {
                 keys: vec!["Tab".to_owned()],
-                verb: "Context",
+                verb: "Context".into(),
             });
             if question.multiple {
                 let toggle = Hint {
                     keys: vec!["Space".to_owned()],
-                    verb: "Toggle",
+                    verb: "Toggle".into(),
                 };
                 return [
                     move_hint,
@@ -1153,6 +1197,35 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(screen) = view.sessions {
+        use crate::sessions::Mode;
+        return match screen.mode() {
+            Mode::List { any } => vec![
+                hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsMore, "More"),
+            ],
+            Mode::Search { any } => vec![
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Confirm => vec![
+                hint(KeyAction::SessionsOpen, "Stop"),
+                hint(KeyAction::SessionsClose, "Keep"),
+            ],
+            Mode::Preview(foot) => preview_hints(keys, screen, foot),
+            // The box says which keys it answers to.
+            Mode::More => Vec::new(),
+            Mode::Rename => vec![
+                hint(KeyAction::SessionsOpen, "Save"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
     if view.force_stop {
         return [
             hint(KeyAction::ForceStopConfirm, "Force-stop"),
@@ -1162,35 +1235,45 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(hints) = view.page.and_then(Pager::hints) {
+        return hints
+            .into_iter()
+            .map(|(key, verb)| Hint {
+                keys: key.split('+').map(str::to_owned).collect(),
+                verb: verb.into(),
+            })
+            .collect();
+    }
     if let Some(page) = view.page {
         let esc = Hint {
             keys: vec!["Esc".to_owned()],
             verb: if page.mode() == Mode::Detail {
-                "Back"
+                "Back".into()
             } else {
-                "Close"
+                "Close".into()
             },
         };
         return match page.mode() {
             Mode::List => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
-                    verb: "Move",
+                    verb: "Move".into(),
                 },
                 Hint {
                     keys: vec!["Enter".to_owned()],
-                    verb: "Open",
+                    verb: "Open".into(),
                 },
                 esc,
             ],
+            Mode::Browse => Vec::new(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
-                    verb: "Scroll",
+                    verb: "Scroll".into(),
                 },
                 Hint {
                     keys: vec!["PgUp/PgDn".to_owned()],
-                    verb: "Page",
+                    verb: "Page".into(),
                 },
                 esc,
             ],
@@ -1214,7 +1297,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             .closing()
             .map(|key| Hint {
                 keys: key.caps(),
-                verb: "Close",
+                verb: "Close".into(),
             })
             .into_iter()
             .collect();
@@ -1304,9 +1387,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.push(Hint {
             keys: key.caps(),
             verb: match view.submit_while_running.inverse() {
-                SubmitWhileRunning::Steer => "Steer",
-                SubmitWhileRunning::Queue => "Queue",
-                _ => "Submit",
+                SubmitWhileRunning::Steer => "Steer".into(),
+                SubmitWhileRunning::Queue => "Queue".into(),
+                _ => "Submit".into(),
             },
         });
     }
@@ -1315,6 +1398,39 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
     hints
+}
+
+/// The keys of a preview. A question is answered as in its session, but for the key that
+/// refuses it there, which goes back here.
+fn preview_hints(
+    keys: &Keymap,
+    screen: &crate::sessions::Screen,
+    foot: crate::sessions::Foot,
+) -> Vec<Option<Hint>> {
+    use crate::sessions::Foot;
+    let hint = |action: KeyAction, verb: &'static str| {
+        keys.first(action).map(|key| Hint {
+            keys: key.caps(),
+            verb: verb.into(),
+        })
+    };
+    let back = hint(KeyAction::SessionsClose, "Back");
+    match foot {
+        Foot::Message { empty, held } => vec![
+            hint(KeyAction::AnswerAgent, "Question").filter(|_| held),
+            hint(KeyAction::Submit, if empty { "Open" } else { "Send" }),
+            back,
+        ],
+        Foot::TooLong => vec![hint(KeyAction::ApprovalChoose, "Open"), back],
+        Foot::Files | Foot::Question => {
+            let own = screen.preview().map(View::from);
+            let own = own.iter().flat_map(control_hints);
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb.as_ref()))
+                .map(Some)
+                .chain([back])
+                .collect()
+        }
+    }
 }
 
 /// The hint for moving a pick up and down, from the keys that do it.
@@ -1356,7 +1472,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
     };
     Some(Hint {
         keys: caps,
-        verb: "Move",
+        verb: "Move".into(),
     })
 }
 
@@ -1937,7 +2053,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.on_a_screen() || view.agents.is_some();
+    let screen = view.on_a_screen() || view.agents.is_some() || view.sessions.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -2415,6 +2531,167 @@ pub(crate) fn draw_agent(
         }
     }
     settled
+}
+
+/// How a preview was drawn.
+pub(crate) struct Previewed {
+    pub(crate) settled: Settled,
+    /// Whether all of what it asks is on screen.
+    pub(crate) fits: bool,
+}
+
+/// Draw the conversation of another session in `app` over `area`, in a box whose foot is the
+/// field that sends to it, or what it asks.
+///
+/// `said` takes the activity row's place when there is something to say. A question that would
+/// have a part out of view is not drawn, and says so instead.
+pub(crate) fn draw_preview(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    top: Line<'static>,
+    said: Option<Line<'static>>,
+) -> Previewed {
+    let mut view = View::from(app);
+    view.shell = false;
+    // Only a file is named here: what else a list offers is for the open session.
+    view.menu.take_if(|menu| menu.source != Source::Files);
+    let (width, height) = (area.width as usize, area.height as usize);
+    let asking = view.startup.is_some();
+    let modal = asking || view.permission.is_some() || view.question.is_some();
+    let mut dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let mut menu = match modal {
+        true => 0,
+        false => view.menu.as_ref().map_or(0, |menu| menu.height() + 1),
+    };
+    // The top edge, the line above the field, and the field's own edges.
+    let frame_rows = 4;
+    let room = |taken: usize| height.saturating_sub(frame_rows + taken);
+    // The question is what has to be read, and then the text that is written.
+    if modal || room(dock + menu) < 3 {
+        dock = 0;
+    }
+    if room(menu) < 3 {
+        menu = 0;
+        view.menu = None;
+    }
+    let most = match modal {
+        true => room(0),
+        false => room(dock + menu + PREVIEW_FLOOR),
+    }
+    .max(1);
+    let fits = if asking {
+        let layout = startup_layout(&view, width, most);
+        let choices = view.startup.map_or(0, |question| question.choices.len());
+        let whole = |geometry: &ApprovalGeometry| geometry.max_scroll == 0;
+        layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
+    } else {
+        let whole = |ask| permission::fits(&view, ask, width, most);
+        view.permission.is_none_or(whole)
+    };
+    let rows = if !fits {
+        2.min(most)
+    } else if asking {
+        startup_rows(&view, width, most)
+    } else if let Some(ask) = view.permission {
+        permission::rows(&view, ask, width, most)
+    } else if modal {
+        question_rows(&view, width, most)
+    } else {
+        prompt_rows(view.prompt, width, send(&view).word.is_some(), most)
+    };
+    let layout = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(dock as u16),
+        Constraint::Length(1),
+        Constraint::Length(menu as u16),
+        Constraint::Length((rows + 2) as u16),
+    ])
+    .split(area);
+    let inside = |area: Rect| Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(top), layout[0]);
+    let mut settled = draw_transcript(frame, inside(layout[1]), &view);
+    settled.answer_top = modal.then_some(layout[5].y);
+    if dock > 0 {
+        draw_dock(frame, inside(layout[2]), &view);
+    }
+    match said {
+        Some(said) => {
+            let mut row = inside(layout[3]);
+            row.x += 1;
+            row.width = row.width.saturating_sub(1);
+            frame.render_widget(Paragraph::new(said), row);
+        }
+        None => draw_activity(frame, inside(layout[3]), &view),
+    }
+    if let Some(open) = &view.menu {
+        crate::menu::draw(frame, layout[4], open, view.palette);
+    }
+    let foot = layout[5];
+    if !fits {
+        draw_too_long(frame, foot, &view);
+    } else if asking {
+        draw_startup(frame, foot, &view, rows);
+    } else if let Some(ask) = view.permission {
+        permission::draw(frame, foot, &view, ask, rows, true);
+    } else if modal {
+        draw_question(frame, foot, &view, rows, true);
+    } else {
+        draw_prompt(frame, foot, &view, rows, true);
+    }
+    // Every part is a box of its own, and here they are the parts of one.
+    let dim = view.palette.style(Role::Dim);
+    let buffer = frame.buffer_mut();
+    let (left, right) = (area.x, area.right().saturating_sub(1));
+    for y in layout[1].y..layout[4].y {
+        for x in [left, right] {
+            buffer[(x, y)].set_symbol("│").set_style(dim);
+        }
+    }
+    for part in [layout[4], foot] {
+        if part.height > 0 {
+            buffer[(left, part.y)].set_symbol("├").set_style(dim);
+            buffer[(right, part.y)].set_symbol("┤").set_style(dim);
+        }
+    }
+    Previewed { settled, fits }
+}
+
+/// The rows of conversation that a preview keeps from the field.
+const PREVIEW_FLOOR: usize = 2;
+
+/// Draw that there is a question which does not fit.
+fn draw_too_long(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let width = area.width as usize;
+    let border = view.palette.style(Role::Dim);
+    let said = [
+        (
+            "It asks to run a command that does not fit here",
+            Role::Prose,
+        ),
+        ("Open the session to read all of it and answer", Role::Dim),
+    ];
+    let mut lines = vec![field_edge('╭', '╮', width, border)];
+    for (text, role) in said.into_iter().take(area.height.saturating_sub(2).into()) {
+        let text = Span::styled(
+            list::fit(text, width.saturating_sub(4)),
+            view.palette.style(role),
+        );
+        lines.push(list::row(
+            width,
+            vec![text],
+            Vec::new(),
+            false,
+            view.palette,
+        ));
+    }
+    lines.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.

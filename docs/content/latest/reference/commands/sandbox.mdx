@@ -62,7 +62,7 @@ Prints one JSON object with `schema_version: 1`:
 | `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The policy the executor enforces and the allow rules left after deny rules are applied. `none` reports `open` with empty rules, and an executor that does not override `posture()` reports `open` with empty rules too; when the executor is unavailable, this is the configured policy. |
 | `egress_broker` | `per-session loopback` in allowlist mode, otherwise `null`. Status starts no broker; a live session posture reports `127.0.0.1:<port>`. |
 | `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox: for `macos` always, for an executor that leaves the default `posture()` equal to its sandboxed flag, and for `none` false. |
-| `escalation_grants` | `0`, because status opens no session, or `null` when unavailable. [`/permissions`](/reference/slash-commands/permissions/) lists a session's grants. |
+| `escalation_grants` | `0`, because status opens no session, or `null` when unavailable. [`/sandbox`](/reference/slash-commands/sandbox/) lists a session's grants. |
 | `available_executors` | Executor ids this build can create on this machine. |
 
 The report reflects project narrowing: a project `.servo.json` can tighten the

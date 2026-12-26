@@ -46,6 +46,8 @@ mod attention;
 #[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
+mod browser;
+#[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
@@ -66,6 +68,10 @@ mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
 #[cfg(feature = "plugin")]
+mod inspection;
+#[cfg(feature = "plugin")]
+mod library;
+#[cfg(feature = "plugin")]
 mod manager;
 #[cfg(feature = "plugin")]
 mod manifest;
@@ -73,6 +79,8 @@ mod manifest;
 mod mention;
 #[cfg(feature = "plugin")]
 mod offers;
+#[cfg(feature = "plugin")]
+mod page_actions;
 #[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
@@ -159,6 +167,11 @@ pub use background::{
     BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
+pub use browser::{
+    Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSheets, BrowserSource,
+    BrowserView, Sheet,
+};
+#[cfg(feature = "plugin")]
 pub use command::{
     CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
     TimeoutPaused,
@@ -203,6 +216,12 @@ pub use hooks::{
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
+pub use inspection::{
+    InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
+};
+#[cfg(feature = "plugin")]
+pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
+#[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
     PluginAdmin, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
@@ -220,23 +239,29 @@ pub use mention::{MentionedFile, mention_block, split_mentions};
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
 };
+#[cfg(feature = "plugin")]
+pub use page_actions::{
+    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
+    PageQuestion,
+};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
-    DROPPED_FILE, EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX,
-    LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR,
-    PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
-    SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
-    STORAGE_FILE, THEMES_DIR, TRUST_FILE, UNSAVED_FILE, WORKTREES_DIR, default_read_deny,
-    follow_links, lock_beside, network_denials_path, resolve_links, resolve_read_deny,
+    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE,
+    LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
+    PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, UNSAVED_FILE,
+    WORKTREES_DIR, default_read_deny, follow_links, lock_beside, network_denials_path,
+    resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
-    ProjectMode, ReviewedLine, ReviewerReport,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -289,10 +314,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, ChildSpec, Delivery, EventStream, HistoryPage, InspectedMessage,
-    Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize, ReasoningInfo,
-    ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned,
-    StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom, Watched,
+    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
+    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
+    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
+    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
+    WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

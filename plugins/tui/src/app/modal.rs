@@ -6,12 +6,15 @@
 //! that is dropped says that nobody answered, which is what a command hears as well when it
 //! asks after the surface was left.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-use servo_agent_sdk::PageDetail;
+use servo_agent_sdk::{BrowserSheets, PageAct, PageDetail};
 use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
+use crate::browser::{Ask, Browser, Got};
 use crate::form::{Answer, Form};
 use crate::history::Walk;
 use crate::input::{Draft, Input};
@@ -24,6 +27,20 @@ use crate::picker::Picker;
 pub(crate) struct Modal {
     pub(crate) shown: Shown,
     pub(super) standing: Standing,
+    /// The page that a command still has up, under this. It is there again after this.
+    under: Option<Box<Modal>>,
+}
+
+impl Modal {
+    /// The [`Standing`] of what the keys go to: a question on a page has its own.
+    pub(super) fn standing_mut(&mut self) -> &mut Standing {
+        match &mut self.shown {
+            Shown::Page { pager, .. } if pager.question().is_some() => pager
+                .question_mut()
+                .map_or(&mut self.standing, |question| &mut question.standing),
+            _ => &mut self.standing,
+        }
+    }
 }
 
 pub(crate) enum Shown {
@@ -37,7 +54,9 @@ pub(crate) enum Shown {
         heard: oneshot::Sender<String>,
     },
     Page {
-        pager: Pager,
+        /// What the command that has it up calls it.
+        id: PageId,
+        pager: Box<Pager>,
         heard: mpsc::UnboundedSender<Reading>,
     },
     Keybinds {
@@ -70,11 +89,28 @@ pub(crate) enum Row {
     Taken(usize),
 }
 
+/// One page of all that were ever up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PageId(u64);
+
+impl PageId {
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// What the keys came to in a page.
 #[derive(Debug)]
 pub(crate) enum Reading {
     /// A row was opened, whose detail the page has yet to be given.
     Opened(usize, PageDetail),
+    /// The page is to be told these, by what answers for its rows now.
+    Asked(Option<BrowserSheets>, Vec<Ask>),
+    /// The command is to do this.
+    Acted(PageAct),
+    /// This is to go on the clipboard.
+    Copied(String),
     Closed,
 }
 
@@ -93,6 +129,10 @@ impl Aside {
 }
 
 impl Shown {
+    fn is_page(&self) -> bool {
+        matches!(self, Self::Page { .. })
+    }
+
     /// Whether nothing waits for it any more, the command that put it up being gone.
     fn abandoned(&self) -> bool {
         match self {
@@ -112,24 +152,42 @@ impl App {
         if self.unattended {
             return;
         }
-        self.close_modal();
+        // A page whose command goes on waits under what that shows meanwhile.
+        let under = match &self.modal {
+            Some(up) if up.shown.is_page() && !up.shown.abandoned() => {
+                self.modal.take().map(Box::new)
+            }
+            _ => {
+                self.close_modal();
+                None
+            }
+        };
         if let Shown::Ask { aside, .. } = &mut shown {
             self.trade_field(aside);
             self.edit_with(self.hands.clone());
         }
+        if let (Shown::Page { pager, .. }, Some(under)) = (&mut shown, &under)
+            && let Shown::Page { pager: below, .. } = &under.shown
+            && let (Some(browser), Some(below)) = (pager.browser_mut(), below.browser())
+        {
+            browser.follow_on(below.trail());
+        }
         self.modal = Some(Modal {
             shown,
             standing: Standing::default(),
+            under,
         });
     }
 
     /// Take down what is up, giving the field back to the line it was taken from.
     fn close_modal(&mut self) -> Option<Shown> {
-        let mut shown = self.modal.take()?.shown;
+        let up = self.modal.take()?;
+        let mut shown = up.shown;
         if let Shown::Ask { aside, .. } = &mut shown {
             self.trade_field(aside);
             self.input.start_over();
         }
+        self.modal = up.under.map(|under| *under);
         self.stand_leaving();
         self.stand_permission();
         Some(shown)
@@ -137,17 +195,49 @@ impl App {
 
     /// Take down what a command that is gone had up. Says whether there was anything.
     pub(crate) fn close_abandoned(&mut self) -> bool {
-        let abandoned = self.modal.as_ref().is_some_and(|up| up.shown.abandoned());
-        if abandoned {
+        let mut closed = false;
+        while self.modal.as_ref().is_some_and(|up| up.shown.abandoned()) {
             self.close_modal();
+            closed = true;
         }
-        abandoned
+        let mut up = self.modal.as_mut();
+        while let Some(over) = up {
+            while over
+                .under
+                .as_ref()
+                .is_some_and(|under| under.shown.abandoned())
+            {
+                over.under = over.under.take().and_then(|under| under.under);
+            }
+            if let Shown::Page { pager, .. } = &mut over.shown {
+                closed |= pager.drop_question();
+            }
+            up = over.under.as_deref_mut();
+        }
+        closed
+    }
+
+    /// Take down the page `id`, whatever is over it.
+    pub(crate) fn close_page(&mut self, id: PageId) {
+        let is = |up: &Modal| matches!(&up.shown, Shown::Page { id: other, .. } if *other == id);
+        if self.modal.as_ref().is_some_and(is) {
+            self.close_modal();
+            return;
+        }
+        let mut up = self.modal.as_mut();
+        while let Some(over) = up {
+            if over.under.as_deref().is_some_and(is) {
+                over.under = over.under.take().and_then(|under| under.under);
+            }
+            up = over.under.as_deref_mut();
+        }
     }
 
     /// Nobody is at the surface from now on, so nothing that is asked here is answered.
     pub(crate) fn hang_up(&mut self) {
         self.unattended = true;
-        self.close_modal();
+        self.drop_question();
+        while self.close_modal().is_some() {}
     }
 
     /// The list, page or screen a command has up, for the view.
@@ -247,13 +337,12 @@ impl App {
                 None => {}
             },
             Shown::Ask { .. } => self.ask_key(keymap, key),
-            Shown::Page { pager, heard } => match pager.key(keymap, *key) {
-                Control::Stay => {}
-                Control::Open(row, detail) => {
-                    let _ = heard.send(Reading::Opened(row, detail));
+            Shown::Page { pager, heard, .. } => {
+                let control = pager.key(keymap, *key);
+                if pass(heard, pager, control) {
+                    self.close_read();
                 }
-                Control::Close => self.close_read(),
-            },
+            }
             Shown::Keybinds { editor, typing, .. } => {
                 let settled = up.standing.settled();
                 match keymap.startup(key) {
@@ -389,11 +478,54 @@ impl App {
         }
     }
 
-    /// Give the page that is up the `text` behind its `row`.
-    pub(crate) fn page_read(&mut self, row: usize, text: &str) {
-        if let Some(Shown::Page { pager, .. }) = self.modal.as_mut().map(|up| &mut up.shown) {
-            pager.read(row, text);
+    /// The page `id` while it is up, whatever is over it, with where to say what it asks for.
+    fn page(&mut self, id: PageId) -> Option<(&mut Pager, &mpsc::UnboundedSender<Reading>)> {
+        let mut up = self.modal.as_mut();
+        while let Some(over) = up {
+            match &mut over.shown {
+                Shown::Page {
+                    id: other,
+                    pager,
+                    heard,
+                } if *other == id => return Some((pager, heard)),
+                _ => up = over.under.as_deref_mut(),
+            }
         }
+        None
+    }
+
+    /// Do `act` to the page `id`, and have it told what it needs to know then.
+    pub(crate) fn with_page(&mut self, id: PageId, act: impl FnOnce(&mut Pager)) {
+        if let Some((pager, heard)) = self.page(id) {
+            act(pager);
+            let asks = pager.wants();
+            ask(heard, pager, asks);
+        }
+    }
+
+    /// Give the page `id` what it asked for, unless that was of a page it no longer is.
+    pub(crate) fn page_got(&mut self, id: PageId, by: Option<&BrowserSheets>, got: Got) {
+        if let Some((pager, heard)) = self.page(id) {
+            let now = pager.browser().map(Browser::sheets);
+            if matches!(got, Got::Previewed(..)) || now.as_ref() == by {
+                let asks = pager.got(got);
+                ask(heard, pager, asks);
+            }
+        }
+    }
+
+    /// Give a click to the page that is up. Says whether there was one to take it.
+    pub(super) fn modal_click(&mut self, event: &MouseEvent) -> bool {
+        let Some(Shown::Page { pager, heard, .. }) = self.modal.as_mut().map(|up| &mut up.shown)
+        else {
+            return false;
+        };
+        if pager.browser().is_none() && pager.question().is_none() {
+            return false;
+        }
+        let control = pager.click(event.column, event.row);
+        pass(heard, pager, control);
+        true
     }
 
     fn ask_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
@@ -430,11 +562,15 @@ impl App {
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
             Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
+            Some(Shown::Page { pager, heard, .. }) => {
+                let asks = pager.paste(text);
+                ask(heard, pager, asks);
+            }
             Some(Shown::Models { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Models { screen, .. }) => screen.search(text),
             Some(Shown::Form { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Form { form, .. }) => form.write(text),
-            Some(Shown::List { .. } | Shown::Page { .. }) | None => {}
+            Some(Shown::List { .. }) | None => {}
         }
     }
 
@@ -454,8 +590,15 @@ impl App {
                 }
                 Some(moves)
             }
-            Shown::Page { pager, .. } => {
-                pager.wheel(down, WHEEL);
+            Shown::Page { pager, heard, .. } => {
+                if let Some(question) = pager.question() {
+                    question.scroll_by(down, WHEEL);
+                } else if let Some(browser) = pager.browser_mut() {
+                    let asks = browser.wheel(down, WHEEL, event.column, event.row);
+                    ask(heard, pager, asks);
+                } else {
+                    pager.wheel(down, WHEEL);
+                }
                 Some(true)
             }
             Shown::Keybinds { editor, .. } => {
@@ -472,6 +615,31 @@ impl App {
             }
         }
     }
+}
+
+/// Pass on what a page asks for, when it asks for anything.
+fn ask(heard: &mpsc::UnboundedSender<Reading>, pager: &Pager, asks: Vec<Ask>) {
+    if !asks.is_empty() {
+        let sheets = pager.browser().map(Browser::sheets);
+        let _ = heard.send(Reading::Asked(sheets, asks));
+    }
+}
+
+/// Pass on what a key or a click came to. Says whether the page is to be closed.
+fn pass(heard: &mpsc::UnboundedSender<Reading>, pager: &Pager, control: Control) -> bool {
+    let reading = match control {
+        Control::Stay => return false,
+        Control::Close => return true,
+        Control::Ask(asks) => {
+            ask(heard, pager, asks);
+            return false;
+        }
+        Control::Open(row, detail) => Reading::Opened(row, detail),
+        Control::Copy(text) => Reading::Copied(text),
+        Control::Act(act) => Reading::Acted(act),
+    };
+    let _ = heard.send(reading);
+    false
 }
 
 /// Whether a key, which the keymap resolved to `action`, submits an answer.

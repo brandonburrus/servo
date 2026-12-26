@@ -4,7 +4,7 @@
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
     ApprovalBy, EventStream, PermissionAccess, PermissionAnswer, PermissionDecision, PermissionId,
-    PermissionMode, PermissionPattern, SessionDriver as _, Standing,
+    PermissionMode, PermissionPattern, PermissionVerdict, SessionDriver as _, Standing,
 };
 
 use super::permissions::{Config, Write, asking, commands};
@@ -72,6 +72,36 @@ async fn the_mode_and_the_entries_are_the_hosts() {
     assert_eq!(report.mode, PermissionMode::All, "told before it returns");
     assert_eq!(report, host.session.permissions().await.unwrap());
     agree(&other, &host).await;
+}
+
+/// A line is checked in the session, by what decides there now, and is not run.
+#[tokio::test]
+async fn a_line_is_checked_where_it_would_run() {
+    let host = asking(None);
+    let (session, _left) = joined(&host).await;
+    let check = session
+        .check_permissions("touch made")
+        .await
+        .expect("it says");
+    assert_eq!(
+        check,
+        host.session.check_permissions("touch made").await.unwrap()
+    );
+    assert_eq!(check.verdict, PermissionVerdict::Ask);
+    assert_eq!(check.parts.len(), 1);
+    assert_eq!(check.parts[0].text, "touch made");
+    assert!(!host.made("made"));
+
+    session
+        .set_permission_mode(PermissionMode::All)
+        .await
+        .expect("it is taken");
+    let check = session
+        .check_permissions("touch made")
+        .await
+        .expect("it says");
+    assert_eq!(check.verdict, PermissionVerdict::Allow);
+    assert!(!host.made("made"));
 }
 
 #[tokio::test]

@@ -162,6 +162,7 @@ fn started_with(command: &str) -> StreamItem {
         command: command.to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     })
 }
 
@@ -1005,6 +1006,7 @@ fn started_payload(id: &str) -> CommittedPayload {
         command: "ls".to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     }
 }
 
@@ -7392,14 +7394,14 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
 fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
     let mut app = keyed(
         r#"{ "prompt": { "newline": "alt+n" },
-                 "transcript": { "toggle_output": "ctrl+g" },
+                 "transcript": { "toggle_output": "ctrl+q" },
                  "picker": { "next": "n" } }"#,
     );
     app.input.insert("draft");
     app.float("btw");
     for event in [
         keyed_press(KeyCode::Char('n'), KeyModifiers::ALT),
-        keyed_press(KeyCode::Char('g'), KeyModifiers::CONTROL),
+        keyed_press(KeyCode::Char('q'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Char('n'), KeyModifiers::NONE),
         keyed_press(KeyCode::Char('o'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Backspace, KeyModifiers::NONE),
@@ -8719,6 +8721,30 @@ fn a_commands_warning_leaves_the_sessions_compaction_running() {
     assert!(matches!(app.blocks[1], Block::Warning { .. }));
 }
 
+/// The log keeps why a compaction a command ran failed. A person who was told so is not told
+/// again, and one that another surface ran is news.
+#[test]
+fn a_failed_compaction_is_said_once() {
+    let logged = || {
+        event(CommittedPayload::Warning {
+            code: "compaction".to_owned(),
+            message: "no route".to_owned(),
+            hint: Some("retry".to_owned()),
+        })
+    };
+    let mut app = app();
+    app.compaction_running(Compactor::Command, "Compaction is running...");
+    app.compaction_failed(
+        Compactor::Command,
+        "no route".to_owned(),
+        "retry".to_owned(),
+    );
+    app.apply(logged());
+    assert_eq!(app.blocks.len(), 1);
+    app.apply(logged());
+    assert_eq!(app.blocks.len(), 2);
+}
+
 #[test]
 fn a_block_removed_above_a_running_compaction_moves_its_line() {
     let mut app = app();
@@ -9796,4 +9822,101 @@ fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
     let mut next = App::new("m".to_owned(), History::at(None));
     next.take_over(&mut app);
     assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
+}
+
+/// A page to look through hears clicks and what is pasted into its search, and passes on
+/// what it has to be told.
+#[test]
+fn a_page_to_look_through_passes_on_what_it_asks_for() {
+    use servo_agent_sdk::{
+        Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Page, PagePart, Sheet,
+        palette::Role,
+    };
+
+    use crate::app::modal::{PageId, Reading, Shown};
+    use crate::browser::{Ask, Browser as Rows, Got};
+
+    struct Quiet;
+    impl BrowserSource for Quiet {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            Vec::new()
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            Vec::new()
+        }
+    }
+
+    let row = |text: &str| {
+        let mark = BrowserCell::new("·", Role::Dim);
+        BrowserRow::new(text, mark, vec![0])
+    };
+    let views = ["Everything", "Problems"];
+    let views = views
+        .map(|name| BrowserView::new(name, Vec::new()))
+        .to_vec();
+    let rows = vec![row("the first"), row("the second")];
+    let browser = Browser::new(views, Vec::new(), rows);
+    let page = Page::browser("Look", browser, Quiet);
+    let mut app = app();
+    let (heard, mut read) = tokio::sync::mpsc::unbounded_channel();
+    let pager = Box::new(crate::pager::Pager::new(page, 24));
+    let sheets = pager.browser().map(Rows::sheets);
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+    app.modal.as_mut().expect("it is up").standing.stand();
+    // The keys that lead further and back outlast the others on a narrow terminal.
+    let narrow = drawn(&mut app, 50, 24);
+    let keys = narrow.trim_end().lines().last().expect("the status row");
+    for kept in ["Enter Open", "Tab View", "/ Find", "Esc Close"] {
+        assert!(keys.contains(kept), "{kept} in {keys}");
+    }
+    assert!(!keys.contains("Records"), "{keys}");
+    // What was just said is read whole where it fits, before the model and the keys.
+    let mut tell = |text: &str| {
+        let up = app.modal.as_mut().map(|modal| &mut modal.shown);
+        let Some(Shown::Page { pager, .. }) = up else {
+            panic!("it is up");
+        };
+        let browser = pager.browser_mut().expect("rows");
+        browser.tell(text.to_owned());
+        let screen = drawn(&mut app, 50, 24);
+        screen.trim_end().lines().last().expect("a row").to_owned()
+    };
+    let saved = "Saved in your config. It applies from now on";
+    assert!(tell(saved).contains(saved));
+    let cut = tell(&"It could not be saved ".repeat(9));
+    assert!(cut.starts_with("It could not be saved "), "{cut}");
+    let screen = drawn(&mut app, 120, 24);
+    let (y, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("the second"))
+        .expect("the row");
+    let at = line.find("the second").expect("the row");
+    let click = |kind, x: usize, y: usize| MouseEvent {
+        kind,
+        column: line[..x].chars().count() as u16,
+        row: y as u16,
+        modifiers: KeyModifiers::NONE,
+    };
+    let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
+    let mut asked = || match read.try_recv() {
+        Ok(Reading::Asked(_, asks)) => asks,
+        other => panic!("{:?}", other.is_ok()),
+    };
+
+    assert!(app.wheel(&click(left, at, y)));
+    assert_eq!(asked(), [Ask::Sheet(1, Sheet::Details)]);
+    assert!(app.wheel(&click(MouseEventKind::ScrollUp, at, y)));
+    assert_eq!(asked(), [Ask::Sheet(0, Sheet::Details)]);
+    pressed(&mut app, KeyCode::Char('/'));
+    app.paste("said");
+    assert_eq!(asked(), [Ask::Find("said".to_owned())]);
+    app.page_got(id, sheets.as_ref(), Got::Found("said".to_owned(), vec![1]));
+    assert!(drawn(&mut app, 120, 24).contains("Everything 1"));
+    app.with_page(id, |pager| {
+        let rows = pager.browser_mut().expect("rows to look through");
+        rows.tell("Copied 2 lines".to_owned());
+    });
+    assert!(drawn(&mut app, 120, 24).contains("Copied 2 lines"));
 }
