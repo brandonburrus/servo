@@ -20,6 +20,7 @@ mod attachment;
 mod attention;
 mod background;
 mod backup;
+mod changed_messages;
 mod changes;
 mod child;
 mod clock;
@@ -88,7 +89,7 @@ pub use clock::rfc3339_millis;
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BackupSwitch, Backups, BashConfig, BudgetsConfig,
     CacheMode, CatalogProvider, CommandRule, Config, ConfigDiagnosis, ConfigDiagnosisSettings,
-    ConfigEdit, ConfigError, ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API,
+    ConfigEdit, ConfigError, ConfigLayerDiagnosis, ConfigLayerState, Cutoff, DEFAULT_API,
     DEFAULT_SANDBOX_MODE, Endpoint, FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig,
     LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL,
     MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts, ModelListing,
@@ -99,10 +100,11 @@ pub use config::{
     ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, ReviewerModel,
     RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
-    TuiConfig, default_sandbox_mode, diagnose as diagnose_config, edit_plugin_setting,
-    in_repository, list_themes, load, load_permissions_config, load_prompt_config_report,
-    load_sandbox_config, load_session_config, load_theme, load_tui_config, load_with,
-    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
+    TuiConfig, TuiStart, approve_plugin_entry, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -157,8 +159,8 @@ pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTAC
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
     AnswerCheck, BackupSummarizer, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice,
-    OffersAsked, Providers, ResumeFindings, SCHEMA_VERSION, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, Turn, recorded_read_only,
+    OffersAsked, Providers, RefreshedPermissions, ResumeFindings, SCHEMA_VERSION, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

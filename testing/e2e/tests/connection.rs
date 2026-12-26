@@ -15,12 +15,12 @@ use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 use servo_agent_sdk::protocol::connection::{
-    Answer, ClientKind, Data, Hello, Interrupt, Leave, Open, Phase, ReadData, Reload, RunSlash,
-    SendInput, Set, State, Stop,
+    Answer, Apply, ClientKind, Data, Hello, Interrupt, Leave, Open, Phase, ReadData, Reload,
+    RunSlash, SendInput, Set, State, Stop,
 };
 use servo_agent_sdk::{
-    AskResult, EmptyResult, Error, Event, EventPayload, Moment, PickResult, QuestionId,
-    QuestionReply, StreamItem, TransientPayload, TurnReason,
+    AskResult, ConfigApplied, EmptyResult, Error, Event, EventPayload, Moment, PickResult,
+    QuestionId, QuestionReply, StreamItem, TransientPayload, TurnReason,
 };
 
 /// How long anything here may take. A cold start under load is most of it.
@@ -507,6 +507,73 @@ async fn a_reload_reaches_every_client_after_the_one_that_asked_has_left() {
     drop(reload);
     drop(leaves);
     assert!(stays.until(knows).await);
+}
+
+/// A change made while a turn runs waits for the end of it, all but what it says about
+/// permissions, which holds the next command of that turn.
+#[tokio::test]
+async fn a_changed_config_applies_when_the_turn_ends_and_its_permissions_at_once() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        runs("touch began; until test -e go; do sleep 0.02; done"),
+        runs("mkdir made"),
+        says("done"),
+    ]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+    let knows = |told: &Surface| {
+        let mut commands = told.state.commands.iter().flatten();
+        commands.any(|command| command.doc.name == "greet")
+    };
+    let reloads = |told: &Surface| {
+        let reloaded =
+            |event: &&Event| matches!(event.payload, EventPayload::SessionReloaded { .. });
+        told.seen.iter().filter(reloaded).count()
+    };
+    surface.send("start").await;
+    let given_up = std::time::Instant::now() + PATIENCE;
+    while !scratch.path().join("began").exists() {
+        assert!(
+            std::time::Instant::now() < given_up,
+            "the command never ran"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(scratch.path().join(".servo")).unwrap();
+    std::fs::write(&config, "{ nonsense").unwrap();
+    let refused = surface.client.call(Apply::default()).await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    let changed = serde_json::json!({ "permissions": { "commands": { "mkdir *": "deny" } } });
+    std::fs::write(&config, changed.to_string()).unwrap();
+    let skill = scratch.path().join(".servo/skills/greet");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: greet\ndescription: Greets\n---\nSay hello.\n",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let applied = surface.client.call(Apply::default()).await;
+        assert!(
+            matches!(applied, Ok(ConfigApplied::AfterTurn)),
+            "{applied:?}"
+        );
+    }
+    assert!(!knows(&surface));
+    std::fs::write(scratch.path().join("go"), "").unwrap();
+    surface.turns(1).await;
+    assert!(!scratch.path().join("made").exists(), "it was let through");
+    assert!(surface.until(knows).await);
+    assert!(surface.until(|told| reloads(told) > 0).await);
+
+    let applied = surface.client.call(Apply::default()).await;
+    assert!(matches!(applied, Ok(ConfigApplied::Now(_))), "{applied:?}");
+    assert!(surface.until(|told| reloads(told) > 1).await);
+    assert_eq!(reloads(&surface), 2, "two changes in a turn are one reload");
 }
 
 #[tokio::test]

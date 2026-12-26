@@ -120,13 +120,13 @@ pub(super) fn hints(view: &View<'_>, ask: &Ask) -> Vec<Hint> {
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
-            verb,
+            verb: verb.into(),
         })
     };
-    let tab = |verb| {
+    let tab = |verb: &'static str| {
         Some(Hint {
             keys: vec!["Tab".to_owned()],
-            verb,
+            verb: verb.into(),
         })
     };
     let no = hint(KeyAction::ApprovalDeny, "No");

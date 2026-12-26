@@ -7,6 +7,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use unicode_width::UnicodeWidthStr;
 
+use super::compose::{Compose, Folders};
 use super::rows::{Group, Mark, Row};
 use super::{Over, Screen, range};
 use crate::app::shorten;
@@ -15,7 +16,7 @@ use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
-use crate::view::{spinner, wrap_guarded};
+use crate::view::{prompt_cursor, prompt_lines, spinner, wrap_guarded};
 
 const MIN_WIDTH: u16 = 12;
 const MIN_HEIGHT: u16 = 6;
@@ -56,6 +57,12 @@ pub(crate) fn draw(
     // Clearing puts back the terminal's own background, which would leave a hole in a page
     // that the theme paints.
     frame.buffer_mut().set_style(area, palette.page_style());
+    if let Some(compose) = &screen.compose {
+        return match &compose.folders {
+            Some(folders) => draw_folders(frame, area, screen, folders, palette, keymap),
+            None => draw_task(frame, area, screen, compose, palette),
+        };
+    }
     if let Some(preview) = &screen.preview {
         let opening = match &screen.over {
             Some(Over::Opening(title)) => Some((format!("Opening {title}"), Role::Dim)),
@@ -127,6 +134,114 @@ fn draw_rename(
     ];
     frame.render_widget(Paragraph::new(lines), area);
     Position::new(area.x + 2 + caret, area.y + 2)
+}
+
+/// Draw the task of a new session, in a box that grows with it.
+fn draw_task(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    screen: &Screen,
+    compose: &Compose,
+    palette: &Palette,
+) -> Option<Position> {
+    let (width, height) = (area.width as usize, area.height as usize);
+    let blank = || plain_row(width, "", Role::Dim, palette);
+    let mut said = notice(screen, width, palette);
+    // The box has two edges and two blank rows, and what is said must leave a row to write in.
+    said.truncate(height.saturating_sub(6));
+    if !said.is_empty() {
+        said.push(blank());
+    }
+    let room = width.saturating_sub(5).max(1);
+    let text = compose.input().text();
+    let (at, caret) = prompt_cursor(text, compose.input().cursor(), room);
+    let most = height.saturating_sub(4 + said.len()).max(1);
+    let first = (at + 1).saturating_sub(most);
+    let mut lines = vec![list::top(width, "New session", "", palette), blank()];
+    match text.is_empty() {
+        true => lines.push(plain_row(width, "What should it do?", Role::Faint, palette)),
+        false => {
+            let rows = prompt_lines(text, room).into_iter().skip(first).take(most);
+            lines.extend(rows.map(|row| plain_row(width, &row, Role::Prose, palette)));
+        }
+    }
+    lines.push(blank());
+    lines.extend(said);
+    lines.push(list::bottom(width, None, palette));
+    frame.render_widget(Paragraph::new(lines), area);
+    let caret = Position::new(area.x + 2 + caret as u16, area.y + 2 + (at - first) as u16);
+    (!compose.waits).then_some(caret)
+}
+
+/// Draw the folders a new session can work in.
+fn draw_folders(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    screen: &Screen,
+    folders: &Folders,
+    palette: &Palette,
+    keymap: &Keymap,
+) -> Option<Position> {
+    let (width, height) = (area.width as usize, area.height as usize);
+    let airy = area.height >= AIRY;
+    let blank = || plain_row(width, "", Role::Dim, palette);
+    let mut lines = vec![list::top(width, "New session \u{203a} Folder", "", palette)];
+    if airy {
+        lines.push(blank());
+    }
+    let caret_row = area.y + lines.len() as u16;
+    let empty = match (folders.searching, keymap.first(KeyAction::SessionsSearch)) {
+        (true, _) => "Name or path".to_owned(),
+        (false, Some(key)) => format!("{} to search or type a path", key.spelled()),
+        (false, None) => String::new(),
+    };
+    let (search, caret) = field_row(width, &folders.search, &empty, palette);
+    lines.push(search);
+    if airy {
+        lines.push(blank());
+    }
+    let mut said = notice(screen, width, palette);
+    said.truncate(height.saturating_sub(lines.len() + 2));
+    let room = height.saturating_sub(lines.len() + said.len() + 1).max(1);
+    folders.room.set(room);
+    let shown = folders.shown();
+    let mut window = list::Window {
+        picked: folders.picked,
+        first: folders.first.get(),
+    };
+    window.follow(|_| 1, room);
+    window.first = window.first.min(shown.len().saturating_sub(room));
+    folders.first.set(window.first);
+    let rows = shown.iter().enumerate().skip(window.first).take(room);
+    for (at, dir) in rows {
+        let name = list::mid(&shorten(dir), width.saturating_sub(4));
+        let name = vec![Span::styled(name, palette.style(Role::Prose))];
+        lines.push(list::row(
+            width,
+            name,
+            Vec::new(),
+            at == folders.picked,
+            palette,
+        ));
+    }
+    if shown.is_empty() {
+        lines.push(plain_row(
+            width,
+            "No folder has that in its name",
+            Role::Dim,
+            palette,
+        ));
+    }
+    while lines.len() + said.len() + 1 < height {
+        lines.push(blank());
+    }
+    lines.extend(said);
+    let last = (window.first + room).min(shown.len()).saturating_sub(1);
+    let edge = range(window.first, last, shown.len());
+    lines.push(list::bottom(width, edge, palette));
+    frame.render_widget(Paragraph::new(lines), area);
+    let caret = Position::new(area.x + 2 + caret, caret_row);
+    folders.searching.then_some(caret)
 }
 
 /// Draw the list, and give the caret of the search while it has the keyboard.

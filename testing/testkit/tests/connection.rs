@@ -51,18 +51,18 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
-    DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, Open, Phase, ReadData, ReadDetail,
-    ReleaseAttachment, Reload, RunShell, RunSlash, SendInput, Set, ShownContent, SlashOutcome,
-    State, SteerInput, Stop, TakeQueued, Welcome,
+    DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, ModelPicked, Open, Phase, ReadData,
+    ReadDetail, ReleaseAttachment, Reload, RunShell, RunSlash, SendInput, Set, ShownContent,
+    SlashOutcome, State, SteerInput, Stop, TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
     BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow, BrowserSource,
     BrowserView, ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload,
-    ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing, ModelDelta,
-    ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PagePart, PageRow, PickItem,
-    PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing, ModelDelta, ModelOffers,
+    ModelPick, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PagePart, PageRow,
+    PickItem, PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
     ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
     SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
@@ -2150,6 +2150,10 @@ async fn a_command_asks_the_client_that_typed_it() {
             let name = services.ask("What is it called?").await?;
             let rows = vec![PickItem::new("a"), PickItem::new("b")];
             let row = services.pick("Which?", rows).await?;
+            let offers = ModelOffers::new("a/b", Vec::new());
+            let pick = services.pick_model(offers.clone()).await?;
+            assert_eq!(pick, Some(ModelPick::new("a/c")));
+            assert_eq!(services.pick_model(offers).await?, None);
             let to = SwitchTo::New(NewSession::default());
             let switched = services.switch_to(to).await?;
             *told.lock().unwrap() = vec![name, format!("{row:?}"), switched.id.to_string()];
@@ -2170,6 +2174,13 @@ async fn a_command_asks_the_client_that_typed_it() {
     };
     assert_eq!((asked.title.as_str(), asked.items.len()), ("Which?", 2));
     answering.answer(&PickResult::new(Some(1)));
+    for pick in [Some(ModelPick::new("a/c")), None] {
+        let Some(HostSaid::PickModel(asked, answering)) = surface.next().await else {
+            panic!("it offers models");
+        };
+        assert_eq!(asked.offers.current, "a/b");
+        answering.answer(&ModelPicked::new(pick));
+    }
     let Some(HostSaid::Switch(SwitchTo::New(_), answering)) = surface.next().await else {
         panic!("it asks for another session");
     };

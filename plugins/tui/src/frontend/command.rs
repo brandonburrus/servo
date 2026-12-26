@@ -218,6 +218,14 @@ impl Attended<'_> {
             self.detach();
             return;
         }
+        // The answer it gave last is the surface's, and in no other place.
+        if name == commands::SIDE_QUESTION && args.is_empty() {
+            let mut app = self.shared.app();
+            if app.reopen() {
+                app.ended(Work::Command, Ending::Done);
+                return;
+            }
+        }
         let args = args.to_owned();
         // The screen is the surface's own, so the surface shows it: a command reaches the
         // terminal only through `FrontendServices`, which has none to open, and adding one
@@ -310,6 +318,10 @@ impl Attended<'_> {
                 outgoing.filter(|it| it.comes_back()).map(Outgoing::typed)
             }
             Job::Command { .. } => None,
+        };
+        app.asking = match &job {
+            Job::Command { line, .. } => Some(line.clone()),
+            Job::Place(_) | Job::Open { .. } | Job::Attach { .. } => None,
         };
         app.cancellable = matches!(
             job,
@@ -464,6 +476,7 @@ impl Attended<'_> {
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
                     self.shared.take_dictate();
+                    self.shared.take_fill();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -481,6 +494,9 @@ impl Attended<'_> {
         self.refresh_after_command();
         if self.shared.take_dictate() {
             self.dictate(false);
+        }
+        if let Some(text) = self.shared.take_fill() {
+            self.shared.app().fill(&text);
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.
