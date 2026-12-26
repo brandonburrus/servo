@@ -1965,8 +1965,10 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     surface.wait_until_ready();
 
     surface.type_at("/keybinds\r");
-    surface.wait_for("Search by key, action, or context");
+    surface.wait_for("/ to search");
     surface.wait_for("Enter Rebind");
+    surface.type_at("/");
+    surface.wait_for("Key, action, or context");
     surface.type_at("new line");
     // The count once it is all typed, with the space so that the count of the whole
     // list does not end with it: the field's row and the question's.
@@ -1986,9 +1988,11 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     assert!(kept.contains("alt+j"), "{kept}");
 
     surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
+    surface.type_at("\u{1b}");
     surface.wait_for(&format!("{}+J Newline", alt()));
     assert!(
-        !surface.screen.text().contains("Search by key"),
+        !surface.screen.text().contains("Esc Close"),
         "the screen is closed:\n{}",
         surface.screen.text()
     );
@@ -2024,7 +2028,7 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
     let file = scratch.path().join(".servo/keybinds.json");
 
     surface.type_at("/keybinds cursor left\r");
-    surface.wait_for("Search cursor left");
+    surface.wait_for("Esc Back");
     surface.take_the_row("Press the new key for Cursor left");
     // Ctrl+B pages the transcript up until something else takes it.
     surface.type_at("\u{2}");
@@ -2047,6 +2051,8 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
         "{kept}"
     );
 
+    surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
     // Ctrl+B moves the cursor now: the X lands between the two letters.
@@ -3892,6 +3898,34 @@ fn the_wheel_moves_a_page_and_a_picker() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// From the space after `/fork` its turns are listed, and `Enter` takes one that was moved
+/// to and then runs the line.
+#[test]
+fn a_turn_to_fork_is_chosen_from_the_list_under_the_prompt() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("one is done"), saying("two is done")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    for (line, reply) in [("plant it\r", "one is done"), ("water it\r", "two is done")] {
+        surface.type_at(line);
+        surface.wait_for(reply);
+        surface.wait_until_idle();
+    }
+
+    surface.type_at("/fork ");
+    surface.wait_for("2  water it");
+    surface.wait_for("1  plant it");
+    surface.type_at("\u{1b}[B\u{1b}[B\r");
+    surface.wait_for("/fork 1");
+    surface.type_at("\r");
+    surface.wait_for("at turn 1 into");
+    surface.wait_until_idle();
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
 /// Past a command's name the command offers what can follow: `Tab` takes a row,

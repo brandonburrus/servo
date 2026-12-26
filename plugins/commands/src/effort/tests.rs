@@ -1,7 +1,8 @@
-use servo_agent_sdk::{PriceTable, ReasoningInfo, SessionRef};
+use servo_agent_sdk::{PriceTable, SessionRef};
 
+use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Said, does_its_work, named};
+use crate::testing::{Fake, Manager, Said, does_its_work, named};
 
 /// A bare `/effort` reports the level the next turn asks for and the levels
 /// the model offers, so the person can choose without guessing.
@@ -212,5 +213,30 @@ fn the_effort_readout_names_where_the_levels_come_from() {
     assert_eq!(
         super::reasoning_readout(&info(&[], "your config")),
         "No reasoning effort is set. This model has no reasoning levels (from your config)"
+    );
+}
+
+/// The levels of the model in use are offered in its own order, and the one in force
+/// says so. With no list of them there is nothing to offer.
+#[tokio::test]
+async fn the_levels_the_model_supports_are_offered() {
+    let info = ReasoningInfo::default()
+        .with_supported(vec!["low".into(), "medium".into(), "high".into()])
+        .with_effort(Some("medium".into()));
+    let session = Fake::ready();
+    *session.reasoning.lock().unwrap() = info;
+    let surface = Said::over(Arc::new(Manager::empty()));
+    let rows = Effort.completions("", &surface, session.clone()).await;
+    let rows: Vec<_> = rows.iter().map(|row| (&*row.value, &*row.detail)).collect();
+    assert_eq!(rows, [("low", ""), ("medium", "Current"), ("high", "")]);
+
+    let rows = Effort.completions("H", &surface, session).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].value, "high");
+    assert!(
+        Effort
+            .completions("", &surface, Fake::ready())
+            .await
+            .is_empty()
     );
 }

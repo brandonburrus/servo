@@ -1788,3 +1788,40 @@ async fn a_session_left_mid_turn_closes_as_interrupted_without_waiting_for_it() 
     let fresh = inside(here, |_| {});
     assert_eq!(ended_as(&*fresh).await, EndReason::Completed);
 }
+
+#[tokio::test]
+async fn branch_offers_the_branches_that_have_what_is_typed() {
+    let (temp, repo, root) = tree();
+    for name in ["fix/login", "login-page", "docs"] {
+        git::testing::run(&repo, &["branch", name]);
+    }
+    let said = Said::new(Manager::new(&root));
+    let offered = async |typed: &str| -> Vec<String> {
+        BranchCommand::default()
+            .completions(typed, &said, Session::at("me", &repo))
+            .await
+            .into_iter()
+            .map(|row| row.value)
+            .collect()
+    };
+    assert_eq!(offered("").await.len(), 3);
+    assert_eq!(offered("LOGIN").await, ["login-page", "fix/login"]);
+    assert!(offered("new-name").await.is_empty());
+
+    let outside = BranchCommand::default()
+        .completions("", &said, Session::at("me", temp.path()))
+        .await;
+    assert!(outside.is_empty(), "{outside:?}");
+}
+
+#[test]
+fn a_branch_only_origin_has_says_so() {
+    let branch = |remote| git::Branch {
+        name: "fix".to_owned(),
+        remote,
+        age: "2 days ago".to_owned(),
+    };
+    let rows = offered(vec![branch(false), branch(true)], "");
+    let details: Vec<_> = rows.iter().map(|row| row.detail.as_str()).collect();
+    assert_eq!(details, ["2 days ago", "on origin, 2 days ago"]);
+}

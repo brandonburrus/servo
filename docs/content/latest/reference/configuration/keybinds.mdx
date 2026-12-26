@@ -171,10 +171,16 @@ word and keeps the rest of the prompt. A typed `@` that begins a word names a
 file in the session's workspace, and the edge says `Files`. A prompt that
 starts with `!` is offered nothing, and neither is pasted text.
 
+After some commands and a space, the list holds what can follow, and the edge
+says `Arguments`: the levels for `/effort`, branches for `/branch`, finished
+turns for `/fork`, sessions for `/sessions`, what to compare for `/diff`, and
+commands for `/help`. No row is selected until you move to one, so `Enter` runs
+the line as you typed it.
+
 | Key | Action |
 |---|---|
 | `Up` / `Down` | Move through the matching rows. |
-| `Tab` | Take the selected row. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Tab` | Take the selected row, or the first when none is selected. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
 | `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A skill or file you spelled out in full closes the list, so `Enter` sends the line. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
@@ -501,36 +507,34 @@ commas are allowed, and nothing else from JSON5 is.
 ### Change keys from inside Servo
 
 Type `/keybinds` to open a screen that lists every binding. Text after the
-command starts the list narrowed to what matches, so `/keybinds scroll` opens it
-showing only the scrolling keys.
+command opens it in a search, so `/keybinds scroll` shows only the scrolling
+keys.
 
 The screen covers the transcript and the prompt until you close it, and a running
-turn goes on behind it. A search line sits at
-the top, followed by one row for each action listed under [Actions](#actions),
-in that order:
+turn goes on behind it. It lists each action under [Actions](#actions), in that
+order, under a heading for the place where its keys work, such as `Prompt` or
+`Transcript`:
 
 | Column | Shows |
 |---|---|
 | Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Each key cap is green, the `+` and `, ` separators are ordinary text, and an action with none reads `no key`. |
-| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, `force_stop`, `agents`, `diff`, or `sessions`. |
 | Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
-Once you type, the search line counts the rows that match (`6 of 57`). When the
+In a search, the search line counts the rows that match (`6 of 57`). When the
 list is longer than the box, the bottom edge says which rows are showing, for
 example rows 1 to 17 of 57. The status row teaches the keys that apply at each
 step.
 
 | Key | Does |
 |---|---|
-| Type or paste | Narrow the list. Every word you type has to match something in the row: a key (as `Ctrl+B` or `ctrl+b`), the context, the action's name in the file, or its description. Case does not matter. |
-| `Backspace` | Widen the list again. |
-| `Up` / `Down` | Move the selection, wrapping at the ends. |
+| `Up` / `Down`, `k` / `j` | Move the selection, wrapping at the ends. In a search, `j` and `k` are text. |
+| `/` | Start a search. Every word you type or paste has to match a key (as `Ctrl+B` or `ctrl+b`), the context or its heading, the action's name in the file, or its description. Case does not matter. |
 | `PageUp` / `PageDown` | Move the selection by a box of rows. |
 | `Home` / `End` | Jump to the first or the last row. |
 | `Enter` | Change the keys of the selected action. |
 | `Ctrl+R` | Put the selected action back on its default keys. |
 | [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a box, or a box, or to either end. |
-| `Esc` / `Ctrl+C` | Close the screen. |
+| `Esc` / `Ctrl+C` | In a search, go back to the whole list, on the row you found. In the list, close the screen. |
 
 Apart from the scrolling keys, these keys belong to the screen, so they are not in the tables above
 and cannot be changed.

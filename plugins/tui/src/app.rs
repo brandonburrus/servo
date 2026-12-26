@@ -3567,6 +3567,7 @@ impl App {
         }
         let (picked, first) = match self.walk {
             Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                menu.marked = true;
                 (picked, first)
             }
             _ => (0, 0),
@@ -3594,7 +3595,10 @@ impl App {
             picked: menu.picked,
             first: menu.first,
         };
-        window.step(menu.rows.len(), menu.height(), down);
+        // With no row marked yet, the first one down is the first there is.
+        if menu.marked || !down {
+            window.step(menu.rows.len(), menu.height(), down);
+        }
         self.walk = Some((
             self.input.edits(),
             menu.range.start,

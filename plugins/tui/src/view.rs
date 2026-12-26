@@ -1111,7 +1111,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             crate::keybinds::Mode::Browse => vec![
                 piece(&["Enter"], "Rebind"),
                 piece(&["Ctrl", "R"], "Reset"),
-                piece(&["Esc"], "Close"),
+                piece(&["Esc"], if editor.searching() { "Back" } else { "Close" }),
             ],
             crate::keybinds::Mode::Capture(_) => vec![piece(&["Esc"], "Cancel")],
             crate::keybinds::Mode::Confirm { .. } => {

@@ -1216,8 +1216,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     }
 
     /// The ways to finish `args`, what is typed after the command's name, for a
-    /// frontend that lists them. A command that offers none, the default, has
-    /// its arguments typed in full.
+    /// frontend that lists them. `args` is empty when nothing is typed after the name
+    /// yet. A command that offers none, the default, has its arguments typed in full.
     ///
     /// Asked while the person types, so it only reads: what `services` would
     /// print, ask, or switch is not shown or done.

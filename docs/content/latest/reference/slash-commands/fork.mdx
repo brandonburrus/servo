@@ -9,6 +9,10 @@ the copy, and switches to it. With no argument the copy ends on the latest turn
 that finished. Pass a number to end it on that turn instead, counting from 1 in
 the order the turns ran: `/fork 2` keeps the first two turns.
 
+After `/fork` and a space, the [completion list](/reference/configuration/keybinds/#completion)
+offers up to 100 finished turns, newest first, each with the start of its message. Type a
+number to find a turn by its number, or words to find it by its message.
+
 The copy keeps what changed after that turn and before the next message, such as
 a model or effort switch or a compaction, and leaves out the turns after it.
 

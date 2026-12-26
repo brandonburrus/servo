@@ -46,7 +46,8 @@ conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
-for a frontend that lists them. `args` is that text. A `Completion` is built with
+for a frontend that lists them. `args` is that text, and is empty when only the
+space after the name is typed. A `Completion` is built with
 `Completion::new(value, detail)`, and `with_label` shows something else in place
 of the value. Taking a row replaces everything after the name with `value`. The
 terminal interface asks as the person types, one question at a time, so the

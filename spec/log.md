@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [`/keybinds`](tech/surfaces.md#tui-keymap) opens with the keyboard on its list, searches after `/`, and groups its rows by
+  context, as the owner approved for the sessions screen. `/effort`, `/branch` and `/fork` complete their arguments (`S821`),
+  which the owner chose over pickers, and an [argument list](DESIGN.md#completion-list) opens at the space.
 - `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
   skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
 - [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree

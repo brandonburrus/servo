@@ -1132,7 +1132,8 @@ impl SlashCommand for Keybinds {
 
     fn details(&self) -> &str {
         "Opens every key the terminal answers, where it works, and what it does.\n\n\
-         - Type to filter by key, context, or action; `/keybinds <filter>` starts filtered\n\
+         - Arrows or j and k move, and / searches by key, context, or action\n\
+         - `/keybinds <filter>` opens in a search for it; Esc goes back to the whole list\n\
          - Enter on a row waits for the new key, and asks before taking one another action uses\n\
          - Ctrl+R puts a row back on its own keys\n\
          - A change applies at once and is written to `keybinds.json`; Esc closes"

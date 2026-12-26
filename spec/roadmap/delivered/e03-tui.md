@@ -128,6 +128,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
   - [x] **S622** — Complete `/help` with the commands and subcommands it can explain.
   - [x] **S623** — Write each command's help as a short lead and a bullet for each fact.
+  - [x] **S821** — Complete `/effort` with the model's levels, `/branch` with the branches it can switch to, and `/fork` with the finished turns, from the space after the name.
 - [x] **F168 — A terminal that never waits** (P1) ([ADR-0097](../../adr/0097-draw-before-trust.md), [spec](../../tech/surfaces.md#terminal-opening), [opening](../../../plugins/tui/src/opening.rs), [held lines](../../../plugins/tui/src/held.rs))
   - [x] **S757** — Decide on a project's trust from one walk of its tree for a whole start, the first session included, on several threads when the tree is large, and find the same files as before. ([trust](../../../core/src/trust.rs), [test](../../../cli/src/tests/walks.rs))
   - [x] **S758** — Draw the first frame from the person's own settings before the project is looked at, and settle the project beside it through `SessionControl::startup()`, saying `Checking project trust` or `Opening the session` once that takes a moment. ([manager](../../../cli/src/manager.rs), [test](../../../plugins/tui/src/opening/tests.rs))
