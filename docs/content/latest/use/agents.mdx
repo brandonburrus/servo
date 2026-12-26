@@ -44,9 +44,10 @@ Some work depends on the whole discussion. Ask for an agent with a copy of it:
 
 ## Watch and message agents
 
-`/agents` lists your agents and what each one is doing. Pick one to:
+`/agents` lists your agents and what each one is doing, with its cost and its answer
+beside the list. Pick one to:
 
-- watch it work;
+- watch it work with `Enter`;
 - send it a message, which it reads before its next step;
 - stop it with `x`, along with any agents it started.
 
@@ -61,6 +62,9 @@ Type the task after `/agents start`, with no quotes:
 <Prompt>
   /agents start Check that every example in README.md runs
 </Prompt>
+
+To start one of your [custom agents](/docs/customize/agents/), you can also pick it in
+`/agents`, under **You can start**, and type its task there.
 
 The answer arrives in your conversation like any other. Options go before the task, such
 as `--worktree` and `--read-only` for the two setups below. The

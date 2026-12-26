@@ -3346,8 +3346,13 @@ async fn agents_with_nothing_after_it_opens_the_screen() {
     assert!(attended.agents.heard(&mut attended.shared.app(), news));
     let ask = {
         let mut app = attended.shared.app();
-        let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        let press = |app: &mut App, code| {
+            crate::agents::fake::frame(app, 120, 24);
+            app.caught_up();
+            app.key(KeyEvent::new(code, KeyModifiers::NONE))
+        };
         press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter)
     };
     assert!(matches!(ask, Action::Agents(_)));

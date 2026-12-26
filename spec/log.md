@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/agents` and `/jobs` are pages to look through (`S837`, `S838`, [subagents](tech/subagents.md#the-owners-side),
+  [plugin system](tech/plugin-system.md)). The owner approved the mock: agents are only in `/agents`, one at work has a
+  purple diamond, definitions can be started from the list, and stopping asks with keeping it first.
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
