@@ -1,25 +1,29 @@
-//! `/undo`: pick a restore point and put the workspace files back as they were
-//! before it.
+//! `/undo`: look through the restore points, see what going back to one changes, and put
+//! the workspace files back as they were before it.
 //!
 //! It restores files and nothing else. The conversation stays as it is, because
 //! `/fork` already rewinds that; the model is told at its next message that the
 //! files moved.
 
+use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle, SlashCommand,
+    Error, FrontendServices, NoticeKind, OpenPage, Page, PageAnswer, PageChoice, PageQuestion,
+    Result, SessionHandle, SlashCommand,
 };
 
 use crate::git::Refusal;
 use crate::hooks::{OUTSIDE_LABEL, checkout_root, ended};
 use crate::settings::ID;
-use crate::shadow::{Kind, Row, Shadow, history_was_removed};
+use crate::shadow::{Kind, Row, Shadow, history_was_removed, unix_now};
 use crate::summary::{self, Notes};
 
 mod page;
+
+use page::{Points, Restored};
 
 /// The `/undo` command. It holds nothing from registration: what the session's
 /// checkpoints are kept by is read from the shadow repository the hooks recorded
@@ -51,24 +55,161 @@ fn age(now: i64, at: i64) -> String {
     }
 }
 
-/// The picker row for a restore point: what changed, how much, and what the
-/// turn was asked.
-fn item(row: &Row, now: i64) -> PickItem {
-    let files = match row.files {
-        1 => "1 file".to_owned(),
-        count => format!("{count} files"),
-    };
-    let detail = match &row.prompt {
-        Some(prompt) => format!("{files} \u{b7} \"{prompt}\""),
-        None => files,
-    };
-    PickItem::new(row.label.clone())
-        .with_detail(detail)
-        .with_trailing(age(now, row.at))
-}
-
 fn say(refusal: &Refusal) -> String {
     refusal.to_string()
+}
+
+const RUNNING: &str = "This session is running a turn; interrupt it with Esc, then /undo";
+
+/// The restore points and the files as they are now. `None` when nothing changed yet.
+async fn points(shadow: &Arc<Shadow>, removed: bool) -> Result<Result<Option<Points>, Refusal>> {
+    let shadow = shadow.clone();
+    blocking(move || {
+        let mut rows = shadow.rows()?;
+        if rows.is_empty() {
+            // A call that was interrupted is never followed by the hook that
+            // records it, so with no row yet, what it changed is only a
+            // difference from the baseline. Recording it makes it a row to pick.
+            shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, None)?;
+            rows = shadow.rows()?;
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let now = shadow.now()?;
+        Ok(Some(Points::new(shadow, now, rows, removed, unix_now())))
+    })
+    .await
+}
+
+/// Show a page that nothing is done on.
+async fn look(services: &dyn FrontendServices, page: Page) -> Result<()> {
+    let page = services.open_page(page).await?;
+    while page.next().await.is_some() {}
+    Ok(())
+}
+
+/// What came of asking whether to restore.
+enum Asked {
+    Restore,
+    Keep,
+    /// What the page says is not so any more, and these are the points now.
+    Moved(Points),
+}
+
+/// `/undo` with its page up.
+struct Open<'a> {
+    services: &'a dyn FrontendServices,
+    session: &'a dyn SessionHandle,
+    dir: &'a Path,
+    shadow: &'a Arc<Shadow>,
+    removed: bool,
+}
+
+impl Open<'_> {
+    /// The point the person has the files go back to, or `None` once they have closed the
+    /// page.
+    async fn choose(&self, mut points: Points) -> Result<Option<Row>> {
+        let list = self.services.open_page(points.page()).await?;
+        if self.removed {
+            list.say("Older points were removed to free disk space");
+        }
+        while let Some(act) = list.next().await {
+            let Some(point) = act.row().and_then(|id| points.named(id)) else {
+                continue;
+            };
+            let asked = match act.action.as_str() {
+                page::SEE => self.see(&points, point, &*list).await?,
+                page::RESTORE => self.asks(&points, point, &*list).await?,
+                _ => Asked::Keep,
+            };
+            match asked {
+                Asked::Restore => return Ok(Some(points.point(point).clone())),
+                Asked::Keep => {}
+                Asked::Moved(now) => {
+                    points = now;
+                    list.show(points.page());
+                    list.say("Your files changed in the meantime. Nothing was restored");
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Show the files that going back to `point` changes, on top of `list`.
+    async fn see(&self, points: &Points, point: usize, list: &dyn OpenPage) -> Result<Asked> {
+        let files = {
+            let points = points.clone();
+            blocking(move || points.files(point)).await?
+        };
+        let files = match files {
+            Ok(files) if !files.is_empty() => files,
+            Ok(_) => {
+                list.say("The files are already as they were before this change");
+                return Ok(Asked::Keep);
+            }
+            Err(why) => {
+                list.say(&why);
+                return Ok(Asked::Keep);
+            }
+        };
+        let page = Restored::page(points, point, files);
+        let page = self.services.open_page(page).await?;
+        while let Some(act) = page.next().await {
+            if act.action != page::RESTORE {
+                continue;
+            }
+            match self.asks(points, point, &*page).await? {
+                Asked::Keep => {}
+                asked => return Ok(asked),
+            }
+        }
+        Ok(Asked::Keep)
+    }
+
+    /// Ask on `page` whether to go back to `point`.
+    async fn asks(&self, points: &Points, point: usize, page: &dyn OpenPage) -> Result<Asked> {
+        let text = {
+            let points = points.clone();
+            blocking(move || points.asks(point)).await?
+        };
+        let text = match text {
+            Ok(text) => text,
+            Err(why) => {
+                page.say(&why);
+                return Ok(Asked::Keep);
+            }
+        };
+        // The answer that keeps comes first, so that a hasty Enter restores nothing.
+        let question = PageQuestion::new("Restore the files to before this change?")
+            .with_text(text)
+            .with_choices(vec![PageChoice::new("Keep"), PageChoice::new("Restore")]);
+        if page.ask(question).await != Some(PageAnswer::Chosen(1)) {
+            return Ok(Asked::Keep);
+        }
+        // Asked again: a queued message may have started a turn while a person
+        // was deciding.
+        if running(self.session).await {
+            page.say(RUNNING);
+            return Ok(Asked::Keep);
+        }
+        // One that started and ended since then can have changed files too.
+        ended(self.dir).await;
+        let now = match self::points(self.shadow, self.removed).await? {
+            Ok(Some(now)) => now,
+            Ok(None) => return Ok(Asked::Keep),
+            Err(refusal) => {
+                page.say(&say(&refusal));
+                return Ok(Asked::Keep);
+            }
+        };
+        let points = points.clone();
+        blocking(move || match points.agrees(&now, point) {
+            true => Asked::Restore,
+            false => Asked::Moved(now),
+        })
+        .await
+    }
 }
 
 #[async_trait]
@@ -84,7 +225,8 @@ impl SlashCommand for Undo {
     fn details(&self) -> &str {
         "Restores the workspace files to an earlier point.\n\n\
          - One restore point per tool call that changed files, one for changes outside any call, and one per earlier undo\n\
-         - Picking one puts the files back as they were just before it, and says what changed\n\
+         - `Enter` shows the files that going back to one changes, and their lines\n\
+         - `r` puts the files back as they were just before it, once you confirm\n\
          - Your own changes since the last point are saved first, so `/undo` can bring them back\n\
          - Files git ignores are never touched\n\
          - The conversation is not rewound (`/fork` does that); the model hears of the change at its next message\n\
@@ -100,17 +242,14 @@ impl SlashCommand for Undo {
         if !args.trim().is_empty() {
             services.notice(
                 NoticeKind::Feedback,
-                "/undo takes no arguments; it lists the restore points to pick from",
+                "/undo takes no arguments; it shows the changes to go back to",
             );
             return Ok(());
         }
         // Restoring files under a running turn would change them under the model's
         // feet and race the snapshot its next call takes.
         if running(&*session).await {
-            services.notice(
-                NoticeKind::Feedback,
-                "This session is running a turn; interrupt it with Esc, then /undo",
-            );
+            services.notice(NoticeKind::Feedback, RUNNING);
             return Ok(());
         }
         // A fail-open checkpoint hook switched off on its own can leave the note
@@ -152,16 +291,8 @@ impl SlashCommand for Undo {
         // Nothing has been snapshotted until a call has run: do not create a
         // repository only to find it empty.
         let removed = history_was_removed(&dir);
-        let nothing = match removed {
-            true => {
-                "Nothing to undo: this session's older restore points were removed to free \
-                 disk space, and no tool call has changed a file since"
-            }
-            false => "Nothing to undo yet: no tool call has changed a file in this session",
-        };
         if !dir.join("repo").is_dir() {
-            services.notice(NoticeKind::Feedback, nothing);
-            return Ok(());
+            return look(services, page::nothing(removed)).await;
         }
         let opened = {
             let (dir, root) = (dir.clone(), root.clone());
@@ -184,73 +315,24 @@ impl SlashCommand for Undo {
                 return Ok(());
             }
         };
-        let rows = {
-            let shadow = shadow.clone();
-            blocking(move || -> Result<Vec<Row>, Refusal> {
-                let rows = shadow.rows()?;
-                if !rows.is_empty() {
-                    return Ok(rows);
-                }
-                // A call that was interrupted is never followed by the hook that
-                // records it, so with no row yet, what it changed is only a
-                // difference from the baseline. Recording it makes it a row to pick.
-                shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, None)?;
-                shadow.rows()
-            })
-            .await?
-        };
-        let rows = match rows {
-            Ok(rows) if !rows.is_empty() => rows,
-            Ok(_) => {
-                services.notice(NoticeKind::Feedback, nothing);
-                return Ok(());
-            }
+        let points = match self::points(&shadow, removed).await? {
+            Ok(Some(points)) => points,
+            Ok(None) => return look(services, page::nothing(removed)).await,
             Err(refusal) => {
                 services.notice(NoticeKind::Feedback, &say(&refusal));
                 return Ok(());
             }
         };
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
-            });
-        let items = rows.iter().map(|row| item(row, now)).collect();
-        let title = match removed {
-            true => {
-                "Restore the files to just before (older points were removed to free disk space):"
-            }
-            false => "Restore the files to just before:",
+        let open = Open {
+            services,
+            session: &*session,
+            dir: &dir,
+            shadow: &shadow,
+            removed,
         };
-        let Some(index) = services.pick(title, items).await? else {
-            services.notice(NoticeKind::Feedback, "Nothing was changed");
+        let Some(row) = open.choose(points).await? else {
             return Ok(());
         };
-        let Some(row) = rows.get(index).cloned() else {
-            services.notice(
-                NoticeKind::Feedback,
-                "That restore point is not in the list; nothing was changed",
-            );
-            return Ok(());
-        };
-        // The row that keeps comes first, so the Enter that picked the restore
-        // point cannot also confirm it.
-        let choices = vec![
-            PickItem::new("Keep").with_detail("nothing is changed"),
-            PickItem::new("Restore").with_detail(format!("to just before: {}", row.label)),
-        ];
-        let question = "Restore the files to before this change?";
-        if services.pick(question, choices).await? != Some(1) {
-            services.print("Nothing was changed");
-            return Ok(());
-        }
-        // Asked again: a queued message may have started a turn while a person
-        // was deciding.
-        if running(&*session).await {
-            services.print("This session is running a turn; interrupt it with Esc, then /undo");
-            return Ok(());
-        }
 
         let undone = {
             let (shadow, row) = (shadow.clone(), row.clone());
@@ -263,7 +345,7 @@ impl SlashCommand for Undo {
                 return Ok(());
             }
         };
-        // It asked which change to take back, so what it prints is no sign by itself.
+        // It had a page up, so what it prints is no sign by itself.
         services.done();
         services.print(&summary::report(&row.label, &undone));
         if summary::changed_anything(&undone) {

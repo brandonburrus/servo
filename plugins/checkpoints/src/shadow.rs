@@ -382,7 +382,7 @@ fn only_empty_nested_repositories(stderr: &str) -> bool {
         })
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());

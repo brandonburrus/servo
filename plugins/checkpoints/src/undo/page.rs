@@ -6,11 +6,23 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
-    ChangeStatus, ChangedFile, FileDiff, LineCounts, PagePart, Role, Sheet,
+    ChangeStatus, ChangedFile, FileDiff, LineCounts, Page, PageAction, PageKey, PagePart, Role,
+    Sheet,
 };
 
 use super::age;
 use crate::shadow::{Now, Row, Shadow};
+
+/// What the page is called, which the path of the one on top of it starts with.
+const TITLE: &str = "Undo";
+
+/// What the actions of the lists are called.
+pub(super) const SEE: &str = "see";
+pub(super) const RESTORE: &str = "restore";
+
+fn restore() -> PageAction {
+    PageAction::new(RESTORE, Some(PageKey::Letter('r')), "Restore")
+}
 
 /// The files that a restore changes, or why there is no telling.
 type Files = Result<Arc<Vec<ChangedFile>>, String>;
@@ -27,6 +39,8 @@ struct Kept {
     points: Vec<Row>,
     /// What each row of the list is of. A heading is of none.
     listed: Vec<Option<usize>>,
+    /// Whether older ones were removed to free disk space.
+    removed: bool,
     /// When the list was made, in seconds since the Unix epoch.
     at: i64,
     /// What was worked out already, by the place of the point.
@@ -68,7 +82,13 @@ fn heading(prompt: Option<&str>) -> String {
 }
 
 impl Points {
-    pub(super) fn new(shadow: Arc<Shadow>, now: Now, points: Vec<Row>, at: i64) -> Self {
+    pub(super) fn new(
+        shadow: Arc<Shadow>,
+        now: Now,
+        points: Vec<Row>,
+        removed: bool,
+        at: i64,
+    ) -> Self {
         let mut listed = Vec::new();
         let mut last: Option<&Option<String>> = None;
         for (place, point) in points.iter().enumerate() {
@@ -83,6 +103,7 @@ impl Points {
             now,
             points,
             listed,
+            removed,
             at,
             files: Mutex::default(),
             paths: OnceLock::new(),
@@ -128,14 +149,22 @@ impl Points {
             1 => ", and the change after it".to_owned(),
             later => format!(", and the {later} changes after it"),
         };
-        let change = counted(files.len(), "file changes", "files change");
+        let change = match files.len() {
+            0 => "No file changes".to_owned(),
+            count => counted(count, "file changes", "files change"),
+        };
         Ok(vec![PagePart::note(format!(
             "{}{after}. {change}. You can undo this too.",
             self.point(point).label
         ))])
     }
 
-    pub(super) fn browser(&self) -> Browser {
+    /// The page of the points.
+    pub(super) fn page(&self) -> Page {
+        Page::browser(TITLE, self.browser(), self.clone())
+    }
+
+    fn browser(&self) -> Browser {
         let mut under = None;
         let rows = self.0.listed.iter().enumerate().map(|(at, listed)| {
             let Some(point) = listed else {
@@ -143,12 +172,13 @@ impl Points {
                 let next = self.0.listed[at + 1].map(|point| self.point(point));
                 let prompt = next.and_then(|point| point.prompt.as_deref());
                 return BrowserRow::new(heading(prompt), BrowserCell::default(), vec![0])
-                    .with_kind(BrowserRowKind::Head);
+                    .with_kind(BrowserRowKind::Label);
             };
             let point = self.point(*point);
             let when = age(self.0.at, point.at);
             let when = when.strip_suffix(" ago").unwrap_or(&when);
             BrowserRow::new(point.label.clone(), BrowserCell::default(), vec![0])
+                .with_id(point.seq.to_string())
                 .with_title(Some("Go back to before this change".to_owned()))
                 .with_cells(vec![BrowserCell::new(when, Role::Dim)])
                 .with_under(under)
@@ -159,7 +189,10 @@ impl Points {
             vec![BrowserColumn::new("When")],
             rows,
         )
-        .with_start(1)
+        .with_actions(vec![
+            PageAction::new(SEE, Some(PageKey::Enter), "See the changes"),
+            restore(),
+        ])
     }
 
     fn details(&self, point: usize) -> Vec<PagePart> {
@@ -167,7 +200,6 @@ impl Points {
         let mut parts = vec![
             PagePart::text(Self::after(point)),
             PagePart::text(""),
-            PagePart::field("Change", row.label.clone()),
             PagePart::field("Made", age(self.0.at, row.at)),
         ];
         if let Some(prompt) = &row.prompt {
@@ -205,7 +237,57 @@ impl Points {
                 counted(self.0.now.unkept, "file", "files")
             )));
         }
+        if self.0.removed && point + 1 == self.0.points.len() {
+            parts.push(PagePart::text(""));
+            parts.push(PagePart::note(
+                "Older points were removed to free disk space.",
+            ));
+        }
         parts
+    }
+
+    /// Whether going back to the point at `point` still is what `other` says of it: the
+    /// same points, and the same becoming of the same files.
+    pub(super) fn agrees(&self, other: &Self, point: usize) -> bool {
+        let seqs = |points: &Self| -> Vec<u64> {
+            let points = points.0.points.iter();
+            points.map(|point| point.seq).collect()
+        };
+        let becomes = |points: &Self| -> Option<Vec<(String, ChangeStatus)>> {
+            let files = points.files(point).ok()?;
+            let files = files.iter();
+            Some(files.map(|file| (file.path.clone(), file.status)).collect())
+        };
+        seqs(self) == seqs(other) && becomes(self) == becomes(other)
+    }
+}
+
+/// The page of a session that has nothing to go back to.
+pub(super) fn nothing(removed: bool) -> Page {
+    let text = match removed {
+        true => {
+            "This session's older restore points were removed to free disk space, and no command \
+             has changed a file since."
+        }
+        false => "There is nothing to undo yet.",
+    };
+    let empty = vec![
+        PagePart::text(text),
+        PagePart::note("Servo records your files each time a command changes them."),
+    ];
+    let browser = Browser::new(vec![BrowserView::new("Changes", vec![])], vec![], vec![]);
+    Page::browser(TITLE, browser.with_empty(empty), Nothing)
+}
+
+struct Nothing;
+
+impl BrowserSource for Nothing {
+    fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+        Vec::new()
+    }
+
+    fn find(&self, _text: &str) -> Vec<usize> {
+        Vec::new()
     }
 }
 
@@ -251,14 +333,21 @@ pub(super) struct Restored {
 }
 
 impl Restored {
-    pub(super) fn new(points: &Points, files: Arc<Vec<ChangedFile>>) -> Self {
+    /// The page of the files that going back to `point` changes.
+    pub(super) fn page(points: &Points, point: usize, files: Arc<Vec<ChangedFile>>) -> Page {
+        let restored = Self::new(points, files);
+        let title = points.point(point).label.clone();
+        Page::browser(title, restored.browser(), restored)
+    }
+
+    fn new(points: &Points, files: Arc<Vec<ChangedFile>>) -> Self {
         Self {
             shadow: points.0.shadow.clone(),
             files,
         }
     }
 
-    pub(super) fn browser(&self) -> Browser {
+    fn browser(&self) -> Browser {
         let rows = self.files.iter().map(|file| {
             let (_, sign, tone) = becomes(file.status);
             let count = |sign: char, count: u64, tone| match count {
@@ -278,6 +367,7 @@ impl Restored {
             vec![BrowserColumn::new("Back"), BrowserColumn::new("Gone")],
             rows.collect(),
         )
+        .with_actions(vec![restore()])
     }
 
     fn diff(&self, file: &ChangedFile) -> Vec<PagePart> {

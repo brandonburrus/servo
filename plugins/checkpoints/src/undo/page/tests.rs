@@ -31,7 +31,7 @@ fn points(project: &Project) -> Points {
     let now = shadow.now().expect("the files");
     let rows = shadow.rows().expect("the points");
     let at = rows[0].at + 120;
-    Points::new(shadow, now, rows, at)
+    Points::new(shadow, now, rows, false, at)
 }
 
 fn files(parts: &[PagePart]) -> Vec<(String, String, Option<LineCounts>)> {
@@ -69,7 +69,7 @@ async fn the_points_are_under_the_messages_that_led_to_them() {
         ]
     );
     assert_eq!(page.rows[3].under, Some(2));
-    assert_eq!(page.start, 1, "on the newest change");
+    assert_eq!(page.rows[0].kind, BrowserRowKind::Label);
     assert_eq!(page.rows[1].cells[0].text, "2m");
 }
 

@@ -179,7 +179,14 @@ impl Shadow {
             &now.tree,
             &target,
         );
-        files.map_err(refused)
+        let mut files = files.map_err(refused)?;
+        // A nested repository, which a restore never enters.
+        let nested = |content: &Option<String>| {
+            let content = content.as_deref();
+            content.is_some_and(|content| content.starts_with("commit:"))
+        };
+        files.retain(|file| !nested(&file.content.0) && !nested(&file.content.1));
+        Ok(files)
     }
 
     /// The paths that each of `rows` changed.
