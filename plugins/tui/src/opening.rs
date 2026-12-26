@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::app::{Action, App};
+use crate::frontend::attaching::Reading;
 use crate::frontend::{
     Beside, Capabilities, NOTICE, TICK, edit_line, end_reason, exit_code, finish, here, open,
     pressed,
@@ -428,6 +429,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
     // How long the person has been waiting, which they are not while they are asked.
     let mut since = Instant::now();
     let mut dirty = false;
+    let mut reading = Reading::default();
     // The person setting up a provider, without which no session opens, while they do.
     let mut setup = OptionFuture::default();
     // Whether the last key pressed was an interrupt that did not leave, such as one that
@@ -435,9 +437,11 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
     // showing may keep somebody in a start that does not end.
     let mut interrupted = false;
     loop {
+        reading.probe(&mut shared.app());
         if std::mem::take(&mut dirty) {
             shared.draw()?;
         }
+        let holds = reading.holds_the_keys(&shared.app());
         tokio::select! {
             biased;
             () = signals.shutdown() => return Ok(Over::Signalled),
@@ -471,7 +475,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                 dirty = true;
             }
             () = shared.frame_asked() => dirty = true,
-            event = shared.next_key() => {
+            event = shared.next_key(), if !holds => {
                 let Some(event) = event else {
                     return Err(Error::Other("the terminal was closed".to_owned()));
                 };
@@ -497,44 +501,27 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                     return Ok(Over::Left);
                 }
                 match event {
-                    Input::Key(key) => match pressed(shared, key) {
-                        Action::Quit => return Ok(Over::Left),
-                        Action::Edit => edit_line(shared).await,
-                        // Not remembered for the session: the mode is not on screen yet,
-                        // so the press could loosen one the person has not seen.
-                        Action::CyclePermissions => shared.app().warning(
-                            "The session is not open yet",
-                            "wait for the session to open, then change the permission mode",
-                        ),
-                        // Nothing waits that is known of: a session says what does.
-                        Action::Queue(_) => {}
-                        // No key asks for these yet: a line is held, and there is nothing
-                        // running to stop and no box to answer. Named one by one so that an
-                        // action a key can ask for is not dropped without a word.
-                        Action::None
-                        | Action::Detach
-                        | Action::Send(_)
-                        | Action::Steer(_)
-                        | Action::Slash(_)
-                        | Action::InlineSkills { .. }
-                        | Action::Shell(_)
-                        | Action::Interrupt
-                        | Action::Dictate
-                        | Action::Cancel
-                        | Action::Resolve(..)
-                        | Action::ResolveQuestion(..)
-                        | Action::ResolvePermission(..)
-                        | Action::ForceStop
-                        | Action::Agents(_)
-                        | Action::ShowSessions
-                        | Action::Sessions(_) => {}
-                    },
+                    Input::Key(key) => {
+                        let action = pressed(shared, key);
+                        if does(shared, action).await {
+                            return Ok(Over::Left);
+                        }
+                    }
                     Input::Paste(text) => shared.app().paste(&text),
                     _ => {}
                 }
                 let mut app = shared.app();
                 if interrupted || app.activity.is_some() {
                     app.activity = Some(waiting_for(doing, interrupted));
+                }
+            }
+            (read, came) = reading.landed(), if reading.is_waiting() => {
+                if let Some(came) = came {
+                    let action = shared.app().read_came(read, came);
+                    if does(shared, action).await {
+                        return Ok(Over::Left);
+                    }
+                    dirty = true;
                 }
             }
             _ = tick.tick() => {
@@ -551,6 +538,43 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
             }
         }
     }
+}
+
+/// Do what a key asks for while there is no session. Says whether it is to leave.
+async fn does(shared: &Shared, action: Action) -> bool {
+    match action {
+        Action::Quit => return true,
+        Action::Edit => edit_line(shared).await,
+        // Not remembered for the session: the mode is not on screen yet,
+        // so the press could loosen one the person has not seen.
+        Action::CyclePermissions => shared.app().warning(
+            "The session is not open yet",
+            "wait for the session to open, then change the permission mode",
+        ),
+        // Nothing waits that is known of: a session says what does.
+        Action::Queue(_) => {}
+        // No key asks for these yet: a line is held, and there is nothing
+        // running to stop and no box to answer. Named one by one so that an
+        // action a key can ask for is not dropped without a word.
+        Action::None
+        | Action::Detach
+        | Action::Send(_)
+        | Action::Steer(_)
+        | Action::Slash(_)
+        | Action::InlineSkills { .. }
+        | Action::Shell(_)
+        | Action::Interrupt
+        | Action::Dictate
+        | Action::Cancel
+        | Action::Resolve(..)
+        | Action::ResolveQuestion(..)
+        | Action::ResolvePermission(..)
+        | Action::ForceStop
+        | Action::Agents(_)
+        | Action::ShowSessions
+        | Action::Sessions(_) => {}
+    }
+    false
 }
 
 /// Whether `event` is a key going down that is more than a modifier: the terminals that
