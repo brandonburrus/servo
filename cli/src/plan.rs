@@ -411,6 +411,7 @@ impl SessionPlan {
             &extra_env,
         );
         hosting.set_posture(shell.posture());
+        hosting.set_read_denied(prepared.attachment_read_denied());
         if let Some(background) = shell.background() {
             hosting.set_background(background);
         }

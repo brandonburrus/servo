@@ -17,14 +17,14 @@ use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Complete,
     Data, DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
     Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place, ReadData, ReadDetail,
-    Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
-    SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
-    TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set,
+    ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop,
+    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
-    Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
-    Result, RpcError, SessionHandle, SessionId, StoredSession, StreamItem, SwitchTo, WarnParams,
-    WatchFrom, Watched,
+    Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost,
+    Input, Moment, Result, RpcError, SessionHandle, SessionId, StoredSession, StreamItem, SwitchTo,
+    WarnParams, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -44,6 +44,7 @@ use super::wire::{Incoming, Lane, Outbound, Reader, WireError, encode_refusal, e
 use crate::actor::{Closer, unlogged};
 use crate::attached_env::{AttachedEnv, Presence};
 use crate::events::unix_us;
+use crate::hash::sha256_hex;
 use crate::replay::{ReplayError, replay};
 use crate::socket::{self, BindError};
 use crate::steer::{REMOTE, Remote};
@@ -931,8 +932,10 @@ impl Served {
                 out.below(UNREAD_MOST).await;
                 files.have_room()?;
                 let input = session.take_queued(&asked.queue_id).await?;
-                let kept = input.attachments.into_iter().map(|file| files.keep(file));
-                Ok(Taken::new(input.text, kept.collect()).with_expand(input.expand))
+                let attached = input.attachments;
+                let keep = move || attached.into_iter().map(|file| files.keep(file)).collect();
+                let kept = blocking(keep).await?;
+                Ok(Taken::new(input.text, kept).with_expand(input.expand))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
                 session.drop_queued(&asked.queue_id).await?;
@@ -952,8 +955,15 @@ impl Served {
             Attach::METHOD => self.run(
                 id,
                 params,
-                |file: Attach| async move { files.upload(&file) },
+                // It is decoded and hashed, which takes a while for a large one.
+                |file: Attach| async move { blocking(move || files.upload(&file)).await? },
             ),
+            ReleaseAttachment::METHOD => {
+                self.run(id, params, |asked: ReleaseAttachment| async move {
+                    files.release(&asked.attachment_id);
+                    Ok(EmptyResult::new())
+                })
+            }
             Interrupt::METHOD => self.run(id, params, |asked: Interrupt| async move {
                 let mut session = shared.running().await;
                 // A message sent before it that still keeps its files has not reached the
@@ -1492,15 +1502,31 @@ impl Files {
     }
 
     fn keep(&self, file: Attachment) -> StagedFile {
+        let kind = file
+            .kind()
+            .map(AttachmentKind::media_type)
+            .unwrap_or_default();
+        let sha256 = sha256_hex(file.bytes());
         let mut held = self.held();
         held.named += 1;
         held.bytes += file.bytes().len();
         let staged = StagedFile::new(
             AttachmentId::from(format!("file_{}", held.named)),
             file.name(),
-        );
+        )
+        .with_kind(kind.to_owned())
+        .with_bytes(file.bytes().len() as u64)
+        .with_sha256(sha256.as_str().to_owned());
         held.files.insert(staged.attachment_id.clone(), file);
         staged
+    }
+
+    /// Let go of the file `id`, if it is still here.
+    fn release(&self, id: &AttachmentId) {
+        let mut held = self.held();
+        if let Some(file) = held.files.remove(id) {
+            held.bytes -= file.bytes().len();
+        }
     }
 
     /// The message `text`, with the files `ids` name.
@@ -1543,11 +1569,8 @@ struct NamedFiles<'a> {
 
 impl Drop for NamedFiles<'_> {
     fn drop(&mut self) {
-        let mut held = self.files.held();
         for id in self.ids {
-            if let Some(file) = held.files.remove(id) {
-                held.bytes -= file.bytes().len();
-            }
+            self.files.release(id);
         }
     }
 }

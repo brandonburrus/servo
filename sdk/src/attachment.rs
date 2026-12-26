@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::protocol::{BlobRef, ContentPart};
 
@@ -23,10 +24,12 @@ const MAX_NAME_CHARS: usize = 120;
 const FALLBACK_NAME: &str = "attachment";
 
 /// A file read and ready to attach, before the session has stored it.
+///
+/// Copies share its bytes, so a surface can keep one while the session has another.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attachment {
     name: String,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
 }
 
 /// Prints the name and the size, never the bytes.
@@ -191,7 +194,16 @@ impl Attachment {
     pub fn new(name: &str, bytes: Vec<u8>) -> Self {
         Self {
             name: clean_name(name),
-            bytes,
+            bytes: Arc::new(bytes),
+        }
+    }
+
+    /// The same bytes under another name, without a copy of them.
+    #[must_use]
+    pub fn renamed(&self, name: &str) -> Self {
+        Self {
+            name: clean_name(name),
+            bytes: Arc::clone(&self.bytes),
         }
     }
 
@@ -207,7 +219,7 @@ impl Attachment {
 
     #[must_use]
     pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+        Arc::unwrap_or_clone(self.bytes)
     }
 
     /// What this file is, or why it cannot be attached.

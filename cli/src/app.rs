@@ -812,6 +812,20 @@ impl Prepared {
         self.executor_context_with_redaction(workspace, session, emitter, &boundary)
     }
 
+    /// The paths a file a person attaches may not be read from, whatever confines the
+    /// session's commands.
+    pub(crate) fn attachment_read_denied(&self) -> Vec<PathBuf> {
+        let home = user_home(&self.env);
+        let read_deny =
+            servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
+        servo_agent_sdk::attachment_read_denied(
+            home.as_deref(),
+            self.home.as_deref(),
+            self.user_config.as_deref(),
+            &read_deny,
+        )
+    }
+
     /// The executor context sharing the session's active redaction boundary.
     pub(crate) fn executor_context_with_redaction(
         &self,

@@ -158,6 +158,43 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.local/share/fish/fish_history",
 ];
 
+/// Relative paths under the user's home that hold keys. The sandbox always refuses
+/// them, and no configuration removes one.
+pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains"];
+
+/// The paths that a file a person attaches in a terminal may not be read from: what the
+/// sandbox always protects, then `read_deny`, which is resolved already.
+///
+/// They hold whether or not a sandbox runs. A path is given as it is spelled, so whoever
+/// checks a file against one compares what the two are, not their names.
+#[must_use]
+pub fn attachment_read_denied(
+    home: Option<&std::path::Path>,
+    servo_home: Option<&std::path::Path>,
+    user_config: Option<&std::path::Path>,
+    read_deny: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    // The names of the stored secrets stay in the default home when `SERVO_HOME` names
+    // another.
+    let default_home = home.map(|home| home.join(SERVO_HOME_DIR));
+    let homes = [servo_home, default_home.as_deref()];
+    let mut denied: Vec<std::path::PathBuf> = home
+        .iter()
+        .flat_map(|home| HOME_PROTECTED.iter().map(|name| home.join(name)))
+        .chain(
+            homes
+                .iter()
+                .flatten()
+                .flat_map(|home| SERVO_HOME_PROTECTED.iter().map(|name| home.join(name))),
+        )
+        .chain(user_config.map(std::path::Path::to_path_buf))
+        .chain(read_deny.iter().cloned())
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    denied.retain(|path| seen.insert(path.clone()));
+    denied
+}
+
 /// Path of the host-wide sandbox network denial audit log under `servo_home`.
 #[must_use]
 pub fn network_denials_path(servo_home: &std::path::Path) -> std::path::PathBuf {
