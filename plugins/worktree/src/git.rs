@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub(crate) mod compared;
+pub mod take;
 pub mod turns;
 
 use std::fmt;
