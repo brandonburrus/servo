@@ -272,7 +272,7 @@ pub(crate) struct Shared {
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     /// Told when something beside the loop changed what is to be shown.
-    changed: Notify,
+    changed: Arc<Notify>,
     frames: Mutex<Frames>,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
@@ -317,7 +317,7 @@ impl Shared {
             warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
-            changed: Notify::new(),
+            changed: Arc::new(Notify::new()),
             frames: Mutex::new(Frames::new()),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
@@ -591,6 +591,7 @@ impl Shared {
             terminal.resize(size.into()).map_err(terminal_error)?;
         }
         let mut settled = view::Settled::default();
+        let mut more = false;
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
@@ -609,8 +610,17 @@ impl Shared {
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
+                // Ahead of the frame, which is written when this returns.
+                let (pictures, unsent) = crate::pictures::show(frame.buffer_mut(), &self.changed);
+                more = unsent;
+                if !pictures.is_empty() {
+                    screen.tell(&pictures);
+                }
             })
             .map_err(terminal_error)?;
+        if more {
+            self.ask_for_frame();
+        }
         screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());

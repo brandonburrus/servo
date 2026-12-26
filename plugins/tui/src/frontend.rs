@@ -48,6 +48,7 @@ use crate::notice;
 use crate::notify::Known;
 use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
+use crate::pictures;
 use crate::queue::Ticket;
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
@@ -178,6 +179,7 @@ impl Interactive {
             host,
         ));
         shared.is_in(Known::here());
+        pictures::is_in(Known::here(), |name| std::env::var(name).ok());
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         shared.replace_dictations(self.dictations.get().cloned().unwrap_or_default());
         show(shared, caps, start, key_warnings, signals).await
