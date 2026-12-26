@@ -37,6 +37,16 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Locks under the servo home for what is kept somewhere else.
+pub const LOCKS_DIR: &str = "locks";
+
+/// What the name of a lock file directly in the servo home ends with.
+///
+/// A lock is taken on a file that is only open for reading, so whoever can read one
+/// can have Servo wait for it. The sandbox therefore refuses commands every file there
+/// that is named like this, and all of [`LOCKS_DIR`]. A lock file anywhere else in the
+/// servo home has to be below one of [`SERVO_HOME_PROTECTED`].
+pub const LOCK_SUFFIX: &str = ".lock";
 
 /// Sandbox state under a session directory.
 pub const BLOBS_DIR: &str = "blobs";
@@ -83,6 +93,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     HISTORY_DIR,
     LOGS_DIR,
     RUN_DIR,
+    LOCKS_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command
@@ -151,6 +162,14 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
 #[must_use]
 pub fn network_denials_path(servo_home: &std::path::Path) -> std::path::PathBuf {
     servo_home.join(LOGS_DIR).join(NETWORK_DENIALS_FILE)
+}
+
+/// The lock file for `path` that is beside it.
+#[must_use]
+pub fn lock_beside(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(LOCK_SUFFIX);
+    path.with_file_name(name)
 }
 
 /// `path` with every link in it followed.

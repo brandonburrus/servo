@@ -33,6 +33,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S753** — Release a `.deb` for both processors with each version, with Chromium's sandbox working on current Ubuntu.
   - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
   - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
+  - [ ] **S814** — Keep a session working after its owner logs out of a system that ends their programs (`KillUserProcesses`), by starting its host with `systemd-run --user --scope`, and have `servo doctor` say when `loginctl enable-linger` is missing. It waits for nothing in the app and can be done first ([spec](../../tech/detached-sessions.md#platform-notes)).
 - [ ] **F167 — Browser canvas on Linux** (M18) (P3) (after `F160`, `F164`) ([spec](../../tech/linux-app.md#the-browser-canvas))
   - [ ] **S756** — Drive the app's own Chromium with the `browser` command, with a store and a proxy for each profile.
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)

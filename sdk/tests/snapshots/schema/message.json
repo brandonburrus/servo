@@ -63,6 +63,32 @@
       ]
     },
     {
+      "description": "Text that somebody gave the session and said is not their own. It goes out in the\n`user` role, and it is a role of its own here for the reason a report is.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "What was sent, between the parts that say where it came from: see\n[`outside_words`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "from": {
+          "description": "Where it came from. The content says it to the model.",
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "const": "outside"
+        }
+      },
+      "required": [
+        "role",
+        "content",
+        "from"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "blocks": {

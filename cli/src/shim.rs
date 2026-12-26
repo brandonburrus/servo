@@ -120,7 +120,7 @@ impl ShimError {
 
     /// One line, the way a command reports its own failure.
     pub(crate) fn print(&self) {
-        eprintln!("{}", style::stderr(format_args!("servo: {}", self.problem)));
+        style::say(style::stderr(format_args!("servo: {}", self.problem)));
     }
 }
 

@@ -1,0 +1,26 @@
+[package]
+name = "servo-agent-plugin-commands"
+description = "Servo agent harness session slash commands built-in plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[dependencies]
+async-trait.workspace = true
+serde_json.workspace = true
+servo-agent-sdk.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+# Tests construct registries and session state with the host-side SDK APIs, and a config
+# manager, whose trait names the palette's theme.
+servo-agent-sdk = { workspace = true, features = ["host", "palette", "testing"] }
+futures.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

@@ -425,32 +425,34 @@ impl SessionCtx {
     }
 
     /// Tell the person something about this plugin's work, as a `warning` the log
-    /// records. Dropped when the host has nowhere to put it.
+    /// records, [redacted](Self::redact). Dropped when the host has nowhere to put it.
     pub fn warn(&self, message: &str, hint: &str) {
         let warner = lock(&self.state.warner).clone();
         if let Some(warner) = warner {
-            (warner.0)(&self.plugin, Warning::new(message, hint));
+            let warning = Warning::new(self.redact(message), self.redact(hint));
+            (warner.0)(&self.plugin, warning);
         }
     }
 
     /// Tell the person something worth noting that needs no action, recorded
-    /// as a `session.notice`. Dropped when the host has nowhere to put it.
+    /// as a `session.notice`, [redacted](Self::redact). Dropped when the host has
+    /// nowhere to put it.
     pub fn notice(&self, kind: NoticeKind, message: &str) {
         let noticer = lock(&self.state.noticer).clone();
         if let Some(noticer) = noticer {
-            (noticer.0)(kind, message);
+            (noticer.0)(kind, &self.redact(message));
         }
     }
 
     /// Tell the person what this plugin is busy with now, for as long as it is.
     ///
-    /// Nothing is recorded. A surface shows it until a [`notice`](Self::notice) of
-    /// the same kind, or a [`warn`](Self::warn), says how it went. Dropped when the
-    /// host has nowhere to put it.
+    /// Nothing is recorded. A surface shows it, [redacted](Self::redact), until a
+    /// [`notice`](Self::notice) of the same kind, or a [`warn`](Self::warn), says how
+    /// it went. Dropped when the host has nowhere to put it.
     pub fn progress(&self, kind: NoticeKind, message: &str) {
         let progress = lock(&self.state.progress).clone();
         if let Some(progress) = progress {
-            (progress.0)(kind, message);
+            (progress.0)(kind, &self.redact(message));
         }
     }
 
@@ -1053,6 +1055,10 @@ impl TurnStartInput {
 #[non_exhaustive]
 pub struct UserMessageInput {
     pub input: String,
+    /// Where it came from, such as an issue or an email, when it is not the owner's own
+    /// words. It is then never evidence that the owner asked for something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl UserMessageInput {
@@ -1060,7 +1066,15 @@ impl UserMessageInput {
     pub fn new(input: impl Into<String>) -> Self {
         Self {
             input: input.into(),
+            from: None,
         }
+    }
+
+    /// The same input, which came `from` somewhere else than its owner.
+    #[must_use]
+    pub fn with_from(mut self, from: Option<String>) -> Self {
+        self.from = from;
+        self
     }
 }
 

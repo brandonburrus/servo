@@ -20,9 +20,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
     AgentLoad, AgentState, LimitReached, PriceTable, SessionId, Spend, SpendCap, SpendLimit,
+    StatusContribution,
 };
 use tokio::sync::oneshot;
 
+use crate::attached_env::AttachedEnv;
+use crate::attention::Attention;
 use crate::child::ChildHost;
 use accounts::Accounts;
 pub(crate) use accounts::{Bill, History};
@@ -48,6 +51,10 @@ struct State {
     accounts: Accounts,
     /// What reads a stored session's log, known once a log named another session.
     reader: Option<Arc<dyn ChildHost>>,
+    /// Where all of them reach the owner.
+    attention: Attention,
+    /// The surfaces that all of their commands reach the owner at.
+    attached: AttachedEnv,
 }
 
 impl Default for State {
@@ -61,6 +68,8 @@ impl Default for State {
             next_seat: 0,
             accounts: Accounts::default(),
             reader: None,
+            attention: Attention::default(),
+            attached: AttachedEnv::default(),
         }
     }
 }
@@ -134,6 +143,21 @@ impl Tree {
         state.grant();
     }
 
+    /// Ask `statuses` whether they wait for the owner, instead of any set before.
+    pub fn watch_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        self.attention().watch_statuses(statuses);
+    }
+
+    /// What tells the owner that something here wants their attention.
+    pub(crate) fn attention(&self) -> Attention {
+        self.state().attention.clone()
+    }
+
+    /// What the commands of all of them have of the surfaces that are attached.
+    pub(crate) fn attached_env(&self) -> AttachedEnv {
+        self.state().attached.clone()
+    }
+
     /// How many agents are working and how many wait to start.
     #[must_use]
     pub fn load(&self) -> AgentLoad {
@@ -175,7 +199,19 @@ impl Tree {
     /// What their logs say they had used before does not count toward it, so it is a
     /// limit on one run and not on the session.
     pub fn limit_run(&self, session: &SessionId, cap: SpendCap) {
-        self.state().accounts.limit_run(session, cap);
+        self.state().accounts.limit_run(session, cap, None);
+    }
+
+    /// [`limit_run`](Self::limit_run) for a run that began at `since`, in milliseconds
+    /// since the Unix epoch, and was cut off. What the logs say was used since then counts
+    /// toward `cap` too, so it has to be set before any log is counted.
+    pub(crate) fn limit_run_since(&self, session: &SessionId, cap: SpendCap, since: u64) {
+        self.state().accounts.limit_run(session, cap, Some(since));
+    }
+
+    /// When the run began that `session` is part of, if another process began it.
+    pub(crate) fn run_since(&self, session: &SessionId) -> Option<u64> {
+        self.state().accounts.run_since(session)
     }
 
     /// Add what `session`'s log says it had used before this process opened it, once.

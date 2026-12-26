@@ -40,6 +40,9 @@ It adds no hooks, prompt blocks, or commands for the model.
 All three are user-only: a project `.servo.json` that sets one is an error. An
 unknown key or a value a key does not take is an error too, naming the key.
 
+The terminal reads these settings and `voice.disabled` when it starts. To apply a change, quit
+`servo` and start it again. `/reload` reloads the session, not the terminal.
+
 `record` applies to the key. `/voice` always starts or stops. A press shorter than
 0.3 seconds with `hold` records nothing.
 

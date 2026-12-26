@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 6,
+          "default": 7,
           "minimum": 0
         },
         "servo_version": {
@@ -357,6 +357,17 @@
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
+        "queue_id": {
+          "description": "What the message was queued as, when `message.queued` recorded it. It is no\nlonger queued from here on, and a record of its own would leave a crash\nbetween the two in which the message is sent twice.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "steered": {
           "description": "Delivered into a turn that was already running, rather than opening\none. Absent for the message that starts a turn, so a log written before\nsteering existed reads as it always did.",
           "type": "boolean"
@@ -370,6 +381,120 @@
         "type",
         "msg_id",
         "content"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "As the model reads it. The first and the last part are Servo's: they say where\nthe text came from, and hold a token that it cannot know. Between them are the\nfiles and the text, which [`outside_words`](crate::protocol::outside_words) reads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "from": {
+          "description": "What the sender calls the place it came from.",
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "queue_id": {
+          "description": "What it was queued as, as in `user.message`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steered": {
+          "description": "Delivered into a turn that was already running, rather than opening one.",
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "outside.message"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content",
+        "from"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The files that came with it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "expand": {
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes. What\nthey name is read when the turn that carries the message starts, so only\n`user.message` holds it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own. The model then reads\nit as an `outside.message`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "front": {
+          "description": "It went ahead of the turns that waited, rather than behind them.",
+          "type": "boolean"
+        },
+        "queue_id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "steering": {
+          "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "As it was typed, redacted.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "message.queued"
+        }
+      },
+      "required": [
+        "type",
+        "queue_id",
+        "text"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "queue_id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "type": {
+          "type": "string",
+          "const": "message.withdrawn"
+        },
+        "why": {
+          "$ref": "#/$defs/Withdrawal"
+        }
+      },
+      "required": [
+        "type",
+        "queue_id",
+        "why"
       ]
     },
     {
@@ -1912,6 +2037,118 @@
       ]
     },
     {
+      "description": "What a run holds its session to until it ends. After that the session has what its\nconfig says again.",
+      "type": "object",
+      "properties": {
+        "approve": {
+          "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "description": "What started the run, in the words of whoever did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "description": "What the session and everything below it may spend.",
+          "$ref": "#/$defs/SpendLimits"
+        },
+        "max_time_ms": {
+          "description": "How long the run may take, counted from when it began.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "on_ask": {
+          "description": "What becomes of a question. Absent when whoever started the run did not say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_schema": {
+          "description": "The JSON Schema the answer has to fit.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "type": {
+          "type": "string",
+          "const": "run.started"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/TurnReason"
+        },
+        "result": {
+          "description": "Whether its answer fits the schema it was given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnswerResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stopped_by": {
+          "description": "What stopped it, when something did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_id": {
+          "description": "Its last turn. Absent when it had none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "run.ended"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "data": true,
@@ -2090,11 +2327,58 @@
         "type": {
           "type": "string",
           "const": "queue.changed"
+        },
+        "unsent": {
+          "description": "Those left from when the session was last open, which wait for a person.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnsentInput"
+          }
         }
       },
       "required": [
         "type",
         "queue"
+      ]
+    },
+    {
+      "description": "Broadcast only: the session needs its owner, stopped with an error, or has\nfinished. A session with nobody to tell, such as a headless run's, sends none.",
+      "type": "object",
+      "properties": {
+        "agents": {
+          "description": "How many agents of the session ended during the work, on `finished`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "description": "What to show, which is one of a few fixed lines and never holds a command, a\nquestion, or an answer.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.attention"
+        },
+        "work_ms": {
+          "description": "How long the work took, on `finished`: from the owner's last message that was\nread, by the session or by an agent, or from the last agent they started.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "line"
       ]
     }
   ],
@@ -2203,6 +2487,36 @@
         "message"
       ]
     },
+    "AnswerResult": {
+      "description": "The checked answer of a run: its value, or why it does not fit.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "description": "What the model said instead, when it does not fit: empty when it said nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "description": "Why it does not fit.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnswerError"
+          }
+        },
+        "valid": {
+          "description": "Whether the answer fits the schema.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "The answer, when it fits. An answer of `null` is one too."
+        }
+      },
+      "required": [
+        "valid"
+      ]
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "type": "string",
@@ -2235,12 +2549,27 @@
       "description": "Identifies one approval request, so an answer applies to that request\nand no other.",
       "type": "string"
     },
+    "ApprovalPolicy": {
+      "description": "How a session with nobody to ask answers a request.",
+      "oneOf": [
+        {
+          "description": "Refuse every request.",
+          "type": "string",
+          "const": "never"
+        },
+        {
+          "description": "Grant the narrow capabilities when they are on offer. Never unsandboxed.",
+          "type": "string",
+          "const": "always"
+        }
+      ]
+    },
     "AskingAgent": {
       "description": "The agent a permission question comes from.",
       "type": "object",
       "properties": {
         "dir": {
-          "description": "The folder the line runs in.",
+          "description": "The folder the line runs in, as the one any link leads to.",
           "type": [
             "string",
             "null"
@@ -2251,7 +2580,7 @@
           "type": "string"
         },
         "label": {
-          "description": "What it is called.",
+          "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
         }
       },
@@ -2813,7 +3142,7 @@
           "const": "turn_start"
         },
         {
-          "description": "The input about to be committed as the turn's `user.message`.",
+          "description": "The input about to be committed as the turn's `user.message` or `outside.message`.",
           "type": "string",
           "const": "user_message"
         },
@@ -2950,6 +3279,26 @@
           "required": [
             "hosts"
           ]
+        }
+      ]
+    },
+    "OnAsk": {
+      "description": "What becomes of a question when nobody is there to answer it.",
+      "oneOf": [
+        {
+          "description": "It waits for somebody to come and answer it.",
+          "type": "string",
+          "const": "wait"
+        },
+        {
+          "description": "It is refused, and the model goes on without what it asked for.",
+          "type": "string",
+          "const": "refuse"
+        },
+        {
+          "description": "It ends the run.",
+          "type": "string",
+          "const": "fail"
         }
       ]
     },
@@ -3241,6 +3590,13 @@
             "type": "string"
           }
         },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -3250,7 +3606,7 @@
           "default": false
         },
         "text": {
-          "description": "What it says, redacted. Taking it back gives the text as it was typed.",
+          "description": "What it says, redacted. Taking it back gives the text as it was typed. One that came\nfrom somewhere else says where first, and cannot be taken back.",
           "type": "string"
         },
         "turn_id": {
@@ -3262,6 +3618,25 @@
         "id",
         "turn_id",
         "text"
+      ]
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ]
     },
     "ReapOutcome": {
@@ -3611,6 +3986,37 @@
         }
       ]
     },
+    "UnsentInput": {
+      "description": "One message that waited when the session was last open, and that nobody has sent\nsince.\n\nIt stays until a person sends it, takes it back, or drops it: a session that is opened\nagain starts nothing by itself.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The names of the files attached to it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "text": {
+          "description": "What it says, redacted, as for [`QueuedInput::text`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ]
+    },
     "Usage": {
       "description": "Token counts reported by the provider.\n\n`input_tokens` is the whole prompt, whether or not any of it came from or went\ninto the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say\nhow much of it did, and are part of it rather than added to it.",
       "type": "object",
@@ -3663,6 +4069,31 @@
       "description": "What caused the harness to activate an agent turn by itself.\n\nA developer message carries the instruction the model receives; this names\nthe event for the transcript, which says why the harness spoke without\nrepeating the model-facing prompt.",
       "type": "object",
       "additionalProperties": true
+    },
+    "Withdrawal": {
+      "description": "Why a queued message was not sent.",
+      "oneOf": [
+        {
+          "description": "Somebody took it back, to edit it or to keep it.",
+          "type": "string",
+          "const": "taken"
+        },
+        {
+          "description": "Somebody dropped it.",
+          "type": "string",
+          "const": "dropped"
+        },
+        {
+          "description": "A hook refused it, or a skill it names could not be loaded.",
+          "type": "string",
+          "const": "refused"
+        },
+        {
+          "description": "Its turn was interrupted before the message was sent.",
+          "type": "string",
+          "const": "interrupted"
+        }
+      ]
     }
   }
 }

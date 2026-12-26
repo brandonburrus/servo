@@ -85,13 +85,15 @@ pub(crate) use codec::{last_activity, raw_records};
 use deleting::remove_session;
 pub(crate) use deleting::remove_tree;
 use files::{
-    copy_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
-    has_committed_event, is_initialized, open_bounded, open_private, same_workspace, sync_dir,
-    validate_id, verify_private_dir, within_limit,
+    copy_private, ensure_session_tmp, has_committed_event, is_initialized, open_bounded,
+    open_private, same_workspace, sync_dir, validate_id, verify_private_dir, within_limit,
 };
-pub(crate) use files::{create_dir_private, read_private};
+pub(crate) use files::{
+    create_dir_private, create_new_dir_private, ensure_private_dir, read_private,
+};
 #[cfg(test)]
 use forking::publish_fork;
+pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
 pub use locking::{LockedDir, OpenSession};
 use projection::{activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache};

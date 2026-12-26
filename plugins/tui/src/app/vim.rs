@@ -76,8 +76,9 @@ impl App {
                     self.closed = Some((self.input.edits(), menu.range.start));
                     return None;
                 }
-                // A command at work is what `Esc` stops, unless it is what asks here.
-                if self.running && field == Field::Prompt {
+                // A command at work is what `Esc` stops, unless it is what asks here, or a
+                // message is open, which is what `Esc` leaves.
+                if self.running && field == Field::Prompt && self.editing.is_none() {
                     return Some(key);
                 }
                 if !normal {

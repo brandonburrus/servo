@@ -148,6 +148,14 @@ impl Profile {
                 quote(pattern)
             ));
         }
+        // A lock is taken on a file that is only open for reading, so a command that could
+        // read one of these could have Servo wait for it. After what opens the session's own
+        // directory, which holds one.
+        for pattern in &self.layout.locks {
+            let pattern = quote(pattern);
+            out.push_str(&format!("(deny file-read* (regex {pattern}) {tagged})\n"));
+            out.push_str(&format!("(deny file-write* (regex {pattern}) {tagged})\n"));
+        }
         // Every granted root gets the same git and project-file protections as the
         // workspace: a grant is for ordinary files, never host-run configuration.
         for path in grant.iter().flat_map(|grant| &grant.write) {

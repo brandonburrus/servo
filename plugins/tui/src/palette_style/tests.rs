@@ -28,7 +28,7 @@ fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
     let exact = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
     assert_eq!(
         exact.style(Role::Band).bg,
-        Some(Color::Rgb(0x26, 0x22, 0x2d))
+        Some(Color::Rgb(0x23, 0x1f, 0x29))
     );
 }
 

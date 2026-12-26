@@ -16,7 +16,7 @@ the topic that owns the contract you are changing.
 
 ## Surfaces and extension
 
-* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the planned session host.
+* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
 * [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [Agent visibility](visibility.md) - The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
@@ -28,7 +28,7 @@ the topic that owns the contract you are changing.
 * [Session library](session-library.md) - The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
 * [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the planned bounds on a running process.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
-* [Detached sessions](detached-sessions.md) - The planned split of a session from its terminal: a host process for each session, /detach and attaching again, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
+* [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
 * [Subagents](subagents.md) - The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
 * [Session preferences](session-preferences.md) - The planned source and timing in the answers of /effort, /model, /config, and /reload: where a session's value came from and when a change applies.
 * [Terminal attachments](terminal-attachments.md) - The planned ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.

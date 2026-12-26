@@ -27,7 +27,7 @@ pub enum HookPoint {
     SessionEnd,
     /// The turn's record is open and its user message is about to be committed.
     TurnStart,
-    /// The input about to be committed as the turn's `user.message`.
+    /// The input about to be committed as the turn's `user.message` or `outside.message`.
     UserMessage,
     /// The request about to be encoded and sent.
     ModelRequest,

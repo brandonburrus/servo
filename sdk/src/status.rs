@@ -1,5 +1,7 @@
 //! What a plugin contributes to the live status row.
 
+use crate::OwnerNeed;
+
 /// A live status a frontend can show while the session is otherwise not saying
 /// anything about the moment.
 ///
@@ -21,6 +23,16 @@ pub trait StatusContribution: Send + Sync {
     /// without trailing punctuation or control characters; whitespace is
     /// trimmed and only the first line is shown.
     fn status(&self) -> Option<String>;
+
+    /// What the plugin cannot go on without its owner for, or `None`, which is the
+    /// default.
+    ///
+    /// The host tells the owner once, when this starts to answer, and again only after
+    /// it has answered `None` in between. It is asked about once a second, so a wait that
+    /// may end by itself is reported only once it has lasted a couple of seconds.
+    fn needs_owner(&self) -> Option<OwnerNeed> {
+        None
+    }
 }
 
 #[cfg(test)]

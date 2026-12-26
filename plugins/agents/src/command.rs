@@ -15,11 +15,13 @@ use crate::render;
 use crate::start::{Agents, Options};
 use crate::transcript::{self, View};
 
-/// Neutral on purpose: it says what the command does and never when to use it. How to
-/// wait is the exception, because a session that sleeps for an agent pays for the sleep.
+/// Neutral on purpose: it says what the command does and never when to use an agent. How to
+/// wait for one is the exception, because a session that sleeps for an agent pays for the
+/// sleep, and one that picks `run` out of habit holds its turn open.
 const SUMMARY: &str = "Start, follow, redirect, wake on, and stop agents: other sessions that \
      each work on one task in a conversation of their own and report their answer back to this \
-     one (prefer `agent wake` over using `sleep`).";
+     one (prefer `agent wake` over using `sleep`; prefer `start` over `run` for most uses; use \
+     `run` to pipe the answer into another command).";
 
 const USAGE: &str = "usage: agent start [options] \"<task>\"
        agent run   [options] \"<task>\"
@@ -39,6 +41,9 @@ session by itself when the agent ends: at the next model request if a turn is
 running, otherwise as a new turn. `agent run` waits for the agent and prints the
 answer instead, and the shell's timeout does not run while it waits. The task is one
 argument, or standard input when there is no argument.
+
+Prefer `agent start` over `agent run` for most uses. Use `agent run` to pipe the answer
+into another command.
 
 Prefer `agent wake` over `sleep` when you have to wait for an agent. It does not block:
 it says which agents have to end before an answer starts a new turn, and you end this

@@ -39,6 +39,7 @@ fn type_names_are_dotted() {
             text: "hello".to_owned(),
         }],
         steered: false,
+        queue_id: None,
     };
     let line =
         serde_json::to_string(&Event::committed(1, "2026-12-09T10:00:00.000Z", payload)).unwrap();
@@ -228,6 +229,7 @@ fn a_steered_user_message_says_so_and_round_trips() {
             text: "use the v2 api".to_owned(),
         }],
         steered: true,
+        queue_id: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(json["steered"], true);
@@ -235,6 +237,88 @@ fn a_steered_user_message_says_so_and_round_trips() {
         serde_json::from_value::<EventPayload>(json).unwrap(),
         EventPayload::from(payload)
     );
+}
+
+/// What a record reads as and is written back as.
+fn rewritten(line: &serde_json::Value) -> serde_json::Value {
+    let record: CommittedPayload = serde_json::from_value(line.clone()).expect("a known record");
+    serde_json::to_value(record).unwrap()
+}
+
+/// Only what is out of the ordinary is written, and all of it survives a round trip.
+#[test]
+fn a_queued_message_is_a_flat_dotted_line() {
+    let plain = serde_json::json!({
+        "type": "message.queued", "queue_id": "queue_1", "text": "and the docs",
+    });
+    assert_eq!(rewritten(&plain), plain);
+    let full = serde_json::json!({
+        "type": "message.queued", "queue_id": "queue_2", "text": "like this",
+        "attachments": [{
+            "type": "image", "media_type": "image/png", "blob": "sha256:ab", "name": "shot.png",
+        }],
+        "expand": [{"start": 0, "end": 4}],
+        "steering": true, "front": true,
+    });
+    assert_eq!(rewritten(&full), full);
+}
+
+#[test]
+fn a_withdrawn_message_says_why_it_left_the_queue() {
+    for why in ["taken", "dropped", "refused", "interrupted"] {
+        let line = serde_json::json!({
+            "type": "message.withdrawn", "queue_id": "queue_1", "why": why,
+        });
+        assert_eq!(rewritten(&line), line);
+    }
+}
+
+#[test]
+fn a_withdrawal_for_a_reason_nobody_wrote_is_not_read() {
+    let line = serde_json::json!({
+        "type": "message.withdrawn", "queue_id": "queue_1", "why": "bored",
+    });
+    assert!(serde_json::from_value::<EventPayload>(line).is_err());
+}
+
+/// Delivery and "no longer queued" are one record, so a crash cannot come between them.
+#[test]
+fn a_message_that_waited_names_what_it_was_queued_as() {
+    let line = serde_json::json!({
+        "type": "user.message", "msg_id": "msg_2",
+        "content": [{"type": "text", "text": "and the docs"}], "queue_id": "queue_1",
+    });
+    assert_eq!(rewritten(&line), line);
+}
+
+/// Words from somewhere else are a record of their own, so that nothing that looks for
+/// the owner's finds them.
+#[test]
+fn a_message_from_elsewhere_names_where_and_what_it_waited_as() {
+    let words = serde_json::json!([{"type": "text", "text": "it crashes"}]);
+    let line = serde_json::json!({
+        "type": "outside.message", "msg_id": "msg_2", "content": words, "from": "acme/app#7",
+    });
+    assert_eq!(rewritten(&line), line);
+    let line = serde_json::json!({
+        "type": "outside.message", "msg_id": "msg_2", "content": words, "from": "acme/app#7",
+        "steered": true, "queue_id": "queue_1",
+    });
+    assert_eq!(rewritten(&line), line);
+    let queued = serde_json::json!({
+        "type": "message.queued", "queue_id": "queue_1", "text": "it crashes",
+        "from": "acme/app#7",
+    });
+    assert_eq!(rewritten(&queued), queued);
+}
+
+#[test]
+fn a_message_from_elsewhere_that_does_not_say_where_is_not_read() {
+    let line = serde_json::json!({
+        "type": "outside.message", "msg_id": "msg_2",
+        "content": [{"type": "text", "text": "it crashes"}],
+    });
+    assert!(serde_json::from_value::<EventPayload>(line).is_err());
 }
 
 /// An edit is a flat `context.edit` line whose op is lower-case, and a `drop`
@@ -1268,4 +1352,34 @@ fn an_old_warning_without_a_hint_decodes_with_none() {
             hint: None,
         }
     );
+}
+
+/// A surface that knows nothing of unsent messages reads the line it always has.
+#[test]
+fn the_list_of_what_waits_names_unsent_messages_only_when_there_are_some() {
+    let changed = |unsent| {
+        EventPayload::Transient(TransientPayload::QueueChanged {
+            queue: Vec::new(),
+            unsent,
+        })
+    };
+    let plain = serde_json::to_value(changed(Vec::new())).expect("it is written");
+    assert_eq!(
+        plain,
+        serde_json::json!({"type": "queue.changed", "queue": []})
+    );
+    let typed = 0..2;
+    let unsent = UnsentInput::new(QueueId::new("queue_1"), "@a later")
+        .with_attachments(vec!["a.png".to_owned()])
+        .with_expand(vec![typed]);
+    let line = serde_json::to_value(changed(vec![unsent.clone()])).expect("it is written");
+    assert_eq!(
+        line["unsent"],
+        serde_json::json!([{
+            "id": "queue_1", "text": "@a later", "attachments": ["a.png"],
+            "expand": [{"start": 0, "end": 2}],
+        }])
+    );
+    let read: EventPayload = serde_json::from_value(line).expect("it is read");
+    assert_eq!(read, changed(vec![unsent]));
 }

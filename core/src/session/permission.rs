@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId, CommandEffect,
@@ -18,7 +19,7 @@ use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::Ids;
-use super::owner::OwnerRequests;
+use super::owner::{Answer, Given, Nobody, OwnerRequests, Waiting};
 use crate::background::JobPass;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
@@ -34,6 +35,10 @@ use crate::tree::Seat;
 /// permissions to hand on, or no write access to its project, so that one which cannot be reached is a refusal and
 /// not a run without any.
 const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
+
+/// How long an interrupted turn waits for the config entries behind an answer it was
+/// given. Writing them takes milliseconds, unless another process holds the config.
+const ENTRIES_GRACE: Duration = Duration::from_millis(500);
 
 /// What a command's environment adds for the permissions it runs under: `pass` is
 /// what names it to the session.
@@ -88,7 +93,7 @@ pub(crate) struct Desk {
 impl Desk {
     /// Whether somebody is there to answer.
     pub(crate) fn attended(&self) -> bool {
-        self.owner.report().asks
+        self.owner.asks_now()
     }
 
     fn next_id(&self) -> PermissionId {
@@ -153,6 +158,8 @@ pub(crate) struct Refusal {
 /// How a wait for the owner ended.
 enum Answered {
     With(PermissionAnswer),
+    /// Nobody was there, for as long as the owner wants that waited for.
+    Unattended,
     /// What they allowed elsewhere covers it.
     Already,
     /// Whoever asked went away.
@@ -280,26 +287,18 @@ impl Gate {
             requested = self.requested(&permission_id, &asked, Some(&above.redaction));
             desk = above;
         }
-        let memorable = asked.examined.unreadable.is_none()
-            && asked
-                .examined
-                .items
-                .iter()
-                .all(|item| item.suggested.is_some());
         // Registered before the question is recorded: whoever reads the record
         // can answer it at once.
-        let waiting = (by_hook.is_none() && desk.attended()).then(|| {
-            desk.owner.wait_for_permission(
+        let waiting = match &requested {
+            CommittedPayload::PermissionRequested {
+                items, unreadable, ..
+            } if by_hook.is_none() && desk.attended() => Some(desk.owner.wait_for_permission(
                 permission_id.clone(),
-                memorable,
-                memorable
-                    && asked
-                        .examined
-                        .items
-                        .iter()
-                        .all(PermissionItem::can_be_always),
-            )
-        });
+                items.clone(),
+                unreadable.is_none(),
+            )),
+            _ => None,
+        };
         desk.emitter.commit(requested);
 
         let (answered, by) = match (by_hook, waiting) {
@@ -323,6 +322,12 @@ impl Gate {
             ),
         };
         desk.owner.forget_permission(&permission_id);
+        let by = match &answered {
+            // What the owner wants done when they are not there, and not a no of theirs. So a
+            // job may ask again, because somebody can be there by then.
+            Answered::Unattended => ApprovalBy::Policy,
+            _ => by,
+        };
         let answer = match answered {
             Answered::With(answer) => {
                 let reason = match &answer {
@@ -330,6 +335,11 @@ impl Gate {
                     _ => None,
                 };
                 desk.record(&permission_id, &answer, by, reason);
+                answer
+            }
+            Answered::Unattended => {
+                let answer = PermissionAnswer::deny(Some(Nobody::WHY.to_owned()));
+                desk.record(&permission_id, &answer, by, Some(Nobody::WHY));
                 answer
             }
             Answered::Already => {
@@ -349,6 +359,9 @@ impl Gate {
         };
         // Nothing runs on an answer the log does not hold.
         let kept = self.keep(&answer) && desk.emitter.failure().is_none();
+        if cancel.is_cancelled() {
+            return Settled::Cancelled;
+        }
         match answer {
             PermissionAnswer::Deny { reason, .. } => {
                 Settled::Refused(self.refused(&asked, by, reason.as_deref()))
@@ -368,26 +381,36 @@ impl Gate {
         &self,
         desk: &Desk,
         permission_id: &PermissionId,
-        mut waiting: oneshot::Receiver<PermissionAnswer>,
+        mut waiting: oneshot::Receiver<Answer<Given>>,
         asked: &mut Asked<'_>,
         cancel: &CancellationToken,
     ) -> Answered {
-        let refused = || PermissionAnswer::deny(None);
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Answered::Never,
-                answer = &mut waiting => {
-                    return Answered::With(answer.unwrap_or_else(|_| refused()));
+        let otherwise = {
+            let request = Waiting::Permission(permission_id);
+            let mut answer = std::pin::pin!(desk.owner.wait(request, &mut waiting));
+            loop {
+                tokio::select! {
+                    biased;
+                    given = &mut answer => {
+                        return match given {
+                            Ok(given) => as_given(given, cancel).await,
+                            Err(_) => Answered::With(PermissionAnswer::deny(None)),
+                        };
+                    }
+                    () = cancel.cancelled() => break Answered::Never,
+                    Ok(()) = asked.answers.changed() => {}
                 }
-                Ok(()) = asked.answers.changed() => {}
+                if self.now_allowed(asked, cancel).await {
+                    break Answered::Already;
+                }
             }
-            if !self.now_allowed(asked, cancel).await {
-                continue;
-            }
-            desk.owner.forget_permission(permission_id);
-            // The owner may have answered this one while it was looked at again.
-            return waiting.try_recv().map_or(Answered::Already, Answered::With);
+        };
+        // Nobody can answer from here on. Whoever did before that was told that it
+        // counts, so it does, whatever else would have settled the question by now.
+        desk.owner.forget_permission(permission_id);
+        match waiting.try_recv() {
+            Ok(given) => as_given(given, cancel).await,
+            Err(_) => otherwise,
         }
     }
 
@@ -424,18 +447,20 @@ impl Gate {
         let mut line = asked.line.to_owned();
         let mut items = asked.examined.items.clone();
         let mut unreadable = asked.examined.unreadable.clone();
+        // Where a link leads, since whoever made it also chose its name.
+        let dir = &asked.around.dir;
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        let dir = dir.display().to_string();
         let mut agent = self
             .agent
             .clone()
             .filter(|_| above.is_some())
-            .map(|agent| agent.in_dir(asked.around.dir.display().to_string()));
-        let mut shell = asked.around.shell.as_ref().map(|shell| {
-            AskingShell::new(
-                &shell.name,
-                asked.around.dir.display().to_string(),
-                shell.changed.clone(),
-            )
-        });
+            .map(|agent| agent.in_dir(dir.clone()));
+        let mut shell = asked
+            .around
+            .shell
+            .as_ref()
+            .map(|shell| AskingShell::new(&shell.name, dir, shell.changed.clone()));
         for redaction in std::iter::once(&self.desk.redaction).chain(above) {
             let scrub = |text: &mut String| *text = redaction.redact_text(text);
             let shown = redaction.redact_text(&line);
@@ -529,10 +554,12 @@ impl Gate {
                     .first()
                     .map(|item| format!(" ({})", because(&item.cause)))
                     .unwrap_or_default();
-                format!(
-                    "{what} needs the owner's permission{cause}, and nobody can give it in this \
-                     session"
-                )
+                // Somebody could have come for one that waited, which has a reason.
+                let nobody = match reason {
+                    Some(_) => "nobody is there to give it",
+                    None => "nobody can give it in this session",
+                };
+                format!("{what} needs the owner's permission{cause}, and {nobody}")
             }
         };
         Refusal {
@@ -543,6 +570,40 @@ impl Gate {
             unanswered: by == ApprovalBy::Policy,
             by_owner: by == ApprovalBy::User,
         }
+    }
+}
+
+async fn as_given(given: Answer<Given>, cancel: &CancellationToken) -> Answered {
+    match given {
+        Ok(given) => Answered::With(as_written(given, cancel).await),
+        Err(Nobody) => Answered::Unattended,
+    }
+}
+
+/// `given` as it is recorded: "always" only once its entries are in the config, and for
+/// the session when they cannot be, or when the turn is cancelled and they take long.
+async fn as_written(given: Given, cancel: &CancellationToken) -> PermissionAnswer {
+    match given {
+        Given {
+            answer: PermissionAnswer::Always(patterns),
+            entries: Some(entries),
+        } => {
+            let too_long = async {
+                cancel.cancelled().await;
+                tokio::time::sleep(ENTRIES_GRACE).await;
+            };
+            let written = tokio::select! {
+                biased;
+                written = entries => written.is_ok(),
+                () = too_long => false,
+            };
+            if written {
+                PermissionAnswer::Always(patterns)
+            } else {
+                PermissionAnswer::Session(patterns)
+            }
+        }
+        given => given.answer,
     }
 }
 

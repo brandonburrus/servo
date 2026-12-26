@@ -1,0 +1,157 @@
+//! Who is at a host, and closing it to more while nobody is.
+
+use std::fmt;
+use std::future::Future;
+use std::sync::Arc;
+
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
+
+/// How a client went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Left {
+    /// It said it was leaving.
+    Deliberately,
+    /// The connection ended without a word, as when a terminal is lost.
+    Lost,
+    /// The session ended, and the client was told.
+    Ended,
+}
+
+/// Who is connected to a host now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Attendance {
+    /// How many clients are a person's screen.
+    pub surfaces: usize,
+    /// How many have not said yet what they are.
+    pub arriving: usize,
+    /// How many slash commands are at work, whether or not their client is still there.
+    pub commands: usize,
+    /// How the surface that went last did, once one has.
+    pub left: Option<Left>,
+    /// When that was.
+    pub left_at: Option<Instant>,
+}
+
+impl Attendance {
+    /// Whether a person is there, or somebody who may turn out to be one.
+    #[must_use]
+    pub fn anybody(&self) -> bool {
+        self.surfaces + self.arriving > 0
+    }
+}
+
+/// The attendance of one host, for all of its clients.
+#[derive(Clone, Default)]
+pub(super) struct Register(Arc<watch::Sender<Attendance>>);
+
+impl Register {
+    pub(super) fn now(&self) -> Attendance {
+        *self.0.borrow()
+    }
+
+    pub(super) fn follow(&self) -> watch::Receiver<Attendance> {
+        self.0.subscribe()
+    }
+
+    pub(super) fn arrives(&self) -> Counted {
+        self.count(|now| &mut now.arriving)
+    }
+
+    pub(super) fn runs_command(&self) -> Counted {
+        self.count(|now| &mut now.commands)
+    }
+
+    pub(super) fn shows_surface(&self) -> Screen {
+        self.0.send_modify(|now| now.surfaces += 1);
+        Screen {
+            of: self.clone(),
+            left: Left::Lost,
+        }
+    }
+
+    fn count(&self, count: fn(&mut Attendance) -> &mut usize) -> Counted {
+        self.0.send_modify(|now| *count(now) += 1);
+        Counted {
+            of: self.clone(),
+            count,
+        }
+    }
+}
+
+/// One of the things a host counts, for as long as this is held.
+pub(super) struct Counted {
+    of: Register,
+    count: fn(&mut Attendance) -> &mut usize,
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.of.0.send_modify(|now| *(self.count)(now) -= 1);
+    }
+}
+
+/// A person's screen, for as long as this is held.
+pub(super) struct Screen {
+    of: Register,
+    /// Lost, unless the client says otherwise before it goes.
+    pub(super) left: Left,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.of.0.send_modify(|now| {
+            now.surfaces -= 1;
+            now.left = Some(self.left);
+            now.left_at = Some(Instant::now());
+        });
+    }
+}
+
+/// Closes a [`Listener`](super::Listener) to more clients.
+#[derive(Clone)]
+pub struct Door {
+    asked: mpsc::UnboundedSender<Shut>,
+}
+
+/// One time a door was asked to shut.
+pub(super) struct Shut {
+    pub(super) decide: BoxFuture<'static, bool>,
+    pub(super) told: oneshot::Sender<bool>,
+}
+
+impl Door {
+    pub(super) fn new() -> (Self, mpsc::UnboundedReceiver<Shut>) {
+        let (asked, shut) = mpsc::unbounded_channel();
+        (Self { asked }, shut)
+    }
+
+    /// Take no more clients in, if there is no surface, nobody arriving, and `decide` says
+    /// so, and say whether it is shut. The clients that are there are served to the end of
+    /// the session.
+    ///
+    /// Whoever connects while `decide` works is answered after it: taken in when the door
+    /// stays open, and turned away without a word when it does not. So `decide` can end
+    /// what a client is told is there.
+    pub async fn shut(&self, decide: impl Future<Output = bool> + Send + 'static) -> bool {
+        let (told, shut) = oneshot::channel();
+        let asked = self.asked.send(Shut {
+            decide: decide.boxed(),
+            told,
+        });
+        // Once nobody listens, it is shut for good.
+        asked.is_err() || shut.await.unwrap_or(true)
+    }
+}
+
+impl fmt::Debug for Door {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Door")
+            .field("shut", &self.asked.is_closed())
+            .finish()
+    }
+}

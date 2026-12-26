@@ -86,6 +86,7 @@ impl SlashCommand for JobsSlash {
         match request {
             SlashRequest::List { only } => match list_rows(&host, only, &redact).await {
                 Ok(rows) if rows.is_empty() => {
+                    services.done();
                     services.notice(NoticeKind::Feedback, &format!("No {}", noun(only)));
                 }
                 Ok(rows) => {
@@ -124,7 +125,10 @@ impl SlashCommand for JobsSlash {
                     Err(error) => Err(error),
                 };
                 let said = match stopped {
-                    Ok(label) => label,
+                    Ok(label) => {
+                        services.done();
+                        label
+                    }
                     Err(error) => session.redact_text(&error.to_string()),
                 };
                 services.notice(NoticeKind::Feedback, &said);

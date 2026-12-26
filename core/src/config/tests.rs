@@ -2736,6 +2736,141 @@ fn a_session_is_titled_unless_the_config_says_not_to() {
 }
 
 #[test]
+fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
+    assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);
+    for (word, wanted) in [
+        ("detach", OnDisconnect::Detach),
+        ("finish_turn", OnDisconnect::FinishTurn),
+        ("stop", OnDisconnect::Stop),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_disconnect": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_disconnect, wanted, "{word}");
+        assert!(session.auto_title, "the other key keeps its default");
+    }
+
+    let (_dir, sources) = with_session(json!({ "on_disconnect": "keep" }));
+    let refused = error(&sources, None);
+    assert!(
+        refused.problem().contains("session.on_disconnect"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_question_waits_for_a_terminal_unless_the_user_says_not_to() {
+    assert_eq!(
+        SessionConfig::default().on_ask_detached,
+        OnAskDetached::Wait
+    );
+    let after = |seconds| OnAskDetached::After(std::time::Duration::from_secs(seconds));
+    for (word, wanted) in [
+        ("wait", OnAskDetached::Wait),
+        ("refuse", OnAskDetached::Refuse),
+        ("90s", after(90)),
+        ("10m", after(600)),
+        ("2h", after(7200)),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_ask_detached, wanted, "{word}");
+        assert_eq!(session.on_disconnect, OnDisconnect::Detach);
+    }
+
+    // The last two are more seconds than can be counted.
+    for word in [
+        "",
+        "never",
+        "10",
+        "m",
+        "0m",
+        "-1m",
+        "+1m",
+        "1.5h",
+        "10 m",
+        "10M",
+        "1d",
+        "1h30m",
+        "99999999999999999999s",
+        "9999999999999999h",
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let refused = error(&sources, None);
+        assert!(
+            refused.problem().contains("session.on_ask_detached"),
+            "{word}: {refused}"
+        );
+        assert!(refused.hint().contains("10m"), "{word}: {refused}");
+    }
+}
+
+/// A terminal that is lost asks after a session that already runs, whose config may have
+/// been changed since.
+#[test]
+fn the_settings_of_a_session_are_read_without_a_model() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"session": {"on_disconnect": "stop"}}"#,
+    )]);
+    let read = load_session_config(&project_sources(&dir)).expect("it loads");
+    assert_eq!(read.on_disconnect, OnDisconnect::Stop);
+
+    let dir = tree(&[("home/config.json", r#"{"session": {"on_disconnect": 1}}"#)]);
+    let refused = load_session_config(&project_sources(&dir)).expect_err("not a word");
+    assert!(
+        refused.problem().contains("session.on_disconnect"),
+        "{refused}"
+    );
+}
+
+/// What becomes of the person's work when their window closes is no project's to say, even
+/// where `session` has a key that is.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_session_whose_terminal_is_lost() {
+    for own in ["detach", "stop"] {
+        let user = json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+            "session": {"on_disconnect": own},
+        });
+        let dir = tree(&[
+            ("home/config.json", &user.to_string()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"session": {"auto_title": false, "on_disconnect": "stop"}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        assert!(
+            refused.problem().contains("session.on_disconnect"),
+            "{refused}"
+        );
+        assert!(refused.problem().contains("only user config"), "{refused}");
+    }
+}
+
+/// A project that could have questions wait or be refused would decide for the person whom
+/// they are for.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_question() {
+    let user = json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+        "session": {"on_ask_detached": "10m"},
+    });
+    let dir = tree(&[
+        ("home/config.json", &user.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", r#"{"session": {"on_ask_detached": "wait"}}"#),
+    ]);
+    let refused = error(&project_sources(&dir), None);
+    let problem = refused.problem();
+    assert!(problem.contains("session.on_ask_detached"), "{refused}");
+    assert!(problem.contains("only user config"), "{refused}");
+}
+
+#[test]
 fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_not_read() {
     let (_dir, sources) = with_session(json!({ "auto_title": "yes" }));
     let wrong = error(&sources, None);
@@ -3534,6 +3669,38 @@ fn a_submit_mode_that_does_not_exist_names_both_the_value_and_the_modes() {
         "the hint lists the modes there are: {}",
         error.hint()
     );
+}
+
+#[test]
+fn a_session_that_nobody_shows_notifies_through_the_system_unless_the_config_says_off() {
+    let read = |config: &str| {
+        let dir = tree(&[("home/config.json", config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notify_detached)
+    };
+    let set = |value: &str| {
+        read(&format!(
+            r#"{{"tui": {{"notifications": {{"detached": "{value}"}}}}}}"#
+        ))
+    };
+    assert_eq!(read("{}"), Ok(NotifyDetached::System));
+    assert_eq!(
+        read(r#"{"tui": {"notifications": {}}}"#),
+        Ok(NotifyDetached::System)
+    );
+    assert_eq!(set("system"), Ok(NotifyDetached::System));
+    assert_eq!(set("off"), Ok(NotifyDetached::Off));
+
+    let error = set("bell").expect_err("no such way");
+    assert!(
+        error
+            .problem()
+            .contains("tui.notifications.detached is bell, which is not a way to be told"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("system, off"), "{}", error.hint());
 }
 
 /// The setting decides what a typed line does to a running turn, so a

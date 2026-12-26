@@ -1,11 +1,13 @@
 ---
 title: Servo Protocol
-description: "The JSON-RPC protocol that session command shims use to reach their host session."
+description: "The JSON-RPC protocols of session command shims and of the terminals and scripts connected to a session."
 order: 90
 ---
 
-A session hosts the plugin commands it exposes. The shim a command runs through
-talks to its host session over a local socket using newline-delimited JSON-RPC.
+Other processes reach a session over local sockets, with JSON-RPC 2.0 messages on lines of
+their own. The [dispatcher protocol](#dispatcher-protocol) serves the plugin commands that a
+session runs. The [session connection](#session-connection) serves the terminals that show it
+and the commands that message, wait for, and stop it.
 
 ## Dispatcher protocol
 
@@ -172,6 +174,139 @@ reached, or if its `--permissions` is looser than the session's mode.
 | `read_only_commands` | Whether the built-in read-only command list is on. |
 | `read_only` | Whether the session may write nothing to its project, which then holds for the run too. Absent when it may. |
 | `checkout` | The directory that relative file entries are read against. |
+
+## Session connection
+
+A session in a process of its own, its [host](/reference/architecture/session-storage/#the-process-of-a-session),
+is driven over a second Unix socket. Bare `servo`, `servo session resume`, `send`, `wait`, and
+`stop` are its clients.
+
+```text
+$SERVO_HOME/run/servo-<uid>/<ulid>-<number>.sock
+```
+
+The [host file](/reference/session-files/#host-files) of the session names the path, which
+falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `1`, and a
+host and a client work together when they speak the same one. Their Servo versions may differ.
+
+### Who may connect
+
+The socket has mode `0600` in a directory of mode `0700`, and the host checks that the other
+side is the same user. There is no token: whoever connects can send messages and approve
+commands. A client checks in turn that the process at the other end is the one the host file
+names.
+
+The macOS sandbox lets no command connect to this socket, in any network mode. What runs outside
+the sandbox can: MCP servers, hooks, commands approved to run without it, and everything when
+the sandbox is off.
+
+### Messages
+
+- **Calls go both ways.** Each side numbers its own.
+- **A line is at most 1 MiB.** A longer one ends the connection. A message over 256 KiB goes as
+  `piece` notifications, `{id, data, last?}`, whose joined `data` is the message.
+- **The first call is `hello`,** within 5 seconds. Before it, the host answers only `stop`.
+- **Another protocol number** in `hello` is answered too, and the client can then only call
+  `leave` or `stop`.
+- **Limits:** 64 clients at once, and 256 unanswered calls for each, with 8 more kept for
+  `interrupt` and `stop`. A message from a client holds at most 64 MiB, and files it uploaded and
+  has not sent yet at most 128 MiB together.
+
+A session that opens in a terminal starts like this:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"version":"0.12.0","client":"surface"}}
+{"jsonrpc":"2.0","id":2,"method":"open","params":{"limit":400}}
+```
+
+### From client to host
+
+| Method | Params | Answer |
+|---|---|---|
+| `hello` | `protocol`, `version`, `client` (`surface` for a terminal, `preview` for a look from somewhere else, `script` for a command; only a `surface` counts as somebody who can answer), `env?` with the five [variables that follow the terminal](/reference/configuration/environment-variables/), each at most 4,096 bytes | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: what `stop` would end |
+| `open` | `limit?` (400, at most 4,000) or `after?`, a `seq` | `page` {`events`, `more`}, `live`, `waiting`, `queue`, `unsent?`, `position`. Events follow from there. |
+| `history` | `before`, a `seq`, and `limit?` | `events`, `more` |
+| `place` | `from?`, the session that the next message was typed in, when this one took its place | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}: whether the session goes on in a worktree of its own. Asked before the first message. |
+| `send` | `text`; `attachments?`, the ids of uploaded files; `expand?`, the byte ranges of `text` that name a file or a skill; `front?`, to go ahead of the messages that wait; `from?`, where the text came from when it is not the sender's own | `turn_id`. The message is in the log before the answer. |
+| `steer` | As `send`, without `front` | `delivery` (`steered` or `queued`), `turn_id` |
+| `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. The message is then the client's. |
+| `queue.drop` | `queue_id` | `{}`. Also for a message that was not sent before the session was opened again. |
+| `queue.send` | `queue_id` | `turn_id`. Only for a message that was not sent before the session was opened again. |
+| `complete` | `kind` (`file` or `arguments`), `typed`, and `command` for arguments | `rows` [{`value`, `label?`, `detail?`}], at most 100, and `reading` |
+| `attachment` | `name`, `data_b64` | `attachment_id`, `name` |
+| `interrupt` | `jobs?`, to stop every background job too | `{}` |
+| `shell` | `command` | `shell_id` |
+| `set` | One of `model` (`provider/model`), `effort` (`null` for the model's default), `name`, `mode` (`all` or `manual`) | `{}` |
+| `reload` | None | What changed |
+| `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
+| `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
+| `slash.cancel` | None | `{}` |
+| `page.detail` | `page_id`, `row` | `text` |
+| `aside.close` | `aside_id` | `{}` |
+| `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` {`seq`, `verified`, `body?`, `reason?`, `hint?`} |
+| `leave` | None | `{}`. The session goes on. |
+| `stop` | None | `{}`. The session ends. |
+
+`open`, `history`, `send`, `steer`, and `interrupt` take an optional `agent`, such as `3` or
+`3.1`, and are then done to that agent. Every other method refuses one.
+
+- `send` and `steer` do the same for an agent, and answer `delivery`: `queued` when it waits for a
+  slot, `delivered` when it is working, or `continued` when it had ended and works again. They
+  take no `attachments`, `expand`, or `from`.
+- `interrupt` ends the agent with its jobs and everything it started, and answers what is known of
+  the agent.
+
+### From host to client
+
+`ui.ask`, `ui.pick`, `ui.page`, and `ui.switch` are calls that the client answers. The rest are
+notifications.
+
+| Method | Holds |
+|---|---|
+| `event` | A [Servo event](/reference/servo-events/), or `{"type":"lagged","dropped"}`. With `agent` for an agent the client has open. |
+| `agent.closed` | `agent`, whose events have ended. |
+| `state` | What a terminal draws around the transcript, in the groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, and `surfaces`. A group is sent whole when anything in it changes. |
+| `ui.print` | `text`, `notice?` |
+| `ui.progress` | `notice`, `text`: what a slash command is busy with. The line stands until a `ui.print` with the same `notice` or a warning, or until the command ends. |
+| `ui.warn` | `message`, `hint`. One right before the `state` that says `ended` is what was wrong with how the session ended. |
+| `ui.submit` | `text` |
+| `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
+| `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
+| `ui.page` | `page_id`, `title`, `content`. Answered when it is closed. |
+| `ui.switch` | The session to show next, stored or new. Answered with the `id` and `cwd` opened. |
+
+The first `state` has every group but `agents`, which follows as soon as they are read. Two
+groups say how the session stands:
+
+| Group | Fields |
+|---|---|
+| `activity` | `phase` (`idle`, `working`, or `ended`), `turn_started_at_ms?`, `last_turn?` {`turn_id`, `reason`, `stopped_by?`}, `standing?` {`finished`, `empty`, `used`}. `finished` means that nothing runs or waits that would still report. `empty` means that nothing is left in the session at all, background jobs included. `used` means that a person has done something in it, such as send a message or choose a model. |
+| `surfaces` | How many terminals show the session, this one included. |
+
+### Order and slow clients
+
+Events arrive in the order of the log, and the answer to a call comes after the events the
+session had made by then. `state` is read every 100 ms and is never ahead of the events before
+it.
+
+When more than 8 MiB wait for a client, the host stops reading events for it. The session's
+buffer of 1,024 events can then run over. Pieces of a reply or of command output are lost and
+counted in `lagged`, while committed events are read from the log again.
+
+At the end the client is given its last answers and events, and a `state` whose
+`activity.phase` is `ended`. A connection that closes without that has lost its host, and
+opening the session starts another. A slash command that still runs, such as one that removes a
+large folder, may go on for 5 minutes after the session ended.
+
+### Errors
+
+| Code | Meaning |
+|---|---|
+| `-32700` | Not JSON. The connection ends. |
+| `-32600` | Not a call. With `data`, a refusal of the session. |
+| `-32601`, `-32602` | No such method, or wrong parameters. |
+| `-32010` | No `hello` yet, or another protocol number. |
+| `-32003`, `-32004` | A refusal of the session, with `data` as `code`, `message`, `hint?`, `retryable`, and `status?`. |
 
 ## Related
 

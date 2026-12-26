@@ -103,6 +103,9 @@ is changed in the keybinds file like any other.
 - The transcript is ordinary prompt text. It reaches the session log only when the owner
   sends it, through the same redaction as typed text.
 - Servo opens the microphone only on the owner's key or command. `/voice` is hidden from the agent.
+- **The terminal listens, not the session's host.** `/voice` is a command of the
+  [surface](plugin-system.md#core-traits), so the program that records, the download, and its
+  status belong to the terminal the owner speaks into, and other terminals of the session show nothing.
 - **On macOS, access is given to the terminal app**, and so to everything that runs in it. The sandbox
   gives commands no way to audio, but a command that runs without it, a hook, or an MCP server could
   probably record as well. Servo says this before the first recording.

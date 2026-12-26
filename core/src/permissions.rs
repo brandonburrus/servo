@@ -10,6 +10,7 @@
 //! (`core/src/session/permission.rs`). The contract is `spec/tech/permissions.md`.
 
 mod builtins;
+pub(crate) mod charset;
 mod disk;
 mod entries;
 mod examine;

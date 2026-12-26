@@ -17,9 +17,9 @@ use crate::args::{
 };
 use crate::completions;
 use crate::takes::{
-    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, JSON, MODEL, NO_WORDS, NO_WORKTREE, ONLY_JSON,
-    PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME, SCOPE, SIMPLE, Takes, Value, always,
-    switch, takes,
+    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, FROM, JSON, LISTS_SESSIONS, MODEL, NAME,
+    NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME,
+    SCOPE, SIMPLE, Takes, Value, always, switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -37,6 +37,9 @@ pub(crate) enum AgentAccess {
 pub(crate) enum Denial {
     Interactive,
     SessionResume,
+    SessionStop,
+    SessionSend,
+    SessionWait,
     Secret,
     Trust,
     WorktreeRm,
@@ -71,6 +74,18 @@ impl Denial {
                 "servo session resume opens the terminal frontend, which is not available from a \
                  bash tool call",
                 "use servo run --resume to continue a session headlessly",
+            ),
+            Self::SessionStop => Fail::new(
+                "servo session stop is not available from a bash tool call",
+                "ask a person to stop the session; servo session ls --running lists what runs",
+            ),
+            Self::SessionSend => Fail::new(
+                "servo session send is not available from a bash tool call",
+                "ask a person to write to the session; an agent of yours reads agent send",
+            ),
+            Self::SessionWait => Fail::new(
+                "servo session wait is not available from a bash tool call",
+                "servo session ls --running lists what runs",
             ),
             Self::Secret => Fail::new(
                 "servo secret is not available from a bash tool call",
@@ -398,7 +413,7 @@ pub(crate) static BARE: Verb = Verb {
             FORK,
             AGENT,
             ATTACH,
-            always(&["--name"], Value::Text),
+            NAME,
             READ_ONLY,
             SIMPLE,
             switch(&["--version", "-V"]),
@@ -451,7 +466,10 @@ pub(crate) const VERBS: &[Verb] = &[
                 always(&["--deny"], Value::Text),
                 always(&["--approve"], Value::OneOf(&["never", "always"])),
                 PERMISSIONS,
-                always(&["--on-ask"], Value::OneOf(&["refuse", "fail"])),
+                always(&["--on-ask"], Value::OneOf(&["refuse", "fail", "wait"])),
+                FROM,
+                NAME,
+                switch(&["--detach", "-d"]),
             ],
         ),
     },
@@ -461,14 +479,11 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "json", "limit"]),
+        parse: |line| args::group(line, "ls", &["all", "running", "json", "limit"]),
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(
-            &[],
-            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
-        ),
+        takes: LISTS_SESSIONS,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -751,10 +766,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_LS_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(
-            &[],
-            &[switch(&["--all"]), JSON, always(&["--limit"], Value::Text)],
-        ),
+        takes: LISTS_SESSIONS,
     },
     Verb {
         parent: HelpTopic::Session,
@@ -778,6 +790,52 @@ pub(crate) const VERBS: &[Verb] = &[
                 ATTACH,
                 READ_ONLY,
                 SIMPLE,
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "stop",
+        aliases: &[],
+        topic: HelpTopic::SessionStop,
+        access: denied(Denial::SessionStop),
+        parse: args::session_stop,
+        help: args::SESSION_STOP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Session], &[switch(&["--all"])]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "send",
+        aliases: &[],
+        topic: HelpTopic::SessionSend,
+        access: denied(Denial::SessionSend),
+        parse: args::session_send,
+        help: args::SESSION_SEND_HELP,
+        needs: RUN,
+        plugin: None,
+        takes: takes(
+            &[Value::Session, Value::Text],
+            &[switch(&["--steer"]), ATTACH, FROM, switch(&["--wait"])],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "wait",
+        aliases: &[],
+        topic: HelpTopic::SessionWait,
+        access: denied(Denial::SessionWait),
+        parse: args::session_wait,
+        help: args::SESSION_WAIT_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[Value::Session],
+            &[
+                always(&["--timeout"], Value::Text),
+                switch(&["--progress"]),
+                JSON,
             ],
         ),
     },

@@ -62,7 +62,7 @@ impl Question {
             store.grant(&current).map_err(trust_fail)?;
             // Walked again by this read, not taken for what was just granted: a config
             // written since that walk is not the one that was accepted.
-            let loaded = read_under(&self.sources, ProjectConfigPolicy::RequireTrust)?;
+            let loaded = read_answered(&self.sources, ProjectConfigPolicy::RequireTrust)?;
             return Ok(Decision::Continue {
                 loaded: Box::new(loaded),
                 warning: None,
@@ -175,6 +175,13 @@ fn read_under(sources: &Sources, policy: ProjectConfigPolicy) -> Result<LoadedCo
     LoadedConfig::read(&sources.clone().with_project_config(policy)).map_err(app::fail_from)
 }
 
+/// Read what an answer decided on, holding the review it was read under whether or not the
+/// config needed one: the first session may be opened in another process, which is given it.
+fn read_answered(sources: &Sources, policy: ProjectConfigPolicy) -> Result<LoadedConfig, Fail> {
+    LoadedConfig::read_reviewed(&mut sources.clone().with_project_config(policy))
+        .map_err(app::fail_from)
+}
+
 fn decline(
     sources: &Sources,
     root: &ProjectRoot,
@@ -187,7 +194,7 @@ fn decline(
              trust it"
         ))),
         TrustDenyBehavior::NoConfig => {
-            let loaded = read_under(sources, policy)?;
+            let loaded = read_answered(sources, policy)?;
             let mut listed = ProjectTrustGate::new(root.clone(), Vec::new());
             for gate in loaded.skipped() {
                 listed.add(gate);

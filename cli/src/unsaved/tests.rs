@@ -14,6 +14,7 @@ fn started(open: OpenSession) -> (SessionId, Arc<OpenSession>) {
         msg_id: MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
+        queue_id: None,
     };
     open.sink(Arc::new(DiscardEvents))
         .write(Event::committed(1, "2026-12-09T10:00:00.000Z", said))

@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{SwitchTo, Switched};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use crate::config::Transport;
@@ -170,6 +171,8 @@ impl PluginAdmin for Edits {
 /// The surface a command prints into, with the manager it reaches.
 struct Said {
     printed: Mutex<Vec<String>>,
+    /// Whether the command said that it did its work.
+    done: AtomicBool,
     manager: Arc<Edits>,
 }
 
@@ -181,6 +184,7 @@ impl Said {
     fn with(manager: Edits) -> Self {
         Self {
             printed: Mutex::new(Vec::new()),
+            done: AtomicBool::new(false),
             manager: Arc::new(manager),
         }
     }
@@ -197,6 +201,10 @@ impl FrontendServices for Said {
             .lock()
             .expect("not poisoned")
             .push(markdown.to_owned());
+    }
+
+    fn done(&self) {
+        self.done.store(true, Ordering::SeqCst);
     }
 
     async fn ask(&self, _: &str) -> Result<String> {
@@ -998,6 +1006,42 @@ async fn a_server_removed_in_this_session_is_not_removed_again_before_a_reload()
 
     assert!(message.contains("/reload"), "{message}");
     assert_eq!(said.manager.recorded().len(), 1);
+}
+
+/// The line that says what was written is all there is to see of either.
+#[tokio::test]
+async fn a_server_that_was_added_or_removed_is_work_done() {
+    let slash = serving(&["demo"]);
+    for args in ["add new -- prog", "rm demo"] {
+        let said = Said::new();
+        typed(&slash, &said, args).await.expect("writes");
+        assert!(said.done.into_inner(), "/mcp {args}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_was_not_added_or_removed_is_not_work_done() {
+    let slash = serving(&["demo"]);
+    for args in [
+        "add demo -- prog",
+        "add",
+        "rm nobody",
+        "rm",
+        "add x",
+        "dance",
+    ] {
+        let said = Said::new();
+        refusal(typed(&slash, &said, args).await);
+        assert!(!said.done.into_inner(), "/mcp {args}");
+    }
+    for args in ["add new -- prog", "rm demo"] {
+        let said = Said::with(Edits {
+            refusal: Some("the config could not be written"),
+            ..Edits::default()
+        });
+        refusal(typed(&slash, &said, args).await);
+        assert!(!said.done.into_inner(), "/mcp {args}");
+    }
 }
 
 /// [`testing::resolved`] with remote servers, because only a remote server can hold

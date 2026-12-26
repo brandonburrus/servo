@@ -14,10 +14,11 @@ command available in your build, including commands added by plugins.
 | Command | Action |
 |---|---|
 | `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
-| `/resume [title \| session-id]` | Pick a previous session of this repository, or open one by words from its title or an ID prefix |
+| `/resume [title \| session-id]` | Pick another session of this repository, running or saved, or open one by words from its title or an ID prefix |
 | `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/sessions keep [off]` | Keep this session's files from being removed to free disk space, or stop |
+| `/detach` | Leave the session running and close the terminal interface |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
@@ -42,7 +43,10 @@ command available in your build, including commands added by plugins.
 | `/changelog` | Show the release notes embedded in this build for the running version |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/help [command]` | List commands, or explain one by name, alias, or subcommand path |
-| `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
+| `/quit` | End the session and exit the terminal interface (`/exit` and `/q` also work) |
+
+The commands that act on the session, such as `/model`, `/config`, and `/reload`,
+come from the [commands plugin](/reference/built-in-plugins/commands/).
 
 ## `/help` and `/quit`
 
@@ -67,10 +71,12 @@ spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
 in `/new --help` or `/jobs kill -h`. Further along a line the two are ordinary
 text, so `/btw what does --help do` asks the model.
 
-`/quit` exits the terminal interface and closes the session the same way a
-finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
-While a turn, an agent, or a background job is still running, it
-[asks first](/reference/configuration/keybinds/#question-before-leaving).
+`/quit` exits the terminal interface and ends the session, which is saved, so you can
+resume it later. `/exit` and `/q` are aliases. While a turn, an agent, or a background
+job is still running, it
+[asks first](/reference/configuration/keybinds/#question-before-leaving) whether to leave
+the session running or to stop it. While another terminal shows the session, it closes
+only this one. [`/detach`](/reference/slash-commands/detach/) leaves without a question.
 
 ## `/reload` and `/plugin`
 
@@ -99,6 +105,7 @@ new surface.
 - [`/fork`](/reference/slash-commands/fork/)
 - [`/rename`](/reference/slash-commands/rename/)
 - [`/sessions`](/reference/slash-commands/sessions/)
+- [`/detach`](/reference/slash-commands/detach/)
 - [`/copy`](/reference/slash-commands/copy/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/effort`](/reference/slash-commands/effort/)
@@ -156,5 +163,6 @@ commands depend on the plugins loaded in your build.
 ## Related
 
 - [Interactive Sessions](/docs/use/steering-and-questions/)
+- [Leaving a Session Running](/docs/use/detach/)
 - [servo session](/reference/commands/session/)
 - [Keybinds](/reference/configuration/keybinds/)

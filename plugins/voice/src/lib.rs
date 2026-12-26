@@ -16,7 +16,9 @@ mod wire;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+};
 
 use command::VoiceCommand;
 use models::Kit;
@@ -97,7 +99,12 @@ impl Plugin for VoicePlugin {
         let kit = home.as_ref().and_then(|_| Kit::of(settings.language));
         let dir = home.as_deref().map(models_dir).unwrap_or_default();
         let setup = Arc::new(Setup::new(settings, kit, dir));
-        registry.slash_command(Arc::new(VoiceCommand(Arc::clone(&setup))));
+        // The microphone, the model, and the field are the terminal's, and a session can be in
+        // a process of its own that has none of them.
+        registry.slash_command_with(
+            Arc::new(VoiceCommand(Arc::clone(&setup))),
+            SlashCommandOptions::new().for_surface(),
+        );
         registry.status(Arc::new(ModelStatus(Arc::clone(&setup))));
         registry.dictation(Arc::new(Voice::new(setup, launch)));
         Ok(())

@@ -37,14 +37,7 @@ fn move_session(store: &SessionStore, id: &str, dir: &Path) -> Result<Vec<String
     let top = tree.next().expect("the session itself is first");
     let agents: Vec<LockedDir> = tree.collect();
     for locked in std::iter::once(&top).chain(&agents) {
-        let (_, _, unsettled, recovery) = crate::run::reconcile(locked);
-        for warning in recovery {
-            eprintln!(
-                "{}",
-                style::stderr(format_args!("warning: {}", warning.message))
-            );
-        }
-        if unsettled {
+        if !settle(locked) {
             return Err(Fail::new(
                 format!(
                     "a command session {} left running could not be settled, so it is not moved",
@@ -100,6 +93,26 @@ fn move_session(store: &SessionStore, id: &str, dir: &Path) -> Result<Vec<String
     Ok(said)
 }
 
+/// Stop what a killed process left running of `session` and its agents, and say whether all
+/// of it is stopped.
+pub(super) fn settle_tree(store: &SessionStore, session: &SessionId) -> Result<bool, Fail> {
+    match locked_tree(store, session) {
+        Ok(tree) => Ok(tree.iter().filter(|locked| !settle(locked)).count() == 0),
+        // Whoever opened it again meanwhile has seen to it.
+        Err(_) if matches!(store.holder(session), Ok(Some(_))) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// Stop what a killed process left running of a session, and say whether all of it is.
+fn settle(locked: &LockedDir) -> bool {
+    let (_, _, unsettled, recovery) = crate::run::reconcile(locked);
+    for warning in recovery {
+        style::say(style::stderr(format_args!("warning: {}", warning.message)));
+    }
+    !unsettled
+}
+
 /// `dir` as the store spells a session's folder.
 fn folder(dir: &Path) -> Result<String, Fail> {
     let hint = "pass the path of a folder that exists";
@@ -149,10 +162,7 @@ fn locked_tree(store: &SessionStore, session: &SessionId) -> Result<Vec<LockedDi
 fn opened(locked: LockedDir) -> Result<OpenSession, Fail> {
     let (open, torn) = assemble::scan(locked).map_err(assemble::OpenError::into_fail)?;
     if let Some(warning) = torn {
-        eprintln!(
-            "{}",
-            style::stderr(format_args!("warning: {}", warning.message))
-        );
+        style::say(style::stderr(format_args!("warning: {}", warning.message)));
     }
     Ok(open)
 }

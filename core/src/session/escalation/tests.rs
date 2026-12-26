@@ -11,11 +11,14 @@ use servo_agent_sdk::{
     Event, EventPayload, ExecChild, Executor, ExecutorInfo, ExitStatus, FinishReason, Grant,
     ModelDelta, ModelRequest, NetworkGrant, PromptEnv, Signal, SpawnSpec, Usage, WireRequest,
 };
-use servo_agent_sdk::{CallId, Provider, TurnReason};
+use servo_agent_sdk::{CallId, Provider, RunTerms, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use super::Approvals;
+use crate::attention::tests::Heard;
+use crate::config::OnAskDetached;
 use crate::plugins::RedactionBoundary;
+use crate::session::nobody_at;
 use crate::{
     Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, Shell, ShellSettings,
@@ -359,6 +362,25 @@ async fn the_always_policy_reruns_once_with_the_narrow_grant() {
         "[sandbox denied: file-write-create /opt/out/a. This is the result of running the \
              whole command a second time with write access to /opt/out.]\nthrough\n"
     );
+}
+
+/// The owner of the session could be asked, and a run asks its policy.
+#[tokio::test]
+async fn a_run_is_answered_by_its_policy() {
+    for (policy, decision) in [
+        (ApprovalPolicy::Never, ApprovalDecision::Deny),
+        (ApprovalPolicy::Always, ApprovalDecision::AllowOnce),
+    ] {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, true, policy);
+        session
+            .hold_to(crate::HeldRun::new(
+                RunTerms::default().with_approve(Some(policy)),
+            ))
+            .expect("held");
+        run(&mut session).await;
+        assert_eq!(keeps.resolutions(), vec![(decision, ApprovalBy::Policy)]);
+    }
 }
 
 /// The second run starts from what the shell held before the first, and what was
@@ -1450,4 +1472,63 @@ async fn only_a_person_under_a_sandbox_with_the_program_linked_is_asked_ahead() 
     assert_eq!(run(&mut model).await, TurnReason::Completed);
     assert_eq!(executor.grants(), vec![None]);
     assert_eq!(keeps.resolutions(), Vec::new());
+}
+
+#[tokio::test]
+async fn the_owner_is_told_that_a_rerun_waits_for_permission() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let approvals = session.approvals();
+    let heard = Heard::by(&approvals);
+
+    tokio::join!(run(&mut session), async {
+        let id = keeps.requested().await;
+        approvals
+            .resolve_approval(&id, ApprovalDecision::Deny)
+            .expect("pending");
+    });
+
+    assert_eq!(heard.lines(), ["Needs you: permission"]);
+}
+
+#[tokio::test]
+async fn the_owner_is_not_told_of_a_rerun_that_the_policy_decides() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Always);
+    let heard = Heard::by(&session.approvals());
+    run(&mut session).await;
+    assert_eq!(keeps.resolutions().len(), 1);
+    assert_eq!(heard.lines(), [""; 0]);
+}
+
+/// It is not a no of the owner, and the result says what it is.
+#[tokio::test]
+async fn a_rerun_that_nobody_is_there_for_is_refused_and_says_so() {
+    let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Always);
+    let _there = nobody_at(&session.approvals(), OnAskDetached::Refuse);
+    let refused = (ApprovalDecision::Deny, ApprovalBy::Policy);
+
+    let ran = tokio::time::timeout(Duration::from_secs(20), run(&mut session));
+    ran.await.expect("nobody is waited for");
+    assert_eq!(executor.grants(), vec![None], "not rerun");
+    assert_eq!(keeps.resolutions(), vec![refused]);
+    assert_eq!(
+        keeps.results()[0].1,
+        "[sandbox denied: file-write-create /opt/out/a. Not rerun: refused, because nobody is \
+         there to answer.]\nblocked\n"
+    );
+
+    let _home = with_program(&mut session);
+    let ran = tokio::time::timeout(
+        Duration::from_secs(20),
+        run_for_a_person(&mut session, READS),
+    );
+    ran.await.expect("nobody is waited for");
+    assert_eq!(keeps.resolutions(), vec![refused; 2]);
+    assert_eq!(
+        shell_results(&keeps)[0].1,
+        "Not run: this line reads a secret, which the sandbox blocks, and running it with no \
+         sandbox was refused, because nobody is there to answer."
+    );
 }

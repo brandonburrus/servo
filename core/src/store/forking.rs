@@ -1,6 +1,7 @@
 use servo_agent_sdk::STORAGE_FILE;
 
 use super::*;
+use crate::queue::Left;
 use crate::storage::{OUTPUTS, Record, hold_output_number, output_number};
 
 /// Where a copy goes when it is a child of the session it is copied from.
@@ -362,6 +363,19 @@ impl SessionStore {
                     answer: servo_agent_sdk::PermissionDecision::Deny,
                     by: servo_agent_sdk::ApprovalBy::Policy,
                     reason: Some("the session was forked before the owner answered".to_owned()),
+                },
+            ));
+            rewritten.push(true);
+        }
+        // What waits is the source's to send, so the fork would send it a second time.
+        for message in Left::by(kept).messages {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::MessageWithdrawn {
+                    queue_id: message.id,
+                    why: servo_agent_sdk::Withdrawal::Dropped,
                 },
             ));
             rewritten.push(true);

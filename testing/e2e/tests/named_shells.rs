@@ -87,7 +87,7 @@ fn a_shell_keeps_its_folder_and_exported_variables() {
                 "chmod +x services/api/.venv/bin/tool; cd services/api && source .venv/bin/activate",
             ),
             py("tool; pwd; type deactivate >/dev/null 2>&1 || echo no function"),
-            py("export LINES_IN=$'one\\ntwo' LANG=xx; unset HOME; alias a=ls; UNEXPORTED=1"),
+            py("export LINES_IN=$'one\\ntwo' LANG=xx.UTF-8; unset HOME; alias a=ls; UNEXPORTED=1"),
             py("echo \"$LINES_IN $LANG ${HOME-no home} ${UNEXPORTED-no}\"; alias"),
             runs("pwd; echo \"${LINES_IN-clean} ${VIRTUAL_ENV-clean}\""),
             shell("other", "echo \"${LINES_IN-clean}\""),
@@ -99,7 +99,7 @@ fn a_shell_keeps_its_folder_and_exported_variables() {
         outputs[1],
         format!("the tool\n{project}/services/api\nno function\n")
     );
-    assert_eq!(outputs[3], "one\ntwo xx no home no\n");
+    assert_eq!(outputs[3], "one\ntwo xx.UTF-8 no home no\n");
     assert_eq!(outputs[4], format!("{project}\nclean clean\n"));
     assert_eq!(outputs[5], "clean\n");
 

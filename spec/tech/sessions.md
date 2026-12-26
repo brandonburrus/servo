@@ -20,8 +20,8 @@ The `SessionHandle` trait is the only way to drive a session. The TUI, the headl
 
 `SessionHandle` itself declares nothing: it is the name for three traits, each built on the one before. `SessionRef` is what a session is
 (`id`, `depth`, `model`, `cwd`, `dir`, `plugin_dir`, `title`, `activity`, `reasoning`, `approval_report`). `SessionOps` is what a command in a
-session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`). `SessionDriver` is what a
-frontend drives with (`ask`, `send`, `steer`, `take_queued`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
+session asks for (`spawn`, `rename`, `context`, `edit_context`, `ask_summarizer`, `elicit`, `fire_hook`, `complete`). `SessionDriver` is what a
+frontend drives with (`ask`, `send`, `steer`, `take_queued`, `drop_queued`, `send_unsent`, `subscribe`, `watch`, `history`, `snapshot`, `interrupt`, `wait_idle`, `set_reasoning`, `set_model`, `reload`, `run_shell`,
 `resolve_approval`, `resolve_question`), plus two read-only reports of a session as it is: `system_prompt` and `inspect`. `resolve_question` drives the separate question
 plane ([ADR-0035](../adr/0035-owner-questions.md)): it resolves the named pending
 `QuestionId` with a `QuestionReply` (`Answered`, `AnsweredChoices`, or `Declined`) only on the driven handle,
@@ -35,7 +35,7 @@ methods on today's handle; a person's fork goes through `Sessions::fork`
 in-memory copy for a question that must leave nothing behind ([Ephemeral
 forks](#ephemeral-forks)).
 
-`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and
+`Sessions` (`create`, `resume`, `list`, `models`, `fork`, `close`, `leave`) is handed to frontends and
 to plugins that need top-level sessions. A host may add `SessionControl` (`startup`, the answer to what it asks,
 `before_first_send`, `holder`), `SessionSurfaces` (what a surface reads back), and the admin
 traits, `WorktreeAdmin::remove_worktree` among them ([plugin system](plugin-system.md#session-api)).
@@ -80,7 +80,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook ask the summarizer through the session's handle and commit a `context.edit` for each summary; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | A client of the [session connection](protocols.md#session-connection), which maps JSON-RPC over a private Unix socket to `SessionHandle` |
-| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionControl::before_first_send` build a session in a new worktree before its first prompt, and the old one is discarded. The model, the effort, the permission mode, and the name its owner gave it go along, and so does every message that waits, which the new session reads before any other. One that is sent meanwhile waits for the move too, and stays with the old session if that fails. A session that has done something (a turn, a `!` command, an agent) is not moved. One that was moved leaves no log, not even of the hook that was asked. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
 
@@ -95,6 +95,11 @@ How later features map onto the API (validation of "zero loop changes"):
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
                                   # commands, or a session connection's; dir 0700,
                                   # socket 0600
+  run/hosts/<ulid>.json           # what the process of a running session is and does,
+                                  # locked while it lives (detached-sessions.md)
+  run/programs/<version>-<key>.lock  # held by whoever uses that copy of the program
+  programs/<version>-<key>/       # the copies of the program that hosts run from,
+                                  # removed once nothing uses them
   deleted/<ulid>/                 # a session on its way out, which nothing lists
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
@@ -231,6 +236,87 @@ The prompt blob goes out before the first request of the run, so the hash the lo
 
 Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. Recovery tests exercise this invariant; broader property coverage is tracked on the roadmap.
 
+## Messages that wait
+
+A message that has to wait is in the log from the moment its sender is told that it was taken
+([`message.queued`](protocols.md#event-schema)), and what becomes of it is there too. `core/src/queue.rs` keeps the
+list and writes the records.
+
+- **The provider's key is known before the record is written.** Redaction keeps a key out of the log only when
+  it knows the key, so the message first waits for [`Provider::prepare`](providers.md), as a turn does. The
+  session goes on with everything else meanwhile, and messages that wait together keep their order.
+  An interrupt gives them back: each sender gets an error, and nothing is in the log. When the key is missing
+  or refused, they are recorded, and their turns fail with the reason without asking for it again. A message
+  sent after that asks again.
+- **What still waited when a session ended is unsent.** Reading the log finds each `message.queued`
+  that no `user.message`, no `outside.message`, and no `message.withdrawn` names. `resume` lists them apart from the queue, in
+  the order they would have been read, and starts none. They are in `Moment.unsent` and in
+  `queue.changed`, and `SessionRef::standing()` does not count them as queued.
+- **What the owner sees waiting has the same order in the log, at any moment.** What is steered into a turn
+  comes before that turn's `turn.finished`, because its inbox shuts first, and waits ahead of the queue. A
+  message sent to the front after that record goes ahead of what the turn left unread. A message whose own
+  turn is starting is no longer among them. After a crash at that moment it waits behind what was steered into
+  that turn or sent to the front since.
+- **A person decides about each one.** `take_queued` gives it back with its files, `drop_queued` drops it, and
+  `send_unsent` sends it, behind the running turn if there is one. All three name it by its ID, and
+  `take_queued` and `drop_queued` work on a queued message as well. A message whose file can no longer be
+  read stays unsent and can still be dropped. One that [came from somewhere else](detached-sessions.md#sending-from-a-script)
+  can be sent and dropped, and not taken back. Its text is the redacted text of the log, and what it
+  [names](#names-in-a-message) comes back as ranges of that text.
+- **Interrupting is a decision, and ending is not.** A turn that the owner interrupts before its message is
+  recorded, while the session starts, the provider's key is fetched, or its hooks run, withdraws the message.
+  A session that ends at that moment leaves it unsent.
+- **An [ephemeral fork](#ephemeral-forks) has none.** They belong to the session it was made from.
+
+## Names in a message
+
+A person can name a file (`@src/main.rs`) or a skill (`/okf`) in the words of a message. The session
+reads both, so a surface in another process sends the same as one in the session's own.
+`core/src/names.rs` has the code.
+
+- **Whoever sends the message says where the names are**, as byte ranges of its text (`Input::expand`). The
+  session looks for no others. An `@` in pasted text names nothing, and only the surface knows what was
+  pasted. A message from a program names nothing either, so `servo run` reads no file for the words of its
+  task.
+- **A range is checked before the message is taken.** One that is out of bounds, splits a character, overlaps
+  another, holds no name, or names a skill the session does not have refuses the message. Ranges read back
+  from a log are checked again, and one that no longer fits is left out.
+- **What is named is read when the turn that carries the message starts**, not when it is sent. A message that waits
+  is in the log as it was typed, with its ranges, so one that was not sent can be edited. A file that changed in
+  between is read as it is then, and one that is gone is reported as missing. Nothing is read before the
+  provider's key is known, because what is read goes to the log and redaction has to know the key first.
+- **`user.message` holds the text with what was read**: the message as typed, then
+  `\n\n<file path="rel/path">\nBODY\n</file>` for each file in the order it was first named, once each. Any `<file` or
+  `</file` in a body, in any letter case and whatever follows it, is written `<\file` and `<\/file`, so a file cannot
+  close or forge its own block. A message that names skills is what each skill's command sends, in the order they
+  were first named, then `ARGUMENTS:` and the message with its files. All of it is one string, so it is redacted
+  as any message is, and hooks see it whole. `servo_agent_sdk` has both ways, `mention_block` and
+  `split_mentions`, because stored logs depend on the spelling.
+- **A file has to be inside the session's folder** once links are followed, outside the
+  [sandbox's protected paths](executors.md#macos-containment), and a regular file of UTF-8 text with no NUL in its
+  first 8 KiB. It can have 256 KiB, and all files of one message together 1 MiB. A name that holds a `"`, a `<`,
+  a `>`, or a line break is refused, because the block could not carry it. Of `.,;:!?)]}'"` after a path, what the
+  path does not have is taken for the sentence's.
+- **What is checked is what is read.** The file is opened once, from the root one folder at a time and through no
+  link (`O_NOFOLLOW`), without waiting on a pipe (`O_NONBLOCK`). Its type and size are asked of what was opened,
+  and afterwards the path must still lead to the same file inside the folder. Otherwise a process that can write in
+  the folder could swap the file for a link to a credential in between.
+- **A file that cannot be read does not stop the message.** It is sent as typed, and one `session.warning`
+  (`mention_unread`) after it says which names were left as they are and why. It is in the log, so it reaches whoever
+  sent the message over a connection, also after the message waited, and shows again when the session is
+  opened. The model is not told.
+- **A skill that cannot be loaded does stop it**, since the message would ask for something else without it. The
+  message is withdrawn as `refused`, a `session.warning` (`skill_not_loaded`) says why, and the turn ends as
+  `stopped` before the model is asked. In a turn that is running, only the steered message is left out. The skill's command runs
+  with nothing to draw on: one that asks something or opens a session is told no.
+- **The first message of a session that [moves to a worktree](surfaces.md) for it is read where it was typed**, with
+  the commands and the protected paths of that session. The new checkout has neither untracked files nor changes that were not
+  committed. This holds while the session is open. When it is opened again before that message was
+  read, the worktree is the only folder there is.
+- **`SessionOps::complete` finishes the name of a file** from an index of the folder. There is one for each
+  session, however many surfaces ask. The first question starts reading, one that comes 5 seconds or more after the last
+  reading starts it again, and no answer waits for it. A file the sandbox protects is not offered.
+
 ## Forks
 
 Today a fork shares its source's folder. [Fork worktrees](fork-worktrees.md) plans one of its own
@@ -265,7 +351,7 @@ a resume resolves one.
   rewrites are the copied `session.created` and `tool.finished.output_path` (and
   `shell.finished.output_path`): a path into the source's `outputs/` names the
   fork's copy instead. Every blob a kept
-  record cites (including each file a kept `user.message` attached, which only that message cites; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
+  record cites (including each file a kept `user.message` or `message.queued` attached, which only they cite; a file a hook adds to a request lives in the `messages_blob` that request cites, which is copied and not opened, so the fork would not hold it), the blob each kept `model.request` names by `system_prompt_sha256`
   (a hook can have replaced the prompt the session opened with), and every saved
   output a kept record names is copied into the fork,
   owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
@@ -277,7 +363,10 @@ a resume resolves one.
   Question history is copied as records, and a question the copied prefix left
   pending gets a `question.resolved{outcome: "cancelled"}` in the fork's log after the
   copied records, so a fork never reopens a question its source was still waiting on;
-  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)).
+  the source is left untouched ([ADR-0035](../adr/0035-owner-questions.md)). A
+  [message that waited](#messages-that-wait) at the cut gets a
+  `message.withdrawn{why: "dropped"}` there for the same reason, also when its source
+  has read it since: the fork has neither it nor its turn.
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the

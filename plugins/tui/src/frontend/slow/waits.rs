@@ -4,9 +4,9 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{CommittedPayload, PermissionMode, TurnReason};
 
-use super::command::{DONE, OFFERED};
+use super::command::{DETAIL, DONE, OFFERED, ROW};
 use super::desk::{Desk, TYPED};
-use super::host::Call;
+use super::host::{Call, NAMED};
 
 #[tokio::test(start_paused = true)]
 async fn a_slow_start_does_not_hold_the_surface() {
@@ -31,6 +31,18 @@ async fn finishing_an_argument_does_not_hold_the_surface() {
         format!("/work it is {TYPED}"),
         "an offer is not taken by itself"
     );
+}
+
+/// The answer is shown as it comes, with no key pressed.
+#[tokio::test(start_paused = true)]
+async fn finishing_the_name_of_a_file_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Files).await;
+    desk.gates.let_go(Call::Files);
+    desk.shows(NAMED).await;
+
+    desk.gates.hold(Call::Files);
+    desk.writes("still and @");
+    desk.stays_up_during(Call::Files).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -84,6 +96,33 @@ async fn a_command_that_blocks_its_thread_does_not_hold_the_surface() {
     desk.lands_once(DONE).await;
 }
 
+/// The text behind a row can be on its way from another process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_a_row_of_a_page_does_not_hold_the_surface() {
+    let desk = Desk::on_threads().await;
+    desk.gates.hold(Call::Detail);
+    desk.sends("/rows");
+    desk.shows(ROW).await;
+    desk.press(KeyCode::Enter);
+    desk.until_stuck(Call::Detail).await;
+    desk.shows("Esc back").await;
+    desk.press(KeyCode::Esc);
+    desk.shows("Esc close").await;
+
+    desk.press(KeyCode::Enter);
+    desk.shows("Esc back").await;
+    desk.gates.let_go(Call::Detail);
+    desk.shows(DETAIL).await;
+    // It closes with a read still out.
+    desk.press(KeyCode::Esc);
+    desk.shows("Esc close").await;
+    desk.gates.hold(Call::Detail);
+    desk.press(KeyCode::Enter);
+    desk.until_stuck(Call::Detail).await;
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.stays_up("a page that was closed").await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_skill_steered_into_a_turn_does_not_hold_the_surface() {
     let desk = Desk::in_a_turn().await;
@@ -92,7 +131,8 @@ async fn a_skill_steered_into_a_turn_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Steer).await;
 
     desk.gates.let_go(Call::Steer);
-    desk.sends_the_skill_once("steer").await;
+    desk.does_once(&["send fix it", "steer follow /okf here"])
+        .await;
 }
 
 /// The prompt goes to the session it was moved to, and the one it was typed in is put
@@ -205,6 +245,31 @@ async fn asking_for_a_mode_that_changed_does_not_hold_the_surface() {
     desk.lands_once("Manual permissions").await;
 }
 
+/// No event says so before the next turn.
+#[tokio::test(start_paused = true)]
+async fn a_mode_that_another_terminal_set_is_shown() {
+    let desk = Desk::open().await;
+    desk.session().tree.in_its_own_process(2, false);
+    *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
+    desk.shows("Manual permissions").await;
+
+    *desk.session().mode.lock().expect("not poisoned") = PermissionMode::All;
+    desk.until("the mode is gone", |desk| {
+        desk.shared.app().mode_label().is_none()
+    })
+    .await;
+}
+
+/// What is shown is one behind until then, and not one ahead.
+#[tokio::test(start_paused = true)]
+async fn a_mode_that_is_being_set_is_shown_once_it_is() {
+    let desk = Desk::stuck_on(Call::PermissionMode).await;
+    desk.session().tree.in_its_own_process(2, false);
+    *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
+    desk.stays_up_during(Call::PermissionMode).await;
+    assert_eq!(desk.shared.app().mode_label(), None);
+}
+
 /// The prompt was held behind a command, and waits to hear how that one ended.
 #[tokio::test(start_paused = true)]
 async fn a_line_held_behind_a_silent_command_does_not_hold_the_surface() {
@@ -281,12 +346,12 @@ async fn placing_a_session_for_a_skill_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Place).await;
 
     desk.gates.let_go(Call::Place);
-    desk.sends_the_skill_once("send").await;
+    desk.does_once(&["send follow /okf here"]).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn reading_another_session_does_not_hold_the_surface() {
-    switches_past(Call::Subscribe, Desk::stuck_on(Call::Subscribe).await).await;
+    switches_past(Call::Watch, Desk::stuck_on(Call::Watch).await).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -324,4 +389,22 @@ async fn a_line_behind_a_command_told_to_stop_comes_back_though_it_finished() {
         .await;
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
     assert_eq!(desk.host.did(), Vec::<String>::new(), "{}", desk.screen());
+}
+
+/// The host reads files for what other sessions have to tell, and those can be slow.
+#[tokio::test(start_paused = true)]
+async fn looking_at_other_sessions_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::News);
+    let line = "Billing export: needs you";
+    desk.host
+        .news
+        .lock()
+        .expect("not poisoned")
+        .push(line.to_owned());
+    desk.stays_up_during(Call::News).await;
+    assert_eq!(desk.gates.made(Call::News), 1, "one question at a time");
+
+    desk.gates.let_go(Call::News);
+    desk.lands_once(line).await;
 }

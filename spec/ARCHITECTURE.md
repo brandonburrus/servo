@@ -71,8 +71,8 @@ flowchart LR
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
   DESK[Mac app, later web and Linux, planned] -->|stdin and stdout| RPC[servo rpc, planned]
-  RPC -->|session connection| SERVE[session host, planned]
-  TUI --> CORE
+  RPC -->|session connection| SERVE[session host]
+  TUI -->|session connection| SERVE
   RUN --> CORE
   SERVE --> CORE
   subgraph proc[one servo process per session]
@@ -100,6 +100,7 @@ flowchart LR
 | `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the session connection's calls, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture and process contracts (`Executor`, `ExecChild`, `ExecutorInfo`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`, `ExitStatus`), the background process contract (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), `ProcessExecutor`, the `SessionHandle`, `Sessions`, `SessionControl`, and `SessionSurfaces` traits with the admin traits and `EventSink`, and the ratatui-free palette with its five built-in themes. | serde |
 | `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, both ends of the session connection, shell manager, built-in `chat_completions` provider, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing (OTLP exporter behind the default-on `otlp` feature) | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
+| `plugins/commands` | `servo-agent-plugin-commands` | FSL | yes | The slash commands that act on a session, such as `/model`, `/config`, and `/reload`, linked with or without the terminal ([ADR-0062](adr/0062-a-session-has-its-own-host.md)) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | yes | Background jobs: the `job` command, `/jobs`, `SessionStart`/`SessionEnd` bookkeeping, and per-job metadata under `plugins/jobs/`; core owns the supervised process, guard, and log ([F33](ROADMAP.md), [ADR-0036](adr/0036-session-owned-background-jobs.md)) | sdk |
 | `plugins/agents` | `servo-agent-plugin-agents` | FSL | yes | Subagents: the `agent` command, `/agents` as text, agent definition files, and their prompt block; core runs, queues, and records the agents ([F54](ROADMAP.md), [subagents](tech/subagents.md), [ADR-0056](adr/0056-subagents-are-background-jobs.md)) | sdk |
@@ -120,7 +121,7 @@ flowchart LR
 | `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Empty placeholder that holds the name for the planned [automations](tech/automations.md) plugin ([F100](ROADMAP.md)) | — |
 | `plugins/workflows` | `servo-agent-plugin-workflows` | FSL | yes | Empty placeholder that holds the name for the planned [workflows](tech/workflows.md) plugin ([F58](ROADMAP.md)) | — |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
-| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend), `otlp` (OTLP export in core), and `voice` (voice input) | core, sdk, plugin-agents, plugin-btw, plugin-checkpoints, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-hooks, plugin-jobs, plugin-mcp, plugin-secrets, plugin-sandbox, plugin-skills, plugin-voice (optional), plugin-worktree, tui (optional) |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend), `otlp` (OTLP export in core), and `voice` (voice input) | core, sdk, plugin-agents, plugin-btw, plugin-checkpoints, plugin-commands, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-hooks, plugin-jobs, plugin-mcp, plugin-secrets, plugin-sandbox, plugin-skills, plugin-voice (optional), plugin-worktree, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, session and manager fakes, recording sinks, and reply builders | core, sdk |
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
@@ -152,7 +153,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
-- **Session connection:** lets a surface in another process drive a session over a private Unix socket. The host that opens one is planned ([detached sessions](tech/detached-sessions.md#the-connection)).
+- **Session connection:** lets a surface in another process drive a session over a private Unix socket. Each interactive session has a host that opens one ([detached sessions](tech/detached-sessions.md#the-connection)).
 - **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests, and the
@@ -166,7 +167,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
-| Process model | One process per session, apart from its terminal once [detached sessions](tech/detached-sessions.md) ship | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
+| Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
 | Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |

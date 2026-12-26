@@ -70,6 +70,7 @@
     "bash_verbosity": "output",
     "transcript_verbosity": "full",
     "submit_while_running": "queue",
+    "notifications": { "detached": "off" },
     "editing_mode": "vim",
     "disabled": false,
     "hook_timeout_s": 5
@@ -79,7 +80,7 @@
     "otlp": { "endpoint": "http://localhost:4317", "protocol": "grpc", "include_content": false }
   },
   "logging": { "level": "debug", "include_content": false },
-  "session": { "auto_title": false },
+  "session": { "auto_title": false, "on_disconnect": "finish_turn", "on_ask_detached": "10m" },
   "trust": { "deny_behavior": "no_config" },
   "permissions": {
     "approval": { "headless": "always", "roots": ["/srv/work"], "hosts": ["example.com"] }
@@ -97,6 +98,7 @@
   "checkpoints": { "max_history": 20, "exclude": ["*.log"] },
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
+  "commands": {},
   "voice": { "language": "de-DE", "record": "hold", "max_recording_s": 60 },
   "context_files": {
     "files": ["AGENTS.md"],

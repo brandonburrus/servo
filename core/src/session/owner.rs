@@ -6,18 +6,38 @@
 //! question can never resolve an approval or a permission, or the other way
 //! around.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    PermissionAnswer, PermissionId, QuestionId, QuestionOutcome, QuestionReply, Result,
-    display_safe,
+    OnAsk, OwnerNeed, PermissionAnswer, PermissionId, PermissionItem, PermissionPattern,
+    QuestionId, QuestionOutcome, QuestionReply, Result, RunTerms, display_safe,
 };
 use tokio::sync::oneshot;
 
+use crate::attention::Attention;
 use crate::events::Emitter;
 use crate::permissions::Allowed;
+
+pub(super) mod waiting;
+
+pub(crate) use waiting::Waiting;
+use waiting::Watched;
+
+/// Nobody was there to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Nobody;
+
+impl Nobody {
+    /// Why a request is refused then, as the model is told.
+    pub(crate) const WHY: &str = "nobody is there to answer";
+}
+
+/// What became of a request: what the owner said, or a refusal because they were not there.
+pub(crate) type Answer<T> = std::result::Result<T, Nobody>;
 
 pub(crate) struct PendingApproval {
     /// Whether a narrow grant was offered, without which `allow_once` means
@@ -25,25 +45,98 @@ pub(crate) struct PendingApproval {
     offered: bool,
     /// Whether running with no sandbox is on offer.
     unsandboxed: bool,
-    answer: oneshot::Sender<ApprovalDecision>,
+    answer: oneshot::Sender<Answer<ApprovalDecision>>,
+}
+
+impl PendingApproval {
+    fn refuse(self) {
+        let _ = self.answer.send(Err(Nobody));
+    }
 }
 
 pub(crate) struct PendingPermission {
-    /// Whether a glob can describe what was asked about, without which it can
-    /// only be refused or run once.
-    memorable: bool,
-    /// Whether an `allow` entry would settle it.
-    always: bool,
-    answer: oneshot::Sender<PermissionAnswer>,
+    /// What it asks about, as the owner is shown it.
+    items: Vec<PermissionItem>,
+    /// Whether the whole line could be read.
+    readable: bool,
+    answer: oneshot::Sender<Answer<Given>>,
+}
+
+impl PendingPermission {
+    fn refuse(self) {
+        let _ = self.answer.send(Err(Nobody));
+    }
+
+    /// Refuse what the owner could not be offered for question `id`: a glob for more
+    /// than it asks about, of another kind, or where none can describe it.
+    fn check(&self, id: &PermissionId, patterns: &[PermissionPattern], always: bool) -> Result<()> {
+        let refused = |problem: String| Err(Error::Invalid(problem));
+        let memorable = self.readable && self.items.iter().all(|item| item.suggested.is_some());
+        if !memorable || patterns.is_empty() {
+            return refused(format!(
+                "permission {id} can only be refused or allowed once"
+            ));
+        }
+        for pattern in patterns {
+            Allowed::read(pattern)?;
+        }
+        if always && !self.items.iter().all(PermissionItem::can_be_always) {
+            return refused(format!("an allow entry would not settle permission {id}"));
+        }
+        if patterns.len() > self.items.len() {
+            return refused(format!(
+                "there are more globs than permission {id} asks about"
+            ));
+        }
+        for pattern in patterns {
+            let asked =
+                |item: &PermissionItem| item.kind == pattern.kind && item.access == pattern.access;
+            if !self.items.iter().any(asked) {
+                return refused(format!(
+                    "permission {id} does not ask what the {} glob {:?} would allow",
+                    pattern.kind.as_str(),
+                    pattern.pattern
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The one answer a permission question was given.
+#[derive(Debug)]
+pub(crate) struct Given {
+    pub(crate) answer: PermissionAnswer,
+    /// For an "always" whose entries are only being written now: says when they are in
+    /// the config, and is dropped without a word when they are not going to be.
+    pub(crate) entries: Option<oneshot::Receiver<()>>,
+}
+
+/// What the run at work says of questions, which goes before the user's config.
+#[derive(Clone, Copy, Debug, Default)]
+struct RunSays {
+    on_ask: Option<OnAsk>,
+    /// Whether it has answered already what a command wants past the sandbox.
+    approves: bool,
 }
 
 /// The requests a session is waiting on, shared with the handle that answers
 /// them and with the dispatcher that creates per-call question hosts.
 pub(crate) struct OwnerRequests {
     report: Mutex<ApprovalReport>,
+    run: Mutex<RunSays>,
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
+    /// How the owner is told that one waits, and the ones they were told of.
+    attention: OnceLock<Attention>,
+    told: Mutex<HashSet<String>>,
+    /// Whether the owner is gone, so that whatever is asked is refused. Read with the lock
+    /// of the map a request is put into, after that: it is refused by whoever put it there,
+    /// or by [`nobody_answers`](Self::nobody_answers), which reads the map after this is set.
+    nobody: AtomicBool,
+    /// Says who is there, for a session whose terminals come and go.
+    watched: OnceLock<Watched>,
 }
 
 pub(crate) struct PendingQuestion {
@@ -51,10 +144,18 @@ pub(crate) struct PendingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
-    answer: oneshot::Sender<QuestionReply>,
+    answer: oneshot::Sender<Answer<QuestionReply>>,
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
     outcome: Arc<Mutex<Option<QuestionOutcome>>>,
+}
+
+impl PendingQuestion {
+    fn refuse(self) {
+        *self.outcome.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(QuestionOutcome::Declined);
+        let _ = self.answer.send(Err(Nobody));
+    }
 }
 
 /// A session nobody configured asks no one and refuses.
@@ -68,10 +169,37 @@ impl OwnerRequests {
     pub(crate) fn new(report: ApprovalReport) -> Self {
         Self {
             report: Mutex::new(report),
+            run: Mutex::default(),
             approvals: Mutex::default(),
             permissions: Mutex::default(),
             questions: Mutex::default(),
+            attention: OnceLock::new(),
+            told: Mutex::default(),
+            nobody: AtomicBool::new(false),
+            watched: OnceLock::new(),
         }
+    }
+
+    /// Refuse what waits for the owner and whatever else they are asked, as they would have,
+    /// until this is taken back.
+    pub(crate) fn nobody_answers(&self, nobody: bool) {
+        self.nobody.store(nobody, Ordering::SeqCst);
+        if !nobody {
+            return;
+        }
+        for (_, request) in self.approvals().drain() {
+            request.refuse();
+        }
+        for (_, request) in self.permissions().drain() {
+            request.refuse();
+        }
+        for (_, request) in self.questions().drain() {
+            request.refuse();
+        }
+    }
+
+    fn unanswered(&self) -> bool {
+        self.nobody.load(Ordering::SeqCst)
     }
 
     /// Who answers approvals.
@@ -85,6 +213,53 @@ impl OwnerRequests {
     /// Change who answers approvals, for the requests that come after.
     pub(crate) fn set_report(&self, report: ApprovalReport) {
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
+    }
+
+    /// Have what `terms` say of questions go before the user's config. Terms that say
+    /// nothing give that its say back.
+    pub(crate) fn hold_to(&self, terms: &RunTerms) {
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner) = RunSays {
+            on_ask: terms.on_ask,
+            approves: terms.approve.is_some(),
+        };
+    }
+
+    fn run_says(&self) -> RunSays {
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the run at work has no question wait for anybody.
+    fn never_waits(&self) -> bool {
+        !matches!(self.run_says().on_ask, None | Some(OnAsk::Wait))
+    }
+
+    /// Whether a command that wants past the sandbox waits for somebody to allow it.
+    pub(crate) fn asks_about_sandbox(&self) -> bool {
+        self.asks_now() && !self.run_says().approves
+    }
+
+    /// Whether a question that is asked now waits for somebody to answer it.
+    pub(crate) fn asks_now(&self) -> bool {
+        self.report().asks && !self.never_waits()
+    }
+
+    /// Have the owner told through `attention` that something waits for them.
+    pub(crate) fn tell_through(&self, attention: Attention) {
+        let _ = self.attention.set(attention);
+    }
+
+    /// Tell the owner that the question `id` waits for them, once.
+    pub(crate) fn waits(&self, id: &impl fmt::Display, need: OwnerNeed) {
+        if self.unanswered() {
+            return;
+        }
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if !told.insert(id.to_string()) {
+            return;
+        }
+        if let Some(attention) = self.attention.get() {
+            attention.needs_you(need);
+        }
     }
 
     fn approvals(&self) -> MutexGuard<'_, HashMap<ApprovalId, PendingApproval>> {
@@ -106,16 +281,19 @@ impl OwnerRequests {
         id: ApprovalId,
         offered: bool,
         unsandboxed: bool,
-    ) -> oneshot::Receiver<ApprovalDecision> {
+    ) -> oneshot::Receiver<Answer<ApprovalDecision>> {
         let (answer, receiver) = oneshot::channel();
-        self.approvals().insert(
-            id,
-            PendingApproval {
-                offered,
-                unsandboxed,
-                answer,
-            },
-        );
+        let request = PendingApproval {
+            offered,
+            unsandboxed,
+            answer,
+        };
+        let mut pending = self.approvals();
+        if self.unanswered() {
+            request.refuse();
+        } else {
+            pending.insert(id, request);
+        }
         receiver
     }
 
@@ -150,7 +328,7 @@ impl OwnerRequests {
         }
         if let Some(request) = pending.remove(id) {
             // The waiting turn may have just been cancelled.
-            let _ = request.answer.send(decision);
+            let _ = request.answer.send(Ok(decision));
         }
         Ok(())
     }
@@ -166,18 +344,21 @@ impl OwnerRequests {
     pub(crate) fn wait_for_permission(
         &self,
         id: PermissionId,
-        memorable: bool,
-        always: bool,
-    ) -> oneshot::Receiver<PermissionAnswer> {
+        items: Vec<PermissionItem>,
+        readable: bool,
+    ) -> oneshot::Receiver<Answer<Given>> {
         let (answer, receiver) = oneshot::channel();
-        self.permissions().insert(
-            id,
-            PendingPermission {
-                memorable,
-                always,
-                answer,
-            },
-        );
+        let request = PendingPermission {
+            items,
+            readable,
+            answer,
+        };
+        let mut pending = self.permissions();
+        if self.unanswered() {
+            request.refuse();
+        } else {
+            pending.insert(id, request);
+        }
         receiver
     }
 
@@ -192,30 +373,45 @@ impl OwnerRequests {
         id: &PermissionId,
         answer: PermissionAnswer,
     ) -> Result<()> {
+        self.give(id, answer, None)
+    }
+
+    /// Answer it with "always" before the entries for `patterns` are in the config, so
+    /// that nobody writes one for a question that has another answer. `entries` says
+    /// when they are.
+    pub(crate) fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        entries: oneshot::Receiver<()>,
+    ) -> Result<()> {
+        self.give(id, PermissionAnswer::Always(patterns), Some(entries))
+    }
+
+    /// Give question `id` its answer. The first one it can take is the only one: every
+    /// check is made in the same hold of the lock that takes the question away, which a
+    /// turn that stops asking does too.
+    fn give(
+        &self,
+        id: &PermissionId,
+        answer: PermissionAnswer,
+        entries: Option<oneshot::Receiver<()>>,
+    ) -> Result<()> {
+        let gone = || Error::Invalid(format!("no permission {id} is pending"));
         let mut pending = self.permissions();
-        let Some(request) = pending.get(id) else {
-            return Err(Error::Invalid(format!("no permission {id} is pending")));
-        };
-        if let PermissionAnswer::Session(patterns) | PermissionAnswer::Always(patterns) = &answer {
-            if !request.memorable || patterns.is_empty() {
-                return Err(Error::Invalid(format!(
-                    "permission {id} can only be refused or allowed once"
-                )));
-            }
-            for pattern in patterns {
-                Allowed::read(pattern)?;
-            }
-            if matches!(answer, PermissionAnswer::Always(_)) && !request.always {
-                return Err(Error::Invalid(format!(
-                    "an allow entry would not settle permission {id}"
-                )));
-            }
+        let request = pending.get(id).ok_or_else(gone)?;
+        match &answer {
+            PermissionAnswer::Session(patterns) => request.check(id, patterns, false)?,
+            PermissionAnswer::Always(patterns) => request.check(id, patterns, true)?,
+            _ => {}
         }
-        if let Some(request) = pending.remove(id) {
-            // Whoever asked may have just been cancelled.
-            let _ = request.answer.send(answer);
-        }
-        Ok(())
+        let request = pending.remove(id).ok_or_else(gone)?;
+        // Whoever asked may have gone without closing the question, and then nothing
+        // comes of the answer.
+        request
+            .answer
+            .send(Ok(Given { answer, entries }))
+            .map_err(|_| gone())
     }
 
     /// Register one question and return both the receiver of its reply and the
@@ -230,7 +426,7 @@ impl OwnerRequests {
         call_id: CallId,
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
+    ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
         self.begin_question_with_choices(id, call_id, Vec::new(), false, false, emitter, release)
     }
 
@@ -245,24 +441,31 @@ impl OwnerRequests {
         allow_blank: bool,
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Result<(oneshot::Receiver<QuestionReply>, QuestionAttempt)> {
+    ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
+        if self.never_waits() {
+            return Err(Error::Invalid(
+                "nobody is there to answer a question during this run".to_owned(),
+            ));
+        }
         let (answer, receiver) = oneshot::channel();
         let outcome = Arc::new(Mutex::new(None));
         let mut pending = self.questions();
         if pending.contains_key(&id) {
             return Err(Error::Invalid(format!("question {id} is already pending")));
         }
-        pending.insert(
-            id.clone(),
-            PendingQuestion {
-                call_id,
-                choices,
-                multiple,
-                allow_blank,
-                answer,
-                outcome: Arc::clone(&outcome),
-            },
-        );
+        let request = PendingQuestion {
+            call_id,
+            choices,
+            multiple,
+            allow_blank,
+            answer,
+            outcome: Arc::clone(&outcome),
+        };
+        if self.unanswered() {
+            request.refuse();
+        } else {
+            pending.insert(id.clone(), request);
+        }
         Ok((
             receiver,
             QuestionAttempt {
@@ -366,7 +569,7 @@ impl OwnerRequests {
             (request, reply)
         };
         // The waiting call may have just been cancelled.
-        let _ = pending.answer.send(reply);
+        let _ = pending.answer.send(Ok(reply));
         Ok(())
     }
 

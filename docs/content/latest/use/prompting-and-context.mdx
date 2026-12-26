@@ -31,8 +31,10 @@ mention.
   Explain how @src/main.rs starts up
 </Prompt>
 
-When you send the line, Servo reads each named file and sends its text after
-your words. The transcript shows what you typed and each file it attached.
+When the turn for your message starts, Servo reads each named file and sends its
+text after your words. The transcript shows what you typed and each file it
+attached. If the message waits behind a running turn, Servo sends the file as it
+is once the message's turn comes, with any change made in the meantime.
 
 Servo reads a mentioned file only when it is inside the project folder and
 outside protected paths, is UTF-8 text, and is at most 256 KiB. All mentions in
@@ -126,7 +128,8 @@ behavior over `ssh`.
 
 `/clear` starts a fresh session with an empty screen, the same as `/new`. It
 deletes nothing. If the session you left has anything in it, Servo prints its
-ID, and `/resume` with that ID brings it back.
+ID, and `/resume` with that ID brings it back. Work that was going on in it
+[continues](/docs/use/detach/).
 
 ## Recap
 

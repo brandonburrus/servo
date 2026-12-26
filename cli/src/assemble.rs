@@ -16,18 +16,18 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter, Endpoint,
-    FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir, OpenSession, Permissions,
-    PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT, ResponseFormat,
-    ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings, SessionStore,
-    StoreError, StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
+    FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir, OpenSession,
+    Permissions, PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    ResponseFormat, ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings,
+    SessionStore, StoreError, StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
 };
-use servo_agent_core::{EventSink, ProjectConfigPolicy};
+use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OpenOptions, PermissionMode, ReasoningEffort,
-    SessionId, SpendLimits, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, OpenOptions, PermissionMode,
+    ReasoningEffort, RunTerms, SessionId, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
+    PromptAdornment, Provider, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
     StatusContribution,
 };
 
@@ -41,6 +41,10 @@ use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
+use crate::waits::Waits;
+use held::{RunApproval, Said};
+
+pub(crate) mod held;
 
 /// The store, and the session's lock with every command a killed servo left
 /// running already settled.
@@ -456,21 +460,31 @@ fn lock(
     here: &str,
     skipped: &mut Vec<Warning>,
 ) -> Result<LockedDir, OpenError> {
-    let id = match request {
-        // A prefix is resolved to the one id it names before anything is locked,
-        // so the lock and the reconciliation after it are the resume's own and
-        // not a directory joined onto the store root.
-        Resume::Id(id) => store.resolve(id).map_err(missing)?,
-        Resume::Latest => {
-            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
-            id
-        }
-    };
+    // A prefix is resolved to the one id it names before anything is locked,
+    // so the lock and the reconciliation after it are the resume's own and
+    // not a directory joined onto the store root.
+    let id = resolve(store, request, here, skipped)?;
     store.lock_only(&id).map_err(|error| match error {
         StoreError::SessionLocked { .. } => OpenError::Locked(sessions::fail(error)),
         _ => OpenError::Other(sessions::fail(error)),
     })
+}
+
+/// The one session `request` names, and in `skipped` what was passed over to find it.
+pub(crate) fn resolve(
+    store: &SessionStore,
+    request: &Resume,
+    here: &str,
+    skipped: &mut Vec<Warning>,
+) -> Result<SessionId, OpenError> {
+    match request {
+        Resume::Id(id) => store.resolve(id).map_err(missing),
+        Resume::Latest => {
+            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
+            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
+            Ok(id)
+        }
+    }
 }
 
 /// The store's refusal, keeping an absent session apart from a failed open.
@@ -557,16 +571,17 @@ pub(crate) fn spec(model: Option<&str>, stored: Option<&OpenSession>) -> Option<
 /// is the session's workspace, so the project layers are the session's and not
 /// wherever the command was typed.
 /// [`prepare_with_policy`] for a session being opened, which may be the one
-/// startup already loaded for.
+/// startup already loaded for, or, in another process, only walked the project for.
 pub(crate) fn prepare_opening(
     startup: Option<app::Startup>,
+    walk: ProjectWalk,
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
     overrides: &Given,
 ) -> Result<app::Prepared, Fail> {
-    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?;
-    app::prepare_opening(startup, spec, &wanted)
+    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?.with_walk(walk);
+    app::prepare_opening(startup, spec, &wanted, overrides)
 }
 
 pub(crate) fn prepare_with_policy(
@@ -648,6 +663,9 @@ pub(crate) struct First {
     pub(crate) read_only: bool,
     /// `--name`.
     pub(crate) name: Option<String>,
+    /// The run that begins with this session and that it is held to, whose terms are among
+    /// what is asked for with it as well.
+    pub(crate) run: Option<RunTerms>,
     /// `--base`: where the branch of the worktree asked for starts.
     pub(crate) base: Option<String>,
     /// `--agent`, until [`define`](Self::define) has read the definition.
@@ -723,8 +741,8 @@ fn still_holds_read_only(prepared: &app::Prepared) -> Result<(), Fail> {
 pub(crate) struct StartPermissions {
     /// `--permissions`.
     pub(crate) mode: Option<PermissionMode>,
-    /// `--on-ask fail`.
-    pub(crate) end_on_ask: bool,
+    /// `--on-ask`.
+    pub(crate) on_ask: Option<OnAsk>,
     /// Whether a command of another session started this run, which may then
     /// loosen nothing, whether or not that session has permissions to hand on.
     pub(crate) nested: bool,
@@ -748,7 +766,7 @@ impl StartPermissions {
             }
             None => Permissions::new(config),
         };
-        if self.end_on_ask {
+        if self.on_ask == Some(OnAsk::Fail) {
             permissions.end_run_on_ask();
         }
         Ok(Arc::new(permissions))
@@ -912,9 +930,33 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         read_only: asked_read_only,
         name,
         run_as,
+        run,
         ..
     } = first;
     let recorded_read_only = recorded_read_only(&log.events);
+    let begins = run.is_some();
+    let mut said = Said {
+        limits,
+        output_schema,
+        approve,
+        on_ask: start.on_ask,
+    };
+    let run = match run {
+        // What else narrows what it may do is not in the log, so neither is that nobody
+        // is asked.
+        Some(terms) if run_as.is_some() || !prepared.overrides.entries.now().is_empty() => {
+            Some(HeldRun::new(terms).approving_while_open())
+        }
+        Some(terms) => Some(HeldRun::new(terms)),
+        None if resuming => said.over(&log.events, start.nested),
+        None => None,
+    };
+    let Said {
+        limits,
+        output_schema,
+        approve,
+        ..
+    } = said;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
@@ -996,7 +1038,20 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
         place.tree.join(&open.meta().id, None, given.into());
     }
-    place.tree.limit_run(&open.meta().id, limits.into());
+    match &run {
+        Some(run) if !run.terms().limits.is_empty() => {
+            if prepared.plugins.spend_cap().is_none() {
+                warnings.push(Warning::new(
+                    "the budgeting plugin is disabled, so the limits of the run in this session \
+                     do not hold",
+                    "servo plugin enable budgeting turns it on for the next start",
+                ));
+            }
+            run.limit(&place.tree, &open.meta().id);
+        }
+        _ => place.tree.limit_run(&open.meta().id, limits.into()),
+    }
+    let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -1051,7 +1106,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approval: Some(approval),
         parent_redaction: None,
         asks,
-        approve,
+        approve: approve.clone(),
         socket: crate::plan::Socket::Start,
         emitter: emitter.clone(),
         host: Arc::clone(&host),
@@ -1076,6 +1131,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     );
     let installed = Arc::clone(&plan.installed);
     let shadowed = plan.shadowed.clone();
+    if begins {
+        ready(&*plan.provider, &installed).await?;
+    }
     let mut session = if resuming {
         plan.resume(
             &log,
@@ -1088,15 +1146,6 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         plan.start()
     };
-    // What the session was started with says it of an agent.
-    if read_only && resumed.is_none() && !recorded_read_only {
-        session.record_read_only();
-    }
-    if let Some(name) = &name {
-        session
-            .name(name)
-            .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
-    }
     // After the log has said what the session was in, because the flag is newer.
     if let Some(mode) = start.mode {
         let chosen = if start.nested {
@@ -1112,6 +1161,30 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         })?;
     }
     fanout.restore_history(log.events);
+    // What the session was started with says it of an agent.
+    if read_only && resumed.is_none() && !recorded_read_only {
+        session.record_read_only();
+    }
+    if let Some(name) = &name {
+        session
+            .name(name)
+            .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
+    }
+    if let Some(run) = run {
+        let entries = held::Entries {
+            given: prepared.overrides.clone(),
+            policy,
+            workspace: PathBuf::from(&workspace),
+            permissions: Arc::clone(&permissions),
+        };
+        let run = held::wired(run, asks, &approve, entries, &installed, &headless);
+        session.hold_to(run).map_err(|error| {
+            Fail::new(
+                error.to_string(),
+                "check that the session directory is writable and has free space",
+            )
+        })?;
+    }
     // A failure leaves the cache as it was, and what it lacks unknown. The turn never
     // waits for it; a run that ends first does (see `settle_refresh`).
     let refresh = models_dev_refresh(&prepared, std::time::SystemTime::now()).map(|(url, path)| {
@@ -1160,6 +1233,20 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     })
 }
 
+/// Have the provider ready before anything is recorded of a run that nobody will see fail:
+/// its key can be missing, or behind a keychain that its owner has to unlock.
+async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<(), Fail> {
+    let statuses = installed
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .statuses
+        .clone();
+    let _waits = Waits::say(statuses);
+    let prepared = provider.prepare().await;
+    // As a run whose first turn fails by it exits.
+    prepared.map_err(|error| Fail::read(error.message(), "servo doctor checks the key").exiting(1))
+}
+
 /// Re-reads config and plugin registrations for one live session.
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
@@ -1176,7 +1263,7 @@ pub(crate) struct CliRefresher {
     /// What the run was started with, which a reload keeps: whether a person is
     /// asked, and the flag that outranks the config.
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     /// Read by the children this run starts.
     pub(crate) headless: HeadlessPolicy,
     pub(crate) permissions: SharedPermissions,
@@ -1229,7 +1316,10 @@ impl SessionRefresher for CliRefresher {
             handle,
             existing: settings.dispatcher.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: *self
+                .approve
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
             headless: &self.headless,
             permissions: &self.permissions,
             read_only: self.read_only,
@@ -1240,13 +1330,14 @@ impl SessionRefresher for CliRefresher {
         let headless = Arc::clone(&self.headless);
         let sandbox = Arc::clone(&self.sandbox);
         let refreshed_sandbox = prepared.config.sandbox.clone();
-        let update_headless = self.role.is_top();
+        let own = self.permissions.own;
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
         let prices = prepared.config.price_table();
+        let statuses = refreshed.statuses.clone();
         let on_commit = Box::new(move || {
             *installed
                 .lock()
@@ -1257,7 +1348,8 @@ impl SessionRefresher for CliRefresher {
             // An agent is judged by this from its next request on.
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);
-            if update_headless {
+            if own {
+                tree.watch_statuses(statuses);
                 *headless
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = shared_approval;
