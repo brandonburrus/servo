@@ -559,7 +559,10 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if screen.reclaim() {
-            terminal.clear().map_err(terminal_error)?;
+            // Not `clear`, which asks the terminal where the cursor is: the keyboard's
+            // reader can take the answer, and two seconds without one end the surface.
+            let size = terminal.size().map_err(terminal_error)?;
+            terminal.resize(size.into()).map_err(terminal_error)?;
         }
         let mut settled = view::Settled::default();
         // A frame in an untraced run is not timed at all: two clock reads and a
