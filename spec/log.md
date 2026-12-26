@@ -4,6 +4,8 @@
 
 - Alternate providers (`F9`) are delivered. One session goes through all five APIs in a test, and every request comes out of
   its log again byte for byte ([provider APIs](tech/provider-apis.md#testing), `S25`).
+- Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
+  such as the `/model` picker, cover the need. `M11` no longer requires it.
 - [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
   with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
   Added while building it: a report names its sessions and messages and splits each cost by part,
@@ -433,7 +435,7 @@
   fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
   `--on-ask wait` needs `--detach`.
 - Five terminal features have a design the owner approved; nothing is built.
-  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
   a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)

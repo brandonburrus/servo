@@ -53,8 +53,8 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   necessarily planned for the next milestone.
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
-  `S345` (folded into `S331`); `F63`, `F96`, `F99`, `S174`,
-  `S315` to `S317`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
+  `S345` (folded into `S331`); `F63`, `F94`, `F96`, `F99`, `S174`,
+  `S301`, `S302`, `S315` to `S317`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
   `F54` and `S464`); `F69` (folded into `F66`); and `F30`, `F70`, `S83`, `S190`, `S191`, and `S249` to `S251` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
@@ -88,7 +88,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M8 | Permissions | delivered | none |
 | M9 | Detached sessions | open | none |
 | M10 | Agent visibility | open | `F125` |
-| M11 | Providers | open | `F94` |
+| M11 | Providers | open | none |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
@@ -109,7 +109,6 @@ Every open feature, by priority, with deferred ones last:
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
-| [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `F87`, `F92` |
 | [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M11 |  |
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
@@ -178,7 +177,7 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [29](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [19](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [6](roadmap/open/e03-tui.md) | [22](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [5](roadmap/open/e03-tui.md) | [22](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [16](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
