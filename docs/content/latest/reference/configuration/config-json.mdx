@@ -1587,7 +1587,7 @@ Servo creates git worktrees, and whether new sessions get one automatically.
 | `snapshots` | integer | `100` | How many turns of a session keep [a record of their files](/reference/built-in-plugins/worktree/#the-files-of-each-turn), for a fork that starts there. `0` turns the records off. User-only. |
 
 Any other key is an error. The host-owned `worktree.hook_timeout_s` applies; the plugin's
-own default is `15`. With `worktree.disabled: true`,
+own default is `25`. With `worktree.disabled: true`,
 `servo run --worktree` is refused naming the plugin and `worktree.auto` has no
 effect. A project `.servo.json` may set the entry, apart from `snapshots`, only when the
 project root is trusted.
