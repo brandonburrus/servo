@@ -170,15 +170,16 @@ tasks:
     desc: Run only the end-to-end suite
     cmds:
       # The suite drives real binaries, and selecting one package does not build
-      # another package's binary. `servo-fixture` is the test-only binary the
-      # hosted-command scenarios and TUI fixture tests invoke; no published
-      # crate links the fixture plugin. `mcp_fixture` is the MCP plugin's stdio
-      # test server, an example of that crate rather than a binary of this one,
-      # which the MCP scenarios configure as a real server.
+      # another package's binary. `servo` is built on its own, with the features it
+      # is published with.
       - cargo build -p servo-agent --bin servo --locked
-      - cargo build -p servo-agent-e2e --bin servo-fixture --locked
-      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
-      - cargo nextest run -p servo-agent-e2e --no-tests=pass --locked {{.CLI_ARGS}}
+      # The rest is one build, because each selection turns on features of its own
+      # and compiles the workspace again. It includes `servo-fixture`, the test-only
+      # binary that the hosted-command scenarios and TUI fixture tests invoke and no
+      # published crate links, and `mcp_fixture`, an example of the MCP plugin that
+      # the MCP scenarios configure as a real server. The `e2e` profile leaves out
+      # the MCP plugin's own tests.
+      - cargo nextest run -p servo-agent-e2e -p servo-agent-plugin-mcp --profile e2e --no-tests=pass --locked {{.CLI_ARGS}}
 
   coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation

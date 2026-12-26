@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
+  `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
 - The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
   and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
   (part of `S568`).
