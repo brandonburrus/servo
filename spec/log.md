@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Added hooks that give the model text or keep a turn going (`F182`), which the `hooks` plugin lacks and packages for other agents rely
+  on, and plugin packages (`F183`): the owner chose to support both the Agent Plugins standard and Claude Code's format. Both need a design.
 - The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
   record, and one [`NameSource`](tech/plugin-system.md#other-contribution-traits) for `@agent` and `#123`, which replaces the planned
   `ReferenceSource` of `F95`. A mock of the prompt field is still to be reviewed.

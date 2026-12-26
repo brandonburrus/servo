@@ -153,6 +153,8 @@ Every open feature, by priority, with deferred ones last:
 | [F82](roadmap/open/e11-sdk.md) | Python SDK | P3 | M19 | `F81`, `F53`, `F80` |
 | [F83](roadmap/open/e11-sdk.md) | TypeScript SDK | P3 | M19 | `F82` |
 | [F85](roadmap/open/e05-plugins.md) | External plugin session operations | P3 | M19 | `F53` |
+| [F182](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
+| [F183](roadmap/open/e05-plugins.md) | Plugin packages (proposed) | P3 | M19 | `F49`, `F50`, `F182` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58`, `F95` |
@@ -183,7 +185,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [7](roadmap/open/e03-tui.md) | [20](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

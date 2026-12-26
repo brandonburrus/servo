@@ -20,6 +20,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S243** — Use `hook.call` to invoke a registered hook; validate its outcome and reject mutations not allowed at that point.
   - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
   - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
+- [ ] **F182 — Hooks that steer the model** (M19) (P3) (after `F51`)
+  - [ ] **S839** — Let a configured handler for `session_start`, `user_message`, and `tool_after` return text for the model to read before its next request. The text is bounded and redacted, says which hook wrote it, and is in the log, so a resume sends the same conversation. A handler that fails adds nothing, and a blocked prompt drops the text with it (contract open).
+  - [ ] **S840** — Fire an event when the model has finished its answer and the turn is about to end, where a handler can have it keep working and say why. The event says whether a hook already did so in this turn, and a limit bounds how often one can. It does not fire for a turn that was interrupted, failed, or was stopped, and an interrupt always wins (contract open).
+  - [ ] **S841** — Give `tool_after` the call's `tool_input`, as `tool_before` has it, so that a handler knows which command its output came from.
+- [ ] **F183 — Plugin packages (proposed)** (M19) (P3) (after `F49`, `F50`, `F182`)
+  - [ ] **S842** — Design how Servo installs and loads a plugin package in the [Agent Plugins](https://agent-plugins.org/specification) format and in Claude Code's: its skills, MCP servers, and hooks first, how each part is trusted, where packages come from, and how the owner is told of a part that Servo does not run.
 - [ ] **F56 — Web search and fetch (proposed)** (M20) (P3) (after `F38`)
   - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
   - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
