@@ -114,6 +114,12 @@ The cap bounds how many points are kept, not how much space they take. A very
 large file that is not ignored stays on disk, once, until the point that holds
 it is dropped and the session ends.
 
+Restore points of a session that is closed can also be removed to
+[free disk space](/reference/commands/storage/#the-daily-cleanup), by default once
+the session is unused for 30 days. The history starts over when the session is
+resumed. This also happens to points that were recorded before you turned the
+plugin off.
+
 ## Cost and limits
 
 - The first snapshot of a session reads every file the checkout does not ignore,
@@ -139,7 +145,8 @@ it is dropped and the session ends.
 
 With `checkpoints.disabled: true`, `/undo` is an unknown command and no hook
 runs, so nothing is recorded. Points already recorded in a session's directory
-stay there until the session is removed.
+stay there until Servo
+[removes them to free disk space](/reference/commands/storage/).
 
 ## Settings
 

@@ -14,8 +14,8 @@ use super::files::FileStamp;
 use super::{
     Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, PermissionsConfig,
     ProjectTrustGate, PromptSetup, ResolvedModel, RuntimeSelection, SandboxSetup, SessionConfig,
-    Sources, TuiConfig, catalog_cache, env_model, model, overridden_keys, price_table,
-    read_catalog, read_layers, resolve_file_role, role_error,
+    Sources, StorageConfig, TuiConfig, catalog_cache, env_model, model, overridden_keys,
+    price_table, read_catalog, read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -291,7 +291,7 @@ impl LoadedConfig {
             plugins: settings.plugins.clone(),
             telemetry: settings.telemetry.clone(),
             logging: settings.logging.clone(),
-            session: settings.session,
+            session: settings.session.clone(),
             trust: settings.trust,
             catalog: self.catalog().clone(),
             listings,
@@ -417,6 +417,13 @@ impl LoadedConfig {
         }
     }
 
+    /// What stored sessions may take on disk, which is the person's to say and so the
+    /// same in every project.
+    #[must_use]
+    pub fn storage(&self) -> StorageConfig {
+        self.settings.session.storage.clone()
+    }
+
     /// The terminal surface settings.
     #[must_use]
     pub fn tui(&self) -> TuiConfig {
@@ -426,7 +433,7 @@ impl LoadedConfig {
     /// The settings of a session.
     #[must_use]
     pub fn session(&self) -> SessionConfig {
-        self.settings.session
+        self.settings.session.clone()
     }
 
     fn catalog(&self) -> &ModelCatalog {

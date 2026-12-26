@@ -28,6 +28,7 @@ list, see the [Servo Events](/reference/servo-events/) and
 | `dropped` | Byte count and offset of a torn log tail until a resume records it. |
 | `reaped` | Stop verdicts reached by resume until `command.reaped` records them. A child session has its own. |
 | `unsaved` | Marks a session of `servo run --no-session` and holds the id of the run's first session. Agents' sessions have it too. |
+| `storage.json` | What was [trimmed](/reference/commands/storage/) from the session, and whether you keep it. |
 | `bin/` | Command shims rebuilt at each process start. |
 | `tmp/` | Private scratch directory exported as `TMPDIR` to `bash` commands; mode `0700`. |
 
@@ -113,6 +114,10 @@ of its first session, because an agent that has ended holds no lock while the ru
 goes on. It moves each directory to `$SERVO_HOME/deleted/`, that first session's
 last, and then removes the files. After a crash, the next start finds what is left
 by the `unsaved` files and by that folder.
+
+Trimming takes a session's lock too, so it never touches one that is open. A
+session and its agents are trimmed together, and only while nobody has any of them
+open.
 
 Readers are separate from writers. `servo session ls` reads caches without a
 lock. `servo session inspect` reads committed events and blobs without a lock

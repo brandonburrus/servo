@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, resume, stop, message, wait for, fork, move, rename, and inspect sessions with servo session."
+description: "List, resume, stop, message, wait for, fork, move, rename, keep, and inspect sessions with servo session."
 order: 11
 ---
 
@@ -16,7 +16,7 @@ its own and goes on without the terminal.
 ## Synopsis
 
 ```text
-servo session [ls|resume|stop|send|wait|fork|move|rename|inspect]
+servo session [ls|resume|stop|send|wait|fork|move|rename|keep|inspect]
 ```
 
 Without a subcommand it lists sessions, newest first.
@@ -395,7 +395,7 @@ Resume with: servo session resume 01K3TA...
 `servo session fork` refuses, with exit 2, a session with no finished turn, a
 turn the session does not have (naming how many it has), a turn that has not
 finished, a session another session started, a session missing a file its log
-cites, and a session from before saved outputs were named through `$SESSION`,
+cites (unless Servo [removed it to free disk space](/reference/commands/storage/)), and a session from before saved outputs were named through `$SESSION`,
 which can be resumed but not forked.
 
 ## `servo session move <id> <dir>`
@@ -496,6 +496,21 @@ Renamed 01J8Q2... to parser rewrite.
 
 `<name>` follows the same rules as above. Outside a session it is refused with
 exit 2 (`no session is running this command`).
+
+## `servo session keep <id> [--off]`
+
+Keeps every file of a session and its agents. Neither the daily cleanup nor
+[`servo storage trim`](/reference/commands/storage/) removes anything from it:
+
+```text
+$ servo session keep 01J8
+Keeping 01J8Q2...: nothing is removed from it to free disk space.
+```
+
+`<id>` is a session id, or enough of one to name a single session. The session
+can be open. `--off` stops keeping it. The id of an agent's own session is
+refused with exit 1, and the message names the session it goes with. A command
+the model runs cannot use it.
 
 ## `servo session inspect <subject>`
 

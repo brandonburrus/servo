@@ -11,6 +11,7 @@
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   unsaved                # only in a run that is not saved: the id of its top session
+//!   storage.json           # what was trimmed from it, and whether the person keeps it
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/bash-<n>.txt   # full bash output the log truncated
 //! <home>/deleted/<ulid>/   # a session on its way out, which nothing lists
@@ -76,18 +77,20 @@ use codec::RawRecords;
 pub(crate) use codec::fuzz_torn_tail;
 #[cfg(test)]
 use codec::parse_log;
-pub(crate) use codec::raw_records;
 use codec::{
-    LogRecord, each_line, gate_log_header, gate_schema_line, last_activity, read_log,
-    read_log_for_fork, spill_file, spill_name, truncate, write_log,
+    LogRecord, each_line, gate_log_header, gate_schema_line, read_log, read_log_for_fork,
+    spill_file, spill_name, truncate, write_log,
 };
+pub(crate) use codec::{last_activity, raw_records};
 use deleting::remove_session;
+pub(crate) use deleting::remove_tree;
 use files::{
     copy_private, ensure_session_tmp, has_committed_event, is_initialized, open_bounded,
-    open_private, read_private, same_workspace, sync_dir, validate_id, verify_private_dir,
-    within_limit,
+    open_private, same_workspace, sync_dir, validate_id, verify_private_dir, within_limit,
 };
-pub(crate) use files::{create_dir_private, create_new_dir_private, ensure_private_dir};
+pub(crate) use files::{
+    create_dir_private, create_new_dir_private, ensure_private_dir, read_private,
+};
 #[cfg(test)]
 use forking::publish_fork;
 pub(crate) use locking::is_at;

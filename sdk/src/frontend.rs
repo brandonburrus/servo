@@ -25,6 +25,7 @@ use crate::manager::{
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
+use crate::storage::StorageAdmin;
 use crate::theme::{Role, Theme};
 use crate::warning::Warning;
 
@@ -516,6 +517,7 @@ pub struct FrontendHost {
     config: Option<Arc<dyn ConfigAdmin>>,
     plugins: Option<Arc<dyn PluginAdmin>>,
     worktrees: Option<Arc<dyn WorktreeAdmin>>,
+    storage: Option<Arc<dyn StorageAdmin>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -526,6 +528,7 @@ impl fmt::Debug for FrontendHost {
             .field("config", &self.config.is_some())
             .field("plugins", &self.plugins.is_some())
             .field("worktrees", &self.worktrees.is_some())
+            .field("storage", &self.storage.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -541,6 +544,7 @@ impl FrontendHost {
             config: None,
             plugins: None,
             worktrees: None,
+            storage: None,
         }
     }
 
@@ -579,6 +583,13 @@ impl FrontendHost {
         self
     }
 
+    /// Add what shows and trims the space that stored sessions take.
+    #[must_use]
+    pub fn with_storage(mut self, storage: Arc<dyn StorageAdmin>) -> Self {
+        self.storage = Some(storage);
+        self
+    }
+
     /// The session lifecycle.
     #[must_use]
     pub fn sessions(&self) -> Arc<dyn Sessions> {
@@ -613,6 +624,12 @@ impl FrontendHost {
     #[must_use]
     pub fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.worktrees.clone()
+    }
+
+    /// What shows and trims the space that stored sessions take, when this host has it.
+    #[must_use]
+    pub fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.storage.clone()
     }
 }
 
@@ -1356,6 +1373,12 @@ pub trait FrontendServices: Send + Sync {
 
     /// Worktree administration, when the surface is backed by a host that has it.
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        None
+    }
+
+    /// The space that stored sessions take, when the surface is backed by a host that
+    /// can say and trim it.
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         None
     }
 

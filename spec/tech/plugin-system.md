@@ -73,6 +73,7 @@ pub struct Manifest {
     pub priority: PluginPriority,      // default 0; lower runs first for prompts and commands
     pub hook_timeout_s: Option<u64>,   // this plugin's hook timeout when the host default is too short
     pub narrow: Cow<'static, [NarrowRule]>, // keys a project layer may only keep or tighten
+    pub extras: Vec<Extra>,            // files of a session that the host may remove (storage.md)
 }
 
 pub struct NarrowRule {
@@ -637,7 +638,7 @@ pub struct FrontendStart {
 ## Session API
 
 A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
-`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, and `WorktreeAdmin` are each
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, and `StorageAdmin` are each
 optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
 slash command the same set, so a consumer depends on no capability it does not
 use.
@@ -776,6 +777,24 @@ pub trait WorktreeAdmin: Send + Sync + 'static {
     /// Remove a worktree Servo created. `force` deletes uncommitted work, and is
     /// passed only once a person has confirmed losing it.
     async fn remove_worktree(&self, path: &Path, force: bool) -> Result<WorktreeRemoved>;
+}
+
+#[async_trait]
+pub trait StorageAdmin: Send + Sync + 'static {      // storage.md
+    /// The total and the limit, what the total is made of, the ten largest sessions, and
+    /// what the next cleanup removes in a sentence.
+    async fn storage(&self) -> Result<StorageReport>;
+    /// Trim what `request` names; its default is what the host does by itself. With
+    /// `preview` nothing is removed, and a person sees that answer first.
+    async fn trim(&self, request: TrimRequest) -> Result<TrimReport>;
+    /// Keep a session and its agents from being trimmed, or stop; whether that changed anything.
+    async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool>;
+}
+pub struct TrimRequest {
+    pub kinds: Vec<String>,                // empty: what the settings list
+    pub older_than_days: Option<u64>,      // whatever the settings say about age and size
+    pub session: Option<SessionId>,        // this one and its agents, however recent
+    pub preview: bool,
 }
 
 pub struct SettingEdit {
@@ -1103,7 +1122,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 |---|---|---|
 | `core` (not disableable) | servo-agent-core | `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` providers, `LocalExecutorFactory` (`none` executor), `core.base` + `core.index` prompt, identity context view, `ask-user` command (owner-only; absent from headless and child sessions) |
 | `tui` | servo-agent-tui | `tui` frontend (owner-capable, with the model question box), the slash commands that act on it (`/new`, `/resume`, `/copy`, `/theme`, `/keybinds`, `/changelog`, `/help`, `/quit`), built-in `background-jobs` prompt adornment |
-| `commands` | servo-agent-plugin-commands | The slash commands that act on a session (`/fork`, `/rename`, `/model`, `/effort`, `/system-prompt`, `/inspect`, `/plugin`, `/permissions`, `/sandbox`, `/config`, `/reload`), so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
+| `commands` | servo-agent-plugin-commands | The slash commands that act on a session (`/fork`, `/rename`, `/sessions keep`, `/storage`, `/model`, `/effort`, `/system-prompt`, `/inspect`, `/plugin`, `/permissions`, `/sandbox`, `/config`, `/reload`), so a [session host](detached-sessions.md#slash-commands-move) can run them for any surface |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `/jobs`, `SessionStart`/`SessionEnd` bookkeeping, per-job metadata under `plugins/jobs/`; core owns the supervised process, guard, and log |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks, `keychain` live status |
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
@@ -1259,7 +1278,7 @@ context unpin <id>...                   withdraw a pin
 
   `ToolAfter` does not run for a call that was interrupted, vetoed, or that the shell could not run, so what an interrupted call changed is recorded as an `outside` row by the next `ToolBefore`, or by `/undo` itself when there is no row yet to pick. A call whose command failed with a nonzero exit did run, so it is snapshotted like any other.
 
-- **`/undo`.** Refused while a turn runs (a zero-timeout `wait_idle`, as `/fork` does), when any session checkpoint hook has been switched off (`SessionHandle::hooks_active`, which answers `false` when any hook is off: the note that tells the model what an undo moved rides on a hook, and a disabled hook may mean no new restore points are being recorded, so it says the plugin is off, that nothing was changed, and that a `/resume` or a new session turns it back on), when the handle has no session directory, outside a checkout (`Checkpoints are off: <root> is not a git checkout`, decided from the `.git` entry before anything is opened), and when there is nothing to undo yet (`Nothing to undo yet`, said without creating a repository). With a baseline but no row yet, as after a first call that was interrupted, it records what differs from the baseline as an `outside` row first, so that can be picked. Otherwise it offers a `pick` of the kept rows, newest first:
+- **`/undo`.** Refused while a turn runs (a zero-timeout `wait_idle`, as `/fork` does), when any session checkpoint hook has been switched off (`SessionHandle::hooks_active`, which answers `false` when any hook is off: the note that tells the model what an undo moved rides on a hook, and a disabled hook may mean no new restore points are being recorded, so it says the plugin is off, that nothing was changed, and that a `/resume` or a new session turns it back on), when the handle has no session directory, outside a checkout (`Checkpoints are off: <root> is not a git checkout`, decided from the `.git` entry before anything is opened), and when there is nothing to undo yet (`Nothing to undo yet`, said without creating a repository). When [storage](storage.md) removed the repository, that answer and the title of the list say that older restore points are gone; the plugin sees it by the `checkout` file beside no repository, and marks a history begun after it with `history-removed`. With a baseline but no row yet, as after a first call that was interrupted, it records what differs from the baseline as an `outside` row first, so that can be picked. Otherwise it offers a `pick` of the kept rows, newest first:
 
   | Part | Shows |
   |---|---|
