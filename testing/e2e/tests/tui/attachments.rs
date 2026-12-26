@@ -600,13 +600,15 @@ fn a_path_pasted_into_an_answer_is_the_answer() {
     desk.writes("elsewhere/shot.png", &png("shot"));
     let mut surface = desk.open();
     surface.type_at("ask me\r");
-    surface.wait_for("Which picture?");
+    // The question is in the command's row too, before its box is up.
+    surface.wait_for("Type an answer.");
     surface.settle(Duration::from_millis(700));
     let shot = desk.path("elsewhere/shot.png");
     paste(&mut surface, &shot);
     surface.wait_for("shot.png");
     surface.press_until_gone(ENTER, "Which picture?\u{20}");
     surface.wait_for("Noted.");
+    finished(&mut surface);
     let requests = desk.mock.requests();
     let (role, text) = last_message(&requests[1]);
     assert_eq!(role, "tool");

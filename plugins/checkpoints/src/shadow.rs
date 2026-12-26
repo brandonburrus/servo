@@ -263,9 +263,8 @@ const HEAD_REF: &str = "refs/servo/head";
 /// The refs holding one row each, named by sequence number.
 const ROWS_REF: &str = "refs/servo/checkpoints";
 
-/// The marker `prune_if_due` looks for: rows were dropped, and what only they
-/// held can go.
-pub(crate) const PRUNE_DUE: &str = "prune-due";
+/// The marker that rows were dropped, so what only they held can go.
+const PRUNE_DUE: &str = "prune-due";
 
 /// The file in the shadow that holds the number of the last row recorded before
 /// the owner's latest message. It is in the repository so that a history that
@@ -535,6 +534,10 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
 mod compared;
 
 pub(crate) use compared::{Compared, Since};
+
+mod compact;
+
+pub(crate) use compact::compacting_is_due;
 
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]
@@ -886,7 +889,9 @@ impl Shadow {
         let _guard = self.guard();
         let git_dir = self.plugin_dir.join("repo");
         let before = space(&git_dir);
-        let mut freed = 0;
+        // What the store can give without losing a restore point goes first.
+        self.compact()?;
+        let mut freed = before.saturating_sub(space(&git_dir));
         // What a row alone holds is only known once it is gone. Doubling the number keeps
         // the walks of the repository few, whatever the rows hold.
         let mut count = 1;
@@ -923,7 +928,7 @@ impl Shadow {
             }
             self.update_refs(&commands)?;
             let _ = fs::write(self.plugin_dir.join(PRUNE_DUE), b"");
-            self.prune_locked()?;
+            self.compact()?;
             freed = before.saturating_sub(space(&git_dir));
             count *= 2;
         }
@@ -1564,29 +1569,6 @@ impl Shadow {
             return Ok(false);
         };
         Ok(held.trim() == change.new_oid)
-    }
-
-    /// Delete the objects dropped rows alone held, if a drop left a marker.
-    /// Whether it ran.
-    ///
-    /// Objects outlive their row's ref until this runs. One that a snapshot has
-    /// written but not yet pointed a ref at looks unreachable to a prune, so it
-    /// takes the same lock as every other call; a second process sharing one
-    /// shadow would not be held back by it.
-    pub(crate) fn prune_if_due(&self) -> Result<bool, Refusal> {
-        let _guard = self.guard();
-        self.prune_locked()
-    }
-
-    /// [`prune_if_due`](Self::prune_if_due) for a caller that holds the lock.
-    fn prune_locked(&self) -> Result<bool, Refusal> {
-        let marker = self.plugin_dir.join(PRUNE_DUE);
-        if !marker.exists() {
-            return Ok(false);
-        }
-        self.repo.run(&["prune", "--expire=now"])?;
-        fs::remove_file(&marker).map_err(|error| io_refusal("remove", &marker, &error))?;
-        Ok(true)
     }
 }
 
