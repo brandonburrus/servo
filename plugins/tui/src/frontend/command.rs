@@ -168,7 +168,16 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
-        if commands::SESSIONS.contains(&&*name) && args.is_empty() && self.show_sessions() {
+        let searched = match args.trim().split_once(char::is_whitespace) {
+            Some(("search", text)) => Some(text.trim()),
+            None if args.trim() == "search" => Some(""),
+            _ => None,
+        };
+        let lists = args.is_empty() || searched.is_some();
+        if commands::SESSIONS.contains(&&*name) && lists && self.show_sessions() {
+            if let (Some(text), Some(screen)) = (searched, &mut self.shared.app().sessions) {
+                screen.search_for(text);
+            }
             // What was sent behind it was meant for the session that is picked, and it cannot
             // go to the one that is still here.
             let mut app = self.shared.app();

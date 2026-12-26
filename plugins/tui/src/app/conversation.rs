@@ -52,6 +52,8 @@ pub(crate) struct Conversation {
     pub(crate) replaying: bool,
     /// The `seq` of the first event loaded, when the log has older ones.
     pub(crate) older: Option<u64>,
+    /// Which block is of which event.
+    pub(super) said: super::aim::Said,
     /// Events that go on with something an older page has the start of, oldest first.
     pub(super) unplaced: Vec<Event>,
     pub(crate) startup_warnings: std::ops::Range<usize>,
@@ -201,6 +203,7 @@ impl Conversation {
             questions: VecDeque::new(),
             replaying: false,
             older: None,
+            said: super::aim::Said::default(),
             unplaced: Vec::new(),
             startup_warnings: 0..0,
             turn: None,
@@ -773,7 +776,8 @@ impl Conversation {
         }
     }
 
-    pub(crate) fn event(&mut self, mut event: Event) -> bool {
+    /// Add what `event` says to the blocks, and say whether that changed what is drawn.
+    pub(super) fn folds(&mut self, mut event: Event) -> bool {
         if self.older.is_some() && self.began_before(&event.payload) {
             self.unplaced.push(event);
             return false;
@@ -2106,6 +2110,7 @@ impl Conversation {
         }
         self.command = shifted(self.command, at);
         self.compacting.shift(at);
+        self.said.shift(at);
         self.own.shift(at);
         self.agents.values_mut().for_each(|agent| agent.shift(at));
         if self.turn_start > at {

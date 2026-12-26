@@ -878,3 +878,27 @@ fn a_row_marks_what_holds_an_agent() {
         "read-only (not enforced)"
     );
 }
+
+/// A search found what an agent said, so its conversation opens there.
+#[tokio::test(start_paused = true)]
+async fn the_screen_opens_at_what_an_agent_said() {
+    let tree = talking();
+    let agent = tree.get("1");
+    agent.info.lock().unwrap().session_id = Some(SessionId::new("of agent 1"));
+    for at in 4..60 {
+        agent.commit(replied(at, &format!("Finding number {at}.")));
+    }
+    let words = || Words::parse("reading");
+    let mut surface = Surface::over(&tree).await;
+    let screen = Screen::at(&surface.app, SessionId::new("of agent 1"), 3, words());
+    surface.app.agents = Some(screen);
+    surface.watch = Watch::default();
+    let frame = surface.until("I am reading it now.").await;
+    assert!(!frame.contains("Finding number 59."), "{frame}");
+    assert_eq!(surface.screen().mode(), Mode::Open);
+
+    let screen = Screen::at(&surface.app, SessionId::new("unknown"), 3, words());
+    surface.app.agents = Some(screen);
+    surface.watch = Watch::default();
+    surface.until("is not listed any more").await;
+}

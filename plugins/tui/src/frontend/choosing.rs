@@ -34,8 +34,14 @@ impl Attended<'_> {
     /// Do what a key of the screen asked for.
     pub(super) fn ask_of_a_session(&mut self, ask: Ask) {
         self.dirty = true;
-        let Ask::Open(chosen) = ask else {
-            return self.choosing.ask(ask, &self.shared);
+        let chosen = match ask {
+            Ask::Open(chosen) => chosen,
+            Ask::Go(place) => {
+                let mut app = self.shared.app();
+                app.sessions = None;
+                return place.go(&mut app);
+            }
+            ask => return self.choosing.ask(ask, &self.shared),
         };
         if self.running.is_some() {
             let mut app = self.shared.app();
@@ -69,6 +75,14 @@ impl Attended<'_> {
         self.shared.drafts().keep(&self.session.id(), kept);
     }
 
+    /// Go to what a search found in the session that is on screen now, when that is why it
+    /// was opened.
+    pub(super) fn go_to_place(&mut self) {
+        if let Some(place) = self.shared.places().take(&self.session.id()) {
+            place.go(&mut self.shared.app());
+        }
+    }
+
     /// Give the session that is on screen now what was written in it before, ahead of what
     /// has been written since.
     pub(super) fn bring_draft(&mut self) {
@@ -89,6 +103,7 @@ impl Attended<'_> {
 /// Open the session that was picked. One that cannot be opened is no reason to leave the
 /// list, so why is said there.
 async fn go_to(shared: &Arc<Shared>, chosen: Chosen) {
+    shared.places().set(&chosen.id, chosen.place);
     let settled = match &chosen.dir {
         Some(dir) => shared.settle_in(dir).await,
         None => Ok(()),
@@ -101,6 +116,7 @@ async fn go_to(shared: &Arc<Shared>, chosen: Chosen) {
         Err(error) => Err(error),
     };
     if let Err(error) = opened {
+        shared.places().set(&chosen.id, None);
         let app: &mut App = &mut shared.app();
         if let Some(screen) = &mut app.sessions {
             screen.not_opened();

@@ -967,8 +967,9 @@ impl SlashCommand for Copy {
 /// where a host has no list of what runs.
 struct GoTo;
 
-/// The words of `/sessions` that act on the session on screen, and what each does.
-const KEEP: [(&str, &str); 2] = [
+/// The words of `/sessions` that are no title, and what each does.
+const WORDS: [(&str, &str); 3] = [
+    ("search", "Search what was said in every session"),
     ("keep", "Keep this session's files from being trimmed"),
     ("keep off", "Stop keeping this session's files"),
 ];
@@ -1027,7 +1028,7 @@ impl SlashCommand for GoTo {
         };
         let keep = Some(args.trim_start())
             .filter(|typed| !typed.is_empty())
-            .and_then(|typed| KEEP.iter().find(|(words, _)| words.starts_with(typed)))
+            .and_then(|typed| WORDS.iter().find(|(words, _)| words.starts_with(typed)))
             .map(|(words, does)| Completion::new(*words, *does));
         keep.into_iter()
             .chain(
@@ -1042,7 +1043,7 @@ impl SlashCommand for GoTo {
     }
 
     fn usage(&self) -> &str {
-        "[title | id | keep]"
+        "[title | search | keep]"
     }
 
     fn details(&self) -> &str {
@@ -1056,7 +1057,13 @@ impl SlashCommand for GoTo {
 
     fn subcommands(&self) -> Vec<CommandDoc> {
         vec![
-            CommandDoc::new("keep", KEEP[0].1)
+            CommandDoc::new("search", WORDS[0].1)
+                .with_usage("<text>")
+                .with_details(
+                    "Looks through titles, what you typed, replies, and commands. Every word \
+                     has to be in one message, and quotes keep words together.",
+                ),
+            CommandDoc::new("keep", WORDS[1].1)
                 .with_usage("[off]")
                 .with_details(
                     "The daily cleanup and `/storage trim` leave its files alone. With `off`, \
@@ -1074,6 +1081,11 @@ impl SlashCommand for GoTo {
         let line = args.trim();
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
+            ["search", ..] => {
+                return Err(Error::Invalid(
+                    "there is no list of sessions to search here".to_owned(),
+                ));
+            }
             ["keep"] => return keep(services, &session.id(), true).await,
             ["keep", "off"] => return keep(services, &session.id(), false).await,
             _ => {}

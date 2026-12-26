@@ -23,8 +23,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
-    AgentInfo, AgentSent, AgentState, CommandLevel, Error, Event, EventPayload, Result, StreamItem,
-    TranscriptVerbosity, read_only_mark,
+    AgentInfo, AgentSent, AgentState, CommandLevel, Error, Event, EventPayload, Result, SessionId,
+    StreamItem, TranscriptVerbosity, read_only_mark,
 };
 
 use crate::app::vim::Field;
@@ -38,6 +38,7 @@ use crate::pager::{columns_for, joined};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
 use crate::view::{self, Settled};
+use crate::words::Words;
 
 pub(crate) use watch::{Told, Watch, due};
 
@@ -108,6 +109,8 @@ pub(crate) struct Screen {
     agents: Option<Vec<AgentInfo>>,
     window: Cell<list::Window>,
     opened: Option<Opened>,
+    /// What to show as soon as the agents are known: a place in what one of them said.
+    wants: Option<(SessionId, u64, Words)>,
     /// The agent the screen asks whether to stop.
     stopping: Option<String>,
     notice: Option<Notice>,
@@ -136,6 +139,7 @@ impl Screen {
             agents: None,
             window: Cell::default(),
             opened: None,
+            wants: None,
             stopping: None,
             notice: None,
             now_ms: now_ms(),
@@ -145,6 +149,34 @@ impl Screen {
             room: Cell::new(1),
             commands: app.commands,
             transcript: app.transcript,
+        }
+    }
+
+    /// The screen with the agent open whose session is `session`, at its event `seq` with
+    /// `words` marked.
+    pub(crate) fn at(app: &App, session: SessionId, seq: u64, words: Words) -> Self {
+        Self {
+            wants: Some((session, seq, words)),
+            ..Self::new(app)
+        }
+    }
+
+    /// Open the agent that is wanted, now that all are known.
+    fn goes(&mut self) {
+        let Some((session, seq, words)) = self.wants.take() else {
+            return;
+        };
+        let is_it = |agent: &AgentInfo| agent.session_id.as_ref() == Some(&session);
+        let Some(at) = self.agents().iter().position(is_it) else {
+            return self.refuse("The agent that said it is not listed any more".to_owned());
+        };
+        self.window.set(list::Window {
+            picked: at,
+            ..self.window.get()
+        });
+        self.open();
+        if let Some(opened) = &mut self.opened {
+            opened.app.aim_at(seq, words);
         }
     }
 
@@ -453,6 +485,7 @@ impl Screen {
             self.say(format!("Agent {id} ended by itself"));
         }
         self.agents = Some(agents);
+        self.goes();
         true
     }
 
@@ -484,6 +517,7 @@ impl Screen {
             }
         }
         opened.app.replaying = false;
+        opened.app.nears_aim();
         // A log cut off in the middle of a turn has no more to say about it.
         if !watched && !live && opened.app.status.busy() {
             opened.app.unreported();

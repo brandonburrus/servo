@@ -13,6 +13,7 @@ use std::sync::Arc;
 use ratatui::text::Line;
 
 use super::{Anchor, BlocksRef, Rendered, Snapshot, Unit};
+use crate::words::Words;
 
 /// The rows a unit not yet laid out is numbered as: more than any unit takes, so
 /// a page key counting up from below one never stops short of it.
@@ -204,6 +205,25 @@ impl Sheet<'_> {
             },
             0,
         ))
+    }
+
+    /// Where a view starts that has the first row of the block `block` with one of `words`
+    /// about `rows` below its top.
+    pub(super) fn around(&mut self, block: usize, words: &Words, rows: usize) -> Pos {
+        let Some(unit) = self.resolve(Anchor { block, row: 0 }) else {
+            return self.end();
+        };
+        let has_one = |line: &Line<'_>| {
+            let text: String = line.spans.iter().map(|span| &*span.content).collect();
+            !words.places(&text).is_empty()
+        };
+        // Words that a line break parts are in no row.
+        let row = self.shown(unit.unit).iter().position(has_one);
+        let at = Pos {
+            row: row.unwrap_or(unit.row),
+            ..unit
+        };
+        self.back(at, rows)
     }
 
     /// The anchor naming the row at `at`, unless it is the trailing blank one.

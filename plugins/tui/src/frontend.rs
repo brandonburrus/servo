@@ -301,6 +301,7 @@ async fn attend(
     // session is closed and its id printed rather than returned as a session
     // that never began, which would drop the only pointer to what the run kept.
     attended.bring_draft();
+    attended.go_to_place();
     let failure = attended.run().await.err();
     attended.leave(failure).await
 }

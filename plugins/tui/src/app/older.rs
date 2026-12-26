@@ -104,6 +104,7 @@ impl Conversation {
             self.asked.entry(id).or_insert(asked);
         }
         self.blocks.put_in_front(before.blocks.split_off(0));
+        self.said.put_in_front(before.said, start);
         self.join_agents(before.agents, start);
         // A group that began in the page goes by where it begins now.
         let all = self.blocks.all();
@@ -179,7 +180,7 @@ pub(crate) enum Above {
     Nothing,
     /// Older messages, which come as the person scrolls up to them.
     Older,
-    /// Older messages, up to the first of which the person asked to go.
+    /// Older messages, up to one of which the person asked to go.
     ToFirst,
     /// Older messages that could not be loaded when they were asked for.
     Failed,
@@ -288,7 +289,7 @@ impl App {
         match &self.reading {
             _ if self.older.is_none() => Above::Nothing,
             reading if reading.failed => Above::Failed,
-            reading if reading.to_first => Above::ToFirst,
+            reading if reading.to_first || self.aims_older() => Above::ToFirst,
             _ => Above::Older,
         }
     }
@@ -307,7 +308,7 @@ impl App {
         if asked.is_some() || failed {
             return None;
         }
-        match (to_first, near) {
+        match (to_first || self.aims_older(), near) {
             (true, _) => Some((before, LONG_PAGE)),
             (false, true) => Some((before, PAGE)),
             (false, false) => None,
@@ -327,7 +328,10 @@ impl App {
         self.reading.asked = None;
         // One with nothing in it, although there is more, would be asked for forever.
         match page.filter(|page| !page.events.is_empty() || !page.more) {
-            Some(page) => self.put_in_front(page),
+            Some(page) => {
+                self.put_in_front(page);
+                self.nears_aim();
+            }
             None => self.reading.failed = true,
         }
     }
@@ -341,6 +345,7 @@ impl App {
     /// Going `up` tries once more to load what did not come. Says whether it does.
     pub(super) fn scrolls(&mut self, up: bool) -> bool {
         self.reading.to_first = false;
+        self.gives_up_aim();
         up && std::mem::take(&mut self.reading.failed)
     }
 
@@ -351,6 +356,7 @@ impl App {
 
     /// Show the first message, once it is loaded.
     pub(super) fn go_to_first(&mut self) {
+        self.gives_up_aim();
         self.follow = false;
         self.scroll = 0;
         self.reading.failed = false;
@@ -359,7 +365,7 @@ impl App {
 
     /// Put `page`, which ends right before what is loaded, in front of it, and leave the
     /// screen as it is.
-    fn put_in_front(&mut self, page: HistoryPage) {
+    pub(super) fn put_in_front(&mut self, page: HistoryPage) {
         let seam = self.blocks.start();
         self.conversation.join(page);
         if self.reading.closed {

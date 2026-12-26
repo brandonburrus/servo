@@ -55,5 +55,6 @@ mod surface;
 mod terminal;
 mod trace;
 mod view;
+mod words;
 
 pub use plugin::plugin;

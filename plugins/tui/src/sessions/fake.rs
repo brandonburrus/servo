@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ForkOpts, Forked, HistoryPage,
-    Input, ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
-    SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionStatus, Sessions, StoredList,
-    Warning,
+    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ForkOpts, Forked, FoundKind,
+    FoundLine, FoundSession, HistoryPage, Input, ListFilter, Listing, Opened, Preview, Result,
+    ResumeOpts, RunningSession, RunningState, SearchItem, SearchStream, SessionHandle, SessionId,
+    SessionLibrary, SessionMeta, SessionQuery, SessionStatus, Sessions, StoredList, Warning,
 };
 
 use crate::agents::fake::FakeTree;
@@ -23,6 +23,8 @@ pub(crate) struct FakeLibrary {
     /// The ones that run and can be looked at, and the logs of the ones that do not.
     pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
+    /// What each search finds in turn, and the log around it.
+    pub(crate) finds: Mutex<Vec<FoundSession>>,
     pub(crate) did: Mutex<Vec<String>>,
     /// Why the next thing that is asked for is refused, when it is.
     pub(crate) refusal: Mutex<Option<String>>,
@@ -113,6 +115,22 @@ impl SessionLibrary for FakeLibrary {
         }
     }
 
+    async fn search(&self, query: SessionQuery) -> Result<SearchStream> {
+        let only = if query.project.is_some() { " here" } else { "" };
+        self.does(format!("searched {}{only}", query.text))?;
+        let found = self.finds.lock().expect("not poisoned").clone();
+        let items = found.into_iter().map(|found| Ok(SearchItem::Found(found)));
+        Ok(Box::pin(futures::stream::iter(items)))
+    }
+
+    async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage> {
+        self.does(format!("looked at {id} {seq}"))?;
+        match self.logs.lock().expect("not poisoned").get(id) {
+            Some(log) => Ok(HistoryPage::new(log.clone(), true)),
+            None => Err(Error::Invalid("the session is gone".to_owned())),
+        }
+    }
+
     async fn send(&self, id: &SessionId, input: Input) -> Result<()> {
         self.does(format!("sent {id} {}", input.text))
     }
@@ -185,4 +203,16 @@ pub(crate) fn finished(at: &str, line: &str) -> Ended {
 
 pub(crate) fn failed(at: &str, line: &str) -> Ended {
     Ended::new(at, AttentionKind::Error, line)
+}
+
+/// That `text` was found in `meta`, as its event `seq`, with `more` lines besides.
+pub(crate) fn found(
+    meta: SessionMeta,
+    seq: u64,
+    kind: FoundKind,
+    text: &str,
+    more: usize,
+) -> FoundSession {
+    let line = FoundLine::new(meta.id.clone(), seq, meta.updated_at.clone(), kind, text);
+    FoundSession::new(meta, vec![line], more)
 }

@@ -25,6 +25,11 @@ pub(crate) trait PaletteStyle {
     /// for the terminal's own background, so where no page is painted both stay
     /// the terminal's.
     fn page_style(&self) -> Style;
+
+    /// What is laid over a word that a search looked for.
+    fn match_style(&self) -> Style {
+        self.style(Role::Accent).add_modifier(Modifier::BOLD)
+    }
 }
 
 impl PaletteStyle for Palette {

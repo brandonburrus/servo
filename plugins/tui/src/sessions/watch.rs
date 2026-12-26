@@ -10,8 +10,8 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    ConfigAdmin, Error, FrontendServices, Result, RunningSession, SessionHandle, SessionId,
-    SessionLibrary, Warning, resume,
+    ConfigAdmin, Error, FrontendServices, Result, RunningSession, SearchItem, SearchStream,
+    SessionHandle, SessionId, SessionLibrary, SessionQuery, Warning, resume,
 };
 
 use super::looking::{Look, Looking};
@@ -21,6 +21,9 @@ use crate::surface::Shared;
 
 /// How often the sessions that run are read while the screen is up.
 const REFRESH: Duration = Duration::from_secs(1);
+
+/// How long after a letter the conversations are searched.
+const SETTLES: Duration = Duration::from_millis(80);
 
 /// What was asked of a session, once it is done or refused.
 pub(crate) enum Told {
@@ -61,6 +64,8 @@ pub(crate) enum News {
     Stored(Result<Stored>),
     Told(Told),
     Look(Look),
+    /// What a search came upon, or that it is over.
+    Sought(Option<Result<SearchItem>>),
 }
 
 /// What the screen is waiting for.
@@ -73,8 +78,39 @@ pub(crate) struct Watch {
     /// Whether what is stored may be other than what the screen shows.
     stale: Option<bool>,
     asked: FuturesUnordered<BoxFuture<'static, Told>>,
+    /// The search that goes on, and what it is for. It stays once it is over, so that it is
+    /// not begun again.
+    seeking: Option<Seeking>,
     /// The session in the preview.
     looking: Looking,
+}
+
+/// A search of the host. Dropping it ends it.
+struct Seeking {
+    text: String,
+    only: bool,
+    /// `None` once it is over.
+    stream: Option<SearchStream>,
+}
+
+impl Seeking {
+    fn begin(text: &str, only: bool, project: &Path, library: &Arc<dyn SessionLibrary>) -> Self {
+        let query = SessionQuery::new(text).with_project(only.then(|| project.to_path_buf()));
+        let library = Arc::clone(library);
+        let stream = async move {
+            // Most letters are followed by another one at once.
+            tokio::time::sleep(SETTLES).await;
+            match library.search(query).await {
+                Ok(stream) => stream,
+                Err(error) => futures::stream::once(async { Err(error) }).boxed(),
+            }
+        };
+        Self {
+            text: text.to_owned(),
+            only,
+            stream: Some(futures::stream::once(stream).flatten().boxed()),
+        }
+    }
 }
 
 impl Watch {
@@ -90,6 +126,7 @@ impl Watch {
             self.stored = None;
             self.listed = false;
             self.stale = None;
+            self.seeking = None;
             self.looking = Looking::default();
             return false;
         };
@@ -108,6 +145,13 @@ impl Watch {
             self.stale = Some(false);
             let (library, project) = (Arc::clone(library), screen.project().to_path_buf());
             self.stored = Some(Box::pin(async move { read(&*library, project).await }));
+        }
+        let wanted = screen.wanted();
+        let had = self.seeking.as_ref().map(|now| (&*now.text, now.only));
+        if wanted != had {
+            self.seeking =
+                wanted.map(|(text, only)| Seeking::begin(text, only, screen.project(), library));
+            screen.seeks();
         }
         self.looking.follow(screen.preview.as_deref_mut(), library)
     }
@@ -142,7 +186,7 @@ impl Watch {
                     Told::Answered { title, came }
                 })
             }
-            Ask::Open(_) => return,
+            Ask::Open(_) | Ask::Go(_) => return,
         });
     }
 
@@ -155,6 +199,12 @@ impl Watch {
             running = crate::agents::due(&mut self.running) => News::Running(running),
             stored = crate::agents::due(&mut self.stored) => News::Stored(stored),
             Some(told) = self.asked.next() => News::Told(told),
+            item = async {
+                match self.seeking.as_mut().and_then(|now| now.stream.as_mut()) {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending().await,
+                }
+            } => News::Sought(item),
             look = self.looking.next() => News::Look(look),
         }
     }
@@ -227,6 +277,12 @@ impl Watch {
                     Told::Sent {
                         id, sent: Ok(()), ..
                     } if !self.looking.runs() => {
+                        // What comes of the message is at the end.
+                        if let Some(preview) = &mut screen.preview
+                            && preview.id == *id
+                        {
+                            preview.found = None;
+                        }
                         self.looking.again(id);
                     }
                     // Its box is closed, so what it asks now is read again.
@@ -238,6 +294,15 @@ impl Watch {
                     _ => {}
                 }
                 screen.told(told);
+                true
+            }
+            News::Sought(item) => {
+                if item.is_none()
+                    && let Some(now) = &mut self.seeking
+                {
+                    now.stream = None;
+                }
+                screen.sought(item);
                 true
             }
             News::Look(look) => self.looking.heard(screen.preview.as_deref_mut(), look),

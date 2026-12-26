@@ -548,7 +548,7 @@ fn help_is_a_table_without_headers() {
     );
     assert!(
         said.lines()
-            .any(|line| line.starts_with("| `/sessions [title \\| id \\| keep]` | ")),
+            .any(|line| line.starts_with("| `/sessions [title \\| search \\| keep]` | ")),
         "the row says what the command takes: {said}"
     );
     assert!(
@@ -1009,7 +1009,7 @@ fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
     assert!(
-        said.starts_with("**`/sessions [title | id | keep]`**"),
+        said.starts_with("**`/sessions [title | search | keep]`**"),
         "{said}"
     );
     assert!(
@@ -1215,7 +1215,7 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/sessions [title | id | keep]`**"),
+        said[0].starts_with("**`/sessions [title | search | keep]`**"),
         "{:?}",
         said[0]
     );
