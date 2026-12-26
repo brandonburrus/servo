@@ -20,6 +20,11 @@ struct World {
 
 impl World {
     fn new() -> Self {
+        Self::confined(false)
+    }
+
+    /// One whose commands are said to run in a sandbox, or not.
+    fn confined(confined: bool) -> Self {
         let temp = tempfile::tempdir().expect("temp");
         let base = temp.path().canonicalize().expect("canonical");
         let cwd = base.join("proj");
@@ -30,7 +35,7 @@ impl World {
         state.set_confinement(
             Arc::new(ProcessExecutor::new(
                 "none",
-                ExecutorInfo::new(false, "none"),
+                ExecutorInfo::new(confined, "none"),
             )),
             vec![("PATH".to_owned(), path)],
         );
@@ -102,6 +107,30 @@ async fn nothing_is_kept_where_no_fork_could_have_it() {
     world.turn_ends("turn_1").await;
     recorded(&world.ctx()).await;
     assert!(!world.dir().exists());
+}
+
+/// The model can have written what a filter of the repository runs, or the setting that
+/// names it. Without a sandbox nothing of it is started when nobody asked, and what the
+/// owner set for themselves everywhere still is.
+#[tokio::test]
+async fn a_filter_of_the_repository_runs_only_in_a_sandbox() {
+    for (confined, key, knows) in [
+        (false, "filter.trap.clean", false),
+        (false, "filter.trap.process", false),
+        (false, "filters.trap", true),
+        (true, "filter.trap.clean", true),
+    ] {
+        let world = World::confined(confined);
+        repository(&world.cwd, false);
+        let ran = world.cwd.with_file_name("ran");
+        let trap = format!("touch {}; cat", ran.display());
+        crate::git::testing::run(&world.cwd, &["config", key, &trap]);
+        fs::write(world.cwd.join(".gitattributes"), "* filter=trap\n").expect("written");
+        world.turn_ends("turn_1").await;
+        recorded(&world.ctx()).await;
+        assert_eq!(world.knows("turn_1"), knows, "{confined} {key}");
+        assert_eq!(ran.exists(), confined, "{confined} {key}");
+    }
 }
 
 /// A filter of the project could never end.

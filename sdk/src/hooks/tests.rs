@@ -459,6 +459,7 @@ async fn a_plugin_starts_a_process_as_the_session_does() {
     };
     let nothing = refused(ctx.spawn(SpawnSpec::new("git", "/work")).await);
     assert!(nothing.contains("nothing to run a process in"), "{nothing}");
+    assert!(!ctx.is_sandboxed());
 
     let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     let asked = Arc::new(Asked::default());

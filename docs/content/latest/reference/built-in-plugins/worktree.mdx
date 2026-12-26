@@ -144,6 +144,9 @@ with the files it had then.
   or object from it until you make a fork.
 - It is made in the background, in the session's sandbox. The next command of the model
   waits for it, for at most 10 seconds.
+- Git runs the repository's filters for it, such as one that encrypts a file. Without a
+  sandbox, Servo records nothing when the repository's own git config names a filter. A
+  filter in your own git config, as Git LFS installs, is no obstacle.
 - Nothing is recorded outside a git checkout, before the first commit, in the middle of a
   merge or rebase, for an agent's session, or when more than 100 MiB is uncommitted.
 

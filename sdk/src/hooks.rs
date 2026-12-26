@@ -398,6 +398,15 @@ impl SessionCtx {
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
     }
 
+    /// Whether the session's commands run in a sandbox, and so what
+    /// [`spawn`](Self::spawn) starts. Not when the host has no executor to give.
+    #[must_use]
+    pub fn is_sandboxed(&self) -> bool {
+        lock(&self.state.confinement)
+            .as_ref()
+            .is_some_and(|confinement| confinement.executor.info().sandboxed)
+    }
+
     /// Start a process where the session's commands run, confined as they are.
     ///
     /// It has the environment of those commands, with what `spec` says on top. The folder

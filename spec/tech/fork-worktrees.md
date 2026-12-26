@@ -98,7 +98,9 @@ record files and one to restore them.
   contents without the repository's filters. A branch made from one would delete those files when
   merged, and could commit a decrypted file.
 - **It runs in the session's sandbox**, able to write only to that store. Git runs the repository's
-  configured filters, and one could be a script in the project that the model has changed.
+  configured filters, and one could be a script in the project that the model has changed. Where the
+  session has no sandbox, a turn is not recorded while the repository's own config, and not the owner's,
+  names a filter: nobody asked for this program to run.
 - **The store is in the plugin's own state folder**, which the sandbox lets no command write
   ([executors](executors.md#macos-containment)). So a spawn that a plugin starts itself may name one folder
   inside that plugin's state folder as writable, for that spawn only: `SpawnSpec.own_state`, which

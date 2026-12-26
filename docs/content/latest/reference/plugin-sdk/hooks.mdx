@@ -173,7 +173,9 @@ session directory, which holds the log and the host's own files.
 with their environment. `SpawnSpec::own_state` names one folder inside `plugin_dir()` that
 this process may write to, which no command of the model can ask for. The folder has to
 exist and be given by its real path. The caller ends the process, and nothing it prints is
-recorded. It is an error when the host has no executor to give.
+recorded. It is an error when the host has no executor to give. `is_sandboxed()` says
+whether those commands are confined at all: when they are not, start nothing that the
+project could have named.
 
 `redact(text)` returns `text` with what the session's redaction boundary removes
 taken out: the session's secrets, and anything its redactor recognises as one.

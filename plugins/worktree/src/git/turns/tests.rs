@@ -55,7 +55,7 @@ impl World {
     }
 
     fn ends_keeping(&self, turn: &str, most: usize) {
-        record(&self.dir, &self.repo, turn, most, &sandboxed).expect("recorded");
+        record(&self.dir, &self.repo, turn, most, true, &sandboxed).expect("recorded");
     }
 
     fn find(&self, turn: &str) -> Result<Snapshot, String> {
@@ -233,7 +233,7 @@ fn a_turn_whose_files_are_not_known_says_why() {
     assert_eq!(why("turn_2"), "more than 100 MiB was uncommitted then");
     fs::remove_file(world.repo.join("big")).expect("removed");
 
-    record(&world.dir, &world.repo, "turn_3", 100, &|_| {
+    record(&world.dir, &world.repo, "turn_3", 100, true, &|_| {
         Err("warning: hm\nfatal: no space left on device\n".to_owned())
     })
     .expect("recorded");
@@ -281,7 +281,7 @@ fn another_repository_starts_over() {
     let found = find(&world.dir, &other, "turn_1", &|_| false).expect("git answers");
     assert!(found.expect_err("elsewhere").starts_with(elsewhere));
 
-    record(&world.dir, &other, "turn_2", 100, &sandboxed).expect("recorded");
+    record(&world.dir, &other, "turn_2", 100, true, &sandboxed).expect("recorded");
     let found = |turn: &str| find(&world.dir, &other, turn, &|_| false).expect("git answers");
     assert_eq!(found("turn_1").expect_err("elsewhere"), elsewhere);
     assert!(found("turn_2").is_ok());

@@ -160,7 +160,8 @@ pub(crate) fn is_recorded(cwd: &Path) -> bool {
 }
 
 /// Record the files of the checkout `cwd` is in as those that `turn` left, and keep the
-/// files of the `most` latest turns. `dir` is the plugin's own folder of the session.
+/// files of the `most` latest turns. `dir` is the plugin's own folder of the session, and
+/// `confined` is whether `sandbox` is one.
 ///
 /// Files that cannot be recorded are no error: why not is recorded.
 ///
@@ -172,6 +173,7 @@ pub(crate) fn record(
     cwd: &Path,
     turn: &str,
     most: usize,
+    confined: bool,
     sandbox: Sandbox<'_>,
 ) -> Result<(), Refusal> {
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -188,6 +190,10 @@ pub(crate) fn record(
     }
     let store = store(dir)?;
     let files = match no_worktree_for(cwd) {
+        // Nobody asked for this, so it starts no program that a command can have named.
+        Ok(None) if !confined && has_filter(&checkout) => Files::Unknown(
+            "this repository's git config has a filter, which only runs in a sandbox".to_owned(),
+        ),
         Ok(None) => capture(&checkout, &store, sandbox)
             .unwrap_or_else(|refusal| Files::Unknown(refusal.problem)),
         Ok(Some(why)) => Files::Unknown(why),
@@ -205,6 +211,30 @@ pub(crate) fn record(
         record.write(dir)?;
     }
     Ok(())
+}
+
+/// Whether the configuration of the repository itself, and not the owner's own, names a
+/// program that git runs on files. It counts as one when git cannot say.
+fn has_filter(checkout: &Checkout) -> bool {
+    let named = Repo::at(&checkout.root).and_then(|repo| {
+        // It fails when nothing matches, so this asks for one that always does too.
+        repo.git(&[
+            "-c",
+            "servo.asked=true",
+            "config",
+            "--show-scope",
+            "--name-only",
+            "-z",
+            "--get-regexp",
+            r"^(filter\..*|servo\.asked)$",
+        ])
+    });
+    named.map_or(true, |named| {
+        let mut fields = named.split_terminator('\0');
+        std::iter::from_fn(|| Some((fields.next()?, fields.next()?))).any(|(scope, name)| {
+            name.starts_with("filter.") && matches!(scope, "local" | "worktree")
+        })
+    })
 }
 
 /// Commit the files of `checkout` as they are to the objects in `store`.
