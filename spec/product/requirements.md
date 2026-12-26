@@ -28,7 +28,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - Output larger than the inline limit is shortened for the model, with the output saved up to a configurable cap and its location given; output past the cap is counted but not saved.
   - Several commands requested in one model reply run in the order given.
   - A malformed command request from the model is returned to the model as an error; the session continues.
-  - Works with any OpenAI-compatible Chat Completions endpoint configured by base URL, model name, and API key variable.
+  - Works with any OpenAI-compatible Chat Completions endpoint, the Anthropic Messages API, the OpenAI Responses API, and Google's Interactions and Generate Content APIs, configured by base URL, model name, and API key variable.
   - The reply streams as the endpoint sends it — drawn as the text arrives, not held until the turn
     ends — and `--no-stream` asks for the whole body instead, which draws it once when the turn ends.
   - Transient endpoint failures (rate limits, server errors, network drops) are retried with increasing delay before failing.

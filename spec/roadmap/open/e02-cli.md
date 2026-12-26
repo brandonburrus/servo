@@ -18,6 +18,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
   - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
   - [ ] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
+  - [ ] **S798** — Give each built-in provider a preferred API, `messages` for Anthropic, and a default prompt caching strategy, chosen automatically and replaced by what the config says ([open questions](../../tech/provider-setup.md#defaults-by-provider)).
   - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
   - [ ] **S361** — List providers and add, remove, and test one with `/provider`, applying a change to the open session at once.
   - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.

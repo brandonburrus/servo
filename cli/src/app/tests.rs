@@ -1050,9 +1050,9 @@ fn a_model_switch_resolves_against_the_environment_startup_read() {
 #[test]
 fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
     let (_dir, mut prepared) = configured(&[]);
-    prepared.config.endpoint.api = "messages".to_owned();
+    prepared.config.endpoint.api = "house".to_owned();
     let fail = prepared.provider().err().expect("no encoder for it");
-    assert_eq!(fail.to_string(), "this build has no provider for messages");
+    assert_eq!(fail.to_string(), "this build has no provider for house");
     assert!(
         fail.message()
             .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),

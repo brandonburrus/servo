@@ -503,7 +503,7 @@
     },
     "core": {
       "additionalProperties": false,
-      "description": "The agent loop, the built-in provider and executor, and the system prompt",
+      "description": "The agent loop, the built-in providers and executor, and the system prompt",
       "properties": {
         "disabled": {
           "default": false,
@@ -1070,7 +1070,7 @@
             "description": "The cache mode and rates of this endpoint.",
             "properties": {
               "mode": {
-                "description": "How the endpoint's prompt cache is fed. Default: `prefix`.",
+                "description": "How the endpoint's prompt cache is fed. Default: `markers` for the `messages` API, else `prefix`.",
                 "enum": [
                   "prefix",
                   "markers",
@@ -1082,6 +1082,10 @@
                 "description": "USD per million tokens read from the cache.",
                 "minimum": 0,
                 "type": "number"
+              },
+              "ttl": {
+                "description": "How long the `messages` API keeps a cache entry: `5m` or `1h`. Default: `5m`.",
+                "type": "string"
               },
               "write_per_mtok": {
                 "description": "USD per million tokens written to the cache.",
@@ -1181,7 +1185,7 @@
                   "description": "This model's cache mode and rates, over the provider's.",
                   "properties": {
                     "mode": {
-                      "description": "How the endpoint's prompt cache is fed. Default: `prefix`.",
+                      "description": "How the endpoint's prompt cache is fed. Default: `markers` for the `messages` API, else `prefix`.",
                       "enum": [
                         "prefix",
                         "markers",
@@ -1193,6 +1197,10 @@
                       "description": "USD per million tokens read from the cache.",
                       "minimum": 0,
                       "type": "number"
+                    },
+                    "ttl": {
+                      "description": "How long the `messages` API keeps a cache entry: `5m` or `1h`. Default: `5m`.",
+                      "type": "string"
                     },
                     "write_per_mtok": {
                       "description": "USD per million tokens written to the cache.",

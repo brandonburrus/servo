@@ -1,7 +1,15 @@
-//! The encoders for the built-in endpoints. The first one is the only one: the
-//! OpenAI-compatible Chat Completions dialect.
+//! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
+//! dialect, the Anthropic Messages API, the OpenAI Responses API, and Google's
+//! Generate Content and Interactions APIs.
 
 mod chat_completions;
+mod generate_content;
+#[cfg(test)]
+mod golden;
+mod http;
+mod interactions;
+mod messages;
+mod responses;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,18 +17,21 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore,
-    SecretValue,
+    ContentPart, Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError,
+    SecretStore, SecretValue,
 };
 
-use crate::config::{Config, Endpoint, KeySource};
+use crate::config::{
+    CacheMode, Config, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, MESSAGES_API,
+    RESPONSES_API,
+};
 use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
 
 /// The headers `api`'s encoder sets on every request, which config may
-/// therefore not set, and what to say when it tries. Only the built-in answers
+/// therefore not set, and what to say when it tries. Only the built-ins answer
 /// here: a plugin's provider is handed the configured headers and refuses its
 /// own when it is built.
 pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static str) {
@@ -29,8 +40,77 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS,
             chat_completions::OWN_HEADERS_HINT,
         ),
+        MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
+        RESPONSES_API => (
+            chat_completions::OWN_HEADERS,
+            chat_completions::OWN_HEADERS_HINT,
+        ),
+        GENERATE_CONTENT_API => (
+            generate_content::OWN_HEADERS,
+            generate_content::OWN_HEADERS_HINT,
+        ),
+        INTERACTIONS_API => (interactions::OWN_HEADERS, interactions::OWN_HEADERS_HINT),
         _ => (&[], "it belongs to the HTTP connection"),
     }
+}
+
+/// How the prompt cache of an endpoint that speaks `api` is fed when the config
+/// does not say. Anthropic caches only where a request asks it to.
+pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
+    if api == MESSAGES_API {
+        CacheMode::Markers
+    } else {
+        CacheMode::Prefix
+    }
+}
+
+/// Whether `api` refuses a request that states no output limit.
+pub(crate) fn requires_output_limit(api: &str) -> bool {
+    api == MESSAGES_API
+}
+
+/// Whether the API takes a key that names the conversation a prompt cache belongs to.
+pub(crate) fn takes_cache_key(api: &str) -> bool {
+    api == RESPONSES_API
+}
+
+/// Whether the endpoint takes Google's newer form of a structured answer. Only
+/// Google's own hosts are known to: gateways may offer just the older one.
+pub(crate) fn takes_google_response_format(api: &str, base_url: &str) -> bool {
+    api == GENERATE_CONTENT_API
+        && reqwest::Url::parse(base_url).is_ok_and(|url| {
+            url.host_str()
+                .is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com"))
+        })
+}
+
+/// Which replies' thinking a request may send back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThinkingRule {
+    /// Those that still follow exactly what they were made from.
+    Conversation,
+    /// Those the same model of the same provider entry made.
+    Model,
+    /// Those any model of the same provider entry made.
+    Provider,
+}
+
+/// The rule for thinking on `api`, or `None` for an API whose thinking is neither
+/// signed nor encrypted.
+pub(crate) fn thinking_rule(api: &str) -> Option<ThinkingRule> {
+    match api {
+        MESSAGES_API => Some(ThinkingRule::Conversation),
+        RESPONSES_API | GENERATE_CONTENT_API => Some(ThinkingRule::Model),
+        INTERACTIONS_API => Some(ThinkingRule::Provider),
+        _ => None,
+    }
+}
+
+/// Whether the provider data on a reply's text vouches for its words. On
+/// `responses` it is the message's `phase`, a label that has to go back even when
+/// the words have changed.
+pub(crate) fn signs_text(api: &str) -> bool {
+    api != RESPONSES_API
 }
 
 /// How long the TCP/TLS connection may take to establish.
@@ -39,8 +119,8 @@ pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
 static SHARED_HTTP_CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
     std::sync::OnceLock::new();
 
-/// The process's one HTTP client, sharing connection pools and TLS sessions across
-/// provider rebuilds, model switches, and background requests.
+/// The one HTTP client of every provider, sharing connection pools and TLS sessions
+/// across rebuilds, model switches, and background requests.
 ///
 /// Only construction is shared; the connect timeout is fixed here and each
 /// request keeps its own response deadlines.
@@ -49,10 +129,36 @@ pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_S))
+                .redirect(same_origin_redirects())
                 .build()
                 .map_err(|error| error.to_string())
         })
         .clone()
+}
+
+/// The most redirects one request follows.
+const MAX_REDIRECTS: usize = 10;
+
+/// Follow only a 307 or 308 that stays on the origin the config names.
+///
+/// On a change of host reqwest removes `authorization` but not `x-api-key` or a
+/// configured header, so another origin would be sent the key and the conversation.
+/// The other statuses would turn the request into a GET with no body.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let keeps_the_body = matches!(attempt.status().as_u16(), 307 | 308);
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|original| original.origin() == attempt.url().origin());
+        if !keeps_the_body || !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error(format!("followed more than {MAX_REDIRECTS} redirects"))
+        } else {
+            attempt.follow()
+        }
+    })
 }
 
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
@@ -84,12 +190,187 @@ impl ProviderFactory for ChatCompletionsFactory {
     }
 
     fn known_encoder_version(&self) -> Option<u32> {
-        Some(ENCODER_VERSION)
+        Some(chat_completions::ENCODER_VERSION)
     }
 }
-pub(crate) use chat_completions::{
-    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
-};
+
+/// The built-in factory for the Anthropic Messages API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MessagesFactory;
+
+impl ProviderFactory for MessagesFactory {
+    fn api(&self) -> &str {
+        MESSAGES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.anthropic.com/v1".to_owned()),
+            key: KeySource::Env("ANTHROPIC_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(messages::Messages::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(messages::encoder::ENCODER_VERSION)
+    }
+}
+
+/// The built-in factory for the OpenAI Responses API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResponsesFactory;
+
+impl ProviderFactory for ResponsesFactory {
+    fn api(&self) -> &str {
+        RESPONSES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+            key: KeySource::Env("OPENAI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(responses::Responses::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(responses::encoder::ENCODER_VERSION)
+    }
+}
+
+/// The built-in factory for Google's Generate Content API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GenerateContentFactory;
+
+impl ProviderFactory for GenerateContentFactory {
+    fn api(&self) -> &str {
+        GENERATE_CONTENT_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(generate_content::GenerateContent::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(generate_content::encoder::ENCODER_VERSION)
+    }
+}
+
+/// The built-in factory for the Google Interactions API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InteractionsFactory;
+
+impl ProviderFactory for InteractionsFactory {
+    fn api(&self) -> &str {
+        INTERACTIONS_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1".to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(interactions::Interactions::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(interactions::encoder::ENCODER_VERSION)
+    }
+}
+
+pub(crate) use chat_completions::EncodeError;
+#[cfg(test)]
+pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
+
+/// Encode a request with one historical version of an API's encoder.
+pub(crate) type EncodeAt = fn(
+    u32,
+    &str,
+    &serde_json::Map<String, serde_json::Value>,
+    &servo_agent_sdk::ModelRequest,
+) -> std::result::Result<servo_agent_sdk::WireRequest, EncodeError>;
+
+/// The frozen encoders this build has for one API.
+#[derive(Clone, Copy)]
+pub(crate) struct FrozenEncoders {
+    /// The version new requests are written with.
+    pub(crate) current: u32,
+    pub(crate) supported: &'static [u32],
+    pub(crate) encode_at: EncodeAt,
+}
+
+/// The encoders that can rebuild a stored request `api` wrote. A plugin's
+/// provider has none here.
+pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
+    match api {
+        crate::config::DEFAULT_API => Some(FrozenEncoders {
+            current: chat_completions::ENCODER_VERSION,
+            supported: chat_completions::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: chat_completions::encode_body_at,
+        }),
+        MESSAGES_API => Some(FrozenEncoders {
+            current: messages::encoder::ENCODER_VERSION,
+            supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: messages::encoder::encode_body_at,
+        }),
+        RESPONSES_API => Some(FrozenEncoders {
+            current: responses::encoder::ENCODER_VERSION,
+            supported: responses::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: responses::encoder::encode_body_at,
+        }),
+        GENERATE_CONTENT_API => Some(FrozenEncoders {
+            current: generate_content::encoder::ENCODER_VERSION,
+            supported: generate_content::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: generate_content::encoder::encode_body_at,
+        }),
+        INTERACTIONS_API => Some(FrozenEncoders {
+            current: interactions::encoder::ENCODER_VERSION,
+            supported: interactions::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: interactions::encoder::encode_body_at,
+        }),
+        _ => None,
+    }
+}
 
 /// Run a plugin provider factory against `endpoint` for `model`.
 ///
@@ -193,6 +474,19 @@ impl std::fmt::Debug for ConfiguredProviders {
     }
 }
 
+/// Refuse a `tool_choice` that `model` rejects, for a model a session talks to. A
+/// summarizer or a titler offers no tool, so its request carries no choice.
+fn refuse_forced_call(
+    model: &str,
+    endpoint: &Endpoint,
+    reasoning: &crate::config::ReasoningProfile,
+) -> Result<()> {
+    if endpoint.api != MESSAGES_API {
+        return Ok(());
+    }
+    messages::refuse_forced_call(model, &reasoning.request, &endpoint.extra_body)
+}
+
 impl ConfiguredProviders {
     /// Providers resolved against `config`, with `env` the environment a key and
     /// an endpoint may come from, and the secret store a keychain-backed key is
@@ -265,7 +559,11 @@ impl ConfiguredProviders {
             model: model.id.clone(),
             api: endpoint.api.clone(),
         };
-        let reasoning = self.config.reasoning_profile(&model);
+        let mut reasoning = self.config.reasoning_profile(&model);
+        // `SERVO_BASE_URL` can point a provider somewhere its config does not say.
+        reasoning.dialect.google_response_format =
+            takes_google_response_format(&endpoint.api, &endpoint.base_url);
+        refuse_forced_call(&model.id, &endpoint, &reasoning)?;
         let provider = Arc::new(LazyProvider {
             providers: self.clone(),
             id: endpoint.api.clone(),
@@ -291,6 +589,18 @@ impl ConfiguredProviders {
     ) -> Result<Arc<dyn ProviderFactory>> {
         if endpoint.api == crate::config::DEFAULT_API {
             chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
+        }
+        if endpoint.api == MESSAGES_API {
+            messages::refuse_removed_params(&endpoint.extra_body)?;
+        }
+        if endpoint.api == RESPONSES_API {
+            responses::refuse_unsupported(&endpoint.extra_body)?;
+        }
+        if endpoint.api == GENERATE_CONTENT_API {
+            generate_content::refuse_stored_or_discarded(&endpoint.extra_body)?;
+        }
+        if endpoint.api == INTERACTIONS_API {
+            interactions::refuse_params(&endpoint.extra_body)?;
         }
         self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
@@ -345,9 +655,11 @@ impl ConfiguredProviders {
     ///
     /// # Errors
     ///
-    /// The configured api has no enabled factory.
+    /// The configured api has no enabled factory, or the model rejects a setting.
     pub fn lazy_primary(&self) -> Result<Arc<dyn Provider>> {
-        self.lazy_provider(self.config.model.clone(), self.config.endpoint.clone())
+        let (model, endpoint) = (&self.config.model, &self.config.endpoint);
+        refuse_forced_call(&model.id, endpoint, &self.config.reasoning_profile(model))?;
+        self.lazy_provider(model.clone(), endpoint.clone())
     }
 
     /// A summarizer provider that resolves its role endpoint on first use.
@@ -546,12 +858,24 @@ impl Providers for ConfiguredProviders {
             .context_window
     }
 }
+
+/// `content` with each run of texts in it made one.
+pub(crate) fn run_together(content: &[ContentPart]) -> Vec<ContentPart> {
+    let mut parts: Vec<ContentPart> = Vec::new();
+    for part in content {
+        match (parts.last_mut(), part) {
+            (Some(ContentPart::Text { text: said }), ContentPart::Text { text }) => {
+                said.push_str(text);
+            }
+            _ => parts.push(part.clone()),
+        }
+    }
+    parts
+}
+
 #[cfg(feature = "fuzz")]
 pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
-    (
-        chat_completions::event_end(buffer),
-        chat_completions::data_of(buffer),
-    )
+    (http::event_end(buffer), http::data_of(buffer))
 }
 
 #[cfg(test)]

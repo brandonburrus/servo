@@ -21,11 +21,11 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
-    Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
-    RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
-    Warning,
+    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
+    HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
+    PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
+    RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
+    StreamRedaction, ToolCall, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -1410,6 +1410,9 @@ impl RedactionBoundary {
                     api_error.kind = api_error.kind.map(&redact);
                     api_error.code = api_error.code.map(&redact);
                     api_error.param = api_error.param.map(&redact);
+                    api_error.error_kind = api_error
+                        .error_kind
+                        .map(|kind| ErrorKind::new(redact(kind.as_str().to_owned())));
                     api_error
                 }),
             },
@@ -1860,6 +1863,23 @@ impl RedactionPass {
                 changed
             }
             Value::Null | Value::Bool(_) | Value::Number(_) => false,
+        }
+    }
+
+    /// Drop the provider data on a streamed piece when a secret is in it. It cannot
+    /// be redacted in place, because an endpoint takes back only what it wrote.
+    pub(crate) fn provider_data(&self, delta: &mut ModelDelta) {
+        let opaque = match delta {
+            ModelDelta::Reasoning(thought) => &mut thought.opaque,
+            ModelDelta::Text(text) => &mut text.opaque,
+            ModelDelta::ToolCall { opaque, .. } => opaque,
+            _ => return,
+        };
+        if opaque
+            .as_ref()
+            .is_some_and(|data| self.json_strings(&mut data.value().clone()))
+        {
+            *opaque = None;
         }
     }
 
@@ -2537,13 +2557,14 @@ fn is_enabled(
     Ok(false)
 }
 
-/// What `servo-agent-core` contributes: the loop, the built-in provider and executor,
+/// What `servo-agent-core` contributes: the loop, the built-in providers and executor,
 /// the system prompt.
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
 /// session without the loop is not a session. It registers the built-in
-/// `chat_completions` provider factory, `none` executor, and identity context
-/// policy through the same [`Registry`] path plugins use.
+/// `chat_completions`, `messages`, `responses`, `generate_content`, and
+/// `interactions` provider factories, `none` executor, and identity context policy through the same
+/// [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 
@@ -2553,7 +2574,7 @@ impl Plugin for CorePlugin {
         Manifest::new(
             "core",
             env!("CARGO_PKG_VERSION"),
-            "The agent loop, the built-in provider and executor, and the system prompt",
+            "The agent loop, the built-in providers and executor, and the system prompt",
         )
     }
 
@@ -2564,6 +2585,10 @@ impl Plugin for CorePlugin {
         config.expect_no_settings()?;
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::MessagesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::ResponsesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::GenerateContentFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::InteractionsFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));

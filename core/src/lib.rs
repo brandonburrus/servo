@@ -1,5 +1,5 @@
 //! The servo agent harness: the fixed loop, sessions, the command runtime, the
-//! system prompt, and the built-in OpenAI-compatible provider and local executor.
+//! system prompt, and the built-in providers and local executor.
 //!
 //! Nothing in this crate knows about a frontend. Surfaces (the terminal app, the
 //! future desktop app, the headless `run` subcommand) drive a session through a
@@ -7,8 +7,8 @@
 //!
 //! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
-//! local executor and shell manager, the `chat_completions` encoder, and the retry
-//! wrapper so far.
+//! local executor and shell manager, the `chat_completions`, `messages`, `responses`,
+//! `generate_content`, and `interactions` encoders, and the retry wrapper so far.
 
 mod actor;
 pub mod admin;
@@ -133,7 +133,8 @@ pub use prompt::{
     render_with_blocks,
 };
 pub use provider::{
-    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
+    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
+    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

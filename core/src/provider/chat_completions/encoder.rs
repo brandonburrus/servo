@@ -16,6 +16,8 @@ mod v7;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
 
+pub(in crate::provider) use strict::make_strict;
+
 pub(crate) const ENCODER_VERSION: u32 = 7;
 pub(crate) const SUPPORTED_ENCODER_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7];
 
@@ -26,10 +28,6 @@ pub(crate) use v4::MAX_CACHE_MARKERS;
 pub(crate) enum EncodeError {
     UnsupportedVersion(u32),
     Encode(Error),
-}
-
-pub(crate) fn supports_version(version: u32) -> bool {
-    SUPPORTED_ENCODER_VERSIONS.contains(&version)
 }
 
 pub(crate) fn encode_body(

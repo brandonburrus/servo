@@ -1202,6 +1202,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
                 (concat!($at, ".pricing.output_per_mtok"), rate()),
                 (concat!($at, ".caching"), json!({})),
                 (concat!($at, ".caching.mode"), json!("x")),
+                (concat!($at, ".caching.ttl"), json!("x")),
                 (concat!($at, ".caching.read_per_mtok"), rate()),
                 (concat!($at, ".caching.write_per_mtok"), rate()),
             ] {

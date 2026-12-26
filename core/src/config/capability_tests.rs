@@ -573,6 +573,103 @@ mod catalog_refusals {
         .expect("a model that supports both");
     }
 
+    /// The same model on the `interactions` API, whose structured answers with
+    /// tools are for some models only.
+    fn on_interactions(model: Value, catalog: &Value) -> Result<Config, ConfigError> {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        let value = json!({
+            "model": {"default": "google/gemini.x"},
+            "providers": {"google": {
+                "api": "interactions", "base_url": "https://x.test/v1", "api_key_env": "K",
+                "models": {"gemini.x": model}
+            }}
+        });
+        std::fs::write(&path, value.to_string()).expect("write");
+        let home = dir.path().join("servo");
+        let listed = json!({"google": {"models": {"gemini.x": catalog}}}).to_string();
+        ModelCatalog::from_catalog(&listed, 1)
+            .expect("a catalog")
+            .save(&ModelCatalog::cache_path(&home))
+            .expect("cache");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "test")
+            .with_env("SERVO_HOME", home.to_str().expect("utf-8"));
+        load(&sources, None)
+    }
+
+    #[test]
+    fn interactions_takes_a_json_format_only_where_the_catalog_or_the_config_says_so() {
+        let schema = json!({"json_schema": {"name": "a", "schema": {"type": "object"}}});
+        let silent = json!({"tool_call": true});
+        for format in [json!("json_object"), schema] {
+            let request = json!({"response_format": format});
+            let error =
+                on_interactions(json!({"request": request}), &silent).expect_err("nothing says so");
+            let key = "providers.google.models.gemini.x";
+            assert!(
+                error
+                    .problem()
+                    .contains(&format!("{key}.request.response_format")),
+                "{}",
+                error.problem()
+            );
+            assert!(
+                error
+                    .hint()
+                    .contains(&format!("{key}.capabilities.request_params")),
+                "{}",
+                error.hint()
+            );
+            on_interactions(
+                json!({
+                    "request": request,
+                    "capabilities": {"request_params": ["response_format"]}
+                }),
+                &silent,
+            )
+            .expect("the config says so");
+            on_interactions(
+                json!({"request": request}),
+                &json!({"structured_output": true}),
+            )
+            .expect("the catalog says so");
+            let error = on_interactions(
+                json!({"request": request}),
+                &json!({"structured_output": false}),
+            )
+            .expect_err("the catalog says it does not");
+            assert!(error.problem().contains("without structured output"));
+        }
+        on_interactions(json!({"request": {"response_format": "text"}}), &silent)
+            .expect("plain text needs nothing");
+        on_interactions(json!({"request": {"seed": 1}}), &silent)
+            .expect("another knob is not held to it");
+    }
+
+    /// The catalog is fetched only after a config loads, so refusing one here would
+    /// keep it from ever being fetched.
+    #[test]
+    fn interactions_takes_a_json_format_before_there_is_a_catalog() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        let value = json!({
+            "model": {"default": "google/gemini.x"},
+            "providers": {"google": {
+                "api": "interactions", "base_url": "https://x.test/v1", "api_key_env": "K",
+                "models": {"gemini.x": {"request": {"response_format": "json_object"}}}
+            }}
+        });
+        std::fs::write(&path, value.to_string()).expect("write");
+        let home = dir.path().join("servo");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "test")
+            .with_env("SERVO_HOME", home.to_str().expect("utf-8"));
+        load(&sources, None).expect("nothing is known yet");
+    }
+
     #[test]
     fn a_knob_the_catalog_has_no_fact_about_is_sent_whatever_it_says_of_tools() {
         let no_tools = catalog_of(&json!({"tool_call": false, "structured_output": false}));
@@ -1074,4 +1171,23 @@ fn a_catalog_refusal_names_the_layer_that_set_a_dotted_models_knob() {
     let error = load(&sources, None).expect_err("the model takes no tools");
 
     assert!(error.to_string().starts_with("Error: -c "), "{error}");
+}
+
+#[test]
+fn the_form_of_a_structured_answer_follows_the_host_of_the_base_url() {
+    let newer = |api: &str, base_url: &str| {
+        profile(&loaded(
+            json!({"api": api, "base_url": base_url}),
+            json!({}),
+        ))
+        .dialect
+        .google_response_format
+    };
+    let google = "https://generativelanguage.googleapis.com/v1beta";
+    assert!(newer("generate_content", google));
+    assert!(!newer(
+        "generate_content",
+        "https://gateway.example.com/v1beta"
+    ));
+    assert!(!newer("chat_completions", google));
 }

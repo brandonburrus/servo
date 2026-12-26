@@ -11,31 +11,29 @@
 //! stored `body_sha256` be re-verified.
 
 use servo_agent_sdk::{ReasoningDelta, TextDelta};
-use std::collections::BTreeMap;
 use std::fmt;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
+use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ApiError, CallId, FinishReason, ModelDelta, ModelRequest, ReasoningField, ServedBy, Usage,
-    WireRequest,
+    CallId, FinishReason, ModelDelta, ModelRequest, ReasoningField, ServedBy, Usage, WireRequest,
 };
-use servo_agent_sdk::{Error, Provider, ProviderError, Result};
+use servo_agent_sdk::{Error, ErrorKind, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint, KeySource};
+use crate::provider::http::{self, Timeouts, build_headers, label};
 
 mod encoder;
 
 #[cfg(test)]
 pub(crate) use encoder::MAX_CACHE_MARKERS;
+pub(super) use encoder::make_strict;
 pub(crate) use encoder::{
     ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body, encode_body_at,
-    supports_version,
 };
 
 /// The headers this provider sets on every request. A request carries exactly
@@ -44,56 +42,6 @@ pub(crate) use encoder::{
 pub(super) const OWN_HEADERS: &[&str] = &["accept", "authorization", "content-type"];
 pub(super) const OWN_HEADERS_HINT: &str = "servo sets authorization (a bearer token), \
      content-type, and accept itself";
-
-/// How long a whole non-streaming reply may take before the request is abandoned.
-///
-/// Nothing in the spec pins this yet. It has to be generous: a long answer from a
-/// slow model is not a failure, and the user can always cancel.
-const REQUEST_TIMEOUT_S: u64 = 600;
-/// How long the endpoint has to send response headers. Streaming headers are
-/// mandatory even when the first token takes a while.
-const FIRST_BYTE_TIMEOUT_S: u64 = 120;
-/// How long a stream may go without sending another chunk. A slow stream that
-/// keeps producing is never cut by a total request deadline.
-const STREAM_IDLE_TIMEOUT_S: u64 = 120;
-
-/// Per-request deadlines for the built-in provider.
-///
-/// The defaults keep a silent endpoint from delaying a turn for ten minutes,
-/// while a streaming answer that keeps producing is only bounded between
-/// chunks, never in total.
-#[derive(Clone, Copy)]
-struct Timeouts {
-    request: Duration,
-    first_byte: Duration,
-    stream_idle: Duration,
-}
-
-impl Default for Timeouts {
-    fn default() -> Self {
-        Self {
-            request: Duration::from_secs(REQUEST_TIMEOUT_S),
-            first_byte: Duration::from_secs(FIRST_BYTE_TIMEOUT_S),
-            stream_idle: Duration::from_secs(STREAM_IDLE_TIMEOUT_S),
-        }
-    }
-}
-
-fn duration_label(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    if duration == Duration::from_secs(seconds) {
-        format!("{seconds}s")
-    } else {
-        format!("{}ms", duration.as_millis())
-    }
-}
-
-/// How much of an error body is kept for the transcript.
-const ERROR_BODY_BYTES: usize = 1_024;
-
-/// How long one unterminated event may grow before the connection is called
-/// broken. A stream that never sends a blank line is not a stream.
-const MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// The id a deprecated `function_call` reply is given: the older shape carries
 /// none, and the loop pairs a result with its call by occurrence rather than by
@@ -129,26 +77,6 @@ impl fmt::Debug for ChatCompletions {
     }
 }
 
-/// Turn the configured headers into wire headers once, at startup, so a name or a
-/// value the HTTP layer rejects is a config error rather than a failed request.
-///
-/// Nothing here prints a value: a configured header can be a session token, and
-/// the error text ends up in a terminal.
-fn build_headers(configured: &BTreeMap<String, String>) -> Result<HeaderMap> {
-    let mut headers = HeaderMap::with_capacity(configured.len());
-    for (name, value) in configured {
-        let header = HeaderName::from_bytes(name.as_bytes())
-            .map_err(|_| Error::Invalid(format!("{name} is not a valid header name")))?;
-        let value = HeaderValue::from_str(value).map_err(|_| {
-            Error::Invalid(format!(
-                "the {name} header has a value that is not valid in a header"
-            ))
-        })?;
-        headers.insert(header, value);
-    }
-    Ok(headers)
-}
-
 impl ChatCompletions {
     /// Build the encoder with the key already in hand.
     pub fn with_key(
@@ -182,15 +110,7 @@ impl ChatCompletions {
     }
 
     fn url(&self) -> String {
-        let split = self
-            .base_url
-            .find(['?', '#'])
-            .unwrap_or(self.base_url.len());
-        format!(
-            "{}/chat/completions{}",
-            self.base_url[..split].trim_end_matches('/'),
-            &self.base_url[split..]
-        )
+        http::endpoint_url(&self.base_url, "/chat/completions")
     }
 }
 
@@ -255,7 +175,7 @@ pub(super) fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> 
 /// `null` is a knob unset, as it is for the discarded answers above. The two
 /// output limits are checked over the merged body, since the legacy one may come
 /// from either place and OpenAI rejects a request that names both.
-fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Result<()> {
+pub(super) fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Result<()> {
     let set = |key: &str| params.get(key).filter(|value| !value.is_null());
     let bad = |key: &str, want: &str| {
         Err(Error::Invalid(format!(
@@ -384,144 +304,12 @@ impl Provider for ChatCompletions {
         cancel: CancellationToken,
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         let url = self.url();
-        let stream = wire
-            .declared_stream()
-            .unwrap_or_else(|| streams(&wire.body));
-        let deadline = (!stream).then(|| tokio::time::Instant::now() + self.timeouts.request);
         let request = self
             .client
             .post(&url)
             .headers(self.headers.clone())
-            .header("authorization", format!("Bearer {}", self.api_key))
-            .header("content-type", "application/json")
-            .header(
-                "accept",
-                if stream {
-                    "text/event-stream"
-                } else {
-                    "application/json"
-                },
-            )
-            .body(wire.body);
-        let response = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(cancelled()),
-            response = tokio::time::timeout(
-                self.timeouts.first_byte,
-                request.send(),
-            ) => match response {
-                Ok(response) => {
-                    response.map_err(|error| transport(error, &url, &self.secrets))?
-                }
-                Err(_) => {
-                    return Err(ProviderError::Timeout(format!(
-                        "the endpoint sent no response headers within {}",
-                        duration_label(self.timeouts.first_byte)
-                    ))
-                    .into());
-                }
-            },
-        };
-        let status = response.status();
-        let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
-        if !status.is_success() {
-            let body = read_body(
-                response,
-                &cancel,
-                &self.secrets,
-                body_timeout(deadline, self.timeouts.request),
-            )
-            .await?;
-            // A status alone does not say which URL earned it, and a 404 is
-            // almost always the URL. Name it here, where it is known.
-            let url = self.secrets.scrub(&servo_agent_sdk::redacted_url(&url));
-            let raw = String::from_utf8_lossy(&body);
-            let parsed = serde_json::from_str::<Envelope>(&raw)
-                .ok()
-                .and_then(|envelope| envelope.error);
-            let detail = parsed
-                .as_ref()
-                .and_then(|error| error.message.as_deref())
-                .map(|message| excerpt(redact_error_text(&self.secrets, message).as_bytes()))
-                .unwrap_or_else(|| excerpt(redact_error_text(&self.secrets, &raw).as_bytes()));
-            let detail = detail.trim();
-            return Err(Error::Status {
-                status: status.as_u16(),
-                message: match detail {
-                    "" => url,
-                    detail => format!("{url}: {detail}"),
-                },
-                retry_after_ms,
-                // From the body as sent: redacting it as text can break its JSON.
-                api_error: api_error_of(&raw, &self.secrets),
-            });
-        }
-        if !stream {
-            let body = read_body(
-                response,
-                &cancel,
-                &self.secrets,
-                body_timeout(deadline, self.timeouts.request),
-            )
-            .await?;
-            let deltas = decode_body(&body).map_err(|error| redact_error(error, &self.secrets))?;
-            return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
-                as BoxStream<'static, Result<ModelDelta>>);
-        }
-        Ok(Box::pin(futures::stream::unfold(
-            Events::new(
-                response,
-                cancel,
-                self.secrets.clone(),
-                self.timeouts.stream_idle,
-            ),
-            |mut events| async move {
-                let item = events.next().await;
-                item.map(|item| (item, events))
-            },
-        )))
-    }
-}
-
-/// Whether the encoded request asked for a stream.
-///
-/// The body is the request, so this reads it rather than repeating the rule: one
-/// place decides, and `send` obeys what was decided.
-fn streams(body: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|body| body.get("stream").and_then(Value::as_bool))
-        .unwrap_or(true)
-}
-
-fn body_timeout(deadline: Option<tokio::time::Instant>, fallback: Duration) -> Duration {
-    deadline
-        .map(|deadline| deadline.saturating_duration_since(tokio::time::Instant::now()))
-        .unwrap_or(fallback)
-}
-
-async fn read_body(
-    response: reqwest::Response,
-    cancel: &CancellationToken,
-    secrets: &servo_agent_sdk::EndpointSecrets,
-    limit: Duration,
-) -> Result<Vec<u8>> {
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => Err(cancelled()),
-        body = tokio::time::timeout(limit, response.bytes()) => match body {
-            Ok(Ok(body)) => Ok(body.to_vec()),
-            Ok(Err(error)) => Err(ProviderError::Stream(redact_error_text(
-                secrets,
-                &format!("reading the reply body: {error}"),
-            ))
-            .into()),
-            Err(_) => Err(ProviderError::Timeout(format!(
-                "reading the reply body took longer than {}",
-                duration_label(limit)
-            ))
-            .into()),
-        },
+            .header("authorization", format!("Bearer {}", self.api_key));
+        http::send::<Reply>(request, &url, wire, cancel, &self.secrets, self.timeouts).await
     }
 }
 
@@ -542,23 +330,9 @@ enum CallShape {
 /// `finish_reason` in one chunk and the token counts in a later one, and a delta
 /// that repeated itself would apply an unfinished ending. Holding it costs a
 /// single chunk, because both arrive at the end.
-struct Events {
-    body: reqwest::Response,
-    cancel: CancellationToken,
-    secrets: servo_agent_sdk::EndpointSecrets,
-    idle: Duration,
-    buffer: Vec<u8>,
-    ready: std::collections::VecDeque<Result<ModelDelta>>,
+#[derive(Default)]
+struct Reply {
     ending: Ending,
-    /// Set once a delta has been handed out. A failure after that is not
-    /// retryable: the transcript already holds text a retry would repeat.
-    started: bool,
-    done: bool,
-    /// Set once the one `Finish` has been produced, so nothing produces it twice.
-    finished: bool,
-    /// Set once an error has been handed out, so the end of the stream does not
-    /// report a failure the reader has already been told about.
-    failed: bool,
     /// The one choice this reply is made of, taken from the first chunk that
     /// names an index. A request for several answers streams them interleaved,
     /// and merging them into one reply would mix two answers together.
@@ -569,10 +343,6 @@ struct Events {
     /// and a delta carrying the whole name so far is what the reply records; the
     /// alternative is a recorded name that is only the last piece of it.
     legacy_name: String,
-    /// Set until the first bytes of the stream have been looked at for a
-    /// byte-order mark. A mark left in front of the first field name is a field
-    /// name, so the event it opens is dropped as unread.
-    pristine: bool,
 }
 
 /// What a streamed reply has said so far about how it ended.
@@ -588,190 +358,29 @@ struct Ending {
     served: ServedBy,
 }
 
-impl Events {
-    fn new(
-        response: reqwest::Response,
-        cancel: CancellationToken,
-        secrets: servo_agent_sdk::EndpointSecrets,
-        idle: Duration,
-    ) -> Self {
-        Self {
-            body: response,
-            cancel,
-            secrets,
-            idle,
-            buffer: Vec::new(),
-            ready: std::collections::VecDeque::new(),
-            ending: Ending::default(),
-            started: false,
-            done: false,
-            finished: false,
-            failed: false,
-            choice: None,
-            shape: None,
-            legacy_name: String::new(),
-            pristine: true,
-        }
+impl http::Decoder for Reply {
+    /// Gateways put the same words in either field.
+    fn error_kind(error_type: Option<&str>, code: Option<&str>) -> Option<&'static str> {
+        [code, error_type]
+            .into_iter()
+            .flatten()
+            .find_map(|word| match word {
+                "rate_limit_exceeded" | "rate_limit_error" => Some(ErrorKind::RATE_LIMIT),
+                "overloaded_error" => Some(ErrorKind::OVERLOADED),
+                "authentication_error" => Some(ErrorKind::INVALID_KEY),
+                _ => None,
+            })
     }
 
-    async fn next(&mut self) -> Option<Result<ModelDelta>> {
-        loop {
-            if let Some(item) = self.ready.pop_front() {
-                if item.is_ok() {
-                    self.started = true;
-                }
-                return Some(item);
-            }
-            if self.done {
-                return None;
-            }
-            let outcome = tokio::select! {
-                biased;
-                () = self.cancel.cancelled() => None,
-                chunk = tokio::time::timeout(
-                    self.idle,
-                    self.body.chunk(),
-                ) => match chunk {
-                    Ok(chunk) => Some(chunk),
-                    Err(_) => {
-                        self.done = true;
-                        self.fail(ProviderError::Timeout(format!(
-                            "the reply stream was idle for {}",
-                            duration_label(self.idle)
-                        )));
-                        continue;
-                    }
-                },
-            };
-            let Some(outcome) = outcome else {
-                self.done = true;
-                return Some(Err(self.failure(cancelled())));
-            };
-            match outcome {
-                Ok(None) => {
-                    // A server that closes without a blank line still sent an
-                    // event; anything left is read before the stream is over.
-                    self.done = true;
-                    self.strip_bom();
-                    let leftover = std::mem::take(&mut self.buffer);
-                    if !leftover.is_empty() {
-                        self.event(&leftover);
-                    }
-                    if !self.finished && !self.failed {
-                        if self.ending.finish_reason.is_some() {
-                            self.finish();
-                        } else {
-                            // Text without an ending is not a reply. Reporting a
-                            // stop here would invent the one thing the stream
-                            // never said.
-                            self.fail(ProviderError::Stream(
-                                "the reply ended without a completion signal".to_owned(),
-                            ));
-                        }
-                    }
-                }
-                Ok(Some(chunk)) => {
-                    self.buffer.extend_from_slice(&chunk);
-                    self.drain();
-                }
-                Err(error) => {
-                    self.done = true;
-                    self.fail(ProviderError::Stream(format!(
-                        "reading the reply stream: {error}"
-                    )));
-                }
-            }
-        }
-    }
-
-    /// Take every complete event out of the buffer.
-    ///
-    /// The size bound is on one event, not on what arrived in one read: a read
-    /// that carries several small events is exactly what a healthy stream looks
-    /// like, and refusing it would make the limit depend on how the transport
-    /// happened to split the bytes.
-    fn drain(&mut self) {
-        self.strip_bom();
-        while let Some(end) = event_end(&self.buffer) {
-            let event = self.buffer.drain(..end).collect::<Vec<_>>();
-            if event.len() > MAX_EVENT_BYTES {
-                self.done = true;
-                self.fail(ProviderError::Stream(format!(
-                    "one event is longer than {MAX_EVENT_BYTES} bytes"
-                )));
-                return;
-            }
-            self.event(&event);
-            // Whatever followed the mark is the stream proper: there is only ever
-            // one, in front of the first byte a server sent.
-            self.pristine = false;
-            if self.done {
-                return;
-            }
-        }
-        if self.buffer.len() > MAX_EVENT_BYTES {
-            self.done = true;
-            self.fail(ProviderError::Stream(format!(
-                "one event grew past {MAX_EVENT_BYTES} bytes without ending"
-            )));
-        }
-    }
-
-    /// Drop a leading byte-order mark, whose three bytes can arrive split across
-    /// reads: a prefix of one is waited out rather than read as content.
-    fn strip_bom(&mut self) {
-        const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
-        if !self.pristine {
-            return;
-        }
-        let matched = self
-            .buffer
-            .iter()
-            .zip(BOM)
-            .take_while(|(arrived, wanted)| *arrived == wanted)
-            .count();
-        match matched {
-            matched if matched == BOM.len() => {
-                self.pristine = false;
-                self.buffer.drain(..BOM.len());
-            }
-            // Part of a mark and nothing after it: the next read decides, since a
-            // stream cannot end inside one and still be followed by an event.
-            matched if matched == self.buffer.len() => {}
-            _ => self.pristine = false,
-        }
-    }
-
-    /// Decode one event's `data:` payload into deltas.
-    fn event(&mut self, event: &[u8]) {
-        let Some(data) = data_of(event) else {
-            return;
-        };
+    fn event(&mut self, data: &str, out: &mut Vec<ModelDelta>) -> Result<bool, ProviderError> {
         if data.trim() == "[DONE]" {
-            self.done = true;
-            if self.ending.finish_reason.is_some() {
-                self.finish();
-            } else {
-                self.fail(ProviderError::Stream(
-                    "the reply ended without a completion signal".to_owned(),
-                ));
-            }
-            return;
+            return Ok(true);
         }
-        let chunk: Chunk = match serde_json::from_str(&data) {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                self.done = true;
-                self.fail(ProviderError::Decode(format!(
-                    "a streamed chunk is not json: {error}"
-                )));
-                return;
-            }
-        };
+        let chunk: Chunk = serde_json::from_str(data).map_err(|error| {
+            ProviderError::Decode(format!("a streamed chunk is not json: {error}"))
+        })?;
         if let Some(error) = chunk.error {
-            self.done = true;
-            self.fail(in_band_error(error));
-            return;
+            return Err(in_band_error(error));
         }
         for choice in chunk.choices {
             let ChunkChoice {
@@ -800,18 +409,16 @@ impl Events {
                 thought(reasoning_content, reasoning),
                 details_of(reasoning_details),
             ) {
-                self.ready.push_back(Ok(thought));
+                out.push(thought);
             }
             if let Some(text) = content.filter(|text| !text.is_empty()) {
-                self.ready
-                    .push_back(Ok(ModelDelta::Text(TextDelta::new(text))));
+                out.push(ModelDelta::Text(TextDelta::new(text)));
             }
             // A refusal is the reply's text: it is what the model said instead of
             // answering, and a surface shows it the way it shows any answer.
             if let Some(text) = refusal.filter(|text| !text.is_empty()) {
                 self.ending.refused = true;
-                self.ready
-                    .push_back(Ok(ModelDelta::Text(TextDelta::new(text))));
+                out.push(ModelDelta::Text(TextDelta::new(text)));
             }
             let carries_modern = !tool_calls.is_empty();
             let carries_legacy = function_call.as_ref().is_some_and(carries_call);
@@ -830,13 +437,13 @@ impl Events {
                             let index = call
                                 .index
                                 .unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX));
-                            self.ready.push_back(Ok(ModelDelta::ToolCall {
+                            out.push(ModelDelta::ToolCall {
                                 index,
                                 id: call.id.map(CallId::new),
                                 name: call.function.as_ref().and_then(|f| f.name.clone()),
                                 arguments: call.function.and_then(|f| f.arguments),
                                 opaque: None,
-                            }));
+                            });
                         }
                     }
                     CallShape::Legacy => {
@@ -848,13 +455,13 @@ impl Events {
                             if let Some(fragment) = call.name {
                                 self.legacy_name.push_str(&fragment);
                             }
-                            self.ready.push_back(Ok(ModelDelta::ToolCall {
+                            out.push(ModelDelta::ToolCall {
                                 index: 0,
                                 id: named.then(|| CallId::new(LEGACY_CALL_ID)),
                                 name: named.then(|| self.legacy_name.clone()),
                                 arguments: call.arguments,
                                 opaque: None,
-                            }));
+                            });
                         }
                     }
                 }
@@ -869,136 +476,37 @@ impl Events {
         if let Some(usage) = chunk.usage {
             self.ending.usage = Some(usage);
         }
+        Ok(false)
     }
 
     /// Produce the one `Finish` a reply ends with.
     ///
     /// It is produced once, at the end, so a chunk carrying `finish_reason` and a
     /// later one carrying usage become a single delta with both.
-    fn finish(&mut self) {
-        if self.finished {
-            return;
+    fn finish(&mut self, out: &mut Vec<ModelDelta>) -> Result<(), ProviderError> {
+        // Text without an ending is not a reply. Reporting a stop here would
+        // invent the one thing the stream never said.
+        if self.ending.finish_reason.is_none() {
+            return Err(http::no_ending());
         }
-        self.finished = true;
         let refused = self.ending.refused && self.shape.is_none();
         let finish_reason = canonical_finish(self.ending.finish_reason.take(), refused);
         let usage = self.ending.usage.take().map(WireUsage::into_usage);
-        if let Some(served) = served_delta(std::mem::take(&mut self.ending.served)) {
-            self.ready.push_back(Ok(served));
-        }
-        self.ready.push_back(Ok(ModelDelta::Finish {
+        out.extend(served_delta(std::mem::take(&mut self.ending.served)));
+        out.push(ModelDelta::Finish {
             finish_reason,
             usage: usage.unwrap_or_default(),
-        }));
+        });
+        Ok(())
     }
 
-    /// Hand the reader one failure, and remember that it has been told.
-    fn fail(&mut self, error: impl Into<Error>) {
-        self.failed = true;
-        let error = self.failure(redact_error(error.into(), &self.secrets));
-        self.ready.push_back(Err(error));
+    fn body(body: &[u8]) -> Result<Vec<ModelDelta>> {
+        decode_body(body)
     }
-
-    /// Wrap a failure so a retry cannot repeat text already handed out.
-    ///
-    /// Text can be queued and not yet drawn when the stream breaks: a read that
-    /// carried one whole event and part of a second, or an end of stream after a
-    /// chunk that carried text. The retry wrapper decides by kind, so the queue
-    /// counts as sent, or a retry would repeat what the screen already has.
-    fn failure(&self, error: Error) -> Error {
-        if self.started || self.ready.iter().any(std::result::Result::is_ok) {
-            // The retry wrapper decides by kind, and a stream error is retryable
-            // by kind because the first byte has not arrived. Here it has.
-            Error::Other(format!("the reply broke off: {error}"))
-        } else {
-            error
-        }
-    }
-}
-
-/// Where the first complete event in `buffer` ends, if one has arrived.
-///
-/// An event ends at a blank line. A line ends with CRLF, LF or CR, so a blank
-/// line is any two of those in a row: `\n\n`, `\r\r`, `\r\n\r\n`, and the mixed
-/// pairs between them. The returned index is past the terminator.
-pub(crate) fn event_end(buffer: &[u8]) -> Option<usize> {
-    let mut index = 0;
-    let mut endings = 0;
-    while index < buffer.len() {
-        match buffer[index] {
-            b'\r' if buffer.get(index + 1) == Some(&b'\n') => index += 2,
-            b'\r' | b'\n' => index += 1,
-            _ => {
-                endings = 0;
-                index += 1;
-                continue;
-            }
-        }
-        endings += 1;
-        if endings == 2 {
-            return Some(index);
-        }
-    }
-    None
-}
-
-/// The `data:` payload of one event, with multi-line payloads joined.
-///
-/// Every other field is ignored: `event:`, `id:` and `retry:` mean nothing to a
-/// reply whose type is carried in its JSON.
-pub(crate) fn data_of(event: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(event);
-    let mut data = String::new();
-    // A bare CR ends a line as surely as LF does, and `str::lines` only knows LF.
-    // Splitting on both leaves an empty line where a CRLF was, which the skip
-    // below already handles.
-    for line in text.split(['\r', '\n']) {
-        if line.is_empty() || line.starts_with(':') {
-            continue;
-        }
-        let Some(value) = line.strip_prefix("data:") else {
-            continue;
-        };
-        if !data.is_empty() {
-            data.push('\n');
-        }
-        data.push_str(value.strip_prefix(' ').unwrap_or(value));
-    }
-    (!data.is_empty()).then_some(data)
-}
-
-fn cancelled() -> Error {
-    Error::Other("request cancelled".to_owned())
 }
 
 /// The deprecated spelling of the ending that means the model made a call.
 const FUNCTION_CALL_FINISH: &str = "function_call";
-
-/// The most characters kept of a name or code an endpoint reports.
-const MAX_LABEL_CHARS: usize = 256;
-
-/// A name or code an endpoint reports, fit to be printed and logged: without
-/// control characters, which a terminal would act on, or bidirectional controls,
-/// which it would reorder the line around, and no longer than
-/// [`MAX_LABEL_CHARS`].
-fn label(text: &str) -> String {
-    printable(text).take(MAX_LABEL_CHARS).collect()
-}
-
-/// `text` without the control and bidirectional characters.
-fn printable(text: &str) -> impl Iterator<Item = char> {
-    text.chars()
-        .filter(|c| !c.is_control() && !is_bidi_control(*c))
-}
-
-/// Unicode's `Bidi_Control` set. These are format characters, so
-/// [`char::is_control`] does not cover them.
-fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-    )
-}
 
 /// Translate the endpoint's ending into servo's vocabulary.
 ///
@@ -1020,191 +528,6 @@ fn canonical_finish(reason: Option<String>, refused: bool) -> FinishReason {
         }
         Some(reason) => FinishReason::new(reason),
     }
-}
-
-/// Map a transport failure onto the kind the retry wrapper understands. The words
-/// are the client's and not the endpoint's, so `url`, the one the request was sent
-/// to, is named as a status failure names it.
-fn transport(
-    error: reqwest::Error,
-    url: &str,
-    secrets: &servo_agent_sdk::EndpointSecrets,
-) -> Error {
-    let error = error.without_url();
-    let text = format!(
-        "{} for url ({})",
-        redact_error_text(secrets, &error.to_string()),
-        secrets.scrub(&servo_agent_sdk::redacted_url(url))
-    );
-    if error.is_timeout() {
-        ProviderError::Timeout(text).into()
-    } else if error.is_connect() {
-        ProviderError::Connect(text).into()
-    } else if error.is_body() || error.is_decode() {
-        ProviderError::Stream(text).into()
-    } else {
-        Error::Other(text)
-    }
-}
-
-/// How long the endpoint asked to wait, in milliseconds, measured at `now`.
-///
-/// Endpoints say it three ways, and the most precise wins: `retry-after-ms`
-/// (OpenAI and Azure send it, and rounding a 200 ms hint up to a second would
-/// only slow the retry), then `Retry-After` in whole seconds, then `Retry-After`
-/// as an HTTP date. The date is measured against `now`, which the caller passes
-/// in so a test names the clock instead of racing it; one already past is a wait
-/// of zero, not a refusal to wait. A header that is not a wait at all, or a
-/// negative one, is skipped, and with nothing left the backoff paces the retry.
-/// Only the IMF-fixdate form of the date is read: it is the one HTTP requires
-/// servers to send, and jiff reads neither obsolete form for free.
-///
-/// A value too large for the arithmetic saturates rather than wraps. The retry
-/// wrapper clamps whatever this says to its own ceiling, so a hostile or broken
-/// hint costs one maximum wait and no more.
-fn retry_after_ms(headers: &HeaderMap, now: jiff::Timestamp) -> Option<u64> {
-    let text = |name: &str| headers.get(name)?.to_str().ok().map(str::trim);
-    text(RETRY_AFTER_MS)
-        .and_then(milliseconds)
-        .or_else(|| text(RETRY_AFTER.as_str()).and_then(|value| seconds_or_date(value, now)))
-}
-
-/// The header OpenAI-compatible endpoints use for a wait finer than a second.
-const RETRY_AFTER_MS: &str = "retry-after-ms";
-
-/// A count of milliseconds written as digits with an optional fraction, rounded
-/// up. Floats are not involved: `1e3`, `inf`, a sign, and `.5` are not waits.
-fn milliseconds(value: &str) -> Option<u64> {
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    if whole.is_empty()
-        || !digits(whole)
-        || !digits(fraction)
-        || (fraction.is_empty() && value.contains('.'))
-    {
-        return None;
-    }
-    // Digits that overflow a `u64` are a number too big to wait, not a bad one.
-    let whole = whole.parse::<u64>().unwrap_or(u64::MAX);
-    let rounds_up = fraction.bytes().any(|byte| byte != b'0');
-    Some(whole.saturating_add(u64::from(rounds_up)))
-}
-
-/// `Retry-After` as whole seconds, else as an HTTP date measured at `now`.
-fn seconds_or_date(value: &str, now: jiff::Timestamp) -> Option<u64> {
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        let seconds = value.parse::<u64>().unwrap_or(u64::MAX);
-        return Some(seconds.saturating_mul(1_000));
-    }
-    let date = jiff::fmt::rfc2822::DateTimeParser::new()
-        .parse_timestamp(value)
-        .ok()?;
-    let wait = date.duration_since(now).as_millis();
-    Some(u64::try_from(wait.max(0)).unwrap_or(u64::MAX))
-}
-
-/// What an endpoint's error body said about itself, each field redacted and then
-/// made fit to print.
-///
-/// The envelope is `{"error": {"type", "code", "param", "message"}}`. Reading is
-/// tolerant because endpoints are not uniform: `code` is a string at OpenAI and a
-/// number at others, and a gateway's error page is not JSON at all. Anything
-/// that is not that shape, or says none of the three fields, is `None` and the
-/// failure keeps only its message, as it always did.
-///
-/// The message is never read for a code. Two phrases that mean "too long" or "no
-/// quota" are not a contract, and a wrong guess here would stop a retry that
-/// should have happened.
-fn api_error_of(body: &str, secrets: &servo_agent_sdk::EndpointSecrets) -> Option<Box<ApiError>> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    let error = value.get("error")?.as_object()?;
-    // The unprintable characters go before the redaction looks, so one cannot
-    // split the key and then be stripped out of it.
-    let clean = |text: &str| {
-        let text: String = printable(text).collect();
-        Some(label(&redact_error_text(secrets, &text))).filter(|text| !text.is_empty())
-    };
-    let field = |name: &str| match error.get(name)? {
-        Value::String(text) => clean(text),
-        Value::Number(number) if name == "code" => clean(&number.to_string()),
-        _ => None,
-    };
-    let (kind, code, param) = (field("type"), field("code"), field("param"));
-    if kind.is_none() && code.is_none() && param.is_none() {
-        return None;
-    }
-    let mut api_error = ApiError::default();
-    api_error.kind = kind;
-    api_error.code = code;
-    api_error.param = param;
-    Some(Box::new(api_error))
-}
-
-/// Remove the endpoint's credentials and shared credential patterns from text
-/// an endpoint sent back, and cut its links to their hosts, before it reaches the
-/// transcript or a terminal.
-fn redact_error_text(secrets: &servo_agent_sdk::EndpointSecrets, text: &str) -> String {
-    secrets.scrub(&crate::redact::endpoint_text(secrets.values(), text))
-}
-
-/// Redact every error string while keeping the variant, status, and pacing.
-fn redact_error(error: Error, secrets: &servo_agent_sdk::EndpointSecrets) -> Error {
-    let clean = |text: &str| redact_error_text(secrets, text);
-    match error {
-        Error::Connect(text) => Error::Connect(clean(&text)),
-        Error::Timeout(text) => Error::Timeout(clean(&text)),
-        Error::Status {
-            status,
-            message,
-            retry_after_ms,
-            api_error,
-        } => Error::Status {
-            status,
-            message: clean(&message),
-            retry_after_ms,
-            // Edited in place because the type is non-exhaustive: it cannot
-            // be rebuilt from outside its crate.
-            api_error: api_error.map(|mut api_error| {
-                api_error.kind = api_error.kind.map(|text| clean(&text));
-                api_error.code = api_error.code.map(|text| clean(&text));
-                api_error.param = api_error.param.map(|text| clean(&text));
-                api_error
-            }),
-        },
-        Error::Stream(text) => Error::Stream(clean(&text)),
-        Error::Decode(text) => Error::Decode(clean(&text)),
-        Error::Process(text) => Error::Process(clean(&text)),
-        Error::Invalid(text) => Error::Invalid(clean(&text)),
-        Error::Reentrant(text) => Error::Reentrant(clean(&text)),
-        Error::Locked(text) => Error::Locked(clean(&text)),
-        Error::Secret { problem, hint } => Error::Secret {
-            problem: clean(&problem),
-            hint: clean(&hint),
-        },
-        Error::Plugin {
-            plugin,
-            point,
-            message,
-        } => Error::Plugin {
-            plugin,
-            point: point.map(|point| clean(&point)),
-            message: clean(&message),
-        },
-        Error::Other(text) => Error::Other(clean(&text)),
-        _ => error,
-    }
-}
-
-fn excerpt(body: &[u8]) -> String {
-    let text = String::from_utf8_lossy(body);
-    if text.len() <= ERROR_BODY_BYTES {
-        return text.into_owned();
-    }
-    let mut end = ERROR_BODY_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &text[..end])
 }
 
 fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {

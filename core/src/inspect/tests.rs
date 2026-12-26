@@ -7,7 +7,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::DiscardEvents;
-use servo_agent_sdk::CommittedPayload;
+use servo_agent_sdk::{CommittedPayload, ReasoningField};
 
 fn committed(seq: u64, payload: CommittedPayload) -> Event {
     Event::committed(seq, "2026-12-09T10:00:00.000Z", payload)
@@ -395,6 +395,7 @@ fn a_messages_size_is_the_size_context_reports() {
             .iter()
             .enumerate()
             .map(|(at, message)| (snapshot.ids[at].as_ref(), message)),
+        "chat_completions",
         ReasoningEcho::default(),
     );
     let inspection = inspect(&events);
@@ -413,19 +414,25 @@ fn a_messages_size_is_the_size_context_reports() {
 /// request says: a session that moved to an endpoint that takes none stops paying it.
 #[test]
 fn reasoning_is_counted_as_the_last_request_sent_it() {
-    let thinking = |msg_id: &str| {
+    let thinking = |msg_id: &str, arrived| {
         let mut reply = response(msg_id, "done", Vec::new(), false);
-        if let CommittedPayload::ModelResponse { blocks, .. } = &mut reply {
+        if let CommittedPayload::ModelResponse {
+            blocks,
+            reasoning_field,
+            ..
+        } = &mut reply
+        {
             blocks.insert(0, AssistantBlock::reasoning("look first", None));
+            *reasoning_field = arrived;
         }
         reply
     };
-    let asking = |echo| CommittedPayload::ModelRequest {
+    let asking = |api: &str, echo| CommittedPayload::ModelRequest {
         turn_id: TurnId::from("turn_1"),
         req_id: ReqId::from("req_1"),
         attempt: 1,
         provider: "test".to_owned(),
-        api: "chat_completions".to_owned(),
+        api: api.to_owned(),
         encoder_version: 6,
         model: "test".to_owned(),
         message_ids: Vec::new(),
@@ -442,16 +449,37 @@ fn reasoning_is_counted_as_the_last_request_sent_it() {
         body_len: 0,
         cache_markers: false,
         dialect: Dialect::default().with_reasoning_echo(echo),
+        max_output_tokens: None,
+        cache_ttl: None,
+        cache_key: None,
+        thinking_digest: None,
     };
     let mut events = vec![
         committed(1, user("msg_1", "go")),
-        committed(2, asking(ReasoningEcho::ReasoningContent)),
-        committed(3, thinking("msg_2")),
+        committed(
+            2,
+            asking("chat_completions", ReasoningEcho::ReasoningContent),
+        ),
+        committed(3, thinking("msg_2", None)),
     ];
     let size = |events: &[Event]| inspect(events).messages[1].bytes;
 
     assert_eq!(size(&events), "look first".len() + "done".len());
-    events.push(committed(4, asking(ReasoningEcho::None)));
+    events.push(committed(
+        4,
+        asking("chat_completions", ReasoningEcho::None),
+    ));
+    assert_eq!(size(&events), "done".len());
+
+    // An API with thinking of its own sends back that, and no other endpoint's.
+    events.push(committed(5, asking("messages", ReasoningEcho::Undeclared)));
+    assert_eq!(size(&events), "done".len());
+    events[2] = committed(3, thinking("msg_2", Some(ReasoningField::Native)));
+    assert_eq!(size(&events), "look first".len() + "done".len());
+    events.push(committed(
+        6,
+        asking("chat_completions", ReasoningEcho::Undeclared),
+    ));
     assert_eq!(size(&events), "done".len());
 }
 

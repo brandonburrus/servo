@@ -106,6 +106,7 @@ pub(crate) async fn ask_summarizer(
         Media::default(),
     );
     wanted.dialect = profile.dialect;
+    wanted.max_output_tokens = profile.max_output_tokens;
 
     let started = Instant::now();
     // Never cancelled: whoever stops waiting drops this future, which drops the

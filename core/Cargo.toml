@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-core"
-description = "Servo agent harness agentic loop, sessions, command runtime, and built-in provider and executor"
+description = "Servo agent harness agentic loop, sessions, command runtime, and built-in providers and executor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -66,6 +66,10 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "encode"
+harness = false
 
 [[bench]]
 name = "permissions"

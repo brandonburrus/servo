@@ -23,6 +23,9 @@ use super::{
     SessionSettings, ToolCall,
 };
 
+mod cache_key;
+mod thinking;
+
 /// A spill that could not be written leaves `output_path` empty while the text
 /// the hooks are handed is still a shortened view. The flag has to follow the
 /// shell's truncation, or a hook's rewrite would replace the command's own
@@ -8028,6 +8031,10 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::ModelRequest {
+                cache_ttl: None,
+                cache_key: None,
+                max_output_tokens: None,
+                thinking_digest: None,
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 req_id: servo_agent_sdk::ReqId::from("req_1"),
                 attempt: 1,
@@ -15068,6 +15075,27 @@ async fn a_returned_to_block_is_not_streamed_again_while_redaction_is_active() {
 
 fn thinking_piece(block: u32, text: &str) -> super::Result<ModelDelta> {
     thinking(block, text, None)
+}
+
+/// The endpoint picks the indexes, and one at the end of the range left no
+/// higher number for the call that shared it.
+#[test]
+fn two_calls_that_share_the_last_index_there_is_are_told_apart() {
+    let mut slots = super::ToolCallSlots::default();
+    let mut admitted = |id: &str| {
+        let delta = slots.admit(ModelDelta::ToolCall {
+            index: u32::MAX,
+            id: Some(CallId::from(id.to_owned())),
+            name: None,
+            arguments: None,
+            opaque: None,
+        });
+        let ModelDelta::ToolCall { index, .. } = delta else {
+            panic!("still a call");
+        };
+        index
+    };
+    assert_eq!((admitted("a"), admitted("b")), (u32::MAX, 0));
 }
 
 /// A name and a limit given at the start belong to the session, which has no log until
