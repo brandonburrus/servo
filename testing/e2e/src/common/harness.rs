@@ -14,7 +14,7 @@ use super::mock::Mock;
 use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
 
 /// The API key a scenario's provider reads from the environment.
-const API_KEY: &str = "MOCK_API_KEY";
+pub const API_KEY: &str = "MOCK_API_KEY";
 
 /// How long a file must stay the same size, after every process exited, to show
 /// that nothing is still writing to it. Several times the write interval the

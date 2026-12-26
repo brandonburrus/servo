@@ -52,7 +52,8 @@ The crate root re-exports four areas:
   traits it is made of, `ReasoningInfo`, `ReloadReport`, `Provider`,
   `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`,
   `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`,
-  `ProcessExecutor`.
+  `ProcessExecutor`, `Reviewer`, `Decider`, `DecisionFactory`, `DecisionModel`, and
+  `UndoCheck`.
 
   The same root exports the admin listing and toggle types (`ThemeEntry`,
   `ThemeList`), the plugin setting edit types (`SettingEdit`, `SettingChange`,
@@ -136,6 +137,7 @@ and `Ground`.
 | [Hooks](/reference/plugin-sdk/hooks/) | Hook points, outcomes, per-session state, failure handling |
 | [Front-ends](/reference/plugin-sdk/frontends/) | `Frontend`, `SlashCommand`, `FrontendHost`, `FrontendServices`, `Sessions`, `SessionControl`, `SessionSurfaces`, `OpenOptions`, `SessionHandle` (including `resolve_permission`, `resolve_question`, `reload`, `run_shell`, background access, text redaction, and sandbox posture), child sessions and agents, plugin administration, and plugin setting edits |
 | [Providers](/reference/plugin-sdk/providers/) | `Provider` / `ProviderFactory`, `ContextPolicy`, and the `Executor` / `ExecutorFactory` contract, including signals, guards, and resume reconciliation |
+| [Command review](/reference/plugin-sdk/command-review/) | `Reviewer`, `Decider`, `DecisionFactory`, and `UndoCheck`, for the `auto` permission mode |
 | [Error Handling](/reference/plugin-sdk/errors/) | `Error`, retry classification, error reporting |
 
 ## Protocol types
@@ -150,7 +152,7 @@ re-exported at the root.
 | Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo`, `ReasoningEffort` |
 | Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
 | Approvals | `ApprovalId`, `Denial`, `Capabilities`, `NetworkGrant`, `Grant`, `Escalation`, `ApprovalDecision`, `ApprovalBy`, `ApprovalPolicy`, `ApprovalRecord`, `ESCALATION_KIND` |
-| Permissions | `PermissionId`, `PermissionItem`, `PermissionKind`, `PermissionAccess`, `PermissionVerdict`, `PermissionCause`, `PermissionMode`, `PermissionPattern`, `PermissionDecision`, `COMMAND_PERMISSION_KIND`, `PERMISSIONS_ID` |
+| Permissions | `PermissionId`, `PermissionItem`, `PermissionKind`, `PermissionAccess`, `PermissionVerdict`, `PermissionCause`, `PermissionMode`, `PermissionPattern`, `PermissionDecision`, `ReviewContext`, `ReviewResult`, `ReviewAnswer`, `COMMAND_PERMISSION_KIND`, `PERMISSIONS_ID` |
 | Questions | `QuestionId`, `QuestionOutcome`, `QuestionRecord`, `QuestionReply` |
 | Attention | `AttentionKind`, `OwnerNeed`, `OwnerNotice`, `OwnerNotices`, `Standing` |
 | Messages that wait | `QueueId`, `QueuedInput`, `UnsentInput`, `Withdrawal` |

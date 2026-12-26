@@ -24,7 +24,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`, `SERVO_THEME` for `theme`) | See environment overrides below |
 | 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`, `-c theme` over `SERVO_THEME`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
-| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always`, `--permissions all\|manual` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always`, `--permissions all\|auto\|manual` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. A top-level `$schema` string is taken in every config layer for editors: Servo never reads it, no plugin is handed it, and a project's needs no trust (`S604`). The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and the user theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -129,6 +129,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `default`: required after environment and flag precedence. It is the model for the session's primary work.
   - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
   - `decision`: optional, used for lightweight decision-type calls such as Jev; falls back to the resolved default.
+  - `permissions`: optional and user-only, the model that reviews commands in the mode `auto`; falls back to the owner's own `decision`, then their default ([the reviewing model](auto-permissions.md#the-reviewing-model)).
   - Every value is `<provider>/<model-id>` or a bare `<model-id>`. With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
   - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
   - Each explicitly configured role resolves and validates its provider and credentials; an error names `model.<role>` and the file that supplied it. Project files may set all roles.
@@ -137,7 +138,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **A lost terminal.** `session.on_disconnect` (`detach`, the default, `finish_turn`, or `stop`; user layer only) says what a session in a process of its own does [when its last terminal is lost](detached-sessions.md#when-the-terminal-is-lost). It is read at that moment, so a session that runs follows a change to it.
 - **A question with nobody there.** `session.on_ask_detached` (`wait`, the default, `refuse`, or a time in `s`, `m`, or `h` such as `10m`; user layer only) says what such a session does with [a question while no terminal is attached](detached-sessions.md#while-nobody-is-attached). A time is a whole number above zero. It is read each time the last terminal goes.
 - **Environment overrides.**
-  - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer` and `decision` roles remain in effect.
+  - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer`, `decision`, and `permissions` roles remain in effect.
   - `SERVO_BASE_URL` overrides the resolved provider's `base_url`; `SERVO_API_KEY_ENV` overrides its key source (`api_key_env` or `api_key_secret`).
   - `SERVO_THEME` is the environment layer of the top-level `theme` key: it takes any theme name, an empty value counts as unset, and it beats the config files and yields to `-c theme=...` ([Themes](#themes)).
   - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file. An environment-only provider may stand in for the selected default role; a different explicitly configured role still needs a provider defined in config (or supplied by the environment only when it matches the selected default).
@@ -240,12 +241,13 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   (default `true`) decide whether a command may run ([permissions](permissions.md)). The user file
   and `-c` merge as every other key does. A project's entries are kept beside them with their own
   source instead of replacing them, so a project's `"rm": "ask"` never replaces the owner's
-  `"rm": "deny"`: the strictest match wins. A project may add `ask` and `deny` entries, choose a mode
-  at least as strict as the one in force, and turn `read_only_commands` off. Anything looser is a
+  `"rm": "deny"`: the strictest match wins. A project may add `ask` and `deny` entries, choose the
+  mode `manual`, add `permissions.auto.flag` entries, and turn `read_only_commands` off. Anything looser is a
   config error naming the file and key, trusted or not, as `sandbox` narrowing is, and the
   restrictions of an untrusted project apply because they can only tighten. An invalid glob or value
   is a config error naming the full key. `permissions.rules` is refused with a hint to use
-  `permissions.commands`, and `auto` is refused like any other value that is not a mode.
+  `permissions.commands`. The rest of `permissions.auto`, `model.permissions`, and a model's `flag_above`
+  are user-only ([auto permissions](auto-permissions.md#configuration)).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
@@ -401,8 +403,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   entry only with a trust grant, like any plugin entry.
 - **Checkpoint settings** (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)) are
   the `checkpoints` plugin's entry, with two keys. `checkpoints.max_history`, the
-  number of restore points `/undo` keeps, is an integer from 1 to 1000 and defaults
-  to `50`. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
+  number of restore points `/undo` keeps, is an integer from 1 to 1000, defaults
+  to `50`, and is user-only. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
   a checkpoint skips on top of what the checkout ignores, neither capturing nor
   restoring what they match (tracked files included). Each entry is a non-empty
   string on one line that does not start with `!` or `#`, and a `!` rule in one of

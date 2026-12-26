@@ -28,7 +28,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all` or `manual`. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
+| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all`, `auto`, or `manual`. `auto` is skipped, with the reason, when its reviewer could not work. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
 | `Alt+Up` | Open the next message to be sent [in the prompt](/reference/built-in-plugins/tui/#messages-that-wait), to change or drop it. On macOS, `Option+Up`. Your draft returns when you are done. Does nothing when no message waits. |
 | `Alt+Down` | Open the newest waiting message the same way. On macOS, `Option+Down`. |
 | `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |

@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::Ids;
 use super::owner::{Answer, Given, Nobody, OwnerRequests, Waiting};
+use super::review::{Reviewed, Reviews};
 use crate::background::JobPass;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
@@ -181,6 +182,7 @@ pub(crate) struct Gate {
     pub(crate) hooks: HookChain,
     /// Whether the session has no write access to its project.
     pub(crate) read_only: bool,
+    pub(crate) reviews: Reviews,
 }
 
 impl Gate {
@@ -267,6 +269,26 @@ impl Gate {
                 });
             }
             _ => {}
+        }
+        if asked.examined.needs_review()
+            && let Some(what) = asked.examined.review.take()
+        {
+            match self.review(&asked, &what, cancel).await {
+                Reviewed::Runs => {
+                    return Settled::Runs(Permitted {
+                        approved: approved(&asked.examined.items),
+                        commands: asked.examined.commands,
+                        hardened_git: asked.examined.hardened_git,
+                    });
+                }
+                Reviewed::Refused(refusal) => return Settled::Refused(refusal),
+                Reviewed::Cancelled => return Settled::Cancelled,
+                Reviewed::Ask(cause) => {
+                    for item in &mut asked.examined.items {
+                        item.cause = cause.clone();
+                    }
+                }
+            }
         }
 
         let mut desk = self.desk.clone();
@@ -885,6 +907,14 @@ pub(crate) fn checkout_of(dir: &Path, workspace: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+/// One part of a line, as a reviewer reads it.
+pub(super) fn item_as_text(item: &PermissionItem) -> String {
+    match item.kind {
+        PermissionKind::File => named(item),
+        _ => spelled(&item.words),
+    }
+}
+
 /// An item as a sentence names it.
 fn named(item: &PermissionItem) -> String {
     match item.kind {
@@ -918,6 +948,14 @@ fn because(cause: &PermissionCause) -> String {
         },
         PermissionCause::Mode { mode, .. } => format!("permission mode {}", mode.as_str()),
         PermissionCause::Guard { reason, .. } => reason.clone(),
+        PermissionCause::Reviewer {
+            reason,
+            failed: true,
+            ..
+        } => format!("the permission reviewer could not check it: {reason}"),
+        PermissionCause::Reviewer { reason, .. } => {
+            format!("the permission reviewer flagged it: {reason}")
+        }
         _ => "a permission rule".to_owned(),
     }
 }
@@ -931,4 +969,4 @@ fn with_outcome(reason: String, rerun: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -25,3 +25,9 @@ retries = 2
 [[profile.default.overrides]]
 filter = 'binary_id(servo-agent-e2e::tui) | binary_id(servo-agent-e2e::hosts)'
 test-group = 'pty'
+
+# An edit runs without a review only when git answers within 50 ms, so this test has
+# the machine to itself.
+[[profile.default.overrides]]
+filter = 'binary_id(servo-agent-e2e::auto) and test(a_plain_project_edit)'
+threads-required = 'num-test-threads'
