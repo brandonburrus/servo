@@ -42,7 +42,6 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo session stop <id>...\|--all` | Interrupt a session's work and end its host ([detached sessions](detached-sessions.md#leaving-and-coming-back)). Refused under `SERVO_BASH` |
 | `servo session wait <id> [--timeout SECONDS] [--progress] [--json]` | Block until a session is finished, print its last answer, and exit as `servo run` would have ([detached sessions](detached-sessions.md#waiting-from-a-script)). Refused under `SERVO_BASH` |
 | `servo session send <id> "message" [--steer] [--attach FILE] [--from NAME] [--wait]` | Send a message to a running or saved session ([detached sessions](detached-sessions.md#sending-from-a-script)). Refused under `SERVO_BASH` |
-| `servo session take <id> [--yes\|--undo]` | Planned: bring a fork's changes back ([fork worktrees](fork-worktrees.md)). Refused under `SERVO_BASH` |
 | `servo session keep <id> [--off]` | Keep the files of a session and its agents from being [trimmed](storage.md), or stop. The session can be open. Refused under `SERVO_BASH` |
 | `servo storage [--json]` | Show what stored sessions take on disk by kind, against the limit, and what the next cleanup removes ([storage](storage.md#seeing-and-controlling-it)) |
 | `servo storage trim [--dry-run] [--yes] [--older-than <days>] [--session <id>] [<kind>...]` | Remove files that stored sessions can do without, after asking. Refused under `SERVO_BASH` |

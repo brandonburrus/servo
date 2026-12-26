@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22. Built except `/fork take` (`S564`), which is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built, with the [performance targets](#performance-targets) still to be met (`S840`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, and a copy that edited the same files would get in the way of its
@@ -136,7 +136,8 @@ forks.
 
 1. It compares the fork's files, committed or not, with what it started from or what was last
    taken.
-2. It shows each file with its line counts, and asks. `--yes` skips this in a script.
+2. It shows each file with its lines, and asks. `/fork take` does so on a [page](#the-pages), and
+   `servo session take` prints the files with their counts. `--yes` skips this in a script.
 3. It applies them all or, if one does not fit, none. Then it names the files that conflict and the
    branch to merge instead.
 
@@ -162,13 +163,30 @@ looks like a repository of its own (`*.git`) stay in the fork and are named: no 
 - the fork's branch now contains source commits it did not start with, after a merge or rebase. The
   comparison would include them.
 - the fork was made with `--here`, or the source's folder is gone.
-- the fork is open, for `servo session take`: like a rename from outside, only the process that has a session
-  open writes its log. `/fork take` is for that (planned).
+- the fork is open, for `servo session take`. Only the process that has a session open writes its log. From
+  `/fork take`, `fork.taken` goes through that session's handle (`SessionOps::record_take`), which for one in
+  another process is [`session.take`](detached-sessions.md). It does not wait for the turn: whoever takes
+  holds `turn.lock`, and a turn that waits for it would wait forever.
 
 For a fork of a fork, the source is the first fork.
 
 **Git works too.** The branch is an ordinary one. Uncommitted work has to be committed in the fork
 first, and `take` says so when it names the branch.
+
+### The pages
+
+`/fork` and `/fork take` show [pages](plugin-system.md#a-page-that-can-be-acted-on) that the owner approved as a
+mock. Only what is described here reads or writes.
+
+- **`Fork from turn N`** has a row for each version of the files, with what changed since the turn. Enter forks.
+- **`Take from a fork`** lists the forks of the session that have a worktree. The list is up before the
+  comparisons are done, and each row fills in as its own is.
+- **What is new in one fork** has a row for all of it and one for each file, with its lines
+  (`Sessions::fork_file`, read when the person gets there). `t` takes all of it, with no second question unless a job or
+  an agent works in either session. With a file that does not fit there is no `t`, and the page says what to
+  run instead.
+- **When the fork changed after it was shown**, nothing is taken and the page shows what is new now.
+- **`--undo` from the source** goes to the fork that was taken from last.
 
 ## Cleanup
 
@@ -207,6 +225,9 @@ of a fork counts only those after its own `session.moved`.
 | A submodule changed in the fork | It is listed as not taken |
 
 ## Performance targets
+
+A debug build in a cloud container, measured once on 2026-12-26, took about 520 ms for the first and 670 ms for the
+last. A release build has not been measured (`S840`).
 
 | Metric | Target | Measured by |
 |---|---|---|

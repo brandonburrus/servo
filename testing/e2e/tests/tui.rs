@@ -24,6 +24,8 @@ use servo_agent_e2e::common::screen::Screen;
 mod auto;
 #[path = "tui/diff.rs"]
 mod diff;
+#[path = "tui/forks.rs"]
+mod forks;
 #[path = "tui/pages.rs"]
 mod pages;
 #[path = "tui/permissions.rs"]
@@ -6822,7 +6824,7 @@ fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
     let source = only_session(scratch.path());
 
     surface.type_at("/fork 1\r");
-    surface.wait_for("at turn 1 into");
+    surface.wait_for("Forked at turn 1. This is the copy");
     surface.wait_for(SETTLED);
     turn(&mut surface, "another way", "the fork's answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());

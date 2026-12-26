@@ -252,16 +252,19 @@ folder, for example `node_modules`, install them again in the fork.
 
 ### Bring a fork's work back
 
-When the fork turned out well, close it and take its changes:
+When the fork turned out well, type `/fork take` in it. Servo shows what it changed, file by
+file, and `t` copies that into the original's checkout. In the original, `/fork take` lists its
+forks so you can pick one. `/fork take --undo` puts the files back.
+
+For a fork that is closed, the command line does the same:
 
 ```sh
 servo session take <id>          # the id of the fork
 servo session take <id> --undo   # put them back
 ```
 
-Servo lists the files, asks, and copies the changes into the original's checkout. It takes
-what the fork committed and what it did not, and leaves all of it uncommitted, so you can
-review it like your own edits. If a file does not fit because you changed the same lines,
+Servo takes what the fork committed and what it did not, and leaves all of it uncommitted,
+so you can review it like your own edits. If a file does not fit because you changed the same lines,
 nothing is copied. Taking again later brings only what is new since the last time.
 
 You can also commit in the fork and merge its branch, as with any other branch.
@@ -353,7 +356,7 @@ and output field.
 - `servo run -r` continues a session without the terminal interface.
 - `servo run --no-session` keeps nothing to resume.
 - `servo session fork <id> --at <turn>` branches from an earlier finished turn, in a
-  worktree of its own. `servo session take <id>` brings its changes back.
+  worktree of its own. `/fork take` or `servo session take <id>` brings its changes back.
 - `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
   are in. The session you leave goes on running.
 - `/model` and `/effort` change the model for the conversation that follows.
