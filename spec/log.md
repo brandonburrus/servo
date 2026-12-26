@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-26
+
+- An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
+  path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
+  uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
+
 ## 2026-12-25
 
 - Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
