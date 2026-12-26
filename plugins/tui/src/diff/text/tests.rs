@@ -61,8 +61,7 @@ fn each_line_has_the_number_of_its_own_side() {
 fn only_lines_that_share_enough_are_marked() {
     let of = |older: &str, newer: &str| {
         let lines = lines("a.txt", &[hunk(1, 1, &[(Before, older), (After, newer)])]);
-        let both = [line(&lines, 0), line(&lines, 1)].map(|line| marked(line).concat());
-        both
+        [line(&lines, 0), line(&lines, 1)].map(|line| marked(line).concat())
     };
     assert_eq!(of("let a = 1;", "let a = 22;"), ["1", "22"]);
     assert_eq!(of("let a = 1;", "let a = 1; // one"), ["", " // one"]);
