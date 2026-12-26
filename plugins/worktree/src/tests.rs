@@ -53,7 +53,9 @@ fn it_adds_the_two_slash_commands_and_nothing_the_model_can_run() {
             HookPoint::SessionEnd,
             HookPoint::UserMessage,
             HookPoint::TurnEnd,
-            HookPoint::ToolBefore
+            HookPoint::TurnStart,
+            HookPoint::ToolBefore,
+            HookPoint::ToolAfter
         ]
     );
     let none = registered(serde_json::json!({"snapshots": 0})).unwrap();

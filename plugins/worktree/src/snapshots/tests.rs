@@ -149,3 +149,32 @@ async fn what_takes_too_long_is_stopped() {
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert!(!left.exists(), "what it started is stopped too");
 }
+
+/// What the session stored since the last turn makes the oldest files go, before anything
+/// else is stored.
+#[tokio::test]
+async fn a_session_over_its_limit_lets_the_files_of_its_turns_go() {
+    let world = World::new();
+    repository(&world.cwd, false);
+    fs::write(world.cwd.join("new"), "one\n").expect("written");
+    world.turn_ends("turn_1").await;
+    recorded(&world.ctx()).await;
+    assert!(world.knows("turn_1"));
+
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    world.state.set_storage(Arc::new(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StorageRoom::Trim(1)
+    }));
+    let ctx = world.ctx();
+    let start = || {
+        let turn = TurnStartInput::new(TurnId::from("turn_2"), Vec::new());
+        TurnStart.call(turn, &ctx)
+    };
+    start().await.expect("the turn starts");
+    assert!(!world.knows("turn_1"));
+    // With nothing here to drop, the host is not asked.
+    start().await.expect("the turn starts");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

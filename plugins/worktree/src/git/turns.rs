@@ -288,6 +288,9 @@ fn drop_oldest(
             return Ok(before > 0);
         }
         if clear(checkout, &store, record, sandbox).is_err() {
+            // The next turn that is recorded tries again.
+            record.let_go = LET_GO;
+            record.write(dir)?;
             break;
         }
         record.let_go = 0;
@@ -312,6 +315,40 @@ fn size(dir: &Path) -> u64 {
             }
         })
         .sum()
+}
+
+/// Whether files of a turn in `dir` take space.
+pub(crate) fn is_stored(dir: &Path) -> bool {
+    Record::read(dir).stored().next().is_some()
+}
+
+/// Let the oldest turns in `dir` go until the `bytes` that the host asked for are free, for
+/// a session that works in the checkout `cwd` is in.
+///
+/// # Errors
+///
+/// `cwd` is in no git checkout, or what is known of the turns could not be written.
+pub(crate) fn make_room(
+    dir: &Path,
+    cwd: &Path,
+    mut bytes: u64,
+    session: Session<'_>,
+) -> Result<(), Refusal> {
+    let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let checkout = checkout_of(cwd)?;
+    let mut record = Record::read(dir);
+    // What stays is written again with the help of the repository it is of.
+    if record.repository != checkout.common_dir {
+        return Ok(());
+    }
+    // With nothing left here, others drop theirs before the host is asked for more.
+    while drop_oldest(dir, &checkout, &mut record, bytes, session.sandbox)?
+        && record.stored().next().is_some()
+        && let StorageRoom::Trim(more) = (session.room)()
+    {
+        bytes = more;
+    }
+    Ok(())
 }
 
 /// Whether the configuration of the repository itself, and not the owner's own, names a

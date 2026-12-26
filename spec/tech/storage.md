@@ -103,8 +103,8 @@ plugin has to work when they are gone, and say so where the owner looks for them
 
 ### While a session is open
 
-When it passes `session_limit`, the session drops its own oldest snapshots and
-oldest checkpoints, whichever is about to be written, then saved output and job logs of its agents that have ended, and frees their space at once. It drops only the kinds that `trim`
+When it passes `session_limit`, the session drops its own oldest snapshots,
+then its oldest checkpoints, then saved output and job logs of its agents that have ended, and frees their space at once. It drops only the kinds that `trim`
 lists. It never drops the restore point from the owner's latest message, which
 [auto permissions](auto-permissions.md#plain-project-edits) rely on, or the snapshots that `/diff`
 compares with: the session's start, and the start and end of the latest turn
@@ -123,6 +123,8 @@ This runs whatever `over_limit` says, because an open session is what grows fast
 **The plugin drops its own files**, since only it knows which are the oldest and which one it is
 writing. Before each snapshot it asks core through [`SessionCtx::storage()`](plugin-system.md), which
 answers `Free`, `Trim(bytes)`, or `Stop(reason)`. After `Trim` it drops what it can and asks again.
+The `worktree` plugin also asks right before the `checkpoints` plugin does, whenever it has something to
+drop. So snapshots go first, and they never take the room that `/undo` needs.
 When that no longer helps, core trims the agents that have ended, and answers `Stop` if the session is
 still over. Trimming aims at 90% of the limit. The size is measured on disk, at most about 5% of the
 time. Core also looks after each command, so that agents' output is limited when no plugin asks. The
