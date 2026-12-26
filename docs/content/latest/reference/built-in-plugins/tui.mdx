@@ -19,7 +19,8 @@ can be turned off with `tui.disabled`.
   is clickable in a terminal that supports OSC 8 links, with its address shown
   beside it. A turn that carried files shows one dim row per file
   under its words, naming the kind and the file name (`Image · shot.png`,
-  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
+  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`. Ghostty and
+  kitty also [show the image](#images-in-the-conversation).
 - Paste handling: a large paste is held behind one `[Pasted N lines]`
   placeholder and sent whole, and pasted text is never a command, a shell line,
   or a mention.
@@ -210,7 +211,7 @@ A file goes with the next message when it is in the prompt as a placeholder, suc
 
 | Way | What is attached |
 |---|---|
-| [`Ctrl+V`](/reference/configuration/keybinds/#prompt) | The image on the clipboard, as `Pasted image 1.png`, and so on. Read with `osascript` on macOS, `wl-paste` on Wayland, and `xclip` on X11, which have 5 seconds to answer. Refused over SSH. |
+| [`Ctrl+V`](/reference/configuration/keybinds/#prompt) | The image on the clipboard, as `pasted-1.png`, and so on. Read with `osascript` on macOS, `wl-paste` on Wayland, and `xclip` on X11, which have 5 seconds to answer. Refused over SSH. |
 | A pasted path, or a file dragged onto the terminal | Up to 10 files, when the whole paste is absolute paths, `~/` paths, or `file://` URLs of files that can be attached. Any other paste is text. |
 | `@path` | The file, from any folder. The words stay in the message. In a line recalled from the history or edited with `Ctrl+E`, only a file inside the project folder. |
 | [`servo --attach`](/reference/commands/#open-with-files-attached) | Each file named, at the start of the prompt. |
@@ -230,6 +231,15 @@ sandbox is on.
 - The input history keeps the text of a message and not its files.
 - A `/` or `!` command, a line that loads a skill, and a message to an agent cannot carry a
   file.
+
+### Images in the conversation
+
+Ghostty and kitty draw a sent image under its file name, up to 60 columns wide and 16 rows
+high, and never more than half the window's rows. A resumed session shows its images too. An
+animated GIF shows its first frame.
+
+Only the file name is shown in any other terminal, inside tmux, screen, or Zellij, when
+`NO_COLOR` is set, and for an image of more than 64 million pixels.
 
 ## Lines that wait
 
