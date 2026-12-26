@@ -91,12 +91,11 @@ commits `session.reloaded`.
 session they open loaded, so a plugin turned off or on since the previous
 session was opened is off or on there.
 
-`/plugin` lists installed plugins and turns them on or off in your user config
-with the same validation and refusals as
-[`servo plugin`](/reference/commands/plugin/). A change to a plugin's own
-contributions applies after `/reload`; a plugin that owns a frontend takes
-effect in the next session. `/reload` does not rebuild changes that require a
-new surface.
+`/plugin` opens a page of the plugins and turns them on or off in your user
+config, with the same validation and refusals as
+[`servo plugin`](/reference/commands/plugin/). A change applies at once, or when
+the running turn ends, so it needs no `/reload`. A plugin that owns a frontend
+takes effect in the next session, because neither replaces the surface.
 
 ## Command pages
 

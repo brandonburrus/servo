@@ -1,0 +1,1880 @@
+{
+  "$id": "https://getservo.dev/config.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": {
+    "description": "The block of the plugin with this id.",
+    "properties": {
+      "disabled": {
+        "default": false,
+        "description": "Turns the plugin off.",
+        "type": "boolean"
+      },
+      "hook_timeout_s": {
+        "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "allowComments": true,
+  "allowTrailingCommas": true,
+  "description": "config.json and .servo.json. Each file is one layer, so a key another layer may give is not required here. Servo refuses a user-only key in .servo.json.",
+  "properties": {
+    "$schema": {
+      "description": "The JSON Schema an editor checks the file against.",
+      "type": "string"
+    },
+    "agents": {
+      "additionalProperties": false,
+      "description": "Lets the model start other agents, and adds /agents.",
+      "properties": {
+        "allow_unenforced_read_only": {
+          "default": false,
+          "description": "Let an agent be read-only where nothing enforces it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "caution_at": {
+          "default": 4,
+          "description": "How many agents may be at work before starting one more says so.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "global_dirs": {
+          "description": "Folders of definition files for every project, absolute or under `~/`, searched in order. Replaces the default list; `[]` turns the scope off.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "What an agent may spend when neither an option nor its definition says.",
+          "properties": {
+            "cost": {
+              "description": "Spend in USD.",
+              "exclusiveMinimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "requests": {
+              "description": "Model requests, one per round.",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens": {
+              "description": "Input plus output tokens, as the providers report them.",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "max_depth": {
+          "default": 2,
+          "description": "How far below the top session an agent may be. 0 turns agents off.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_running": {
+          "default": 8,
+          "description": "How many agents work at once. The rest wait in a queue.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The models that short names in definition files stand for, as `provider/model`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "project_dirs": {
+          "description": "Folders of definition files within a project, relative to its root. Replaces the default list; `[]` turns the scope off.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "bash": {
+      "additionalProperties": false,
+      "description": "Limits for the `bash` tool.",
+      "properties": {
+        "default_timeout_s": {
+          "default": 120,
+          "description": "Timeout when the model does not name one.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "env_strip": {
+          "default": [],
+          "description": "Variables removed from every command's environment.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "inline_output_bytes": {
+          "default": 16384,
+          "description": "Bytes of command output returned inline.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inline_output_lines": {
+          "default": 400,
+          "description": "Lines of command output returned inline.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_output_bytes": {
+          "default": 67108864,
+          "description": "Most bytes a spilled `outputs/bash-<n>.txt` may save; must be positive.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_timeout_s": {
+          "default": 3600,
+          "description": "Ceiling every requested timeout is clamped to.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "btw": {
+      "additionalProperties": false,
+      "description": "Answers a side question without touching the conversation.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "budgeting": {
+      "additionalProperties": false,
+      "description": "Stops a session at the cost or token limits you set.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "Caps on the whole session. A key left out is unbounded.",
+          "properties": {
+            "cost": {
+              "description": "Spend in USD.",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "requests": {
+              "description": "Model requests, one per round.",
+              "format": "uint64",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens": {
+              "description": "Input plus output tokens, as the providers report them.",
+              "format": "uint64",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "turns": {
+              "description": "Turns that sent at least one model request.",
+              "format": "uint64",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "predictive_stopping": {
+          "description": "Refuse a request whose own input would cross `tokens` or `cost`, instead of stopping after it. Default: true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "budgets": {
+      "additionalProperties": false,
+      "description": "Soft limits that warn.",
+      "properties": {
+        "system_prompt_warn_limit": {
+          "default": 10000,
+          "description": "Estimated-token threshold for a soft warning naming the top prompt contributors. `0` is rejected. The session still starts and the prompt is not trimmed.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "checkpoints": {
+      "additionalProperties": false,
+      "description": "Records the files before each change, so you can go back.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "exclude": {
+          "description": "Gitignore-style patterns a checkpoint skips, on top of what the checkout ignores: neither captured nor put back.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_history": {
+          "default": 50,
+          "description": "The restore points kept for a session. A new one past this drops the oldest.",
+          "format": "uint",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "commands": {
+      "additionalProperties": false,
+      "description": "The commands that act on the session.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "compaction": {
+      "additionalProperties": false,
+      "description": "Summarizes old parts of a long conversation to make room.",
+      "properties": {
+        "auto": {
+          "default": false,
+          "description": "Compact on its own when the context nears the window. Off by default: a build that never asked for it never compacts without being told to.",
+          "type": "boolean"
+        },
+        "auto_threshold_percent": {
+          "default": 90,
+          "description": "How full the window may get, as a percentage, before an automatic compaction. A `/compact` reads it too, to tell whether summarizing the work alone would free enough.",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "strategy": {
+          "default": "per_message",
+          "description": "What a compaction replaces when nobody names a strategy.",
+          "oneOf": [
+            {
+              "const": "per_message",
+              "description": "Summarize the work the model did between messages, one summary for each stretch of it. What the person said and what the model answered stay.",
+              "type": "string"
+            },
+            {
+              "const": "full_window",
+              "description": "Summarize everything before the last turn into one summary.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "context": {
+      "additionalProperties": false,
+      "description": "Gives the model a command to look at its own context.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "context_files": {
+      "additionalProperties": false,
+      "description": "Reads AGENTS.md and rule files into the system prompt.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "Root context files, relative to the workspace root. Replaces the default list.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instruction_files": {
+          "additionalProperties": false,
+          "description": "Copilot-style instruction files. Their folders default to `.github/instructions`.",
+          "properties": {
+            "directories": {
+              "description": "Folders inside the workspace to read them from. Replaces the default.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Whether these files are read. Default: true.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "max_context_read_lines": {
+          "description": "The most lines of one file that are read. Default: 200.",
+          "format": "uint",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_context_read_tokens": {
+          "description": "The most of one file that is read, in estimated tokens. Default: 3500.",
+          "format": "uint",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "read_nested": {
+          "description": "Read a subdirectory's context files when a command works there. Default: true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rule_files": {
+          "additionalProperties": false,
+          "description": "Cursor-style rule files. Their folders default to `.cursor/rules`.",
+          "properties": {
+            "directories": {
+              "description": "Folders inside the workspace to read them from. Replaces the default.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Whether these files are read. Default: true.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "core": {
+      "additionalProperties": false,
+      "description": "Runs the agent loop and reaches the built-in model providers.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "executor": false,
+    "experimental": {
+      "description": "Any object. Servo reads nothing in it.",
+      "properties": {},
+      "type": "object"
+    },
+    "hooks": {
+      "additionalProperties": false,
+      "description": "Runs your own scripts when something happens in a session.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "handlers": {
+          "description": "Commands and HTTP requests run at points of a session's life.",
+          "items": {
+            "additionalProperties": false,
+            "description": "One handler: a command or an HTTP request run when its event happens.",
+            "properties": {
+              "args": {
+                "description": "The arguments of a `command` handler's program.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "command": {
+                "description": "The program a `command` handler runs, as an absolute path. No shell reads it.",
+                "type": "string"
+              },
+              "event": {
+                "description": "The point of a session's life the handler runs at.",
+                "enum": [
+                  "headless",
+                  "instructions_loaded",
+                  "session_start",
+                  "session_end",
+                  "user_message",
+                  "turn_end",
+                  "interrupt",
+                  "tool_before",
+                  "tool_after",
+                  "pre_compaction",
+                  "post_compaction",
+                  "permission_request",
+                  "worktree_create",
+                  "worktree_remove",
+                  "pre_model_switch",
+                  "post_model_switch",
+                  "mcp_elicitation",
+                  "mcp_elicitation_result"
+                ],
+                "type": "string"
+              },
+              "headers": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "secret": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "description": "Headers of an `http` handler: each a string, or a stored secret by name.",
+                "type": "object"
+              },
+              "matcher": {
+                "description": "A regular expression the event's subject has to match.",
+                "type": "string"
+              },
+              "timeout_s": {
+                "default": 30,
+                "description": "Seconds the handler may take.",
+                "format": "uint64",
+                "maximum": 600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "description": "Whether the handler runs a program or sends a request.",
+                "enum": [
+                  "command",
+                  "http"
+                ],
+                "type": "string"
+              },
+              "url": {
+                "description": "Where an `http` handler posts: an `https` URL, or `http` to this machine.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "jobs": {
+      "additionalProperties": false,
+      "description": "Lets the model keep commands running in the background.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_log_bytes": {
+          "default": 52428800,
+          "description": "The largest log each background job keeps, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "keybinds": false,
+    "log": false,
+    "logging": {
+      "additionalProperties": false,
+      "description": "The local diagnostic log.",
+      "properties": {
+        "include_content": {
+          "default": false,
+          "description": "Write interaction content locally. Credentials are never written. Independent of `telemetry.otlp.include_content`.",
+          "type": "boolean"
+        },
+        "level": {
+          "default": "info",
+          "description": "Minimum level written locally. `SERVO_LOG_LEVEL` overrides it.",
+          "enum": [
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace",
+            "off"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "mcp": {
+      "additionalProperties": false,
+      "description": "Connects MCP servers.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "servers": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "A program Servo starts and speaks to over its standard input and output.",
+                "properties": {
+                  "args": {
+                    "description": "The program's arguments.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "command": {
+                    "description": "The program to start, found on `PATH` or relative to the file naming it.",
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "description": "The folder the program runs in.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "description": "The command's line in the index, at most 60 words.",
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "default": false,
+                    "description": "Keep the entry and do not use the server.",
+                    "type": "boolean"
+                  },
+                  "env": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "secret": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "secret"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "description": "Variables added to its environment: each a string, or a stored secret by name.",
+                    "type": "object"
+                  },
+                  "start": {
+                    "default": "lazy",
+                    "description": "Connect on first use, or when the session begins.",
+                    "enum": [
+                      "lazy",
+                      "eager"
+                    ],
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "default": 120,
+                    "description": "Seconds one tool call may run.",
+                    "format": "uint64",
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "description": "How the server is reached. Left out, it is `stdio`.",
+                    "enum": [
+                      "stdio"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "A server reached over Streamable HTTP, or the older HTTP+SSE transport.",
+                "properties": {
+                  "description": {
+                    "description": "The command's line in the index, at most 60 words.",
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "default": false,
+                    "description": "Keep the entry and do not use the server.",
+                    "type": "boolean"
+                  },
+                  "headers": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "secret": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "secret"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "description": "Headers of every request: each a string, or a stored secret by name.",
+                    "type": "object"
+                  },
+                  "insecure": {
+                    "default": false,
+                    "description": "Accept a plain `http://` URL, whose headers travel unencrypted.",
+                    "type": "boolean"
+                  },
+                  "oauth": {
+                    "additionalProperties": false,
+                    "description": "A client registered with the server beforehand, when it needs one.",
+                    "properties": {
+                      "callback_port": {
+                        "description": "The port the login callback listens on, instead of any free one.",
+                        "format": "uint16",
+                        "maximum": 65535,
+                        "minimum": 1024,
+                        "type": "integer"
+                      },
+                      "client_id": {
+                        "description": "The registered client id.",
+                        "type": "string"
+                      },
+                      "client_secret": {
+                        "additionalProperties": false,
+                        "description": "The stored secret holding the client secret. Needs `client_id`.",
+                        "properties": {
+                          "secret": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "secret"
+                        ],
+                        "type": "object"
+                      },
+                      "scopes": {
+                        "description": "Scopes to ask for, beside those the server names.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "start": {
+                    "default": "lazy",
+                    "description": "Connect on first use, or when the session begins.",
+                    "enum": [
+                      "lazy",
+                      "eager"
+                    ],
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "default": 120,
+                    "description": "Seconds one tool call may run.",
+                    "format": "uint64",
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "description": "How the server is reached.",
+                    "enum": [
+                      "http",
+                      "sse"
+                    ],
+                    "type": "string"
+                  },
+                  "url": {
+                    "description": "The server's URL.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "url"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "One server: a program to start, or a URL to reach."
+          },
+          "description": "The MCP servers, keyed by name. Each is the command `mcp-<name>`.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "model": {
+      "additionalProperties": false,
+      "description": "Which model each role uses.",
+      "properties": {
+        "decision": {
+          "description": "Lightweight decision calls. It takes a decision model too, which is one whose provider `api` is `systemone`. Default: the default model.",
+          "type": "string"
+        },
+        "default": {
+          "description": "The session's primary work.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "The model that reviews commands when `permissions.mode` is `auto`. It takes a decision model too. What a project file sets for the other roles is not used for this. Default: your own `model.decision`, then your default model.",
+          "type": "string"
+        },
+        "summarizer": {
+          "description": "Summarization calls. Default: the default model.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "permissions": {
+      "additionalProperties": false,
+      "description": "Which commands and files need your permission.",
+      "properties": {
+        "approval": {
+          "additionalProperties": false,
+          "description": "What a session with nobody to ask may approve by itself.",
+          "properties": {
+            "headless": {
+              "default": "never",
+              "description": "How a request to rerun a command the sandbox refused is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds.",
+              "enum": [
+                "never",
+                "always"
+              ],
+              "type": "string"
+            },
+            "hosts": {
+              "default": [],
+              "description": "Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "roots": {
+              "default": [],
+              "description": "Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "auto": {
+          "additionalProperties": false,
+          "description": "How commands are reviewed when `mode` is `auto`.",
+          "properties": {
+            "allow": {
+              "default": [],
+              "description": "What is fine, in plain words, such as `Pushing to feature branches`. It is advice the reviewer interprets. At most 50 entries of 500 characters.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "context": {
+              "default": "commands",
+              "description": "What the reviewing model sees. `minimal` is the command, what you typed, and facts about the project. `commands` adds the earlier commands of the session, and `scripts` adds the text of a script the command runs.",
+              "enum": [
+                "minimal",
+                "commands",
+                "scripts"
+              ],
+              "type": "string"
+            },
+            "flag": {
+              "default": [],
+              "description": "What to be careful about, in plain words. It wins over `allow`. A project can add entries. To stop a command whatever the reviewer says, use `deny` in `permissions.commands`. At most 50 entries of 500 characters.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "commands": {
+          "additionalProperties": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "default": {},
+          "description": "What happens to the commands a glob names: `allow`, `ask`, or `deny`. `\"git push\": \"ask\"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`.",
+          "type": "object"
+        },
+        "files": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allow",
+                  "ask",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "read": {
+                    "description": "What happens when a command reads them.",
+                    "enum": [
+                      "allow",
+                      "ask",
+                      "deny"
+                    ],
+                    "type": "string"
+                  },
+                  "write": {
+                    "description": "What happens when a command writes them.",
+                    "enum": [
+                      "allow",
+                      "ask",
+                      "deny"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "default": {},
+          "description": "What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`.",
+          "type": "object"
+        },
+        "mode": {
+          "default": "all",
+          "description": "What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else.",
+          "enum": [
+            "all",
+            "auto",
+            "manual"
+          ],
+          "type": "string"
+        },
+        "read_only_commands": {
+          "default": true,
+          "description": "Whether `auto` and `manual` run a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "plugin": false,
+    "plugins": false,
+    "prompt": false,
+    "providers": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "api": {
+            "default": "chat_completions",
+            "description": "The encoder that speaks this endpoint's dialect.",
+            "type": "string"
+          },
+          "api_key_env": {
+            "description": "The environment variable holding the key.",
+            "type": "string"
+          },
+          "api_key_secret": {
+            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too.",
+            "type": "string"
+          },
+          "base_url": {
+            "description": "The endpoint root, including its API prefix.",
+            "type": "string"
+          },
+          "caching": {
+            "additionalProperties": false,
+            "description": "The cache mode and rates of this endpoint.",
+            "properties": {
+              "mode": {
+                "description": "How the endpoint's prompt cache is fed. Default: `markers` for the `messages` API, else `prefix`.",
+                "enum": [
+                  "prefix",
+                  "markers",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "read_per_mtok": {
+                "description": "USD per million tokens read from the cache.",
+                "minimum": 0,
+                "type": "number"
+              },
+              "ttl": {
+                "description": "How long the `messages` API keeps a cache entry: `5m` or `1h`. Default: `5m`.",
+                "type": "string"
+              },
+              "write_per_mtok": {
+                "description": "USD per million tokens written to the cache.",
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "capabilities": {
+            "additionalProperties": false,
+            "description": "What this provider's models accept.",
+            "properties": {
+              "parts": {
+                "description": "The kinds of input accepted.",
+                "items": {
+                  "enum": [
+                    "text",
+                    "image",
+                    "pdf",
+                    "audio"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reasoning": {
+                "additionalProperties": false,
+                "description": "How reasoning is asked for and returned.",
+                "properties": {
+                  "echo": {
+                    "description": "How reasoning is sent back to the endpoint.",
+                    "enum": [
+                      "reasoning_content",
+                      "reasoning",
+                      "reasoning_details",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "efforts": {
+                    "description": "The reasoning levels accepted.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "request_params": {
+                "description": "The request knobs accepted.",
+                "items": {
+                  "enum": [
+                    "tool_choice",
+                    "parallel_tool_calls",
+                    "response_format",
+                    "strict_tools",
+                    "max_completion_tokens",
+                    "seed"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "system_role": {
+                "description": "The role the system prompt is sent under.",
+                "enum": [
+                  "system",
+                  "developer"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "extra_body": {
+            "default": {},
+            "description": "Merged into every request body.",
+            "properties": {},
+            "type": "object"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "Extra headers on every request.",
+            "type": "object"
+          },
+          "models": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "caching": {
+                  "additionalProperties": false,
+                  "description": "This model's cache mode and rates, over the provider's.",
+                  "properties": {
+                    "mode": {
+                      "description": "How the endpoint's prompt cache is fed. Default: `markers` for the `messages` API, else `prefix`.",
+                      "enum": [
+                        "prefix",
+                        "markers",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    "read_per_mtok": {
+                      "description": "USD per million tokens read from the cache.",
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "ttl": {
+                      "description": "How long the `messages` API keeps a cache entry: `5m` or `1h`. Default: `5m`.",
+                      "type": "string"
+                    },
+                    "write_per_mtok": {
+                      "description": "USD per million tokens written to the cache.",
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "capabilities": {
+                  "additionalProperties": false,
+                  "description": "What this model accepts, over the provider's.",
+                  "properties": {
+                    "parts": {
+                      "description": "The kinds of input accepted.",
+                      "items": {
+                        "enum": [
+                          "text",
+                          "image",
+                          "pdf",
+                          "audio"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "reasoning": {
+                      "additionalProperties": false,
+                      "description": "How reasoning is asked for and returned.",
+                      "properties": {
+                        "echo": {
+                          "description": "How reasoning is sent back to the endpoint.",
+                          "enum": [
+                            "reasoning_content",
+                            "reasoning",
+                            "reasoning_details",
+                            "none"
+                          ],
+                          "type": "string"
+                        },
+                        "efforts": {
+                          "description": "The reasoning levels accepted.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_params": {
+                      "description": "The request knobs accepted.",
+                      "items": {
+                        "enum": [
+                          "tool_choice",
+                          "parallel_tool_calls",
+                          "response_format",
+                          "strict_tools",
+                          "max_completion_tokens",
+                          "seed"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "system_role": {
+                      "description": "The role the system prompt is sent under.",
+                      "enum": [
+                        "system",
+                        "developer"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "context_window": {
+                  "description": "The model's context window in tokens.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "default_reasoning_effort": {
+                  "description": "The reasoning level asked for unless a session picks one.",
+                  "type": "string"
+                },
+                "flag_above": {
+                  "description": "For a decision model that reviews commands: the probability from which its answer counts as a risk, above 0 and at most 0.5. An answer that excuses something counts from one minus it. Default: `0.22` for Jev and `0.2` for any other decision model.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "pricing": {
+                  "additionalProperties": false,
+                  "description": "What this model charges, over the provider's.",
+                  "properties": {
+                    "input_per_mtok": {
+                      "description": "USD per million input tokens.",
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "output_per_mtok": {
+                      "description": "USD per million output tokens.",
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "input_per_mtok",
+                    "output_per_mtok"
+                  ],
+                  "type": "object"
+                },
+                "request": {
+                  "additionalProperties": false,
+                  "description": "Request knobs sent with every call to this model.",
+                  "properties": {
+                    "max_completion_tokens": {
+                      "description": "The most tokens one response may produce.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "parallel_tool_calls": {
+                      "description": "Whether one response may call several tools.",
+                      "type": "boolean"
+                    },
+                    "response_format": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "text",
+                            "json_object"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "json_schema": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "name": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "schema": {
+                                  "type": "object"
+                                },
+                                "strict": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "schema"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "json_schema"
+                          ],
+                          "type": "object"
+                        }
+                      ],
+                      "description": "The shape the answer takes."
+                    },
+                    "seed": {
+                      "description": "The sampling seed.",
+                      "type": "integer"
+                    },
+                    "strict_tools": {
+                      "description": "Whether tool arguments must match the tool schema.",
+                      "type": "boolean"
+                    },
+                    "tool_choice": {
+                      "description": "Whether the model may, must, or must not call a tool.",
+                      "enum": [
+                        "auto",
+                        "none",
+                        "required"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "description": "Per-model profiles keyed by model id.",
+            "type": "object"
+          },
+          "pricing": {
+            "additionalProperties": false,
+            "description": "What every model of this provider charges.",
+            "properties": {
+              "input_per_mtok": {
+                "description": "USD per million input tokens.",
+                "minimum": 0,
+                "type": "number"
+              },
+              "output_per_mtok": {
+                "description": "USD per million output tokens.",
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "input_per_mtok",
+              "output_per_mtok"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Endpoints keyed by provider name.",
+      "type": "object"
+    },
+    "reasoning": false,
+    "reviewer": {
+      "additionalProperties": false,
+      "description": "The model that reviews commands in auto mode.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "sandbox": {
+      "additionalProperties": false,
+      "description": "How confined a command runs.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns off the `sandbox` plugin. Host-owned key stripped before the plugin reads its settings.",
+          "type": "boolean"
+        },
+        "env_allow": {
+          "description": "Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. Default: standard shell/toolchain list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hook_timeout_s": {
+          "default": 5,
+          "description": "Seconds a hook may run before it is disabled for the session.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "description": "Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. Default: `\"macos\"` on macOS, `\"none\"` elsewhere.",
+          "type": "string"
+        },
+        "network": {
+          "additionalProperties": false,
+          "description": "What the network is to a command.",
+          "properties": {
+            "allow": {
+              "default": [],
+              "description": "Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "deny": {
+              "default": [],
+              "description": "Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "default": "off",
+              "description": "How much outbound network commands may use. `\"deny\"` is an accepted alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty `network.deny`.",
+              "enum": [
+                "off",
+                "allowlist",
+                "open",
+                "deny"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "read_deny": {
+          "description": "Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. Default: credential and history paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "secrets": {
+      "additionalProperties": false,
+      "description": "Keeps keys in your keychain and out of the transcript.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "session": {
+      "additionalProperties": false,
+      "description": "How a session behaves.",
+      "properties": {
+        "auto_title": {
+          "default": true,
+          "description": "Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request.",
+          "type": "boolean"
+        },
+        "on_ask_detached": {
+          "default": "wait",
+          "description": "What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal.",
+          "pattern": "^(wait|refuse|0*[1-9][0-9]*[smh])$",
+          "type": "string"
+        },
+        "on_disconnect": {
+          "default": "detach",
+          "description": "What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case.",
+          "enum": [
+            "detach",
+            "finish_turn",
+            "stop"
+          ],
+          "type": "string"
+        },
+        "storage": {
+          "additionalProperties": false,
+          "description": "How much disk space stored sessions may take, and what Servo removes to stay under it. Conversations are never removed.",
+          "properties": {
+            "limit": {
+              "default": "16GiB",
+              "description": "The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024).",
+              "type": "string"
+            },
+            "over_limit": {
+              "default": "trim",
+              "description": "`trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes nothing by itself, whatever its age, and says when the total is over.",
+              "enum": [
+                "trim",
+                "warn"
+              ],
+              "type": "string"
+            },
+            "trim": {
+              "default": [
+                "checkpoints",
+                "outputs",
+                "jobs"
+              ],
+              "description": "What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "trim_after_days": {
+              "default": 30,
+              "description": "Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off.",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "skills": {
+      "additionalProperties": false,
+      "description": "Loads your skills and suggests them.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "global_dirs": {
+          "description": "Folders of skills for every project, absolute or under `~/`, searched in order. Replaces the default list; `[]` turns the scope off.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project_dirs": {
+          "description": "Folders of skills within a project, relative to its root. Replaces the default list; `[]` turns the scope off.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "telemetry": {
+      "additionalProperties": false,
+      "description": "Operational trace export.",
+      "properties": {
+        "otlp": {
+          "additionalProperties": false,
+          "description": "OTLP trace export. Absent, tracing is off.",
+          "properties": {
+            "endpoint": {
+              "description": "Absolute `http://` or `https://` collector URL, required when `otlp` is present. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed.",
+              "type": "string"
+            },
+            "include_content": {
+              "default": false,
+              "description": "Allow interaction content in span attributes. Credentials are never exported, even when true.",
+              "type": "boolean"
+            },
+            "protocol": {
+              "description": "When omitted, a path ending in `/v1/traces` selects `http`; every other endpoint defaults to `grpc`. Default: inferred from the endpoint.",
+              "enum": [
+                "grpc",
+                "http"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "endpoint"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "theme": {
+      "default": "dark",
+      "description": "The theme Servo draws with.",
+      "type": "string"
+    },
+    "trust": {
+      "additionalProperties": false,
+      "description": "Project-trust preferences.",
+      "properties": {
+        "deny_behavior": {
+          "default": "quit",
+          "description": "What bare `servo` does after you decline the startup trust question in the TUI for an untrusted project workspace (a repository or a directory with project config): exit without starting, or start with every layer of the untrusted project's config skipped and a warning that names its keys. Headless runs always refuse with the grant hint, and a child session inherits its parent surface's policy.",
+          "enum": [
+            "quit",
+            "no_config"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "tui": {
+      "additionalProperties": false,
+      "description": "What the terminal surfaces show.",
+      "properties": {
+        "bash_verbosity": {
+          "default": "command",
+          "description": "How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run.",
+          "enum": [
+            "description",
+            "command",
+            "output"
+          ],
+          "type": "string"
+        },
+        "disabled": {
+          "default": false,
+          "description": "Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings.",
+          "type": "boolean"
+        },
+        "editing_mode": {
+          "default": "default",
+          "description": "How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens.",
+          "enum": [
+            "default",
+            "vim"
+          ],
+          "type": "string"
+        },
+        "hook_timeout_s": {
+          "default": 5,
+          "description": "Seconds a hook may run before it is disabled for the session.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notifications": {
+          "additionalProperties": false,
+          "description": "How you are told that a session wants you while you look elsewhere.",
+          "properties": {
+            "detached": {
+              "default": "system",
+              "description": "What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none.",
+              "enum": [
+                "system",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "submit_while_running": {
+          "default": "steer",
+          "description": "What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens.",
+          "enum": [
+            "steer",
+            "queue"
+          ],
+          "type": "string"
+        },
+        "transcript_verbosity": {
+          "default": "condensed",
+          "description": "How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible.",
+          "enum": [
+            "full",
+            "condensed"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "voice": {
+      "additionalProperties": false,
+      "description": "Lets you speak a message.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "default": "en",
+          "description": "What you speak: `en`, a locale such as `de-DE`, or `auto` to detect it. Anything but `en` uses the multilingual model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_recording_s": {
+          "default": 300,
+          "description": "The longest one recording runs, in seconds.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "record": {
+          "default": "toggle",
+          "description": "`toggle` starts and stops with a press. `hold` records while the key is held.",
+          "enum": [
+            "toggle",
+            "hold",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "worktree": {
+      "additionalProperties": false,
+      "description": "Works with git worktrees.",
+      "properties": {
+        "auto": {
+          "default": false,
+          "description": "Give every new top-level session a worktree of its own, on its first prompt. Off by default: a person who never asked for checkouts gets none.",
+          "type": "boolean"
+        },
+        "default_prefix": {
+          "default": "agents",
+          "description": "The leading path segment every new worktree's name is given, typed or drawn, as `<prefix>/<name>`. Empty turns the prefix off.",
+          "type": "string"
+        },
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "root": {
+          "description": "Where worktrees are created, as `<root>/<repo>/<branch>`: an absolute path or one starting with `~/`. Unset means `<SERVO_HOME>/worktrees`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "Servo configuration",
+  "type": "object"
+}

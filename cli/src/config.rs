@@ -222,6 +222,10 @@ pub(crate) fn entries(sources: &Sources) -> Result<Vec<ConfigEntry>, Fail> {
         .collect())
 }
 
+/// The published config schema. A release build cannot generate it, because the plugins
+/// state their settings for one only where the tests run.
+const SCHEMA: &str = include_str!("config/schema.json");
+
 /// Every setting this build reads, with what the user config and what wins over it say.
 ///
 /// A project file that cannot be read says nothing here, so that it does not stand in the
@@ -231,7 +235,7 @@ pub(crate) fn settings(sources: &Sources) -> Result<Vec<ConfigSetting>, Fail> {
     let in_force = LoadedConfig::read(sources)
         .map(|loaded| loaded.resolved_settings(LAYER_RULES))
         .unwrap_or_default();
-    let schema = servo_agent_core::config_json_schema(&plugins::builtins());
+    let schema = serde_json::from_str(SCHEMA).expect("a test holds it to the code");
     Ok(servo_agent_core::config_settings(&schema, &user, &in_force))
 }
 

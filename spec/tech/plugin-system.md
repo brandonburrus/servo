@@ -782,6 +782,10 @@ pub trait SessionSurfaces: Send + Sync + 'static {
 #[async_trait]
 pub trait PluginAdmin: Send + Sync + 'static {
     async fn plugins(&self) -> Result<Vec<PluginListing>>;
+    /// The same for one session, with the config of its folder and `needed`: why the
+    /// session cannot do without a plugin. The default is `plugins`.
+    async fn plugins_for_session(&self, session: &Arc<dyn SessionHandle>)
+        -> Result<Vec<PluginListing>>;
     async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
     async fn set_plugin_enabled_for_session(
         &self, session: &Arc<dyn SessionHandle>, name: &str, enabled: bool,
@@ -807,6 +811,9 @@ pub trait ThemeAdmin: Send + Sync + 'static {
 #[async_trait]
 pub trait ConfigAdmin: ThemeAdmin {
     async fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    /// Every setting this build reads, sorted by key. The default refuses.
+    async fn config_settings(&self, session: &Arc<dyn SessionHandle>)
+        -> Result<Vec<ConfigSetting>>;
     async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
     async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
     async fn config_unset(&self, key: &str) -> Result<ConfigChange>;
@@ -816,6 +823,16 @@ pub trait ConfigAdmin: ThemeAdmin {
     async fn config_unset_for_session(
         &self, session: &Arc<dyn SessionHandle>, key: &str,
     ) -> Result<ConfigChange>;
+}
+
+pub struct ConfigSetting {
+    pub key: String,
+    pub about: String,                     // what an editor shows in the config file
+    pub kind: ConfigSettingKind,           // Choice(values), Switch, Number, Text, Json
+    pub default: Option<Value>,            // None when no one value says it
+    pub set: Option<Value>,                // by the user config
+    pub overridden: Option<ConfigOverridden>, // { value, source }: what wins over it here
+    pub apply: ConfigApply,
 }
 
 #[async_trait]
