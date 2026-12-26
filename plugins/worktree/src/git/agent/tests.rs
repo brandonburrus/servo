@@ -1472,3 +1472,134 @@ fn a_file_the_worktree_will_not_have_is_named() {
         Vec::<&str>::new()
     );
 }
+
+/// The worktree of the fork `ses_1`, and where it is.
+fn forked(world: &World) -> (AgentWorktree, PathBuf) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let held = start(
+        &world.repo,
+        &world.root(),
+        Owner::Fork("agents"),
+        "ses_1",
+        Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        },
+        RUN,
+    )
+    .expect("started")
+    .worktree;
+    let tree = Tree::of_fork(&held, Some(&world.root()), "ses_1")
+        .expect("git answers")
+        .expect("the checkout is there");
+    let path = made(&tree);
+    drop(tree);
+    (held, path)
+}
+
+const RUN: Sandboxes<'static> = Sandboxes {
+    files: &sandboxed,
+    refs: &sandboxed,
+};
+
+fn made(tree: &Tree<'_>) -> PathBuf {
+    let path = tree.attach(&sandboxed).expect("attached");
+    tree.fill(&path, &sandboxed).expect("filled");
+    tree.settle(&path).expect("settled");
+    path
+}
+
+fn fork_tree<'a>(held: &'a AgentWorktree, place: &Path) -> Tree<'a> {
+    Tree::of_fork(held, None, "ses_1")
+        .expect("git answers")
+        .expect("the checkout is there")
+        .at(place)
+}
+
+/// It goes with its branch and with what marks that, what it started from stays, and it is
+/// made again from that where it was.
+#[test]
+fn an_unused_worktree_of_a_fork_goes_and_is_made_again() {
+    let world = World::new();
+    world.write("dirty", "mine\n");
+    let (held, path) = forked(&world);
+    let state = world.state();
+    let marked = || super::super::is_servo_branch(&world.repo, &held.branch).expect("git answers");
+    assert!(marked());
+
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(true));
+    assert!(!path.exists());
+    assert!(!world.has_branch(&held.branch));
+    assert!(!marked());
+    assert!(world.kept().contains("refs/servo/forks/ses_1/start"));
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(false), "gone");
+
+    assert_eq!(made(&fork_tree(&held, &path)), path);
+    assert_eq!(
+        fs::read_to_string(path.join("dirty")).expect("a file"),
+        "mine\n"
+    );
+    assert!(marked(), "its branch is Servo's again");
+    assert_eq!(world.state(), state);
+
+    fork_tree(&held, &path).forget(&sandboxed);
+    assert!(world.has_branch(&held.branch), "it is checked out");
+    assert_eq!(world.kept(), "");
+}
+
+/// A person who takes the name of a branch that went has it.
+#[test]
+fn a_fork_does_not_take_a_branch_of_its_name_that_is_not_its_own() {
+    let world = World::new();
+    let (held, path) = forked(&world);
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(true));
+    run(&world.repo, &["branch", &held.branch]);
+    let refusal = fork_tree(&held, &path)
+        .attach(&sandboxed)
+        .expect_err("it is somebody's");
+    assert!(
+        refusal.to_string().contains("not this fork's branch"),
+        "{refusal}"
+    );
+}
+
+/// Whatever git cannot answer for keeps it.
+#[test]
+fn a_worktree_of_a_fork_that_cannot_be_judged_stays() {
+    let world = World::new();
+    let (held, path) = forked(&world);
+    let tree = || fork_tree(&held, &path);
+    tree()
+        .end_unused(Sandboxes {
+            files: &broken,
+            refs: &sandboxed,
+        })
+        .expect_err("git could not look");
+    assert!(path.exists());
+
+    run(&path, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(tree().end_unused(RUN), Ok(false), "off its branch");
+    run(&path, &["checkout", "--quiet", &held.branch]);
+
+    let git_dir = Checkout::detect(&path).expect("a checkout").git_dir;
+    let head = run(&path, &["rev-parse", "HEAD"]);
+    fs::write(git_dir.join("MERGE_HEAD"), head).expect("write");
+    assert_eq!(tree().end_unused(RUN), Ok(false), "in a merge");
+    fs::remove_file(git_dir.join("MERGE_HEAD")).expect("removed");
+    assert_eq!(tree().end_unused(RUN), Ok(true));
+}
+
+/// Uncommitted work a fork started from can be the only copy when its session is deleted.
+#[test]
+fn a_deleted_fork_lets_go_of_a_start_that_is_kept_elsewhere() {
+    let world = World::new();
+    world.write("dirty", "mine\n");
+    let (held, path) = forked(&world);
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(true));
+    let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].only_copy);
+    run(&world.repo, &["branch", "saved", &held.start]);
+    assert_eq!(let_go(&world.repo, &["ses_1"], &sandboxed), Ok(Vec::new()));
+    assert_eq!(world.kept(), "");
+}

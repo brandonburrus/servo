@@ -15,7 +15,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S21** — Give a fork its own worktree and branch by default, with `--here` to share the source's folder, and tell its model which folder and files it has. ([forks.rs](../../../cli/src/forks.rs), [end-to-end](../../../testing/e2e/tests/fork_worktrees.rs))
   - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out, written in the sandbox to a store only that spawn may write (after `F125`).
   - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
-  - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
+  - [x] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume. ([forks.rs](../../../cli/src/forks.rs), [end-to-end](../../../testing/e2e/tests/fork_worktrees.rs))
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
 - [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)

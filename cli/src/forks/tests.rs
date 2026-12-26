@@ -36,6 +36,11 @@ impl World {
         crate::driving_runtime().expect("a runtime").block_on(asked)
     }
 
+    fn fork_of(&self, source: &SessionId) -> Forked {
+        let store = SessionStore::new(&self.home);
+        fork(&store, source, None, false, &Given::default()).expect("a fork")
+    }
+
     fn refs(&self) -> String {
         git_in(&self.project, &["for-each-ref", "refs/servo"])
     }
@@ -140,6 +145,66 @@ fn a_fork_that_is_not_stored_leaves_no_worktree() {
             assert!(error.message().contains("turn 9"), "{}", error.message());
             assert_eq!(world.worktrees(), 0);
             assert_eq!(world.refs(), "");
+        },
+    );
+}
+
+/// An unused worktree goes, is made again for the session that works in it with the folder
+/// it works in, and is left alone for one that was moved out of it.
+#[test]
+fn an_unused_worktree_goes_and_comes_back() {
+    forking(
+        "an_unused_worktree_goes_and_comes_back",
+        "scratch",
+        |world| {
+            let store = SessionStore::new(&world.home);
+            let given = Given::default();
+            let forked = world.fork(false).expect("a fork");
+            let meta = |store: &SessionStore| store.open(&forked.id).expect("it opens").meta();
+            let cwd = PathBuf::from(meta(&store).cwd);
+            assert!(cwd.is_dir());
+
+            let of_it = world.fork_of(&forked.id);
+            tidy(&store, &forked.id, &given);
+            assert_eq!(world.worktrees(), 2, "another was forked from it");
+            sessions::drop_fork(&of_it.id, &given);
+            tidy(&store, &forked.id, &given);
+            assert_eq!(world.worktrees(), 0);
+
+            come_back(&meta(&store), &given).expect("made again");
+            assert!(cwd.is_dir());
+            assert_eq!(world.worktrees(), 1);
+            come_back(&meta(&store), &given).expect("it is there");
+            tidy(&store, &forked.id, &given);
+            assert_eq!(world.worktrees(), 0);
+
+            let open = store.open(&forked.id).expect("it opens");
+            let elsewhere = world.project.to_str().expect("utf8");
+            store.record_move(open, elsewhere).expect("moved");
+            come_back(&meta(&store), &given).expect("nothing to do");
+            assert_eq!(world.worktrees(), 0);
+        },
+    );
+}
+
+/// Without the repository, the worktree cannot come back, and the refusal says of what.
+#[test]
+fn a_worktree_whose_repository_is_gone_does_not_come_back() {
+    forking(
+        "a_worktree_whose_repository_is_gone_does_not_come_back",
+        "",
+        |world| {
+            let store = SessionStore::new(&world.home);
+            let forked = world.fork(false).expect("a fork");
+            tidy(&store, &forked.id, &Given::default());
+            std::fs::remove_dir_all(world.project.join(".git")).expect("removed");
+            let meta = store.open(&forked.id).expect("it opens").meta();
+            let refused = come_back(&meta, &Given::default()).expect_err("no repository");
+            let place = forked.from.workspace.expect("a place").worktree;
+            assert!(
+                refused.problem().contains(&place.expect("a worktree")),
+                "{refused}"
+            );
         },
     );
 }

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [A fork's worktree that was never used goes when its session closes](tech/fork-worktrees.md#cleanup), and a resume
+  makes a missing one again at the same path (`S22`).
 - [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
   model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
   `session.moved` has an optional `fork`, so a resume tells the model the same words.
