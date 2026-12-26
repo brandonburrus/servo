@@ -38,8 +38,8 @@ use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
     BlobRef, ChildKind, CommittedPayload, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked,
-    ForkedFrom, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus,
-    TurnReason,
+    ForkedFrom, LogReadError, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta,
+    SessionStatus, TurnReason,
 };
 
 use crate::clock::utc_now;
@@ -183,6 +183,38 @@ pub enum StoreError {
 }
 
 impl StoreError {
+    /// Why the log at `path` was not read. `stopped` says what is wrong with it when it was
+    /// the visitor that ended the reading.
+    pub(crate) fn of_log<E>(
+        path: &Path,
+        error: LogReadError<E>,
+        stopped: impl FnOnce(E) -> String,
+    ) -> Self {
+        let reason = match error {
+            LogReadError::Io(source) => return Self::io(path, source),
+            LogReadError::NewerLog {
+                schema_version,
+                written_by,
+            } => {
+                return Self::NewerLog {
+                    schema_version,
+                    written_by,
+                };
+            }
+            LogReadError::Visitor(error) => stopped(error),
+            LogReadError::Link(_) => "it is a link".to_owned(),
+            LogReadError::UnsupportedSchema { schema_version } => {
+                format!("unsupported event schema version {schema_version}")
+            }
+            LogReadError::Corrupt { line, reason } => format!("line {line}: {reason}"),
+            _ => "it cannot be read".to_owned(),
+        };
+        Self::Corrupt {
+            path: path.to_path_buf(),
+            reason,
+        }
+    }
+
     fn io(path: &Path, source: io::Error) -> Self {
         Self::Io {
             path: path.to_path_buf(),

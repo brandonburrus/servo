@@ -30,6 +30,7 @@ mod durable;
 mod env;
 mod events;
 mod exec;
+pub mod export;
 mod external_command;
 mod fold;
 mod fork;

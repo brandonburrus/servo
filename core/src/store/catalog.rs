@@ -104,6 +104,11 @@ impl SessionStore {
         read_meta(&self.dir(id).ok()?).ok()
     }
 
+    /// What a listing says of session `id`, which reads its log when it has no index.
+    pub(crate) fn listed(&self, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
+        listed_meta(&self.dir(id)?, id)
+    }
+
     /// Make a session directory and take its lock.
     ///
     /// No index entry is written here. A session becomes discoverable when its
