@@ -25,7 +25,7 @@ through the interactive terminal session surface.
 | `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
 | `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
 | `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. See [Worktrees](/reference/commands/run/#worktrees). |
-| `--fork` | With `-r`, open a copy of the session, up to its latest finished turn, and leave the original as it is. |
+| `--fork` | With `-r`, open a copy of the session, up to its latest finished turn, in a worktree of its own, and leave the original as it is. |
 | `--agent <name>` | With no command, work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
 | `--attach <path>` | With no command, put a file in the prompt field. Repeatable. See [Open with files attached](#open-with-files-attached). |
 | `--name <title>` | With no command, name the new session. Refused with `-r`; use [`servo session rename`](/reference/commands/session/). |

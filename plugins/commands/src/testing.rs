@@ -8,13 +8,14 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ApprovalRecord, ApprovalReport, ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts,
-    EndReason, Error, Event, EventPayload, EventStream, ForkOpts, FrontendServices, HistoryPage,
-    Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind, OpenPage, Page, PageAct,
-    PageAnswer, PageQuestion, PermissionCheck, PermissionMode, PermissionReport, PickItem,
-    PluginAdmin, PriceTable, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp,
-    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
-    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
+    EndReason, Error, Event, EventPayload, EventStream, FileDiff, ForkChanges, ForkOpts,
+    FrontendServices, HistoryPage, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick,
+    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion,
+    PermissionCheck, PermissionMode, PermissionReport, PickItem, PluginAdmin, PriceTable,
+    PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport,
+    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionMeta,
+    SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Sheet, SlashCommand,
+    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, Taken, TurnId, TurnOutcome,
     TurnReason, Warning,
 };
 
@@ -478,6 +479,19 @@ pub(crate) struct Manager {
     pub(crate) forked: Mutex<Vec<ForkOpts>>,
     /// What a fork answers with when it fails; `None` forks.
     pub(crate) fork_fails: Option<String>,
+    /// Where a fork says it works, and what else it says.
+    pub(crate) fork_place: Option<(servo_agent_sdk::protocol::ForkWorkspace, Vec<String>)>,
+    /// What there is to choose before a fork that names no files.
+    pub(crate) fork_start: servo_agent_sdk::ForkStart,
+    /// The sessions it lists.
+    pub(crate) stored: Vec<SessionMeta>,
+    /// What it says is new in a fork, the next answer first; the last one stays.
+    pub(crate) changes: Mutex<Vec<ForkChanges>>,
+    /// Why a take fails, one refusal each.
+    pub(crate) refusals: Mutex<Vec<String>>,
+    /// What was taken, as the fork and what was seen of it, and what was put back.
+    pub(crate) taken: Mutex<Vec<(SessionId, String)>>,
+    pub(crate) untaken: Mutex<Vec<SessionId>>,
 }
 
 /// What a manager's next call hands back.
@@ -520,6 +534,13 @@ impl Manager {
             resumed: Mutex::new(Vec::new()),
             forked: Mutex::new(Vec::new()),
             fork_fails: None,
+            fork_place: None,
+            fork_start: servo_agent_sdk::ForkStart::default(),
+            stored: Vec::new(),
+            changes: Mutex::default(),
+            refusals: Mutex::default(),
+            taken: Mutex::default(),
+            untaken: Mutex::default(),
         }
     }
 
@@ -570,11 +591,54 @@ impl Sessions for Manager {
     }
 
     async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+        Ok(servo_agent_sdk::Listing::default().with_entries(self.stored.clone()))
     }
 
     fn models(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        let mut changes = self.changes.lock().expect("the record is not poisoned");
+        let place = changes.iter().position(|new| new.session == *session);
+        let place = place.ok_or_else(|| Error::Other("the folder is gone".into()))?;
+        let more = changes.iter().skip(place + 1);
+        Ok(match more.into_iter().any(|new| new.session == *session) {
+            true => changes.remove(place),
+            false => changes[place].clone(),
+        })
+    }
+
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        match changes.files[file].status {
+            servo_agent_sdk::ChangeStatus::Deleted => Err(Error::Other("no lines".into())),
+            _ => Ok(FileDiff::Binary),
+        }
+    }
+
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        let refusal = self.refusals.lock().expect("not poisoned").pop();
+        if let Some(why) = refusal {
+            return Err(Error::Other(why));
+        }
+        let taken = (session.clone(), seen.to_owned());
+        self.taken.lock().expect("not poisoned").push(taken);
+        let new = self.fork_changes(session).await?;
+        let files = new.files.into_iter().map(|file| file.path).collect();
+        Ok(Taken::new(new.branch, new.to, files))
+    }
+
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        let mut untaken = self.untaken.lock().expect("not poisoned");
+        untaken.push(session.clone());
+        Ok(Taken::new("otter", "/work", vec!["a.rs".to_owned()]))
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<servo_agent_sdk::ForkStart> {
+        Ok(match opts.files.is_some() || opts.here {
+            true => servo_agent_sdk::ForkStart::default(),
+            false => self.fork_start.clone(),
+        })
     }
 
     async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -585,19 +649,22 @@ impl Sessions for Manager {
         if let Some(error) = &self.fork_fails {
             return Err(Error::Other(error.clone()));
         }
+        let (place, notes) = self.fork_place.clone().unzip();
         Ok(servo_agent_sdk::Forked::new(
             SessionId::new("forked"),
             servo_agent_sdk::ForkedFrom::new(
                 SessionId::new(opts.source),
                 opts.turn.unwrap_or(2),
                 9,
-            ),
+            )
+            .with_workspace(place),
             if opts.turn == Some(1) {
                 TurnReason::Interrupted
             } else {
                 TurnReason::Completed
             },
-        ))
+        )
+        .with_notes(notes.unwrap_or_default()))
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
@@ -646,6 +713,10 @@ impl Opened {
 #[async_trait]
 impl OpenPage for Opened {
     async fn next(&self) -> Option<PageAct> {
+        // Whatever the command does beside the page is done before the person moves.
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
         match self.does() {
             Some(Does::Act(act)) => Some(act),
             Some(Does::Answer(answer)) => panic!("nothing was asked for {answer:?}"),
@@ -668,6 +739,49 @@ impl OpenPage for Opened {
 
     fn say(&self, text: &str) {
         self.saw(Seen::Said(text.to_owned()));
+    }
+}
+
+/// What a page that takes actions shows: its title, each row with its cells, and what there
+/// is to read of the row, one line a part.
+pub(crate) fn shown(page: &Page) -> (String, Vec<String>, Vec<Vec<String>>) {
+    let PageContent::Browser { browser, sheets } = &page.content else {
+        panic!("not a list: {}", page.title);
+    };
+    let rows = browser.rows.iter().map(|row| {
+        let cells = row.cells.iter().map(|cell| cell.text.as_str());
+        let said: Vec<&str> = [row.mark.text.as_str(), &row.text]
+            .into_iter()
+            .chain(cells)
+            .filter(|said| !said.is_empty())
+            .collect();
+        said.join(" | ")
+    });
+    // A page is read on a thread that can wait.
+    let read = std::thread::scope(|threads| {
+        let reading = threads.spawn(|| {
+            let read = (0..browser.rows.len()).map(|row| {
+                let parts = sheets.read(row, Sheet::Details).into_iter();
+                parts.map(|part| line(&part)).collect()
+            });
+            read.collect()
+        });
+        reading.join().expect("the page is read")
+    });
+    (page.title.clone(), rows.collect(), read)
+}
+
+/// `part` as a line of text.
+fn line(part: &PagePart) -> String {
+    match part {
+        PagePart::Text { text, .. }
+        | PagePart::Note { text }
+        | PagePart::Command { text }
+        | PagePart::Heading { text, .. } => text.clone(),
+        PagePart::Field { name, value, .. } => format!("{name}: {value}"),
+        PagePart::Diff { path, .. } => format!("The lines of {path}"),
+        PagePart::File { path, note, .. } => format!("{note}: {path}"),
+        part => format!("{part:?}"),
     }
 }
 
@@ -699,6 +813,8 @@ pub(crate) struct Said {
     /// The row the person takes of a list, and what the lists were called.
     pub(crate) takes: Option<usize>,
     pub(crate) offered: Mutex<Vec<String>>,
+    /// The rows of those, each its label and its second line.
+    pub(crate) rows: Mutex<Vec<(String, Option<String>)>>,
     /// What the person does on a page that is kept open, in order.
     pub(crate) does: Arc<Mutex<VecDeque<Does>>>,
     /// What they do after that, a `None` closing the page, and what they answer meanwhile.
@@ -735,6 +851,7 @@ impl Said {
             set_up: None,
             takes: None,
             offered: Mutex::new(Vec::new()),
+            rows: Mutex::default(),
             does: Arc::default(),
             acts: Arc::default(),
             answers: Arc::default(),
@@ -916,7 +1033,12 @@ impl FrontendServices for Said {
         Ok(String::new())
     }
 
-    async fn pick(&self, title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        let rows = items.into_iter().map(|item| (item.label, item.detail));
+        self.rows
+            .lock()
+            .expect("the record is not poisoned")
+            .extend(rows);
         self.offered
             .lock()
             .expect("the record is not poisoned")
