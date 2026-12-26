@@ -53,8 +53,11 @@ still under review, and this spec says what it does.
   wider. [Canvases](canvases.md) join it later.
 - **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
   many run, and the panel's button. The way starts with the workspace, then the session, then each
-  agent that was entered or the inspector, and a click on a part goes back to it. The branch opens a
+  agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
+  name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens a
   list to switch, to start a new one, and to move into a worktree.
+- **Back and forward** stand before the way, also as `Cmd+[` and `Cmd+]`. They go through what this window showed: sessions, agents, the
+  inspector, and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
 - **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
@@ -76,6 +79,8 @@ still under review, and this spec says what it does.
 
 ### The sidebar
 
+- **It is there once there is a session.** Until then the window has no sidebar, and the button for the settings
+  is at its bottom left.
 - **`Pinned` is first**, with the sessions that the owner pinned. Then come all others, grouped by
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
   a repository with all of its worktrees, or a folder.
@@ -91,10 +96,13 @@ still under review, and this spec says what it does.
   and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
 - **One menu groups, sorts, and filters.** Groups are by workspace, by status, or none. The order is
   by last activity, name, or status. The filters are status, branch, the state of its pull request (draft, open,
-  merged, closed, or none), and where a session was started: the app, a terminal, or an automation. The same menu shows times always, closes or opens every
-  group, and marks everything as read. These choices belong to the app, not to Servo.
-- **A context menu** on a session pins, renames, stops, exports, keeps, marks as seen, archives, and
-  deletes it, and opens its pull request. Pinning is only there, and not on the row.
+  merged, closed, or none), and where a session was started: the app, a terminal, or an automation. Each filter takes several
+  choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
+  belong to the app, not to Servo.
+- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also lists the archived sessions.
+- **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
+  deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
+  the page for [storage](#storage).
 - **Rows do not move** while the pointer is over the sidebar.
 
 *Proposed*, for what the context menu does:
@@ -188,7 +196,7 @@ opens the session there. The arrows and
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
   can be interrupted, and none is longer than 280 ms. With `Reduce motion` nothing travels.
 
-**The first start** shows one page in place of the conversation: `Choose a folder`, then the trust
+**The first start** shows one page in the whole window, without a sidebar: `Choose a folder`, then the trust
 question for it, then the [guided setup](provider-setup.md) when no model is configured. Each step
 says what is next, and a setup that is closed unfinished comes back to this page. The trust question
 has no button on `Return`. While the app reads the shell's environment, below, it says so.
@@ -399,12 +407,12 @@ once, and one that waits for the next session says so.
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | Only lower |
-| Agents | [The owner's agents](#agents), and how many run and how deep | Only lower |
-| Skills | Each skill with where it comes from | No |
+| Agents | [The owner's agents](#agents), and how many run and how deep | On the workspace's page |
+| Skills | The owner's skills, and those of plugins with their name | On the workspace's page |
 | Plugins | Each plugin with whether it is on, those that are off last | No |
-| MCP servers | Each server with its state, tools, and sign-in | Yes |
+| MCP servers | The owner's servers, each with its state, tools, and sign-in | On the workspace's page |
 | Storage | [What sessions take](#storage), the limits, and trimming | No |
-| One for each workspace | Its name, icon, color, folder, trust, and whether new sessions get a worktree | It is one |
+| One for each workspace | Its name, icon, color, folder, trust, whether new sessions get a worktree, and the project's own agents, skills, and MCP servers | It is one |
 
 **The workspaces stand below the pages**, under their own heading, each with its icon and color. The settings button of a
 workspace in the sidebar opens the window there. The page also links to what the project sets for itself on the pages
@@ -418,6 +426,8 @@ sessions until one is started there. It deletes nothing.
   `All workspaces`, which is the owner's config, or one project, which is its `.servo.json`. The page says that this file is
   for everyone who works on the project. A value that differs is marked, with a button that removes it from the
   file.
+- **What the owner has and what a project brings are never in one list.** The pages for agents, skills, and MCP servers show the
+  owner's. A project's are on its workspace's page, which says that they are for everyone who works on it.
 - **Providers are the owner's alone**, since a project could otherwise [send a key
   elsewhere](config.md). The same goes for the reviewer and for turning plugins on or off.
 - **On a page that a project can only make stricter**, the looser choices cannot be pressed.
@@ -430,13 +440,14 @@ sessions until one is started there. It deletes nothing.
 
 ### Agents
 
-The page lists the [definitions](subagents.md#definition-files) that Servo finds: the owner's, and below them each project's with its name.
+The page lists the owner's [definitions](subagents.md#definition-files), and each workspace's page those of its project.
 *Proposed*:
 
 - **`New agent` asks for** a name, when to use it, the model, whether it can change files (`Yes`, `In a worktree`, or `No`), a cost
-  to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too.
-- **The owner's agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
-  file. A project's agents are shown, and open in the owner's editor.
+  to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too, or from a
+  workspace's page the same file under the project's `.servo/agents/`.
+- **Agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
+  file. A project's can be only while the project is trusted.
 
 ### Storage
 
@@ -615,13 +626,13 @@ meet the scrolling target before the rest is built on it.
 
 | Area | Cases |
 |---|---|
-| Sidebar | Each grouping, order, and filter; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
+| Sidebar | Each grouping, order, and filter; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
-| Settings | Each page against `servo config`; an agent made, renamed, and deleted, one with fields the page does not show, and a name that exists; a value for one project and back, with the project still trusted; one that a flag decides; no key in a log |
-| Window | Each part of the way in the toolbar; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
+| Settings | Each page against `servo config`; an agent made, renamed, and deleted, for the owner and for a project, trusted and not; one with fields the page does not show, and a name that exists; a value for one project and back, with the project still trusted; one that a flag decides; no key in a log |
+| Window | Each part of the way in the toolbar, whole and cut; back and forward over agents, the inspector, and a deleted session; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |
 | Cost, undo, and side questions | A model without a price; a budget set, raised, and reached; a restore point whose files changed since; a restore while a turn runs; a side question during a turn, hidden and shown again |

@@ -233,17 +233,17 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
 
 ### About agents
 
-*Proposed.* The owner's [definitions](subagents.md#definition-files), for a settings page.
+*Proposed.* The [definitions](subagents.md#definition-files) of the owner and of a project, for a settings page.
 
 | Method | Params | Answer |
 |---|---|---|
 | `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `read_only`, `worktree`, `limits`, `path`, and whether it is the owner's or the project's |
 | `agents.read` | `path` from the list | The same with its `instructions` and a `hash` |
-| `agents.write` | `name`, the fields above, `instructions`, and the `hash` read, or none for a new one | Its `path` |
+| `agents.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` |
 | `agents.delete` | `path`, `hash` | `{}` |
 
-- **Only files directly in `~/.servo/agents/` are written or deleted.** A project's are part of what its trust covers, and are
-  left to an editor.
+- **Only files directly in `~/.servo/agents/`, or in the `.servo/agents/` of a trusted project, are written or deleted.** A
+  project's are part of what its trust covers, so a write keeps the trust as `config.set` does, and only when it was in order before.
 - **A field that is not among the params stays in the file** as it is. A `hash` that no longer fits is refused with
   `changed`, and so is a new one whose name exists there.
 - **The folder joins the [protected paths](executors.md)**, so that no sandboxed command can write the instructions of an agent.

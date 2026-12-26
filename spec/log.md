@@ -18,6 +18,10 @@
   others, skills and plugins are apart, permission modes say what they do, the context goes from green to red, and sessions can be filtered by
   pull request. It also takes over the terminal's new prompts, turn summary, `/cost`, `/undo`, and `/btw`. Proposed for it, and
   waiting for the owner: [`agents.*`](tech/rpc.md#about-agents) with a page that writes `~/.servo/agents/`, and `budget.set`.
+- The owner reviewed the [Mac app's canvas](tech/mac-app.md#the-sidebar) once more: filters take several choices, `Show` adds the
+  repository and the branch to a row, a session's ID can be copied, back and forward go through what the window showed, there is no sidebar before the first
+  session, and a project's agents, skills, and MCP servers are on its workspace's page only. Proposed for it: `scope` in
+  [`agents.write`](tech/rpc.md#about-agents), so that this page can also write the project's agents.
 - Proposed for the [Mac app](tech/mac-app.md#forks), with the canvas: dialogs for forking with a choice of files and bringing a
   fork's changes over, for exporting and deleting a session, archiving with an undo, a [storage](tech/mac-app.md#storage) page, and a
   window for [what is new](tech/mac-app.md#what-is-new). They need `sessions.fork`, `sessions.take`, `sessions.export`, and `changelog` in
