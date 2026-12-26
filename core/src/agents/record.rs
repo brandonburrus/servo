@@ -130,7 +130,7 @@ pub(crate) fn recorded(events: &[Event]) -> BTreeMap<u64, Recorded> {
             }
             // What was recorded about where an agent works is read through the
             // parent's later moves.
-            EventPayload::SessionMoved { from, to } => {
+            EventPayload::SessionMoved { from, to, .. } => {
                 for agent in agents.values_mut() {
                     if let Some(cwd) = agent.spec.cwd.as_mut() {
                         follow(cwd, from, to);
