@@ -139,6 +139,9 @@ impl Surfaces {
         // A path that is not UTF-8 cannot be told, and would keep the rest from being.
         let cwd = session.cwd().filter(|cwd| cwd.to_str().is_some());
         let sandbox = session.sandbox().filter(writable);
+        let read_denied = session
+            .read_denied()
+            .filter(|denied| denied.iter().all(|path| path.to_str().is_some()));
         let phase = match (activity.ended, activity.busy) {
             (true, _) => Phase::Ended,
             (false, true) => Phase::Working,
@@ -186,7 +189,8 @@ impl Surfaces {
                 SessionState::new(session.id())
                     .with_cwd(cwd)
                     .with_title(session.title())
-                    .with_branch(branch),
+                    .with_branch(branch)
+                    .with_read_denied(read_denied),
             ))
             .with_activity(Some(
                 ActivityState::new(phase, activity.last.as_deref().map(TurnEnd::from))
