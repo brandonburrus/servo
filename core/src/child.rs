@@ -1317,6 +1317,7 @@ impl SessionOps for CurrentSession {
             &summarizer,
             &hosting.redaction(),
             &self.lineage.emitter,
+            |model| hosting.place().tree.counts_cost(&hosting.id, model),
             |bill| hosting.place().tree.beside(&hosting.id, bill),
             request,
         )

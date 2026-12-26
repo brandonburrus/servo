@@ -86,6 +86,7 @@ impl Provider for Scripted {
 }
 
 struct Host {
+    backups: Vec<(&'static str, Result<Arc<Scripted>>, ReasoningProfile)>,
     provider: Arc<Scripted>,
     profile: ReasoningProfile,
 }
@@ -111,6 +112,20 @@ impl Providers for Host {
             },
             self.profile.clone(),
         ))
+    }
+    fn backup_summarizers(&self) -> Vec<crate::BackupSummarizer> {
+        let served = self.backups.iter().map(|(model, provider, profile)| {
+            let choice = ModelChoice {
+                provider: "other".to_owned(),
+                model: (*model).to_owned(),
+                api: "chat".to_owned(),
+            };
+            let provider = provider.clone();
+            let served =
+                provider.map(|provider| (provider as Arc<dyn Provider>, choice, profile.clone()));
+            (format!("other/{model}"), served)
+        });
+        served.collect()
     }
 }
 
@@ -161,6 +176,7 @@ fn unavailable() -> Attempt {
 fn summarizer(provider: &Arc<Scripted>, profile: ReasoningProfile) -> Summarizer {
     Summarizer {
         providers: Arc::new(Host {
+            backups: Vec::new(),
             provider: Arc::clone(provider),
             profile,
         }),
@@ -178,6 +194,7 @@ async fn ask(
         &summarizer(provider, ReasoningProfile::default()),
         &RedactionBoundary::new(Some(Arc::new(Hides)), None),
         &Emitter::new(log.clone()),
+        |_| true,
         |_| {},
         SummarizerRequest::new("compaction", "shorten this", input),
     )
@@ -242,6 +259,7 @@ async fn it_keeps_the_models_knobs_and_leaves_out_what_a_tool_or_a_format_needs(
         &summarizer(&provider, profile),
         &RedactionBoundary::default(),
         &Emitter::new(Arc::new(Log::default())),
+        |_| true,
         |_| {},
         SummarizerRequest::new("compaction", "shorten this", "something long"),
     )
@@ -302,6 +320,7 @@ async fn a_key_resolved_for_the_request_is_scrubbed_from_it() {
         &summarizer(&provider, ReasoningProfile::default()),
         &boundary,
         &Emitter::new(Arc::new(Log::default())),
+        |_| true,
         |_| {},
         SummarizerRequest::new("compaction", "shorten this", format!("KEY={KEY}")),
     )
@@ -368,6 +387,7 @@ async fn giving_up_on_the_answer_stops_the_request_and_records_nothing() {
             &summarizer(&provider, ReasoningProfile::default()),
             &RedactionBoundary::default(),
             &Emitter::new(log.clone()),
+            |_| true,
             |_| {},
             SummarizerRequest::new("compaction", "shorten this", "long"),
         ),
@@ -434,4 +454,88 @@ impl crate::child::ChildHost for NoChildren {
     ) -> Result<crate::session::Session> {
         Err(Error::Other("no children".to_owned()))
     }
+}
+
+/// What a summarizer that cannot be reached says with `backups`. The one named
+/// `unpriced` has no known price under a cost limit.
+async fn ask_with(
+    backups: Vec<(&'static str, Result<Arc<Scripted>>, ReasoningProfile)>,
+) -> (Result<SummarizerReply>, Vec<EventPayload>) {
+    let log = Arc::new(Log::default());
+    let summarizer = Summarizer {
+        providers: Arc::new(Host {
+            backups,
+            provider: Scripted::new((0..6).map(|_| unavailable())),
+            profile: ReasoningProfile::default(),
+        }),
+        retry: RetryPolicy::immediate(),
+    };
+    let reply = ask_summarizer(
+        &summarizer,
+        &RedactionBoundary::new(Some(Arc::new(Hides)), None),
+        &Emitter::new(log.clone()),
+        |model| model.model != "unpriced",
+        |_| {},
+        SummarizerRequest::new("compaction", "shorten this", "something long"),
+    )
+    .await;
+    let logged = log.0.lock().unwrap().clone();
+    (reply, logged)
+}
+
+#[tokio::test]
+async fn a_backup_answers_for_a_summarizer_that_is_down() {
+    let profile = ReasoningProfile::default;
+    let unused = || Ok(Scripted::new([]));
+    let tiny = ReasoningProfile {
+        context_window: Some(2),
+        ..profile()
+    };
+    let (reply, logged) = ask_with(vec![
+        ("tiny", unused(), tiny),
+        ("unpriced", unused(), profile()),
+        (
+            "down",
+            Ok(Scripted::new([unavailable(), unavailable()])),
+            profile(),
+        ),
+        (
+            "up",
+            Ok(Scripted::new([says("short", FinishReason::STOP)])),
+            profile(),
+        ),
+    ])
+    .await;
+
+    assert_eq!(reply.expect("the last one answers").text, "short");
+    let [
+        EventPayload::ModelSideRequest {
+            provider, model, ..
+        },
+    ] = &logged[..]
+    else {
+        panic!("one record: {logged:?}");
+    };
+    assert_eq!((provider.as_str(), model.as_str()), ("other", "up"));
+}
+
+#[tokio::test]
+async fn a_summarizer_and_its_backups_that_all_fail_are_named() {
+    let locked = Err(Error::Invalid("no key, not even sk-secret".to_owned()));
+    let (reply, logged) = ask_with(vec![
+        (
+            "unpriced",
+            Ok(Scripted::new([])),
+            ReasoningProfile::default(),
+        ),
+        ("locked", locked, ReasoningProfile::default()),
+    ])
+    .await;
+
+    assert_eq!(
+        reply.expect_err("nothing answers").to_string(),
+        "Connect: connection refused. No backup model worked: other/unpriced: a cost limit is \
+         set, and its price is not known; other/locked: no key, not even [redacted]"
+    );
+    assert!(logged.is_empty(), "{logged:?}");
 }

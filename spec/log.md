@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [Backup models](tech/provider-setup.md#backup-models) are delivered (`F127`): a turn goes on with another model when a
+  provider is down, for agents, summaries, and the reviewer of [auto mode](tech/auto-permissions.md) too. Settled while
+  building: the main model is tried first when the backup fails, and `model.changed` has no reason `resume`.
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first

@@ -34,6 +34,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod backup;
 mod elicit;
 mod escalation;
 mod model_round;
@@ -47,9 +48,10 @@ mod run;
 pub(crate) mod thinking;
 mod turn_state;
 
+use backup::Cause;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
-use model_round::ModelRound;
+use model_round::Sent;
 #[cfg(test)]
 pub(crate) use owner::waiting::tests::nobody_at;
 pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
@@ -75,6 +77,7 @@ use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
+    ResolvedModel,
 };
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
@@ -257,6 +260,15 @@ struct PreparedModelSwitch {
     withdrawn: bool,
 }
 
+/// What the hooks around a model switch are told.
+struct SwitchHooks {
+    /// Whether the log names the session. No hook runs before.
+    started: bool,
+    from: serde_json::Value,
+    to: serde_json::Value,
+    reasoning_changed: bool,
+}
+
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
 pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
@@ -298,6 +310,24 @@ pub trait Providers: Send + Sync + fmt::Debug {
         Ok((provider, choice, reasoning, values))
     }
 
+    /// The models to go on with, in order, when `model` cannot be reached.
+    fn backups(&self, model: &ModelChoice) -> Vec<ResolvedModel> {
+        let _ = model;
+        Vec::new()
+    }
+
+    /// Whether the owner is asked before the first of them is tried.
+    fn asks_before_backup(&self) -> bool {
+        false
+    }
+
+    /// [`resolve_with_redaction`](Self::resolve_with_redaction) for a backup, which is
+    /// served from its own provider's endpoint whatever the environment says of the
+    /// default one.
+    fn resolve_backup(&self, model: &ResolvedModel) -> Result<ResolvedProviderWithRedaction> {
+        self.resolve_with_redaction(&format!("{}/{}", model.provider, model.id))
+    }
+
     /// The models a session could switch to, as `asked` says it stands. A host that
     /// has none to offer refuses.
     fn offers(&self, asked: OffersAsked) -> futures::future::BoxFuture<'_, Result<ModelOffers>> {
@@ -318,12 +348,20 @@ pub trait Providers: Send + Sync + fmt::Debug {
         ))
     }
 
+    /// The models to ask, in order, when the summarizer cannot be reached.
+    fn backup_summarizers(&self) -> Vec<BackupSummarizer> {
+        Vec::new()
+    }
+
     /// The context window of the model [`resolve_summarizer`](Self::resolve_summarizer)
     /// asks, in tokens, when it is known.
     fn summarizer_window(&self) -> Option<u64> {
         None
     }
 }
+
+/// A backup of the summarizer: its name as `provider/model`, and what serves it.
+pub type BackupSummarizer = (String, Result<ResolvedProvider>);
 
 /// What the models a session is offered depend on.
 #[derive(Clone, Debug, Default)]
@@ -853,6 +891,8 @@ pub struct Session {
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
     provider: Arc<dyn Provider>,
+    /// The model the owner chose, while the session is on a backup of it.
+    main_model: Option<ModelChoice>,
     shell: Shell,
     /// What each named shell left for its next command. In memory only, since an
     /// exported variable can be a secret.
@@ -1064,6 +1104,7 @@ impl Session {
             prompt,
             prompt_sha256,
             provider,
+            main_model: None,
             shell,
             shells: NamedShells::default(),
             emitter,
@@ -1561,8 +1602,36 @@ impl Session {
             ));
         }
         let Some(prepared) = self.prepare_model_switch(spec)? else {
+            self.adopt_backup()?;
             return Ok(self.model_choice());
         };
+        let hooks = self.ask_switch_hooks(&prepared, cancel).await?;
+        self.commit_switch(prepared, &Cause::Owner)?;
+        self.tell_switch_hooks(hooks, cancel).await;
+        Ok(self.model_choice())
+    }
+
+    /// Make the backup model in use the main one, because the owner has chosen it.
+    fn adopt_backup(&mut self) -> Result<()> {
+        if self.main_model.is_none() {
+            return Ok(());
+        }
+        let choice = self.model_choice();
+        self.emitter
+            .commit(backup::changed(&choice, &Cause::Owner, &choice));
+        if let Some(error) = self.emitter.failure() {
+            return Err(store_error(error));
+        }
+        self.main_model = None;
+        Ok(())
+    }
+
+    /// Let the hooks refuse a switch before it is made.
+    async fn ask_switch_hooks(
+        &self,
+        prepared: &PreparedModelSwitch,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<SwitchHooks> {
         let started = self.identity.written();
         let from = serde_json::json!({
             "provider": self.settings.provider,
@@ -1595,6 +1664,30 @@ impl Session {
             };
             return Err(Error::Invalid(message));
         }
+        Ok(SwitchHooks {
+            started,
+            from,
+            to,
+            reasoning_changed,
+        })
+    }
+
+    /// Tell the hooks that a switch was made.
+    async fn tell_switch_hooks(&self, hooks: SwitchHooks, cancel: Option<&CancellationToken>) {
+        if !hooks.started {
+            return;
+        }
+        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
+        payload.from = Some(hooks.from);
+        payload.to = Some(hooks.to);
+        payload.reasoning_changed = Some(hooks.reasoning_changed);
+        let _ = self.hooks.observe(payload, cancel).await;
+    }
+
+    /// Record a switch and make it.
+    fn commit_switch(&mut self, prepared: PreparedModelSwitch, cause: &Cause) -> Result<()> {
+        let started = self.identity.written();
+        let left = self.model_choice();
         let PreparedModelSwitch {
             provider,
             choice,
@@ -1635,11 +1728,7 @@ impl Session {
             let identity = self.identity.clone();
             let _settling = identity.settling();
             if self.identity.written() {
-                self.emitter.commit(CommittedPayload::ModelChanged {
-                    provider: choice.provider.clone(),
-                    model: choice.model.clone(),
-                    api: choice.api.clone(),
-                });
+                self.emitter.commit(backup::changed(&choice, cause, &left));
                 if effort_changed || withdrawn {
                     self.emitter.commit(CommittedPayload::ReasoningChanged {
                         reasoning_effort: retained.clone(),
@@ -1663,6 +1752,13 @@ impl Session {
                 self.settings.reasoning_effort = retained;
             }
             self.provider = provider;
+            self.main_model = match cause {
+                Cause::Owner => None,
+                Cause::Backup(_) => {
+                    let main = self.main_model.take().unwrap_or(left);
+                    (main != choice).then_some(main)
+                }
+            };
             // Another model answers from another backend.
             self.last_fingerprint = None;
             self.untried_effort = None;
@@ -1682,14 +1778,7 @@ impl Session {
         }
         self.sync_reasoning();
         self.publish_aside();
-        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
-        payload.from = Some(from);
-        payload.to = Some(to);
-        payload.reasoning_changed = Some(reasoning_changed);
-        if started {
-            let _ = self.hooks.observe(payload, cancel).await;
-        }
-        Ok(choice)
+        Ok(())
     }
 
     /// Resolve, validate, and detect a no-op switch without changing the session.
@@ -1697,8 +1786,9 @@ impl Session {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
-        let (provider, choice, reasoning, redaction) = providers.resolve_with_redaction(spec)?;
-        if choice == self.model_choice() {
+        let resolved = providers.resolve_with_redaction(spec)?;
+        let (provider, choice, reasoning, _) = &resolved;
+        if *choice == self.model_choice() {
             return Ok(None);
         }
         let target = (choice.provider.clone(), choice.model.clone());
@@ -1716,18 +1806,28 @@ impl Session {
                 .accepts_reasoning_effort(effort)
                 .map_err(|error| Error::Invalid(error.to_string()))?;
         }
-        let effort_changed = self.settings.reasoning_effort != retained;
         let withdrawn = remembered.is_some() && retained.is_none();
-        Ok(Some(PreparedModelSwitch {
+        Ok(Some(self.prepared_switch(resolved, retained, withdrawn)))
+    }
+
+    /// A switch to `resolved` with the effort `retained`. `withdrawn` says that the level
+    /// remembered for the model is one it no longer takes.
+    fn prepared_switch(
+        &self,
+        (provider, choice, reasoning, redaction): ResolvedProviderWithRedaction,
+        retained: Option<ReasoningEffort>,
+        withdrawn: bool,
+    ) -> PreparedModelSwitch {
+        PreparedModelSwitch {
+            target: (choice.provider.clone(), choice.model.clone()),
+            effort_changed: self.settings.reasoning_effort != retained,
             provider,
             choice,
             reasoning,
             redaction,
-            target,
             retained,
-            effort_changed,
             withdrawn,
-        }))
+        }
     }
 
     /// Who offers this session other models, and what that depends on.
@@ -1740,13 +1840,24 @@ impl Session {
         if let Some(effort) = &self.settings.reasoning_effort {
             efforts.insert(current.clone(), effort.clone());
         }
+        let asked = OffersAsked {
+            current,
+            efforts,
+            conversation_tokens: self.conversation_tokens(),
+            refresh: false,
+        };
+        Ok((providers, asked))
+    }
+
+    /// About how many tokens a request carries now.
+    fn conversation_tokens(&self) -> u64 {
         let snapshot = self.context_snapshot();
         // What a reply counted stands until an edit changes what is sent. After one, and
         // before the first reply, the size is worked out from what would be sent.
         let counted = self
             .last_usage
             .filter(|_| snapshot.edits.len() <= self.measured_edits);
-        let conversation_tokens = counted.map_or_else(
+        counted.map_or_else(
             || {
                 let bytes: usize = self
                     .context_policy
@@ -1758,14 +1869,7 @@ impl Session {
                 estimate_tokens(bytes) + self.prompt.total_tokens()
             },
             |usage| usage.input_tokens,
-        );
-        let asked = OffersAsked {
-            current,
-            efforts,
-            conversation_tokens,
-            refresh: false,
-        };
-        Ok((providers, asked))
+        )
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the
@@ -4060,10 +4164,8 @@ impl Session {
                 return Err(self.fail_unprepared(&turn_id, error).await);
             }
 
-            let reply = match ModelRound::new(self, &turn_id)
-                .run(cancel, std::mem::take(&mut opening))
-                .await
-            {
+            let first = std::mem::take(&mut opening);
+            let reply = match self.ask_model(&turn_id, cancel, first).await {
                 Round::Reply(reply) => {
                     self.untried_effort = None;
                     reply
@@ -4071,7 +4173,7 @@ impl Session {
                 Round::Interrupted(reply) => {
                     return self.interrupt_round(&turn_id, reply, cancel).await;
                 }
-                Round::Failed { error, said } => {
+                Round::Failed { error, said, .. } => {
                     return self.fail_round(&turn_id, error, said, cancel).await;
                 }
                 Round::Stopped(verdict) => {
@@ -6200,6 +6302,9 @@ enum Round {
     Failed {
         error: Error,
         said: Reply,
+        /// The request, while its failure is not in the log yet. `None` when nothing
+        /// was sent.
+        sent: Option<Sent>,
     },
     /// A `ModelRequest` hook ended the turn before the model was asked.
     Stopped(Verdict),
@@ -6407,6 +6512,11 @@ impl ToolCallSlots {
 }
 
 impl Reply {
+    /// Whether nothing of it arrived.
+    fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.calls.is_empty()
+    }
+
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
             ModelDelta::Reasoning(ReasoningDelta {

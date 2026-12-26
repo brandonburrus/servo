@@ -947,6 +947,7 @@ impl SessionDriver for RemoteSession {
                 provider,
                 model,
                 api,
+                ..
             } if provider == now_provider && model == now_model => Some(api.clone()),
             _ => None,
         });

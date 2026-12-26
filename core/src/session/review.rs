@@ -282,7 +282,7 @@ impl Gate {
         };
         let spent = |bill| reviews.tree.reviewed(&reviews.session, bill);
         let asking = Asking {
-            judge: &reviewing.judge,
+            judges: &reviewing.judges,
             redaction: &self.desk.redaction,
             emitter: &self.desk.emitter,
             spent: &spent,
@@ -406,7 +406,7 @@ impl Gate {
         }
         .request(
             &reviewing.auto,
-            reviewing.judge.window(),
+            reviewing.judges.in_use().window(),
             &self.desk.redaction,
         )
     }
@@ -448,7 +448,7 @@ impl Gate {
         took: Duration,
     ) {
         let flag_above = reviewing
-            .and_then(|reviewing| reviewing.judge.cutoff())
+            .and_then(|reviewing| reviewing.judges.in_use().cutoff())
             .map(|(cutoff, _)| cutoff.get());
         self.desk
             .emitter

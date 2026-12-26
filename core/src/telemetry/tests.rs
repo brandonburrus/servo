@@ -1314,6 +1314,9 @@ async fn failed_export_warns_once_and_sessions_continue() {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     let events = first.events();
     let warnings: Vec<_> = events
@@ -1345,6 +1348,9 @@ async fn failed_export_warns_once_and_sessions_continue() {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     assert!(second.warnings().is_empty());
     assert!(child.failure().is_none());

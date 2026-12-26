@@ -17,6 +17,7 @@
 //!   an unset variable never turns into a failure on the first request.
 
 mod apply;
+mod backup;
 mod diagnose;
 mod edit;
 mod entries;
@@ -69,6 +70,7 @@ use files::Origins;
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;
+pub use backup::{BackupSwitch, Backups};
 pub use diagnose::{
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigLayerDiagnosis, ConfigLayerState,
     ProviderDiagnosis, RoleDiagnosis, diagnose,

@@ -179,9 +179,12 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             provider,
             model,
             api,
-        } => {
+            reason,
+            ..
+        } if reason.is_owner() => {
             // The list shows the model a session is on now, not the one it
-            // started on.
+            // started on. A backup is not it: a resume goes back to the model the
+            // owner chose.
             meta.model = safe_string(model.clone());
             meta.provider = safe_string(provider.clone());
             meta.api = safe_string(api.clone());

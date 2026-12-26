@@ -609,6 +609,9 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
         provider: "a".to_owned(),
         model: "b".to_owned(),
         api: "chat".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     })));
     // A reload can move the model's default level without any override.
     assert!(touches_reasoning(&event(

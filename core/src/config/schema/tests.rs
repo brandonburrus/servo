@@ -1116,6 +1116,8 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("model.summarizer", json!("p/m"), Project, Reload),
         ("model.decision", json!("p/m"), Project, Reload),
         ("model.permissions", json!("p/m"), UserOnly("model.permissions"), Reload),
+        ("model.backup", json!(["p/m"]), UserOnly("model.backup"), Reload),
+        ("model.backup_switch", json!("ask"), UserOnly("model.backup_switch"), Reload),
         ("providers", json!({}), Project, Reload),
         ("providers.any", json!({}), Project, Reload),
         ("providers.any.preset", json!("x"), UserOnly("providers.any.preset"), Reload),
@@ -1251,6 +1253,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
     }
     for (key, value) in [
         ("providers.any.models.any.flag_above", json!(0.2)),
+        ("providers.any.models.any.backup", json!(["p/m"])),
         ("providers.any.models.any.default_reasoning_effort", json!("x")),
         ("providers.any.models.any.context_window", json!(1)),
     ] {

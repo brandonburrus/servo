@@ -919,6 +919,22 @@
       "additionalProperties": false,
       "description": "Which model each role uses.",
       "properties": {
+        "backup": {
+          "description": "Models to go on with, in order, when the provider of the one in use is down or limits the rate. A model's own `backup` list is used instead of this one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "backup_switch": {
+          "default": "auto",
+          "description": "`auto` goes on with a backup model by itself. `ask` asks you first, and does not switch when nobody can answer.",
+          "enum": [
+            "auto",
+            "ask"
+          ],
+          "type": "string"
+        },
         "decision": {
           "description": "Lightweight decision calls. It takes a decision model too, which is one whose provider `api` is `systemone`. Default: the default model.",
           "type": "string"
@@ -1233,6 +1249,13 @@
             "additionalProperties": {
               "additionalProperties": false,
               "properties": {
+                "backup": {
+                  "description": "Models to go on with, in order, when this one's provider is down or limits the rate. An empty list means none. Default: `model.backup`.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "caching": {
                   "additionalProperties": false,
                   "description": "This model's cache mode and rates, over the provider's.",

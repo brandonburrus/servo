@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Built, apart from what names a later feature (`F127`, `F133`, `F179`) · **Owner**: @brandonburrus
+**Status**: Built, apart from what names a later feature (`F133`, `F179`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
@@ -98,9 +98,11 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
 - **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config
   sets one for it, and a structured answer where it supports one. Elsewhere it is told the format,
   and an answer that does not fit counts as a failed review.
-- **A `backup` list** (planned, `F127`) works as [elsewhere](provider-setup.md#backup-models), and may
+- **A `backup` list** works as [elsewhere](provider-setup.md#backup-models), and may
   mix both kinds. `backup_switch: "ask"` does not apply, because a question about the reviewer would
-  come before the question about the command.
+  come before the question about the command. A reviewer that has a backup gets two tries, or one when it
+  does not answer in time, so that the backup still fits in the 30 s. The one that answered is asked
+  first from then on, until the reviewer is started again.
 
 ### `systemone`
 
@@ -425,8 +427,7 @@ the bar for making `auto` the default, and the cutoffs above are replaced with m
 ## Testing
 
 End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/auto/` and
-`testing/e2e/tests/tui/auto.rs`. They are the acceptance test for `F124`. The backup case comes with
-`F127`.
+`testing/e2e/tests/tui/auto.rs`. They are the acceptance test for `F124`.
 
 | Area | Cases |
 |---|---|

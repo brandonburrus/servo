@@ -44,11 +44,27 @@ fn context_policy_is_replayable(policy: &dyn ContextPolicy) -> bool {
 pub(super) struct ModelRound<'a> {
     session: &'a Session,
     turn_id: &'a TurnId,
+    retry: RetryPolicy,
+}
+
+/// A request that failed, for its record.
+#[derive(Clone)]
+pub(super) struct Sent {
+    pub(super) request: Arc<ModelRequest>,
+    /// The last attempt.
+    pub(super) req_id: ReqId,
+    pub(super) attempts: u32,
+    /// Whether the log has already said that this attempt failed.
+    pub(super) closed: bool,
 }
 
 impl<'a> ModelRound<'a> {
-    pub(super) fn new(session: &'a Session, turn_id: &'a TurnId) -> Self {
-        Self { session, turn_id }
+    pub(super) fn new(session: &'a Session, turn_id: &'a TurnId, retry: RetryPolicy) -> Self {
+        Self {
+            session,
+            turn_id,
+            retry,
+        }
     }
 
     /// Ask the model one round: build the request, then attempt and stream it.
@@ -349,7 +365,7 @@ impl<'a> ModelRound<'a> {
         let attempts = AtomicU32::new(0);
         let emitter = &self.session.emitter;
 
-        let policy = &self.session.settings.retry;
+        let policy = &self.retry;
         let commit_retry = |error: &Error, max_attempts, retry_in_ms| {
             // The same boundary `record_failure` crosses, for the same reason.
             let redacted = self.session.redaction.redact_error(error.clone());
@@ -418,12 +434,22 @@ impl<'a> ModelRound<'a> {
                 })
             }
             Err(error) => {
-                let error = self.record_failure(error, &sending.built.request, last_req(&last));
+                let req_id = last_req(&last);
                 let said = Reply {
-                    req_id: last_req(&last),
+                    req_id: req_id.clone(),
                     ..arrived()
                 };
-                Round::Failed { error, said }
+                let sent = Sent {
+                    request: Arc::clone(&sending.built.request),
+                    req_id,
+                    attempts: attempts.load(Ordering::Relaxed),
+                    closed: false,
+                };
+                Round::Failed {
+                    error,
+                    said,
+                    sent: Some(sent),
+                }
             }
         }
     }
@@ -621,44 +647,6 @@ impl<'a> ModelRound<'a> {
             .thought_ms = thought_ms;
         Ok(thought_ms)
     }
-
-    /// Record a round that failed, answering the error as it may be shown.
-    fn record_failure(&self, error: Error, request: &ModelRequest, req_id: ReqId) -> Error {
-        let emitter = &self.session.emitter;
-        // Provider errors can echo the key or a URL credential, so they
-        // cross the same boundary as model text before being recorded.
-        let redacted = self.session.redaction.redact_error(error);
-        emitter.commit(CommittedPayload::ModelError {
-            req_id,
-            error_kind: error_kind(&redacted),
-            status: redacted.status(),
-            message: redacted.to_string(),
-        });
-        // An endpoint that refuses a request carrying a file, for a model
-        // nobody said refuses files, is most likely telling us the model
-        // cannot read it. Said once, where the person can act on it. A list
-        // another source narrowed counts as nobody saying: what it rules out
-        // never reaches the request.
-        if !self.session.settings.reasoning.declares_parts()
-            && matches!(redacted.status(), Some(400 | 415 | 422))
-            && request.messages.iter().any(carries_attachment)
-        {
-            emitter.commit(CommittedPayload::Warning {
-                code: ATTACHMENTS_WARNING.to_owned(),
-                message: format!(
-                    "the endpoint refused a request that carried an attachment; if \
-                     {} cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
-                     servo refuses them before sending",
-                    self.session.settings.model
-                ),
-                hint: Some(
-                    "declare the model's accepted input kinds in providers.<name>.capabilities.parts, or switch to a model that reads the attachment"
-                        .to_owned(),
-                ),
-            });
-        }
-        redacted
-    }
 }
 
 /// A round that failed before anything was asked of the model, so nothing was
@@ -667,6 +655,7 @@ fn unsent(error: Error) -> Round {
     Round::Failed {
         error,
         said: Reply::default(),
+        sent: None,
     }
 }
 
@@ -721,6 +710,44 @@ fn rewritten(
 }
 
 impl Session {
+    /// Record a round that failed, answering the error as it may be shown.
+    pub(super) fn record_model_failure(&self, error: Error, sent: &Sent) -> Error {
+        let emitter = &self.emitter;
+        // Provider errors can echo the key or a URL credential, so they
+        // cross the same boundary as model text before being recorded.
+        let redacted = self.redaction.redact_error(error);
+        emitter.commit(CommittedPayload::ModelError {
+            req_id: sent.req_id.clone(),
+            error_kind: error_kind(&redacted),
+            status: redacted.status(),
+            message: redacted.to_string(),
+        });
+        // An endpoint that refuses a request carrying a file, for a model
+        // nobody said refuses files, is most likely telling us the model
+        // cannot read it. Said once, where the person can act on it. A list
+        // another source narrowed counts as nobody saying: what it rules out
+        // never reaches the request.
+        if !self.settings.reasoning.declares_parts()
+            && matches!(redacted.status(), Some(400 | 415 | 422))
+            && sent.request.messages.iter().any(carries_attachment)
+        {
+            emitter.commit(CommittedPayload::Warning {
+                code: ATTACHMENTS_WARNING.to_owned(),
+                message: format!(
+                    "the endpoint refused a request that carried an attachment; if \
+                     {} cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
+                     servo refuses them before sending",
+                    self.settings.model
+                ),
+                hint: Some(
+                    "declare the model's accepted input kinds in providers.<name>.capabilities.parts, or switch to a model that reads the attachment"
+                        .to_owned(),
+                ),
+            });
+        }
+        redacted
+    }
+
     /// Store what a replay of `request` cannot recompute: a system prompt a hook
     /// wrote, and the lists [`rewritten`] names. Off the runtime, since a list
     /// can be the whole conversation.

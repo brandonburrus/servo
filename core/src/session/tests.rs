@@ -23,6 +23,7 @@ use super::{
     SessionSettings, ToolCall,
 };
 
+mod backup;
 mod cache_key;
 mod thinking;
 
@@ -1088,6 +1089,9 @@ async fn a_resume_after_a_half_written_switch_uses_the_targets_own_level() {
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     );
 
@@ -1114,6 +1118,9 @@ async fn a_resume_flag_after_a_half_written_switch_is_recorded_for_the_target() 
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     );
     let mut set = effort_settings(&cwd, "gamma/multi");
@@ -1133,6 +1140,9 @@ async fn gamma_remembers_a_withdrawn_level() -> Vec<servo_agent_sdk::Event> {
         provider: provider.to_owned(),
         model: model.to_owned(),
         api: "chat_completions".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     };
     let level = |effort: &str| CommittedPayload::ReasoningChanged {
         reasoning_effort: servo_agent_sdk::ReasoningEffort::parse(effort).ok(),
@@ -14361,6 +14371,9 @@ async fn a_model_change_after_the_last_reply_leaves_a_resume_nothing_to_read() {
         provider: "test".to_owned(),
         model: "other".to_owned(),
         api: "openai-chat".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     let mut set = settings(&std::env::temp_dir());
     set.model = "other".to_owned();

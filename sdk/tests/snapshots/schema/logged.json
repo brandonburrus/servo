@@ -200,12 +200,38 @@
           "description": "The encoder implementation serving `provider`. A switch may cross\nencoders, and the transcript is servo's own, so it re-encodes.",
           "type": "string"
         },
+        "error_kind": {
+          "description": "For a backup, how that model failed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "description": "For a backup, the model that could not be reached.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "model": {
           "type": "string"
         },
         "provider": {
           "description": "The configured endpoint name, not the encoder.",
           "type": "string"
+        },
+        "reason": {
+          "description": "Who or what chose it. Absent means the owner did.",
+          "$ref": "#/$defs/ModelChangeReason"
         },
         "type": {
           "type": "string",
@@ -217,6 +243,31 @@
         "provider",
         "model",
         "api"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, as the owner is told.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.backup_skipped"
+        }
+      },
+      "required": [
+        "type",
+        "provider",
+        "model",
+        "reason"
       ]
     },
     {
@@ -3406,6 +3457,39 @@
     "InvocationId": {
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
+    },
+    "ModelChangeReason": {
+      "description": "Why a session asks another model than before.",
+      "oneOf": [
+        {
+          "description": "The owner chose it. The last such model is the session's main one, which a\nresume starts on.",
+          "type": "string",
+          "const": "owner"
+        },
+        {
+          "description": "The model in use could not be reached.",
+          "type": "string",
+          "const": "backup"
+        }
+      ]
+    },
+    "ModelRef": {
+      "description": "The provider and model a session is asking, as the config names them.\n\nThe pair is what a price table is keyed by, so a plugin that prices a request\nlooks the table up with exactly these two strings.",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "The model id the provider is asked for.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider id, as `providers.<id>` in the config.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ]
     },
     "ModelRole": {
       "description": "Which of the configured model roles a child asks, when its spec names no model.\n\nA role is the config's own: `model.summarizer` is the model for summarizing,\nand falls back to the default role when the config does not set one.",

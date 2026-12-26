@@ -268,6 +268,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::AgentQueued { .. }
         | EventPayload::AgentEnded { .. }
         | EventPayload::ModelChanged { .. }
+        | EventPayload::ModelBackupSkipped { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
         | EventPayload::SessionReadOnly {}

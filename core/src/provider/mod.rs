@@ -27,14 +27,16 @@ use servo_agent_sdk::{
 };
 
 use crate::config::{
-    CacheMode, Config, Cutoff, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource,
-    MESSAGES_API, ModelListing, RESPONSES_API, ReviewerModel, SYSTEMONE_API,
+    BackupSwitch, CacheMode, Config, Cutoff, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API,
+    KeySource, MESSAGES_API, ModelListing, RESPONSES_API, ResolvedModel, ReviewerModel,
+    SYSTEMONE_API,
 };
 use crate::decision::{Judge, JudgeKind};
 use crate::plugins::RedactionBoundary;
 use crate::retry::RetryPolicy;
 use crate::session::{
-    ModelChoice, OffersAsked, Providers, ResolvedProvider, ResolvedProviderWithRedaction,
+    BackupSummarizer, ModelChoice, OffersAsked, Providers, ResolvedProvider,
+    ResolvedProviderWithRedaction,
 };
 
 pub use chat_completions::ChatCompletions;
@@ -828,6 +830,15 @@ impl ConfiguredProviders {
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.resolved_at(model, endpoint)
+    }
+
+    /// `model` as a session asks it, served from `endpoint`.
+    fn resolved_at(
+        &self,
+        model: ResolvedModel,
+        endpoint: Endpoint,
+    ) -> Result<ResolvedProviderWithRedaction> {
         let factory = self.factory_for(&model, &endpoint)?;
         let known_encoder_version = factory.known_encoder_version();
         let choice = ModelChoice {
@@ -1024,10 +1035,19 @@ impl ConfiguredProviders {
     /// The summarizer role endpoint is invalid or its api has no enabled
     /// factory.
     pub fn lazy_summarizer(&self) -> Result<ResolvedProvider> {
-        let (model, mut endpoint) = self
+        let (model, endpoint) = self
             .config
             .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.lazy_side_model(model, endpoint)
+    }
+
+    /// `model` as something asks it that offers no tool, its key read on first use.
+    fn lazy_side_model(
+        &self,
+        model: ResolvedModel,
+        mut endpoint: Endpoint,
+    ) -> Result<ResolvedProvider> {
         // It is asked with no tool, and an endpoint rejects these without one.
         for knob in ["tool_choice", "parallel_tool_calls"] {
             endpoint.extra_body.remove(knob);
@@ -1222,8 +1242,46 @@ impl Providers for ConfiguredProviders {
         self.resolve_with_values(spec)
     }
 
+    fn backups(&self, model: &ModelChoice) -> Vec<ResolvedModel> {
+        self.config
+            .backups
+            .of(&model.provider, &model.model)
+            .to_vec()
+    }
+
+    fn asks_before_backup(&self) -> bool {
+        self.config.backups.switch == BackupSwitch::Ask
+    }
+
+    fn resolve_backup(&self, model: &ResolvedModel) -> Result<ResolvedProviderWithRedaction> {
+        // Not as `/model` resolves one: `SERVO_BASE_URL` and its key are the default
+        // provider's, and a backup is asked elsewhere because that one is down.
+        let endpoint = self
+            .config
+            .model_endpoint(model, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.resolved_at(model.clone(), endpoint)
+    }
+
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
         self.lazy_summarizer()
+    }
+
+    fn backup_summarizers(&self) -> Vec<BackupSummarizer> {
+        let main = &self.config.model_roles.summarizer;
+        let backups = self.config.backups.of(&main.provider, &main.id);
+        let served = |model: &ResolvedModel| {
+            let endpoint = self
+                .config
+                .model_endpoint(model, &self.env)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+            self.lazy_side_model(model.clone(), endpoint)
+        };
+        backups
+            .iter()
+            .filter(|model| *model != main)
+            .map(|model| (format!("{}/{}", model.provider, model.id), served(model)))
+            .collect()
     }
 
     fn offers(&self, asked: OffersAsked) -> BoxFuture<'_, Result<ModelOffers>> {

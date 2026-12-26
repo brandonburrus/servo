@@ -582,7 +582,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         // being silently joined to the answer that succeeded.
         if matches!(
             &event.payload,
-            EventPayload::ModelRetry { .. } | EventPayload::ModelError { .. }
+            EventPayload::ModelRetry { .. }
+                | EventPayload::ModelChanged { .. }
+                | EventPayload::ModelError { .. }
         ) {
             self.break_line();
         }
@@ -680,6 +682,13 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                         error_kind.as_str()
                     );
                     let _ = writeln!(out, "{}", ink.paint(Role::Dim, &line));
+                }
+            }
+            payload @ (EventPayload::ModelChanged { .. }
+            | EventPayload::ModelBackupSkipped { .. }) => {
+                if let Some(note) = payload.backup_note().filter(|_| !quiet) {
+                    let note = servo_agent_sdk::display_safe(&note);
+                    let _ = writeln!(out, "{}", ink.paint(Role::Dim, &note));
                 }
             }
             EventPayload::ModelError {
