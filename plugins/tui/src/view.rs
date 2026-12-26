@@ -972,10 +972,13 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         )]);
     }
     if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
-        left.push(vec![Span::styled(
-            told.to_owned(),
-            palette.style(Role::Prose),
-        )]);
+        let told = vec![Span::styled(told.to_owned(), palette.style(Role::Prose))];
+        let around = pieces_width(&left, GAP) + GAP;
+        // It is gone with the next key, so what always stands here makes way for it.
+        if around + pieces_width(std::slice::from_ref(&told), GAP) > usize::from(area.width) {
+            left.clear();
+        }
+        left.push(told);
     }
     let keys = control_hints(view)
         .iter()
