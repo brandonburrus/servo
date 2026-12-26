@@ -144,6 +144,7 @@ impl<'a> ModelRound<'a> {
             .then(|| logged_view(snapshot, Some(&policy_id)))
             .filter(|logged| !replayable || request.messages != *logged);
         let (request, thinking_digest) = self.mark_thinking(request).await.map_err(unsent)?;
+        self.session.check_thinking_switch(&request);
         let request = Arc::new(request);
         let (messages_blob, tools_blob) = self
             .session
