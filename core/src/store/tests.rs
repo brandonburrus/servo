@@ -5087,6 +5087,39 @@ fn a_moved_session_is_listed_in_its_new_folder_and_dated_as_before() {
     assert_eq!(again, "/elsewhere");
 }
 
+/// What was taken from a fork is a record like a move: it ends the log and dates nothing.
+#[test]
+fn a_take_does_not_date_a_session() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let open = store.open(&id).expect("open");
+    let before = open.meta();
+    let taken = CommittedPayload::ForkTaken {
+        snapshot: "abc".to_owned(),
+        to: "/work".to_owned(),
+        files: vec!["a".to_owned()],
+    };
+    store.record(open, taken).expect("recorded");
+    let open = store.open(&id).expect("open");
+    assert_eq!(open.meta().updated_at, before.updated_at);
+    let last = open.events().last().expect("a record");
+    assert!(matches!(last.payload, EventPayload::ForkTaken { .. }));
+}
+
+#[test]
+fn turns_are_held_by_one_at_a_time() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let held = store.hold_turns(&id).expect("a session");
+    assert!(held.is_some());
+    assert!(store.hold_turns(&id).expect("a session").is_none());
+    assert!(store.open(&id).is_ok(), "the session itself is free");
+    drop(held);
+    assert!(store.hold_turns(&id).expect("a session").is_some());
+    let gone = store.hold_turns(&SessionId::from("20261218-100000-ffff"));
+    assert!(matches!(gone, Err(StoreError::NotFound(_))));
+}
+
 #[test]
 fn a_fork_works_in_the_folder_its_source_has_now() {
     let (_home, store) = store();

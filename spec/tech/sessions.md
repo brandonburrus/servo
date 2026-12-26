@@ -106,6 +106,8 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # parent_id, depth, forked_from, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
+    turn.lock                     # flock held while a turn runs, or while a fork's changes
+                                  # are taken (fork-worktrees.md)
     dropped                       # the offset and length of the torn tail the count
                                   # already accounts for, and the running total, until
                                   # a resume records them

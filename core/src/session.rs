@@ -99,6 +99,7 @@ use crate::shell::{
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
 use crate::steer::{Accepted, Steering};
+use crate::store::TurnLock;
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
@@ -3057,6 +3058,14 @@ impl Session {
         // The task that drives the session closes it when the turn is over.
         self.turn.steering.open(turn_id.clone());
         self.announce_start().await;
+        // Whoever changes the files from outside is let finish first.
+        let _files = match &self.settings.session_dir {
+            Some(dir) => tokio::select! {
+                lock = TurnLock::wait(dir) => lock,
+                () = cancel.cancelled() => None,
+            },
+            None => None,
+        };
         let outcome = self
             .run_turn(turn_id, input, attachments, origin, cancel)
             .await;

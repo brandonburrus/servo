@@ -14,6 +14,7 @@ mod commands;
 pub mod git;
 pub mod settings;
 mod snapshots;
+pub mod taken;
 
 use std::sync::Arc;
 
@@ -70,6 +71,7 @@ impl Plugin for Worktree {
             .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
         registry.change_source(Arc::new(changes::Commits { root: root.clone() }));
         registry.register(RegisteredHook::session_end(ID, Arc::new(changes::Tidy)));
+        registry.register(RegisteredHook::user_message(ID, Arc::new(taken::Tell)));
         if settings.snapshots > 0 {
             registry.register(RegisteredHook::turn_end(
                 ID,

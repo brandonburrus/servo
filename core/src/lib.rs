@@ -168,7 +168,7 @@ pub use socket::Strangers;
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, ForkPlace, ForkPoint, LOCK_FILE, Listed,
     LockedDir, META_FILE, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped,
-    StoreError, UnsavedRun,
+    StoreError, TurnLock, UnsavedRun,
 };
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,

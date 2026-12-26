@@ -212,11 +212,14 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
 }
 
 /// The timestamp by which an event dates a session, or `None` for a rename, a
-/// move, or an event recorded without a time.
+/// move, a take, or an event recorded without a time.
 pub(super) fn activity_ts(event: &Event) -> Option<&str> {
     if matches!(
         event.payload,
-        EventPayload::SessionRenamed { .. } | EventPayload::SessionMoved { .. }
+        EventPayload::SessionRenamed { .. }
+            | EventPayload::SessionMoved { .. }
+            | EventPayload::ForkTaken { .. }
+            | EventPayload::ForkUntaken { .. }
     ) {
         return None;
     }

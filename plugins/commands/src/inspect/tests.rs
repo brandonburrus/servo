@@ -832,6 +832,16 @@ fn other_records_are_told_in_words() {
             false,
         ),
         (
+            json!({"type": "fork.taken", "snapshot": "a", "to": "/b", "files": ["c"]}),
+            "1 file was taken into /b",
+            false,
+        ),
+        (
+            json!({"type": "fork.untaken", "snapshot": "a"}),
+            "The last take was reversed",
+            false,
+        ),
+        (
             json!({"type": "session.read_only"}),
             "Read-only from here on",
             false,

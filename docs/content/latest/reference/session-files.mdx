@@ -20,6 +20,7 @@ sessions/<ulid>/
   meta.json              # index cache: what `session ls` reads
   events.jsonl           # append-only event log, the source of truth
   lock                   # flock held by the one process allowed to write: its host, or servo run
+  turn.lock              # flock held while a turn runs, or while a fork's changes are taken
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
   unsaved                # only with `servo run --no-session`: the run's first session id
@@ -147,7 +148,9 @@ the last record copied).
 
 A fork with a worktree also has a `session.moved` record, whose `to` is its folder.
 The ref `refs/servo/forks/<session>/start` in the repository keeps the starting commit,
-from which a removed worktree is made again.
+from which a removed worktree is made again. Refs under `refs/servo/forks/<session>/taken/`
+keep what [`servo session take`](/reference/commands/session/#servo-session-take-id---yes----undo)
+brought back. They go when the session is deleted.
 Forks made by earlier versions of Servo have no `workspace`.
 
 Every other record keeps its `seq` and `ts`, except that

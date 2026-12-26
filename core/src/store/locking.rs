@@ -78,6 +78,45 @@ pub(crate) fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
     }
 }
 
+/// Held while a session runs a turn, and by whoever changes the files of its folder from
+/// outside. Turns share it, since a side question runs beside the turn it asks about, and a
+/// change from outside has it alone. A turn that starts meanwhile waits.
+#[derive(Debug)]
+pub struct TurnLock(#[allow(dead_code, reason = "held, never read")] Flock<File>);
+
+/// How often a turn looks whether the lock it waits for is free.
+const LOOKS_EVERY: Duration = Duration::from_millis(50);
+
+impl TurnLock {
+    /// The one of the session in `dir` for a change from outside, or `None` while somebody
+    /// has it.
+    pub(crate) fn take(dir: &Path) -> io::Result<Option<Self>> {
+        Self::lock(dir, FlockArg::LockExclusiveNonblock)
+    }
+
+    fn lock(dir: &Path, how: FlockArg) -> io::Result<Option<Self>> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        let file = open_private(&dir.join(TURN_LOCK_FILE), &mut options)?;
+        match Flock::lock(file, how) {
+            Ok(lock) => Ok(Some(Self(lock))),
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => Ok(None),
+            Err((_, error)) => Err(io::Error::from(error)),
+        }
+    }
+
+    /// A turn's share of the one in `dir`, once no change from outside has it. `None` where
+    /// there can be none: a folder that takes no file is no reason to refuse a turn.
+    pub(crate) async fn wait(dir: &Path) -> Option<Self> {
+        loop {
+            match Self::lock(dir, FlockArg::LockSharedNonblock) {
+                Ok(None) => tokio::time::sleep(LOOKS_EVERY).await,
+                taken => return taken.ok().flatten(),
+            }
+        }
+    }
+}
+
 /// The lock on a session, and nothing read from it.
 ///
 /// [`SessionStore::lock_only`] hands one back for a caller that has to act on a

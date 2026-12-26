@@ -223,6 +223,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::Session(SessionArgs::Take { id, how }) => {
+            match forks::take::run(&id, how, &Given::from(overrides)) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Move { id, dir }) => match sessions::moving::run(&id, &dir) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
