@@ -19,6 +19,7 @@ mod attached_env;
 mod attachment;
 mod attention;
 mod background;
+mod changed_messages;
 mod changes;
 mod child;
 mod clock;

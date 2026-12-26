@@ -22,7 +22,7 @@ use tokio::sync::watch;
 
 use crate::git::Refusal;
 use crate::settings::Settings;
-use crate::shadow::{Kind, PRUNE_DUE, Shadow, Taken};
+use crate::shadow::{Kind, Shadow, Taken, compacting_is_due};
 use crate::summary::{Notes, list};
 
 /// The label of a row made of changes nobody checkpointed.
@@ -653,11 +653,10 @@ impl ToolAfterHook for After {
     }
 }
 
-/// Reclaim what dropped rows alone held, once the session is over.
+/// Reclaim what dropped rows alone held, and pack the rest, once the session is over.
 ///
-/// Pruning is a walk of the shadow's objects, so it waits for the end of the session
-/// rather than slowing a turn. A session that was killed leaves its marker, and the
-/// next end of that session finishes the job.
+/// It walks the shadow's objects, so it waits for the end of the session rather than
+/// slowing a turn. The next end of a session that was killed finishes the job.
 struct End(Arc<Shared>);
 
 #[async_trait]
@@ -670,13 +669,14 @@ impl SessionEndHook for End {
         let Some(dir) = ctx.plugin_dir() else {
             return Ok(SessionEndAnswer::Continue);
         };
-        if !dir.join(PRUNE_DUE).is_file() {
+        let due = blocking(move || compacting_is_due(&dir)).await;
+        if due != Some(true) {
             return Ok(SessionEndAnswer::Continue);
         }
         if let Some(shadow) = self.0.shadow(ctx).await {
             self.0
-                .work(ctx, shadow, "pruning dropped checkpoints", |shadow| {
-                    shadow.prune_if_due()
+                .work(ctx, shadow, "compacting the checkpoints", |shadow| {
+                    shadow.compact_if_due()
                 })
                 .await;
         }
