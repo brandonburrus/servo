@@ -1233,7 +1233,7 @@ impl FrontendServices for Shared {
                 // The provider is written down by now, so a session that cannot take it yet
                 // is not a setup that failed.
                 match session.reload().await {
-                    Ok(_) => offers = session.models(false).await?,
+                    Ok(_) => offers = models::like(&offers, session.models(false).await?),
                     Err(error) => {
                         let name = on.as_deref().unwrap_or_default();
                         self.warn(&Warning::new(
@@ -1287,7 +1287,8 @@ impl FrontendServices for Shared {
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
         let id = PageId::next();
-        let (shown, readings) = page::shown(id, page, self.height());
+        let tint = self.app().diff_tint;
+        let (shown, readings) = page::shown(id, page, self.height(), tint);
         let closed = page::attend(self.board.clone(), id, readings, None);
         match self.wait_at(shown, closed).await {
             Ok(true) => seen::printed(),

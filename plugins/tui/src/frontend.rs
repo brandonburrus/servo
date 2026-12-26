@@ -446,12 +446,14 @@ impl Attended<'_> {
                         self.shared.app().paste(&text);
                         self.dirty = true;
                     }
-                    // The wheel moves the transcript or what is over it, and only
-                    // that: a click is not a thing this surface has a target for, so
-                    // it asks for no frame.
+                    // The wheel moves the transcript or what is over it. A click is for
+                    // the rows of a page or of the `/agents` list, and anywhere else it
+                    // asks for no frame.
                     Some(Input::Mouse(mouse)) => {
-                        if self.shared.app().wheel(&mouse) {
-                            self.dirty = true;
+                        let clicked = self.shared.app().click(&mouse);
+                        match clicked {
+                            Some(action) => self.act(action).await?,
+                            None => self.dirty |= self.shared.app().wheel(&mouse),
                         }
                     }
                     // A different size is a different transcript: the terminal
@@ -518,15 +520,19 @@ impl Attended<'_> {
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
-                    let (changed, refused) = self.choosing.heard(
+                    let heard = self.choosing.heard(
                         app.sessions.as_mut(),
                         &self.shared.drafts(),
                         news,
                     );
-                    if let Some(refused) = refused {
+                    if let Some(refused) = heard.refused {
                         app.report(refused, "open /sessions to see how it stands");
                     }
-                    self.arrived |= changed;
+                    drop(app);
+                    self.arrived |= heard.changed;
+                    if let Some(chosen) = heard.open {
+                        self.ask_of_a_session(crate::sessions::Ask::Open(chosen));
+                    }
                 }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
@@ -982,7 +988,15 @@ impl Attended<'_> {
             Action::Quit => self.shared.app().leave = true,
             Action::Detach => self.detach(),
             Action::Agents(ask) => {
-                self.agents.ask(ask, self.session);
+                match ask {
+                    crate::agents::Ask::Start { name, line } => {
+                        let (shared, session) =
+                            (Arc::clone(&self.shared), Arc::clone(self.session));
+                        let started = crate::agents::start::run(shared, session, line);
+                        self.agents.starts(name, Box::pin(started));
+                    }
+                    ask => self.agents.ask(ask, self.session),
+                }
                 self.dirty = true;
             }
             Action::ShowSessions => {
@@ -1793,7 +1807,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
 }
 
 /// The name and the arguments of a `/name args` line.
-fn route(line: &str) -> (String, &str) {
+pub(crate) fn route(line: &str) -> (String, &str) {
     let rest = line.trim_start().trim_start_matches('/');
     match rest.split_once(char::is_whitespace) {
         Some((name, args)) => (name.to_lowercase(), args.trim()),

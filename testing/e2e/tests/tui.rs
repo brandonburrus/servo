@@ -28,6 +28,8 @@ mod auto;
 mod diff;
 #[path = "tui/mcp.rs"]
 mod mcp;
+#[path = "tui/pages.rs"]
+mod pages;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[path = "tui/providers.rs"]
@@ -283,27 +285,6 @@ impl Surface {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-    }
-
-    /// Page through the transcript until `wanted` is on screen.
-    fn page_to(&mut self, wanted: &str, down: bool) {
-        let deadline = Instant::now() + PATIENCE;
-        let key = if down { "\x1b[6~" } else { "\x1b[5~" };
-        while !self.screen.text().contains(wanted) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                !left.is_zero(),
-                "the surface never showed `{wanted}` while paging; it showed:\n{}",
-                self.screen.text()
-            );
-            self.type_at(key);
-            self.settle(Duration::from_millis(150));
-        }
-    }
-
-    /// Page up through the transcript until `wanted` is on screen.
-    fn page_up_to(&mut self, wanted: &str) {
-        self.page_to(wanted, false);
     }
 
     /// Page back down to the newest row and follow it again.
@@ -867,7 +848,7 @@ fn the_agents_screen_opens_over_a_session_without_agents() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
     surface.type_at("/agents\r");
-    surface.wait_for("No agent has been started in this session");
+    surface.wait_for("No agents yet.");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
@@ -1012,18 +993,19 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     surface.wait_until_idle();
 
     surface.type_at("/agents\r");
-    let row = surface.wait_for_row("1 reader", &["running", "work with an agent"]);
-    let cells: Vec<&str> = row.split_whitespace().skip(1).collect();
-    assert_eq!(cells[..3], ["1", "reader", "running"], "{row}");
-    // Its time, which is whatever it is, then its requests and what it does now.
-    assert_eq!(cells[4..6], ["1", "work"], "{row}");
-
+    surface.wait_for("Running");
+    surface.wait_for("\u{25c6} reader");
+    // This narrow, a row opens on its details first, and the conversation from there.
     surface.type_at("\r");
-    surface.wait_for("Agent 1 (reader)");
+    surface.wait_for_row("Now", &["work with an agent"]);
+    surface.wait_for_row("State", &["Running"]);
+    surface.wait_for_row("Cost", &["1 request"]);
+    surface.type_at("\r");
+    surface.wait_for("Agents \u{203a} reader  running");
     surface.wait_for("read the parser");
     surface.wait_for("Executing");
     surface.type_at("skip the tests\r");
-    surface.wait_for("Delivered: agent 1 reads it before its next request");
+    surface.wait_for("Delivered: reader reads it before its next request");
     workspace.write("go", "");
     wait_until(&surface, "the agent's second command", || {
         alive(&workspace, "reader")
@@ -1042,14 +1024,18 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     surface.wait_for("\u{25c6} skip the tests");
 
     surface.type_at("\u{1b}");
-    surface.wait_for("1 reader");
+    surface.wait_for_row("Number", &["1"]);
     surface.type_at("x");
-    surface.wait_for("Stop agent 1 (reader)?");
+    surface.wait_for("Stop reader?");
+    surface.wait_for("Keep it running");
+    surface.type_at("\u{1b}[B");
     assert!(alive(&workspace, "reader"), "asking stops nothing");
     surface.type_at("\r");
-    surface.wait_for("Agent 1 was stopped");
-    surface.wait_for_row("1 reader", &["stopped"]);
+    surface.wait_for("Stopped reader");
+    surface.wait_for_row("State", &["Stopped"]);
     assert!(!alive(&workspace, "reader"), "its command went with it");
+    surface.type_at("\u{1b}");
+    surface.wait_for("\u{2013} reader");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
@@ -1078,8 +1064,8 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Everything the list marks, on one screen: an agent below an agent, one that waits for
-/// a slot, one with a branch of its own, and one that is only asked not to write.
+/// Everything the list and its details say: an agent below an agent, one that waits for a
+/// slot, one with a branch of its own, and one that is only asked not to write.
 #[test]
 fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     let workspace = Workspace::repo();
@@ -1106,21 +1092,32 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     surface.wait_for("Started agent 3 (looker)");
 
     surface.type_at("/agents\r");
-    let lead = surface.wait_for_row("1 lead", &["running", "work with an agent"]);
-    let digger = surface.wait_for_row("1.1 digger", &["running", "work with an agent"]);
-    surface.wait_for_row("2 builder", &["queued", "agents/builder"]);
-    surface.wait_for_row("3 looker", &["queued", "read-only (not enforced)"]);
+    surface.wait_for("\u{25c6} lead");
+    surface.wait_for("\u{25c6}   digger");
+    surface.wait_for("\u{25c7} builder");
+    // The first list can be from before the last start.
+    surface.wait_for("\u{25c7} looker");
+    // The newest is first, and the arrows go on through the others' details.
+    surface.type_at("\r");
+    surface.wait_for("Agents \u{203a} looker");
+    surface.wait_for_row("State", &["Waiting to start"]);
+    surface.wait_for_row("Can", &["read only, but nothing here enforces that"]);
+    surface.type_at("\u{1b}[C");
+    surface.wait_for("Agents \u{203a} builder");
+    surface.wait_for("agents/builder");
+    surface.type_at("\u{1b}[C");
+    surface.wait_for("Agents \u{203a} lead");
+    surface.wait_for_row("State", &["Running"]);
+    let lead = surface.screen.text();
     assert!(
-        digger.find("1.1 digger") > lead.find("1 lead"),
-        "it is set in under the agent that started it:\n{lead}\n{digger}"
+        !lead.contains("enforced") && !lead.contains("agents/"),
+        "{lead}"
     );
-    for row in [lead, digger] {
-        assert!(
-            !row.contains("read-only") && !row.contains("agents/"),
-            "{row}"
-        );
-    }
+    surface.type_at("\u{1b}[C");
+    surface.wait_for_row("Started", &["by lead"]);
 
+    surface.type_at("\u{1b}");
+    surface.wait_for("\u{25c7} builder");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
     surface.type_at("/quit\r");
@@ -1128,6 +1125,95 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     assert_eq!(surface.stop_and_leave(), 0);
     assert!(!alive(&workspace, "digger"));
     assert_eq!(mock.received(), 2, "what was queued never started");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// `/jobs` shows the commands and no agent, follows a log as it grows, and stops one only
+/// for a yes.
+#[test]
+fn the_owner_reads_a_growing_log_and_stops_the_job() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to("read the parser", stays("reader")),
+        runs(
+            "job start --name server -- sh -c 'echo $$ > server.pid; echo listening; \
+             until test -e go; do sleep 0.05; done; echo reloaded; exec sleep 300'; \
+             agent start --name reader 'read the parser'",
+        ),
+        says("both are up"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_until_ready();
+    surface.type_at("look into it\r");
+    surface.wait_for("both are up");
+    surface.wait_until_idle();
+    wait_until(&surface, "the job at work", || alive(&workspace, "server"));
+
+    surface.type_at("/jobs\r");
+    surface.wait_for("\u{25cf} server");
+    assert!(
+        !surface.screen.text().contains("reader"),
+        "agents are in /agents"
+    );
+    // This narrow, the log is what opens, and says how the job stands.
+    surface.type_at("\r");
+    surface.wait_for_row("State", &["Running"]);
+    surface.wait_for("listening");
+    workspace.write("go", "");
+    surface.wait_for("reloaded");
+
+    surface.type_at("x");
+    surface.wait_for("Stop server?");
+    surface.wait_for("Keep it running");
+    surface.type_at("\u{1b}[B");
+    assert!(alive(&workspace, "server"), "asking stops nothing");
+    surface.type_at("\r");
+    surface.wait_for("Stopped server");
+    assert!(!alive(&workspace, "server"));
+    assert!(alive(&workspace, "reader"), "the agent goes on");
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 agent");
+    assert_eq!(surface.stop_and_leave(), 0);
+    assert_eq!(mock.received(), 3, "looking spends no turn");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// An agent the owner defined is offered in `/agents`, and starts with the task typed there.
+#[test]
+fn the_owner_starts_a_defined_agent_from_the_list() {
+    let workspace = Workspace::new();
+    let definitions = workspace.home.join("agents");
+    std::fs::create_dir_all(&definitions).expect("a folder for definitions");
+    std::fs::write(
+        definitions.join("reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews a change.\n---\nRead the diff first.",
+    )
+    .expect("a definition");
+    let mock = Mock::start(vec![to("check the parser", stays("reviewer"))]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_until_ready();
+    surface.type_at("/agents\r");
+    surface.wait_for("+ reviewer");
+    surface.type_at("\r");
+    surface.wait_for("Reviews a change.");
+    surface.type_at("\r");
+    surface.wait_for("What should the reviewer do?");
+    surface.type_at("check the parser");
+    surface.wait_for("\u{203a} check the parser");
+    surface.type_at("\r");
+    surface.wait_for("Started agent 1 (reviewer)");
+    wait_until(&surface, "the reviewer at work", || {
+        alive(&workspace, "reviewer")
+    });
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 agent");
+    assert_eq!(surface.stop_and_leave(), 0);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
@@ -1154,8 +1240,8 @@ fn interrupting_a_turn_stops_the_agent_it_waits_on_and_no_other() {
         !alive(&workspace, "waited")
     });
     surface.type_at("/agents\r");
-    surface.wait_for_row("2 waited", &["stopped"]);
-    surface.wait_for_row("1 alone", &["running"]);
+    surface.wait_for("\u{2013} waited");
+    surface.wait_for("\u{25c6} alone");
     assert!(alive(&workspace, "alone"));
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
@@ -1257,13 +1343,18 @@ fn a_resumed_session_lists_its_ended_agents_and_opens_their_transcripts() {
     let mut surface = over(&workspace, &["session", "resume"], &mock);
     surface.wait_for("all good");
     surface.type_at("/agents\r");
-    surface.wait_for_row("1 reader", &["finished"]);
+    surface.wait_for("\u{2713} reader");
     surface.type_at("\r");
-    surface.wait_for("Agent 1 (reader)");
+    surface.wait_for("Its answer");
+    surface.wait_for("the parser is fine");
+    surface.type_at("\r");
+    surface.wait_for("Agents \u{203a} reader  finished");
     surface.wait_for("\u{25c6} read the parser");
     surface.wait_for("the parser is fine");
     surface.type_at("\u{1b}");
-    surface.wait_for("1 reader");
+    surface.wait_for("Its answer");
+    surface.type_at("\u{1b}");
+    surface.wait_for("\u{2713} reader");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
@@ -3039,13 +3130,15 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
     // first has finished replacing the session.
     surface.type_at("/new\r");
     surface.type_at("/permissions\r");
-    surface.wait_for("A refused command asks");
+    surface.wait_for("Permissions › Mode");
     assert!(
         !surface.screen.text().contains("share a name"),
         "the new session said it again:\n{}",
         surface.screen.text()
     );
 
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
@@ -3161,7 +3254,8 @@ fn list_is_ls_on_the_slash_commands_that_list() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/permissions list\r");
-    surface.wait_for("A refused command asks");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin lst\r");
@@ -4240,7 +4334,7 @@ fn help_explains_a_skill_and_a_nested_command_by_path() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help /jobs list\r");
-    surface.wait_for("does the same.");
+    surface.wait_for("Prints them as a table");
     surface.wait_for(SETTLED);
 
     surface.type_at("/help jobs kill\r");
@@ -4993,16 +5087,14 @@ fn a_held_prompt_behind_a_branch_switch_is_sent_on_the_new_branch() {
     leave_from(&mut surface, 0);
 }
 
-/// `/undo` asks twice before it restores anything, so what it prints afterwards is no sign
-/// by itself. The prompt behind it goes out once the files are back, and comes back when
+/// `/undo` asks before it restores anything, so what it prints afterwards is no sign by
+/// itself. The prompt behind it goes out once the files are back, and comes back when
 /// they were kept.
 #[test]
 fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
-    // A list opened by a held line takes no key before it has stood a moment, and has no row
-    // marked. Going down marks the first, which is `Keep`, and then `Restore`.
-    let stood = Duration::from_millis(700);
+    // The question starts on `Keep`, with `Restore` under it.
     let down = "\u{1b}[B";
-    for (choice, restored) in [(1, false), (2, true)] {
+    for restored in [false, true] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
         let project = committed_project(scratch.path());
         let mock = Mock::start(vec![
@@ -5013,13 +5105,16 @@ fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
 
         let lines = ["edit the readme", "/undo", "try another way"];
         let mut surface = sent_early(scratch.path(), &mock, &lines);
-        surface.wait_for("Restore the files to just before");
-        surface.settle(stood);
-        surface.type_at(down);
-        surface.take_the_row("before this change?");
-        surface.settle(stood);
-        surface.type_at(&down.repeat(choice));
+        surface.wait_for("\u{201c}edit the readme\u{201d}");
+        surface.type_at("r");
+        surface.wait_for("before this change?");
+        if restored {
+            surface.type_at(down);
+        }
         surface.press_until_gone("\r", "before this change?");
+        if !restored {
+            surface.type_at("\u{1b}");
+        }
         let readme = || std::fs::read_to_string(project.join("README")).expect("the file");
         if restored {
             surface.wait_for("the second attempt");
@@ -6266,7 +6361,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
 }
 
 /// The whole approval journey under the real sandbox: the box appears, each of
-/// its three answers does what it says, `/permissions` reports the grants, and a
+/// its three answers does what it says, `/sandbox` reports the grants, and a
 /// resume does not ask again.
 #[cfg(target_os = "macos")]
 #[test]
@@ -6364,10 +6459,18 @@ fn a_refused_command_is_answered_at_the_surface() {
     std::fs::remove_file(target).expect("removed");
     surface.wait_until_idle();
 
-    surface.type_at("/permissions\r");
-    surface.wait_for("Granted by you, one run");
-    surface.wait_for("no sandbox");
+    surface.type_at("/sandbox\r");
+    surface.wait_for("Permissions › Sandbox");
+    surface.type_at("\r");
+    surface.wait_for("Given this session");
+    surface.type_at("\u{1b}[F");
+    surface.type_at("\u{1b}[A");
+    surface.wait_for("› Given this session");
+    surface.type_at("\r");
+    surface.wait_for("run without the sandbox, allowed by you");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
@@ -6626,10 +6729,12 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
             .is_file()
     );
 
-    // Bare `/worktree` names this checkout: a worktree of `proj`, on its branch.
+    // Bare `/worktree` lists the worktrees, from the one this session is in.
     surface.type_at("/worktree\r");
-    surface.wait_for("a worktree of");
-    surface.wait_for("agents/second");
+    surface.wait_for("You are here");
+    surface.wait_for("\u{25cf} second");
+    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
+    surface.wait_for(SETTLED);
 
     // `/branch main` is refused: `main` is checked out in the repository's main
     // checkout, which this worktree is not, whether or not a session holds it.
@@ -6722,8 +6827,9 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     );
     // The session on screen is one in the main checkout, and it works.
     surface.type_at("/worktree\r");
-    surface.wait_for("On branch main");
-    surface.wait_for("main checkout");
+    surface.wait_for("\u{25cf} main");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -7836,7 +7942,12 @@ fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
 
     // Still the session that works in the worktree.
     surface.type_at("/worktree\r");
-    surface.wait_for("Also open in this checkout");
+    surface.wait_for("You are here");
+    surface.type_at("\r");
+    // Both are in it: this session, and the run by what it was asked.
+    surface.wait_for_row("this one", &["Session"]);
+    surface.wait_for_row("make it", &["Session"]);
+    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     run.kill();
@@ -8611,10 +8722,18 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Take the restore point `/undo` has marked, and answer the question it puts then by
-/// taking the row below the one that keeps the files.
+/// Have `/undo` ask about the restore point it has marked.
+fn ask_to_restore(surface: &mut Surface) {
+    surface.wait_for("r Restore");
+    surface.type_at("r");
+    surface.wait_for("before this change?");
+    // It takes no key until it is drawn and there is nothing left to read.
+    surface.settle(Duration::from_millis(300));
+}
+
+/// Restore to the point `/undo` has marked: the answer below the one that keeps the files.
 fn confirm_restore(surface: &mut Surface) {
-    surface.take_the_row("before this change?");
+    ask_to_restore(surface);
     surface.type_at("\u{1b}[B");
     surface.press_until_gone("\r", "before this change?");
 }
@@ -8653,13 +8772,14 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     );
     assert!(repo.join("new.txt").is_file());
 
-    // The picker offers the call that made the change; Enter takes the newest
-    // and asks, in a list that starts on keeping the files as they are.
+    // The page starts on the newest change, and the question starts on keeping the files
+    // as they are.
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
-    surface.take_the_row("before this change?");
+    ask_to_restore(&mut surface);
     surface.press_until_gone("\r", "before this change?");
-    surface.wait_for("Nothing was changed");
+    surface.press_until_gone("\u{1b}", "r Restore");
+    surface.wait_for(SETTLED);
     assert_eq!(
         std::fs::read_to_string(repo.join("README")).expect("read"),
         "changed\n",
@@ -8711,7 +8831,7 @@ fn running_for(command: &str, description: &str) -> Reply {
 }
 
 /// A longer journey: two turns of changes with a hand edit between them, an ignored
-/// file the model writes to, and three undos. The picker is read newest first, an
+/// file the model writes to, and three undos. The page is read newest first, an
 /// undo reaches back past the person's own edit and brings it back with the next
 /// one, and an ignored file is never touched.
 #[test]

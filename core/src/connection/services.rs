@@ -8,14 +8,14 @@ use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{
-    Aside, AskOnPage, Call, ChangePage, FillPrompt, Print, Progress, SayOnPage, ShowPage,
-    SlashEnded, SlashOutcome,
+    Aside, AskOnPage, Call, ChangePage, FillPrompt, PickModel, Print, Progress, SayOnPage,
+    ShowPage, SlashEnded, SlashOutcome,
 };
 use servo_agent_sdk::{
-    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, OpenPage, Page,
-    PageAct, PageAnswer, PageQuestion, PickItem, PickParams, PluginAdmin, Result, SessionControl,
-    SessionSurfaces, Sessions, StorageAdmin, SubmitParams, SwitchTo, Switched, WarnParams, Warning,
-    WorktreeAdmin,
+    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, ModelOffers, ModelPick,
+    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PickParams,
+    PluginAdmin, ProviderAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
+    SubmitParams, SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
 };
 use tokio::sync::mpsc;
 
@@ -255,6 +255,14 @@ impl FrontendServices for Services {
         })
     }
 
+    async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
+        match self.ask_person(&PickModel::new(offers)).await {
+            Ok(reply) => Ok(reply.pick),
+            Err(Unanswered::Left) => Ok(None),
+            Err(Unanswered::Refused(error)) => Err(error),
+        }
+    }
+
     async fn page(&self, page: Page) -> Result<()> {
         let page_id = self.link.number();
         let shown = ShowPage::new(page_id, &page);
@@ -310,6 +318,10 @@ impl FrontendServices for Services {
 
     fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
         self.host.frontend.plugins()
+    }
+
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.host.frontend.providers()
     }
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {

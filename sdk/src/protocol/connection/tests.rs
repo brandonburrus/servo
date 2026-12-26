@@ -9,10 +9,11 @@ use crate::protocol::{
 };
 use crate::{
     AgentInfo, AgentLoad, AgentSent, AgentState, BrowserCell, BrowserColumn, BrowserRow,
-    BrowserRowKind, BrowserSource, BrowserView, Completion, PagePart, PageRow, PermissionEntry,
-    PermissionModeSource, ProjectMode, Role, StoredSession,
+    BrowserRowKind, BrowserSource, BrowserView, ChangeStatus, Completion, LineCounts, PagePart,
+    PageRow, PermissionCause, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    ProjectMode, Role, StoredSession,
 };
-use crate::{PageAction, PageChoice, PageField, PageKey, PagePreview};
+use crate::{ModelPick, PageAction, PageChoice, PageField, PageKey, PagePreview};
 
 /// Asserts that `value` is written as `wire` and read back unchanged.
 fn shaped<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, wire: Value) {
@@ -381,6 +382,53 @@ fn a_state_says_what_decides_the_commands() {
 }
 
 #[test]
+fn a_line_is_checked_part_by_part() {
+    called(
+        &CheckPermissions {
+            line: "ls && git push".to_owned(),
+        },
+        "permissions.check",
+        json!({"line": "ls && git push"}),
+    );
+    shaped(
+        &PermissionCheck::new(PermissionVerdict::Allow, Vec::new()),
+        json!({"verdict": "allow"}),
+    );
+    let push = PermissionCause::entry("git push", Some("-c".to_owned()));
+    let parts = vec![
+        PermissionCheckPart::new("ls", None, PermissionVerdict::Allow, None),
+        PermissionCheckPart::new("git push", None, PermissionVerdict::Ask, Some(push)),
+        PermissionCheckPart::new(
+            "a.txt",
+            Some(PermissionAccess::Write),
+            PermissionVerdict::Ask,
+            Some(PermissionCause::mode(PermissionMode::Auto, None)),
+        ),
+    ];
+    shaped(
+        &PermissionCheck::new(PermissionVerdict::Ask, parts)
+            .with_reviewed(true)
+            .with_unreadable(Some("$x".to_owned())),
+        json!({
+            "verdict": "ask",
+            "reviewed": true,
+            "unreadable": "$x",
+            "parts": [
+                {"text": "ls", "verdict": "allow"},
+                {
+                    "text": "git push", "verdict": "ask",
+                    "cause": {"type": "entry", "entry": "git push", "source": "-c"},
+                },
+                {
+                    "text": "a.txt", "access": "write", "verdict": "ask",
+                    "cause": {"type": "mode", "mode": "auto"},
+                },
+            ],
+        }),
+    );
+}
+
+#[test]
 fn an_answer_names_the_request_it_is_for() {
     called(
         &Answer::Approval {
@@ -482,6 +530,33 @@ fn slash_commands_and_what_they_show_have_their_shapes() {
             "items": [{"label": "one", "detail": null, "trailing": null}],
         }),
     );
+    let offers = ModelOffers::new("a/b", Vec::new()).with_role(Some("Reviewer".to_owned()));
+    called(
+        &PickModel::new(offers),
+        "ui.model",
+        json!({"offers": {
+            "current": "a/b", "conversation_tokens": 0, "providers": [], "role": "Reviewer",
+        }}),
+    );
+    for (pick, says) in [
+        (None, json!({})),
+        (
+            Some(ModelPick::new("a/c")),
+            json!({"pick": {"model": "a/c"}}),
+        ),
+        (
+            Some(
+                ModelPick::new("a/c")
+                    .with_effort(Some("low".to_owned()))
+                    .with_save_default(true),
+            ),
+            json!({"pick": {"model": "a/c", "effort": "low", "save_default": true}}),
+        ),
+    ] {
+        let picked = ModelPicked::new(pick);
+        assert_eq!(serde_json::to_value(&picked).unwrap(), says);
+        assert_eq!(serde_json::from_value::<ModelPicked>(says).unwrap(), picked);
+    }
 }
 
 #[test]
@@ -653,6 +728,17 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
             open: true,
             parts: vec![PagePart::text("fix")],
         },
+        PagePart::heading_of("1 file changes", LineCounts::new(1, 2)),
+        PagePart::File {
+            path: "a.rs".into(),
+            status: ChangeStatus::Modified,
+            note: "Changed back".into(),
+            counts: Some(LineCounts::new(1, 2)),
+        },
+        PagePart::Diff {
+            path: "a.rs".into(),
+            diff: FileDiff::Binary,
+        },
     ];
     shaped(
         &DetailText::parts(parts),
@@ -668,6 +754,15 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
                 "type": "fold", "name": "User", "preview": "fix", "size": "1 token", "new": true,
                 "open": true, "parts": [{"type": "text", "text": "fix"}],
             },
+            {
+                "type": "heading", "text": "1 file changes", "tone": "prose",
+                "counts": {"added": 1, "removed": 2},
+            },
+            {
+                "type": "file", "path": "a.rs", "status": "modified", "note": "Changed back",
+                "counts": {"added": 1, "removed": 2},
+            },
+            {"type": "diff", "path": "a.rs", "diff": {"kind": "binary"}},
         ]}),
     );
 }

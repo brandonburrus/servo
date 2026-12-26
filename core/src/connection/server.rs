@@ -15,12 +15,12 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
-    ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage, ForAgent, Hello,
-    History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR,
-    PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadData, ReadDetail,
-    ReadFileChanges, ReadModels, ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput,
-    SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput,
-    Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
+    ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
+    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadData,
+    ReadDetail, ReadFileChanges, ReadModels, ReleaseAttachment, Reload, RunShell, RunSlash,
+    Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile,
+    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost,
@@ -192,8 +192,11 @@ impl Server {
                 let _ = tokio::time::timeout(PATIENCE, writing).await;
                 left
             }
-            // Nothing reaches it any more, so there is nobody to serve.
-            _ = &mut writing => Left::Lost,
+            // Nothing reaches it any more, but what it asked before it went still counts, such
+            // as to stop a host that hung. A client that is gone has an end to read up to.
+            _ = &mut writing => tokio::time::timeout(PATIENCE, serving)
+                .await
+                .unwrap_or(Left::Lost),
         }
     }
 
@@ -882,6 +885,11 @@ impl Served {
             Open::METHOD => self.start(id, params, None, |open: Open| async move {
                 session.watch(from(open)).await
             }),
+            CheckPermissions::METHOD => {
+                self.run(id, params, |asked: CheckPermissions| async move {
+                    session.check_permissions(&asked.line).await
+                })
+            }
             History::METHOD => self.run(id, params, |asked: History| async move {
                 session.history(asked.before, page(asked.limit)).await
             }),
