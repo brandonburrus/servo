@@ -44,7 +44,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S709** — Hand a whole row to one program with `command`, and refuse that beside the lists.
   - [ ] **S710** — Let a trusted project arrange built-in components, and refuse an entry that names a program anywhere but in user config.
 - [ ] **F125 — Agent visibility** (M10) (P1) (after `F54`, `F136`) ([spec](../../tech/visibility.md))
-  - [ ] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, file by file, without changing anything.
+  - [x] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, and an agent's own worktree, file by file, without changing anything.
   - [ ] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.
   - [ ] **S74** — Show what each session and model in the tree has spent with `/cost`, with limits and cache savings, giving no total and a link to the pricing docs when a model has no known price (after `F12` and `S468`).
   - [ ] **S552** — Show the tree's cost at the right edge of the title row, and the session's added and removed lines beside it, leaving out what is not known.

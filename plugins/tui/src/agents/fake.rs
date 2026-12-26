@@ -13,12 +13,12 @@ use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
     ApprovalId, BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
-    Delivery, Error, Event, EventStream, HistoryPage, ModelInfo, Moment, MsgId, PermissionAnswer,
-    PermissionId, PermissionMode, PermissionReport, QuestionId, QuestionReply, QueueId, Result,
-    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing,
-    StoppedBy, StreamItem, TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
-    Withdrawal,
+    BackgroundWakeListener, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
+    CommittedPayload, ContentPart, Delivery, Error, Event, EventStream, FileDiff, HistoryPage,
+    ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId, PermissionMode, PermissionReport,
+    QuestionId, QuestionReply, QueueId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, Spawned, Standing, StoppedBy, StreamItem, TransientPayload, TurnId,
+    TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -182,6 +182,9 @@ pub(crate) fn page(log: &[Event], before: u64, limit: usize) -> HistoryPage {
 }
 
 /// The session the agents are below.
+/// One view of a [`FakeTree`]: the set and how each of its files differs.
+pub(crate) type Compared = std::result::Result<(ChangeSet, Vec<FileDiff>), String>;
+
 pub(crate) struct FakeTree {
     pub(crate) id: Mutex<SessionId>,
     agents: Mutex<Vec<Arc<FakeAgent>>>,
@@ -208,6 +211,9 @@ pub(crate) struct FakeTree {
     watched: Mutex<Vec<mpsc::UnboundedSender<StreamItem>>>,
     /// The `seq` of the next event committed from here on.
     seq: AtomicU64,
+    /// What it says changed: each view there is, with its files and how each differs, or
+    /// why it cannot be given.
+    pub(crate) changes: Mutex<Vec<(ChangeView, Compared)>>,
     /// How a turn that is over ended.
     pub(crate) ends: Mutex<TurnReason>,
     /// Why it cannot say how a turn ended, when it cannot.
@@ -287,6 +293,7 @@ impl FakeTree {
             cwd: Mutex::default(),
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
+            changes: Mutex::default(),
             ends: Mutex::new(TurnReason::Completed),
             unsaid: Mutex::default(),
             exits: Mutex::new(Some(ExecOutcome::new(1, "").with_exit_code(Some(0)))),
@@ -586,6 +593,38 @@ impl SessionOps for FakeTree {
 
 #[async_trait]
 impl SessionDriver for FakeTree {
+    async fn change_views(&self) -> Result<Vec<ChangeView>> {
+        Ok(lock(&self.changes)
+            .iter()
+            .map(|(view, _)| view.clone())
+            .filter(|view| !matches!(view, ChangeView::Agent { .. }))
+            .collect())
+    }
+
+    async fn changes(&self, view: &ChangeView) -> Result<ChangeSet> {
+        lock(&self.heard).push(format!("changes {view:?}"));
+        match lock(&self.changes).iter().find(|(each, _)| each == view) {
+            Some((_, Ok((set, _)))) => Ok(set.clone()),
+            Some((_, Err(why))) => Err(Error::Other(why.clone())),
+            None => Err(Error::Invalid("there is no such view".to_owned())),
+        }
+    }
+
+    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+        let path = &set.files[file].path;
+        lock(&self.heard).push(format!("file {path}"));
+        // It is the file of that name in the set that was given, not in the newest one.
+        lock(&self.changes)
+            .iter()
+            .filter(|(view, _)| *view == set.view)
+            .filter_map(|(_, compared)| compared.as_ref().ok())
+            .find_map(|(set, diffs)| {
+                let at = set.files.iter().position(|file| file.path == *path)?;
+                diffs.get(at).cloned()
+            })
+            .ok_or_else(|| Error::Other(format!("{path} cannot be read any more")))
+    }
+
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Other("this session takes no tasks".into()))
     }

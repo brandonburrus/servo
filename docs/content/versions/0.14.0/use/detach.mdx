@@ -1,0 +1,190 @@
+---
+title: Leaving a Session Running
+description: "Close the terminal while Servo works, come back to the same session later, and decide what it may do without you."
+order: 11
+---
+
+You can close the terminal while Servo is in the middle of a task. The session goes on
+without it, and you can open it again later from any terminal on the same computer. This
+page assumes you have [started a session](/docs/first-session/) before.
+
+## Leave and come back
+
+Say Servo is halfway through a long refactor and you have to go. Type:
+
+<Prompt>
+  /detach
+</Prompt>
+
+You are back in your shell at once, and the work goes on:
+
+```text
+Detached. Come back with: servo session resume 01K3TA5V7W9XACDEFGHJKMNPQR
+```
+
+Later, open the session again from any folder of the project:
+
+```sh
+servo -r
+```
+
+You see the conversation as far as it got, with the reply that is being written and any
+question that waits for you. From another folder, add the ID: `servo -r 01K3TA`. The
+start of an ID is enough.
+
+You do not have to type `/detach` for this. Closing the window leaves the session
+running too, and so does an SSH connection that drops.
+
+## Quit when something is still going
+
+`/quit` ends a session that has nothing left to do and saves it. `Ctrl+C` in an empty
+prompt does the same. If a turn, an agent, or a background job is still going, Servo asks:
+
+```text
+Still running: 1 turn, 2 agents, 1 job
+
+› Detach   keep working, come back with servo session resume
+  Stop     end everything and quit
+  Cancel
+```
+
+`Detach` leaves the session running, as `/detach` does. `Stop` interrupts the turn, stops
+the agents and jobs, and saves the session.
+
+## See what is running
+
+List the running sessions of every project:
+
+```sh
+servo session ls --running
+```
+
+The `STATUS` column says how each one is doing:
+
+| Status | Meaning |
+|---|---|
+| `working` | Something is going: a turn, an agent, or a background job. |
+| `needs you` | A question waits for your answer. |
+| `idle` | It has nothing to do. |
+
+When you start `servo`, a line says how many other sessions are running and how many of them
+need you.
+
+If several sessions are running in the project, `servo -r` lists them and asks which one to
+open. Type its number and press `Enter`.
+
+## What goes on while you are away
+
+- The turn runs to its end, and so do agents and background jobs.
+- Messages you [queued](/docs/use/steering-and-questions/#queue-a-message-instead) are sent
+  one after the other, as if you were there.
+- A question waits for you. An agent that does not need the answer keeps working.
+- The system shows a notification when the session needs you, stops with an error, or
+  finishes something that took a while. An open Servo terminal shows a line about it too.
+- If the computer sleeps, the work pauses until it wakes.
+
+On macOS the notification appears under the name Script Editor. To turn it off, set
+[`tui.notifications.detached`](/reference/configuration/config-json/#tui) to `"off"`.
+
+### Do not wait for an answer
+
+A question waits without a time limit, so a task you start in the evening can stand still
+all night over one command that Servo asked about. Give questions a time limit:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": { "on_ask_detached": "30m" }
+}
+```
+
+Servo answers no for you 30 minutes after you left, or after the question if it came later.
+The model is told that nobody is there and can look for another way. Opening the session
+again stops the clock.
+
+The value is a time in `s`, `m`, or `h`, `"wait"` for no limit, or `"refuse"` to answer no
+at once.
+
+To let more commands through without a question, see
+[Ask before a command runs](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+
+## End the session when the terminal closes
+
+If you would rather have a closed window end the work, change `session.on_disconnect`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "session": { "on_disconnect": "finish_turn" }
+}
+```
+
+| Value | When the window closes or the connection drops |
+|---|---|
+| `"detach"` | The session goes on. This is the default. |
+| `"finish_turn"` | The turn runs to its end. Then agents and jobs are stopped and the session ends. A question in that turn is answered no. |
+| `"stop"` | Everything stops at once and the session ends. |
+
+The conversation is saved in every case. The setting does not change `/detach` or `/quit`.
+
+## End a session you left
+
+Stop one from any terminal, or stop them all:
+
+```sh
+servo session stop 01K3TA
+servo session stop --all
+```
+
+What the session was doing is interrupted, and the conversation is saved. Messages that were
+still queued are not sent. They are marked `Not sent` when you
+[open the session again](/docs/use/steering-and-questions/#send-what-was-left-from-last-time).
+
+## Use one session in two terminals
+
+`servo -r` also opens a session that another terminal still shows. Both show the same
+conversation and the same queued messages, and you can type in either. When a question comes
+up, the first answer counts.
+
+What you have typed but not sent stays in its own terminal. `/quit` in one of them closes
+only that one, and the session goes on in the other.
+
+## When a session ends without you
+
+| When | What happens |
+|---|---|
+| You leave a session you never used | It ends at once and is not listed. |
+| It has been idle for 10 minutes and no terminal shows it | It ends and is saved, like one you quit. |
+| The computer restarts or shuts down | It ends. `servo -r` opens it from what was saved, with the turn it was in marked interrupted. Nothing starts again by itself. |
+| You log out of a Linux system with `KillUserProcesses=yes` in `logind.conf` | The system ends every program you started, sessions included, also when your last SSH connection closes. They are saved, as at a restart. |
+
+A background job that never finishes, such as a dev server, keeps its session running until
+you stop the job or the session.
+
+Updating Servo does not end a session. One that is running goes on with the version it
+started with.
+
+On Linux, [`servo doctor`](/reference/commands/doctor/) warns you when logging out would end your
+sessions. Whoever administers the computer can set `KillUserProcesses=no` to let them go on.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `Error: session ... runs in Servo 0.9.0, which this Servo cannot connect to` | You updated Servo and the session still runs the old version. End it with `servo session stop <id>`, then open it with `servo -r <id>`. |
+| The session has been `needs you` for hours | A question waits. Open the session and answer it, or [set a time limit](#do-not-wait-for-an-answer) for the next time. |
+| A message you queued was not sent | The session ended before its turn came. [Send it now or drop it](/docs/use/steering-and-questions/#send-what-was-left-from-last-time). |
+
+## Recap
+
+- `/detach` or closing the window leaves a session running, and `servo -r` brings you back.
+- `/quit` asks when something is still going. Choose `Detach` or `Stop`.
+- `servo session ls --running` shows which sessions work, which are idle, and which need you.
+- Questions wait until you are back, unless `session.on_ask_detached` says otherwise.
+- `servo session stop` ends a session and saves it.
+- A session outlives an update of Servo. A restart of the computer ends it, and on some
+  Linux systems so does logging out. `servo -r` opens what was saved.
+
+## Next
+
+- [Managing Sessions](/docs/use/sessions/)
+- [Steering and Answering Questions](/docs/use/steering-and-questions/)
+- [Scripted Runs](/docs/use/scripting/#start-a-run-and-leave-it)

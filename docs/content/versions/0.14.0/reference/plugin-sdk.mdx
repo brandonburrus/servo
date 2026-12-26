@@ -1,0 +1,187 @@
+---
+title: Plugin SDK
+description: "The servo-agent-sdk contract: manifest, registration, commands, prompts, hooks, frontends, providers, and errors."
+order: 60
+---
+
+`servo-agent-sdk` is the MIT-licensed crate plugins depend on. It declares the
+seams the host calls and re-exports the protocol types those seams carry. The
+source is in `sdk/src/` of the Servo repository.
+
+Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
+
+## Cargo features
+
+The default feature is `plugin`. A type behind another feature does not compile
+until you turn that feature on.
+
+| Feature | What it adds |
+|---|---|
+| `plugin` (default) | The plugin traits, `Registry`, and the wire types |
+| `protocol` | The wire and error types alone, with `default-features = false` |
+| `pricing` | `PriceTable`, `PriceCatalog`, `Pricing`, `Rates`, `Tier`, `CacheRates`, `PricingError` |
+| `palette` | `Palette` and the `palette` module |
+| `process` | `ProcessExecutor`, on Unix |
+| `schema` | `settings_schema`, and JSON Schema derives for the wire types |
+| `testing` | The `testing` module: `FakeSession`, `FakeManager`, `FakeTurn`, `FakeAgent` |
+| `host` | The `host` module and the builders only a host calls, such as `Registry::new`, `PluginConfig::new`, `PluginConfig::with_extension`, `HostContext::new`, and `SecretsSlot` |
+
+A plugin needs `host` only to build those values in its own tests:
+
+```sh
+cargo add servo-agent-sdk --features pricing
+cargo add servo-agent-sdk --dev --features host,testing
+```
+
+## Root modules and exports
+
+The crate root re-exports four areas:
+
+- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`,
+  `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, the typed hook
+  traits (`SessionStartHook`, `SessionEndHook`, `TurnStartHook`,
+  `UserMessageHook`, `ModelRequestHook`, `ModelResponseHook`, `ToolBeforeHook`,
+  `ToolAfterHook`, `ConfiguredHook`), `PromptContribution`, `PromptAdornment`,
+  `PromptAdornmentEnv`, `PromptAdornmentSlot`, `PromptAdornmentSpan`,
+  `Dictation`, `DictationEvent`, `RecordMode`, `Recording`,
+  `Frontend`, `FrontendHost`, `FrontendStart`, `FrontendServices`,
+  `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, the session traits
+  (`Sessions`, `SessionControl`, `SessionSurfaces`) and their options
+  (`CreateOpts`, `ResumeOpts`, `OpenOptions`), `EventSink`, `DiscardEvents`,
+  `SessionHandle` with the `SessionRef`, `SessionOps`, and `SessionDriver`
+  traits it is made of, `ReasoningInfo`, `ReloadReport`, `Provider`,
+  `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`,
+  `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`,
+  `ProcessExecutor`.
+
+  The same root exports the admin listing and toggle types (`ThemeEntry`,
+  `ThemeList`), the plugin setting edit types (`SettingEdit`, `SettingChange`,
+  `SettingEditReport`), the per-file settings types (`ConfigScope`,
+  `SettingsLayer`), the manifest narrowing types (`Manifest`, `NarrowRule`,
+  `NarrowCheck`), the page types (`Page`, `PageContent`, `PageDetail`,
+  `PageRow`), the background process types (`BackgroundProcesses`,
+  `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`,
+  `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`,
+  `DEFAULT_BACKGROUND_LOG_CAP`), the process executor types (`ExecChild`,
+  `ExecutorInfo`, `ExitStatus`, `ProcessSignal`, `Reaped`, `Signal`,
+  `SpawnSpec`, `Stdin`), `SecretsHandle`, the sandbox policy types
+  (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`,
+  `NetworkDenial`, `AuditSink`), the price types (`PriceTable`, `PriceCatalog`,
+  `Pricing`, `Rates`, `Tier`, `CacheRates`, `PricingError`), `ModelRef`,
+  `TurnOutcome`, the agent types (`ChildSpec`, `ChildHandle`, `AgentInfo`,
+  `AgentLoad`, `AgentOutcome`, `AgentSent`), the spend types (`SpendCap`,
+  `Spending`), the secret and redaction traits (`SecretStore`, `Redactor`,
+  `RedactionStream`), and all protocol types.
+
+  `split_mentions` takes the files a person named with `@` back out of the text of a
+  message, as `MentionedFile` values, and `mention_block` writes one file as the session
+  puts it there. `lock_beside(path)` names the lock file next to a file, which the sandbox
+  keeps from commands when it is directly in the Servo home.
+
+  `BoxStream` and `CancellationToken` are re-exported so a plugin needs only
+  this crate.
+
+- **`servo_agent_sdk::protocol`**: serializable event, message, session,
+  snapshot, hook, prompt, and usage types.
+- **`servo_agent_sdk::resume`**: which stored sessions a resume chooses among,
+  and which of them an id or the words of a title names.
+- **`servo_agent_sdk::palette`**: the role-based colours both terminal surfaces
+  share. `Theme` carries the five built-in themes (`Theme::BUILTIN`,
+  `Theme::builtin(name)`, and `Default`, which is `dark`) and the builders
+  `named`, `with_role`, `with_code`, and `without_page` that a user theme is
+  made with. `Role` (sixteen, with `Page`) and `Code` (fourteen groups) name
+  what a theme colours.
+
+  `Palette::for_terminal(theme)` resolves a theme for the terminal this process
+  talks to, from `COLORTERM` and `NO_COLOR`, and
+  `Palette::new(theme, truecolor, plain)` takes both answers as arguments.
+  `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn
+  into a drawing library's style, and `Palette::ansi(role)` the escape for a
+  written stream. `is_theme_name`, `parse_hex`, and `hex` check and spell the
+  names and `#rrggbb` colours a theme file uses.
+
+  The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
+  the theme comes from the host.
+
+## Building and matching SDK types
+
+The SDK's public structs with public fields, and its public enums, are
+`#[non_exhaustive]`, so a field or variant added later does not break a plugin.
+Outside the SDK a struct literal does not compile, with or without `..base`.
+Build a value with `new(required fields)`, or `Default` where every field is
+optional, then set the rest with `with_<field>(value)` or by assigning the public
+field:
+
+```rust
+let spec = SpawnSpec::new("bash", cwd).with_args(vec!["-c".into(), script]);
+```
+
+A `match` on an SDK enum needs a wildcard arm, and a pattern over an SDK struct
+needs `..`.
+
+The exceptions stay closed: the JSON-RPC envelopes (`Request`, `Notification`,
+and `Response`), `HostPort`, and the palette's `Role`, `Code`, `Tone`, `Paint`,
+and `Ground`.
+
+## SDK pages
+
+| Page | Covers |
+|---|---|
+| [Registration](/reference/plugin-sdk/registration/) | Manifest, `Plugin` contract, plugin settings and their per-file layers, `Registry` (provider, executor, context-policy, and external-command contributions), spend limits, the secrets handle, and secret stores and redactors |
+| [Commands](/reference/plugin-sdk/commands/) | `Command`, `Command::requires_owner`, `Command::starts`, `Command::effect`, `Command::help`, `CommandSpec`, `env_allowlist`, external executables, `Invocation`, `CommandIo`, `CommandIo::ask_question` and `QuestionHost` |
+| [Prompts](/reference/plugin-sdk/prompts/) | `PromptContribution`, `PromptEnv`, ordering and budgets |
+| [Hooks](/reference/plugin-sdk/hooks/) | Hook points, outcomes, per-session state, failure handling |
+| [Front-ends](/reference/plugin-sdk/frontends/) | `Frontend`, `SlashCommand`, `FrontendHost`, `FrontendServices`, `Sessions`, `SessionControl`, `SessionSurfaces`, `OpenOptions`, `SessionHandle` (including `resolve_permission`, `resolve_question`, `reload`, `run_shell`, background access, text redaction, and sandbox posture), child sessions and agents, plugin administration, and plugin setting edits |
+| [Providers](/reference/plugin-sdk/providers/) | `Provider` / `ProviderFactory`, `ContextPolicy`, and the `Executor` / `ExecutorFactory` contract, including signals, guards, and resume reconciliation |
+| [Error Handling](/reference/plugin-sdk/errors/) | `Error`, retry classification, error reporting |
+
+## Protocol types
+
+All serializable wire types live under `servo_agent_sdk::protocol` and are
+re-exported at the root.
+
+| Group | Types |
+|---|---|
+| Events | `Event`, `EventPayload` (all variants in the [Servo Events reference](/reference/servo-events/)), `TurnReason`, `StoppedBy`, `ReapOutcome`, `ChildKind`, `PluginRef`, `ToolCallDelta`, `ErrorKind` |
+| Messages | `Message` (`outside_words` gives the text of a `Message::Outside` without the lines Servo put around it), `Role`, `ContentPart`, `ToolCall`, `ToolDefinition`, `FinishReason`, `Usage` |
+| Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo`, `ReasoningEffort` |
+| Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
+| Approvals | `ApprovalId`, `Denial`, `Capabilities`, `NetworkGrant`, `Grant`, `Escalation`, `ApprovalDecision`, `ApprovalBy`, `ApprovalPolicy`, `ApprovalRecord`, `ESCALATION_KIND` |
+| Permissions | `PermissionId`, `PermissionItem`, `PermissionKind`, `PermissionAccess`, `PermissionVerdict`, `PermissionCause`, `PermissionMode`, `PermissionPattern`, `PermissionDecision`, `COMMAND_PERMISSION_KIND`, `PERMISSIONS_ID` |
+| Questions | `QuestionId`, `QuestionOutcome`, `QuestionRecord`, `QuestionReply` |
+| Attention | `AttentionKind`, `OwnerNeed`, `OwnerNotice`, `OwnerNotices`, `Standing` |
+| Messages that wait | `QueueId`, `QueuedInput`, `UnsentInput`, `Withdrawal` |
+| Detached runs | `RunTerms`, `OnAsk` |
+| Hooks and prompts | `HookPoint`, `PromptEnv` |
+
+## Related
+
+- [Servo Events](/reference/servo-events/)
+- [Servo Protocol](/reference/servo-protocol/)
+- [Built-in Plugins](/reference/built-in-plugins/)
+
+## Example
+
+The smallest complete plugin, with a manifest and no contributions:
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+
+struct Hello;
+
+#[async_trait]
+impl Plugin for Hello {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("hello", env!("CARGO_PKG_VERSION"), "Minimal plugin")
+    }
+
+    async fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        config.expect_no_settings()?;
+        Ok(())
+    }
+}
+```
+
+The pages below add one contribution each, from commands and prompts to hooks
+and slash commands.

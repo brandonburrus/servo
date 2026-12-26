@@ -21,7 +21,9 @@ mod stubs;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+};
 
 use command::JobCommand;
 pub use settings::ID;
@@ -55,7 +57,10 @@ impl Plugin for Jobs {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         registry.command(Arc::new(JobCommand::new(settings.clone())));
-        registry.slash_command(Arc::new(JobsSlash));
+        registry.slash_command_with(
+            Arc::new(JobsSlash),
+            SlashCommandOptions::new().topic(HelpTopic::Background),
+        );
         for hook in hooks::all(settings) {
             registry.register(hook);
         }

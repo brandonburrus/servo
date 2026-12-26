@@ -48,6 +48,8 @@ mod background;
 #[cfg(feature = "plugin")]
 mod browser;
 #[cfg(feature = "plugin")]
+pub mod changes;
+#[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
@@ -172,6 +174,11 @@ pub use browser::{
     BrowserView, Sheet,
 };
 #[cfg(feature = "plugin")]
+pub use changes::{
+    ChangeCause, ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, DiffLine,
+    FileDiff, Hunk, LineCounts, LineSide,
+};
+#[cfg(feature = "plugin")]
 pub use command::{
     CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
     TimeoutPaused,
@@ -211,9 +218,10 @@ pub use hooks::{
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
     ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
-    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
+    StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
 pub use inspection::{
@@ -266,11 +274,12 @@ pub use permissions::{
 #[cfg(feature = "plugin")]
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation, RegisteredExecutor,
-    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
-    RegisteredProvider, RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore,
-    RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry, SettingsLayer,
+    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
+    RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt,
+    RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReviewer,
+    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry,
+    SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
@@ -329,8 +338,8 @@ pub use spend::{
 pub use status::StatusContribution;
 #[cfg(feature = "plugin")]
 pub use storage::{
-    StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest, TrimmedSession,
-    readable_size,
+    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredSize, TrimReport, TrimRequest,
+    TrimmedSession, parse_size, readable_size,
 };
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};

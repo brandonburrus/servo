@@ -25,7 +25,13 @@ fn the_manifest_names_the_plugin_and_asks_for_a_longer_hook_timeout() {
 #[test]
 fn only_the_owner_says_how_much_history_is_kept() {
     let manifest = plugin().manifest();
-    assert_eq!(*manifest.narrow, [NarrowRule::user_only("max_history")]);
+    assert_eq!(
+        *manifest.narrow,
+        [
+            NarrowRule::user_only("max_history"),
+            NarrowRule::user_only("max_file_size")
+        ]
+    );
 }
 
 #[test]
@@ -53,6 +59,7 @@ fn it_adds_undo_and_one_hook_at_each_point_it_watches_and_no_model_command() {
         HookPoint::ToolAfter,
         HookPoint::ToolBefore,
         HookPoint::TurnStart,
+        HookPoint::TurnEnd,
         HookPoint::UserMessage,
     ];
     expected.sort_by_key(|point| point.as_str());

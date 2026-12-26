@@ -650,4 +650,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-`/cost` and `/diff` come with `F125`.
+`/cost` comes with `F125`. [`/diff`](visibility.md#diff) shows what an agent changed in its own
+worktree.
