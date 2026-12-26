@@ -242,8 +242,10 @@ A session that opens in a terminal starts like this:
 | `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
 | `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
 | `slash.cancel` | None | `{}` |
-| `page.detail` | `page_id`, `row`, and for a page of type `browser` `sheet?` (`details`, `records`, `request`, or `request_body`) | `text`, or `parts` for a `browser` page |
+| `page.detail` | `page_id`, `row`, and for a page of type `browser` `sheet?` (`details`, `records`, `request`, `request_body`, or `whole`) | `text`, or `parts` for a `browser` page |
 | `page.find` | `page_id`, `text`. Only for a page of type `browser`. | `rows`, the places of the rows that contain the text |
+| `page.act` | `page_id`, `action`, `rows?`, the ids of the rows it is done to. Only for a page with `open`. | `{}`, once the command has done it. Send one at a time. |
+| `page.preview` | `page_id`, `text`, what is being typed in answer to a `ui.page.ask` with `previews` | `parts`, what to show under the field |
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` {`seq`, `verified`, `body?`, `reason?`, `hint?`} |
 | `leave` | None | `{}`. The session goes on. |
@@ -260,7 +262,7 @@ A session that opens in a terminal starts like this:
 
 ### From host to client
 
-`ui.ask`, `ui.pick`, `ui.page`, and `ui.switch` are calls that the client answers. The rest are
+`ui.ask`, `ui.pick`, `ui.page`, `ui.page.ask`, and `ui.switch` are calls that the client answers. The rest are
 notifications.
 
 | Method | Holds |
@@ -274,7 +276,10 @@ notifications.
 | `ui.submit` | `text` |
 | `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
 | `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
-| `ui.page` | `page_id`, `title`, `content`. Answered when it is closed. |
+| `ui.page` | `page_id`, `title`, `content`, `open?`. Answered when it is closed. With `open` the command goes on while the page is up, and takes `page.act`. |
+| `ui.page.show` | `page_id`, `title`, `content`: what to show in place of an open page. Without `content`, close it. |
+| `ui.page.say` | `page_id`, `text`: one line to show on an open page. |
+| `ui.page.ask` | `page_id`, `question`, `previews?`: a question on an open page. Answered with `answer`, either `{"chosen": n}` or `{"typed": text}`, or without it when the person went back. |
 | `ui.switch` | The session to show next, stored or new. Answered with the `id` and `cwd` opened. |
 
 The first `state` has every group but `agents`, which follows as soon as they are read. Two
