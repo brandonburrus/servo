@@ -2096,6 +2096,8 @@ impl App {
         } = &mut self.conversation;
         let startup = self.startup.is_some().then_some(&mut self.startup_standing);
         let modal = self.modal.as_mut().map(Modal::standing_mut);
+        let agents = self.agents.as_mut();
+        let agents = agents.and_then(crate::agents::Screen::standing_mut);
         let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
         [
             (Front::Startup, startup),
@@ -2116,6 +2118,7 @@ impl App {
                 Front::Question,
                 question.as_mut().map(|open| &mut open.standing),
             ),
+            (Front::Agents, agents),
             (Front::ForceStop, force_stop),
         ]
         .into_iter()
@@ -2213,6 +2216,27 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
+    /// Do what a key or a click came to on the `/agents` screen.
+    fn agents_said(&mut self, outcome: crate::agents::Outcome) -> Action {
+        match outcome {
+            crate::agents::Outcome::Stay => Action::None,
+            crate::agents::Outcome::Close => {
+                self.agents = None;
+                Action::None
+            }
+            crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+        }
+    }
+
+    /// Give a click to the `/agents` screen while it is in front, and say what it came to.
+    pub(crate) fn click(&mut self, event: &MouseEvent) -> Option<Action> {
+        if event.kind != MouseEventKind::Down(MouseButton::Left) || self.front() != Front::Agents {
+            return None;
+        }
+        let outcome = self.agents.as_mut()?.click(event);
+        Some(self.agents_said(outcome))
+    }
+
     /// What the wheel does. A box that has something to move takes it; otherwise
     /// it moves the transcript two rows a notch, counted from the row the reader is
     /// on. Says whether anything moved, so a notch that changed nothing draws no
@@ -2237,16 +2261,11 @@ impl App {
             return screen.wheel(event);
         }
         // A question goes over a screen and gives the place back.
-        let asked = self.startup.is_some()
-            || self.modal.is_some()
-            || self.approval.is_some()
-            || self.leaving.is_some()
-            || !self.permissions.is_empty()
-            || self.question.is_some();
-        if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
+        let front = self.front();
+        if let Some(screen) = self.agents.as_mut().filter(|_| front == Front::Agents) {
             return screen.wheel(event);
         }
-        if let Some(screen) = self.sessions.as_mut().filter(|_| !asked) {
+        if let Some(screen) = self.sessions.as_mut().filter(|_| front == Front::Sessions) {
             return screen.wheel(event);
         }
         if self.modal.is_none()
@@ -3247,14 +3266,8 @@ impl App {
             return self.question_key(&keymap, &key);
         }
         if let Some(screen) = &mut self.agents {
-            return match screen.key(&keymap, &key) {
-                crate::agents::Outcome::Stay => Action::None,
-                crate::agents::Outcome::Close => {
-                    self.agents = None;
-                    Action::None
-                }
-                crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
-            };
+            let outcome = screen.key(&keymap, &key);
+            return self.agents_said(outcome);
         }
         if let Some(screen) = &mut self.sessions {
             return match screen.key(&keymap, &key) {

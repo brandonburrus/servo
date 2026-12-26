@@ -289,9 +289,16 @@ pub(crate) enum Request {
 /// What `/jobs` accepts: only looking at and stopping jobs, never starting one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SlashRequest {
-    List { only: Option<BackgroundKind> },
-    Logs { id: String, selection: LogSelection },
-    Kill { id: String },
+    /// The page of them, which stays up.
+    Show,
+    List,
+    Logs {
+        id: String,
+        selection: LogSelection,
+    },
+    Kill {
+        id: String,
+    },
 }
 
 pub(crate) fn parse_command(argv: &[String]) -> std::result::Result<Request, String> {
@@ -321,13 +328,12 @@ pub(crate) fn parse_command(argv: &[String]) -> std::result::Result<Request, Str
 pub(crate) fn parse_slash(args: &str) -> std::result::Result<SlashRequest, String> {
     let tokens: Vec<&str> = args.split_whitespace().collect();
     let Some((subcommand, rest)) = tokens.split_first() else {
-        return Ok(SlashRequest::List { only: None });
+        return Ok(SlashRequest::Show);
     };
     let rest: Vec<String> = rest.iter().map(|token| (*token).to_owned()).collect();
     match *subcommand {
-        "list" => Ok(SlashRequest::List {
-            only: parse_list(&rest)?,
-        }),
+        "list" if rest.is_empty() => Ok(SlashRequest::List),
+        "list" => Err("/jobs list takes no arguments; agents are in /agents".to_owned()),
         "logs" => {
             let (id, selection) = parse_logs(&rest)?;
             Ok(SlashRequest::Logs { id, selection })

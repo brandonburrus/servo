@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use servo_agent_sdk::PageKey;
 
 /// The cap the surface draws for the Alt key: a Mac keyboard calls it Option, and a
 /// hint that names a key the reader cannot find on theirs teaches nothing.
@@ -407,6 +408,15 @@ impl Key {
             && !self
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    }
+
+    /// The key as an action of a page has it, when it can be one of those.
+    pub(crate) fn page_key(self) -> Option<PageKey> {
+        match (self.code, self.modifiers) {
+            (KeyCode::Char(ch), KeyModifiers::NONE) => Some(PageKey::Letter(ch)),
+            (KeyCode::Char(ch), KeyModifiers::CONTROL) => Some(PageKey::Ctrl(ch)),
+            _ => None,
+        }
     }
 
     /// The same key with nothing held.

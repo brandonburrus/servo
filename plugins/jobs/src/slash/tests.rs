@@ -91,31 +91,20 @@ async fn start(session: &StubSession, cwd: &Path) {
 }
 
 #[tokio::test]
-async fn the_table_holds_commands_and_agents_or_one_kind() {
+async fn the_table_holds_commands_and_no_agents() {
     let temp = tempfile::tempdir().unwrap();
     let (session, fake) = StubSession::new(temp.path());
-    assert_eq!(jobs(&session, "").await, "No background jobs");
-    assert_eq!(jobs(&session, "list --only agents").await, "No agents");
     fake.put_agent("parser", AgentState::Running);
+    assert_eq!(jobs(&session, "list").await, "No background jobs");
     start(&session, temp.path()).await;
 
-    let all = jobs(&session, "").await;
-    let rows: Vec<&str> = all.lines().skip(2).collect();
-    assert_eq!(rows.len(), 2, "{all}");
-    assert!(
-        rows[0].starts_with("| `1` | parser | running | agent |"),
-        "{all}"
-    );
-    assert!(rows[0].ends_with("| - | - |"), "{all}");
-    assert!(
-        rows[1].starts_with("| `2` | web | running | command |"),
-        "{all}"
-    );
-    let commands = jobs(&session, "list --only commands").await;
-    assert!(!commands.contains("parser"), "{commands}");
+    let table = jobs(&session, "list").await;
+    let rows: Vec<&str> = table.lines().skip(2).collect();
+    assert_eq!(rows.len(), 1, "{table}");
+    assert!(rows[0].starts_with("| `2` | web | running | "), "{table}");
     assert_eq!(
-        jobs(&session, "list --only 1").await,
-        "--only takes agents or commands"
+        jobs(&session, "list --only agents").await,
+        "/jobs list takes no arguments; agents are in /agents"
     );
 }
 
@@ -199,7 +188,7 @@ fn slash_metadata_names_only_the_safe_spellings() {
     assert!(slash.aliases().is_empty());
     assert!(slash.details().contains("never starts"));
     assert!(slash.usage().contains("logs <id>"));
-    assert!(slash.usage().contains("--only agents|commands"));
+    assert!(!slash.usage().contains("--only"));
     assert!(slash.details().contains("`/agents`"));
 }
 
@@ -212,10 +201,6 @@ fn slash_subcommands_are_the_forms_it_takes() {
         .collect();
     assert_eq!(
         taken,
-        [
-            "/list [--only agents|commands]",
-            "/logs <id> [--tail N | --from BYTE]",
-            "/kill <id>"
-        ]
+        ["/list", "/logs <id> [--tail N | --from BYTE]", "/kill <id>"]
     );
 }

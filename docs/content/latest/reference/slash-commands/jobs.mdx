@@ -1,45 +1,71 @@
 ---
 title: /jobs
-description: "List this session's background jobs and agents, read a job's log, or stop one."
+description: "Look through this session's background jobs and their logs, or stop one."
 order: 37
 ---
 
-`/jobs` shows the background jobs the current session has started, reads one
-job's log, or kills a job. It comes from the
-[jobs plugin](/reference/built-in-plugins/jobs/) and exists only while that
-plugin is enabled. It never starts a job: the model starts jobs with the `job`
-command.
+`/jobs` opens the background jobs of the current session, each with its log. It
+comes from the [jobs plugin](/reference/built-in-plugins/jobs/) and exists only
+while that plugin is enabled. It never starts a job: the model starts jobs with
+the `job` command.
 
 ```text
-/jobs [list [--only agents|commands] | logs <id> [--tail N | --from BYTE] | kill <id>]
+/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]
 ```
 
 `/help jobs` shows the full usage.
 
-With no arguments, `/jobs` lists the session's jobs.
+[Agents](/docs/use/agents/) are not listed here. They have a screen of their own,
+[`/agents`](/reference/slash-commands/agents/).
 
-## Listing jobs
+## The screen
 
-`/jobs list` prints a Markdown table with one row per job. `--only agents` or
-`--only commands` shows one kind.
+The list has the jobs that are running, then the ones that ended, the newest
+first in each. A job is called by its name, or by its command when it has none,
+and shows how long ago it started. The list keeps itself up to date.
 
-| ID | Name | Status | Kind | Age | Log | Notes |
-|---|---|---|---|---|---|---|
+Beside it are the command, how the job stands, when it started and ended, and the
+last six lines of its log. Below 110 columns the list has the whole width. The
+open log says how the job stands.
+
+| State | Meaning |
+|---|---|
+| `Running` | The job has not ended. |
+| `Finished` | It exited with code 0. |
+| `Failed with exit code N` | It exited with another code. |
+| `Ended by signal N` | Something other than Servo ended it. |
+| `Stopped` | You, the model, or the end of the session stopped it. |
+| `Unknown` | Its process group cannot be confirmed. The details say why. |
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between jobs. |
+| `Enter` | Open the log. |
+| `x` | Stop a running job, after a question that starts on keeping it. |
+| `/` | Search the names, the commands, and the logs. |
+| `Esc` | Go back, or close the screen. |
+
+An open log shows its last 2,000 lines and stays at the end while the job runs.
+Scroll up to stop following it. `/jobs logs <id> --from 0` prints a longer log in
+full.
+
+## Listing jobs as text
+
+`/jobs list` prints a Markdown table with one row per job.
+
+| ID | Name | Status | Age | Log | Notes |
+|---|---|---|---|---|---|
 
 - **ID** is the job's session-local id.
 - **Name** is the optional label given at start, or `-` when unnamed.
-- **Status** is `running`, `exited N`, or `killed`. For an agent it is `queued`,
-  `running`, `finished`, `failed`, `limited`, `stopped`, or `interrupted`.
-- **Kind** is `command` or `agent`.
+- **Status** is `running`, `exited N`, or `killed`.
 - **Age** is how long ago the job started, as the largest whole unit: `0s`,
   `12s`, `3m`, `4h`, or `2d`.
-- **Log** is the log size in bytes, or `-` for an agent, which has none.
-- **Notes** lists `truncated` when output passed the log cap, and
-  `unverified: <reason>` when the job's process group cannot be confirmed. For an
-  agent it says when it is read-only. `-` when nothing applies.
+- **Log** is the log size in bytes.
+- **Notes** lists `truncated` when output passed the log cap. `-` when nothing
+  applies.
 
-With no jobs, it prints `No background jobs`. With `--only`, it names the kind instead:
-`No agents` or `No background commands`.
+With no jobs, it prints `No background jobs`.
 
 ## Reading a log
 

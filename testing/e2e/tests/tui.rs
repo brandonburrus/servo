@@ -865,7 +865,7 @@ fn the_agents_screen_opens_over_a_session_without_agents() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
     surface.type_at("/agents\r");
-    surface.wait_for("No agent has been started in this session");
+    surface.wait_for("No agents yet.");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
@@ -1010,18 +1010,19 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     surface.wait_until_idle();
 
     surface.type_at("/agents\r");
-    let row = surface.wait_for_row("1 reader", &["running", "work with an agent"]);
-    let cells: Vec<&str> = row.split_whitespace().skip(1).collect();
-    assert_eq!(cells[..3], ["1", "reader", "running"], "{row}");
-    // Its time, which is whatever it is, then its requests and what it does now.
-    assert_eq!(cells[4..6], ["1", "work"], "{row}");
-
+    surface.wait_for("Running");
+    surface.wait_for("\u{25c6} reader");
+    // This narrow, a row opens on its details first, and the conversation from there.
     surface.type_at("\r");
-    surface.wait_for("Agent 1 (reader)");
+    surface.wait_for_row("Now", &["work with an agent"]);
+    surface.wait_for_row("State", &["Running"]);
+    surface.wait_for_row("Cost", &["1 request"]);
+    surface.type_at("\r");
+    surface.wait_for("Agents \u{203a} reader  running");
     surface.wait_for("read the parser");
     surface.wait_for("Executing");
     surface.type_at("skip the tests\r");
-    surface.wait_for("Delivered: agent 1 reads it before its next request");
+    surface.wait_for("Delivered: reader reads it before its next request");
     workspace.write("go", "");
     wait_until(&surface, "the agent's second command", || {
         alive(&workspace, "reader")
@@ -1040,14 +1041,18 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     surface.wait_for("\u{25c6} skip the tests");
 
     surface.type_at("\u{1b}");
-    surface.wait_for("1 reader");
+    surface.wait_for_row("Number", &["1"]);
     surface.type_at("x");
-    surface.wait_for("Stop agent 1 (reader)?");
+    surface.wait_for("Stop reader?");
+    surface.wait_for("Keep it running");
+    surface.type_at("\u{1b}[B");
     assert!(alive(&workspace, "reader"), "asking stops nothing");
     surface.type_at("\r");
-    surface.wait_for("Agent 1 was stopped");
-    surface.wait_for_row("1 reader", &["stopped"]);
+    surface.wait_for("Stopped reader");
+    surface.wait_for_row("State", &["Stopped"]);
     assert!(!alive(&workspace, "reader"), "its command went with it");
+    surface.type_at("\u{1b}");
+    surface.wait_for("\u{2013} reader");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
@@ -1076,8 +1081,8 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Everything the list marks, on one screen: an agent below an agent, one that waits for
-/// a slot, one with a branch of its own, and one that is only asked not to write.
+/// Everything the list and its details say: an agent below an agent, one that waits for a
+/// slot, one with a branch of its own, and one that is only asked not to write.
 #[test]
 fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     let workspace = Workspace::repo();
@@ -1104,21 +1109,32 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     surface.wait_for("Started agent 3 (looker)");
 
     surface.type_at("/agents\r");
-    let lead = surface.wait_for_row("1 lead", &["running", "work with an agent"]);
-    let digger = surface.wait_for_row("1.1 digger", &["running", "work with an agent"]);
-    surface.wait_for_row("2 builder", &["queued", "agents/builder"]);
-    surface.wait_for_row("3 looker", &["queued", "read-only (not enforced)"]);
+    surface.wait_for("\u{25c6} lead");
+    surface.wait_for("\u{25c6}   digger");
+    surface.wait_for("\u{25c7} builder");
+    // The first list can be from before the last start.
+    surface.wait_for("\u{25c7} looker");
+    // The newest is first, and the arrows go on through the others' details.
+    surface.type_at("\r");
+    surface.wait_for("Agents \u{203a} looker");
+    surface.wait_for_row("State", &["Waiting to start"]);
+    surface.wait_for_row("Can", &["read only, but nothing here enforces that"]);
+    surface.type_at("\u{1b}[C");
+    surface.wait_for("Agents \u{203a} builder");
+    surface.wait_for("agents/builder");
+    surface.type_at("\u{1b}[C");
+    surface.wait_for("Agents \u{203a} lead");
+    surface.wait_for_row("State", &["Running"]);
+    let lead = surface.screen.text();
     assert!(
-        digger.find("1.1 digger") > lead.find("1 lead"),
-        "it is set in under the agent that started it:\n{lead}\n{digger}"
+        !lead.contains("enforced") && !lead.contains("agents/"),
+        "{lead}"
     );
-    for row in [lead, digger] {
-        assert!(
-            !row.contains("read-only") && !row.contains("agents/"),
-            "{row}"
-        );
-    }
+    surface.type_at("\u{1b}[C");
+    surface.wait_for_row("Started", &["by lead"]);
 
+    surface.type_at("\u{1b}");
+    surface.wait_for("\u{25c7} builder");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
     surface.type_at("/quit\r");
@@ -1126,6 +1142,95 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     assert_eq!(surface.stop_and_leave(), 0);
     assert!(!alive(&workspace, "digger"));
     assert_eq!(mock.received(), 2, "what was queued never started");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// `/jobs` shows the commands and no agent, follows a log as it grows, and stops one only
+/// for a yes.
+#[test]
+fn the_owner_reads_a_growing_log_and_stops_the_job() {
+    let workspace = Workspace::new();
+    let mock = Mock::start(vec![
+        to("read the parser", stays("reader")),
+        runs(
+            "job start --name server -- sh -c 'echo $$ > server.pid; echo listening; \
+             until test -e go; do sleep 0.05; done; echo reloaded; exec sleep 300'; \
+             agent start --name reader 'read the parser'",
+        ),
+        says("both are up"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_until_ready();
+    surface.type_at("look into it\r");
+    surface.wait_for("both are up");
+    surface.wait_until_idle();
+    wait_until(&surface, "the job at work", || alive(&workspace, "server"));
+
+    surface.type_at("/jobs\r");
+    surface.wait_for("\u{25cf} server");
+    assert!(
+        !surface.screen.text().contains("reader"),
+        "agents are in /agents"
+    );
+    // This narrow, the log is what opens, and says how the job stands.
+    surface.type_at("\r");
+    surface.wait_for_row("State", &["Running"]);
+    surface.wait_for("listening");
+    workspace.write("go", "");
+    surface.wait_for("reloaded");
+
+    surface.type_at("x");
+    surface.wait_for("Stop server?");
+    surface.wait_for("Keep it running");
+    surface.type_at("\u{1b}[B");
+    assert!(alive(&workspace, "server"), "asking stops nothing");
+    surface.type_at("\r");
+    surface.wait_for("Stopped server");
+    assert!(!alive(&workspace, "server"));
+    assert!(alive(&workspace, "reader"), "the agent goes on");
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 agent");
+    assert_eq!(surface.stop_and_leave(), 0);
+    assert_eq!(mock.received(), 3, "looking spends no turn");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// An agent the owner defined is offered in `/agents`, and starts with the task typed there.
+#[test]
+fn the_owner_starts_a_defined_agent_from_the_list() {
+    let workspace = Workspace::new();
+    let definitions = workspace.home.join("agents");
+    std::fs::create_dir_all(&definitions).expect("a folder for definitions");
+    std::fs::write(
+        definitions.join("reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews a change.\n---\nRead the diff first.",
+    )
+    .expect("a definition");
+    let mock = Mock::start(vec![to("check the parser", stays("reviewer"))]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_until_ready();
+    surface.type_at("/agents\r");
+    surface.wait_for("+ reviewer");
+    surface.type_at("\r");
+    surface.wait_for("Reviews a change.");
+    surface.type_at("\r");
+    surface.wait_for("What should the reviewer do?");
+    surface.type_at("check the parser");
+    surface.wait_for("\u{203a} check the parser");
+    surface.type_at("\r");
+    surface.wait_for("Started agent 1 (reviewer)");
+    wait_until(&surface, "the reviewer at work", || {
+        alive(&workspace, "reviewer")
+    });
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    surface.wait_for("Still running: 1 agent");
+    assert_eq!(surface.stop_and_leave(), 0);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
@@ -1152,8 +1257,8 @@ fn interrupting_a_turn_stops_the_agent_it_waits_on_and_no_other() {
         !alive(&workspace, "waited")
     });
     surface.type_at("/agents\r");
-    surface.wait_for_row("2 waited", &["stopped"]);
-    surface.wait_for_row("1 alone", &["running"]);
+    surface.wait_for("\u{2013} waited");
+    surface.wait_for("\u{25c6} alone");
     assert!(alive(&workspace, "alone"));
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
@@ -1255,13 +1360,18 @@ fn a_resumed_session_lists_its_ended_agents_and_opens_their_transcripts() {
     let mut surface = over(&workspace, &["session", "resume"], &mock);
     surface.wait_for("all good");
     surface.type_at("/agents\r");
-    surface.wait_for_row("1 reader", &["finished"]);
+    surface.wait_for("\u{2713} reader");
     surface.type_at("\r");
-    surface.wait_for("Agent 1 (reader)");
+    surface.wait_for("Its answer");
+    surface.wait_for("the parser is fine");
+    surface.type_at("\r");
+    surface.wait_for("Agents \u{203a} reader  finished");
     surface.wait_for("\u{25c6} read the parser");
     surface.wait_for("the parser is fine");
     surface.type_at("\u{1b}");
-    surface.wait_for("1 reader");
+    surface.wait_for("Its answer");
+    surface.type_at("\u{1b}");
+    surface.wait_for("\u{2713} reader");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
 
@@ -4160,7 +4270,7 @@ fn help_explains_a_skill_and_a_nested_command_by_path() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help /jobs list\r");
-    surface.wait_for("does the same.");
+    surface.wait_for("Prints them as a table");
     surface.wait_for(SETTLED);
 
     surface.type_at("/help jobs kill\r");

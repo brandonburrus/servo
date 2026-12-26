@@ -176,8 +176,9 @@ impl Attended<'_> {
         // The agents of a session are its own, with or without the plugin that starts
         // them, so the screen that shows them does not wait on its command.
         if name == commands::AGENTS && args.is_empty() {
+            let starts = crate::agents::start::offered(&self.shared);
             let mut app = self.shared.app();
-            app.agents = Some(crate::agents::Screen::new(&app));
+            app.agents = Some(crate::agents::Screen::new(&app, starts));
             app.ended(Work::Command, Ending::Done);
             return;
         }

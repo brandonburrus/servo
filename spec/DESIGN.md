@@ -1356,6 +1356,10 @@ its rules hold here, with these of its own:
   puts what is behind the row in its place, as it does on a wide page.
 - **A message is bold with a blank row before it**, and its steps are two cells in. An
   agent's name is in the paste tone, which no other words on the page have.
+- **Rows that stand in groups have a heading each**, in `DIM`, which the cursor passes over. In
+  `/agents` and `/jobs` those are `Running`, `Ended` and, for agents, `You can start`. An agent at work is a
+  `◆` in the paste tone (`◇` while it waits), and a command at work a green `●`, so the two never read alike.
+- **A question over the page starts on the answer that changes nothing.**
 - **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
   it, so that the steps one summary replaced read as one stretch. Its mark and how it came
   out keep their tone. A compaction or a drop is `▰` in the steer tone,

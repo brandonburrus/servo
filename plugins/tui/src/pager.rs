@@ -323,6 +323,12 @@ impl Pager {
         }
     }
 
+    /// All the person did is done. For a page that the surface answers for itself, which
+    /// hears of each thing at once.
+    pub(crate) fn done(&mut self) {
+        self.ready(self.begun);
+    }
+
     /// Take down a question that nobody waits at. Says whether there was one.
     pub(crate) fn drop_question(&mut self) -> bool {
         let abandoned = self.question.as_ref().is_some_and(Question::is_abandoned);
@@ -382,7 +388,7 @@ impl Pager {
     }
 
     /// Have the command do `act`, unless it is still at another.
-    fn begin(&mut self, act: PageAct) -> Control {
+    pub(crate) fn begin(&mut self, act: PageAct) -> Control {
         if std::mem::replace(&mut self.acting, true) {
             return Control::Stay;
         }

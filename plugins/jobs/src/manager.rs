@@ -95,6 +95,8 @@ impl JobStatus {
 pub(crate) struct Listed {
     pub record: Record,
     pub log_bytes: u64,
+    /// Where its log is, when that is known.
+    pub log: Option<PathBuf>,
 }
 
 /// What a non-blocking `job wake` request did.
@@ -682,23 +684,20 @@ pub(crate) async fn list(host: &Host) -> Result<Vec<Listed>> {
         let _guard = store_lock().lock().await;
         refresh_with_paths_locked(host).await?
     };
-    let paths: Vec<Option<PathBuf>> = rows.iter().map(|(_, path)| path.clone()).collect();
-    let sizes = tokio::task::spawn_blocking(move || {
-        paths
-            .into_iter()
-            .map(|path| {
-                path.and_then(|path| fs::metadata(path).ok())
-                    .map_or(0, |metadata| metadata.len())
+    tokio::task::spawn_blocking(move || {
+        rows.into_iter()
+            .map(|(record, log)| Listed {
+                record,
+                log_bytes: log
+                    .as_deref()
+                    .and_then(|log| fs::metadata(log).ok())
+                    .map_or(0, |metadata| metadata.len()),
+                log,
             })
-            .collect::<Vec<_>>()
+            .collect()
     })
     .await
-    .map_err(|error| Error::Other(format!("background job log scan failed: {error}")))?;
-    Ok(rows
-        .into_iter()
-        .zip(sizes)
-        .map(|((record, _), log_bytes)| Listed { record, log_bytes })
-        .collect())
+    .map_err(|error| Error::Other(format!("background job log scan failed: {error}")))
 }
 
 /// Reconcile every record without reporting log sizes.
@@ -739,6 +738,25 @@ pub(crate) async fn logs(
             )))
         }
     }
+}
+
+/// Read part of the log at `path`, safe-rendered and redacted, on this thread. A log that
+/// is not there is empty.
+pub(crate) fn read_log(
+    path: &Path,
+    selection: LogSelection,
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) -> io::Result<String> {
+    Ok(match read_log_selection(path, selection)? {
+        LogSelectionRead::Selected {
+            bytes,
+            selected_start,
+        } => {
+            let (context, selected) = bytes.split_at(selected_start);
+            render_redacted_log(context, selected, redact)
+        }
+        LogSelectionRead::PastEnd(_) => String::new(),
+    })
 }
 
 const LOG_CONTEXT_BYTES: u64 = 64 * 1024;

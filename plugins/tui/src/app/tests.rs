@@ -7537,7 +7537,7 @@ fn a_choice_question_moves_only_for_a_key_typed_at_it() {
 #[test]
 fn what_was_typed_at_the_agents_screen_does_not_reach_the_draft() {
     let mut app = app();
-    app.agents = Some(crate::agents::Screen::new(&app));
+    app.agents = Some(crate::agents::Screen::new(&app, Vec::new()));
     app.apply(owner_question("q1", "Name?"));
     pressed(&mut app, KeyCode::Char('x'));
     assert_eq!((app.input.text(), question_answer(&app)), ("", ""));

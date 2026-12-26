@@ -858,8 +858,12 @@ fn a_message_to_an_agent_takes_no_file() {
     surface.type_at("/agents start --name reader read the parser\r");
     surface.wait_for("Started agent 1 (reader)");
     surface.type_at("/agents\r");
+    surface.wait_for("\u{25c6} reader");
+    // This narrow, a row opens on its details first, and the conversation from there.
+    surface.type_at(ENTER);
     surface.wait_for("work with an agent");
-    surface.take_the_row("Agent 1 (reader)");
+    surface.type_at(ENTER);
+    surface.wait_for("Agents \u{203a} reader  running");
     surface.type_at(CTRL_V);
     wait_for_words(&mut surface, "A message to an agent cannot carry a file");
     assert_eq!(desk.asked(), 0);

@@ -92,11 +92,10 @@ impl Row {
             notes.join("; ")
         };
         format!(
-            "| `{}` | {} | {} | {} | {} | {} | {} |",
+            "| `{}` | {} | {} | {} | {} | {} |",
             escape_pipe(&self.id),
             escape_pipe(&self.name),
             escape_pipe(&self.status),
-            self.kind.as_str(),
             escape_pipe(&self.age),
             escape_pipe(&log),
             escape_pipe(&notes)
@@ -106,7 +105,7 @@ impl Row {
 
 /// The header and divider of the `/jobs` Markdown table.
 pub(crate) const MARKDOWN_HEADER: &str =
-    "| ID | Name | Status | Kind | Age | Log | Notes |\n|---|---|---|---|---|---|---|";
+    "| ID | Name | Status | Age | Log | Notes |\n|---|---|---|---|---|---|";
 
 /// The status word `job list`, `job wake`, and `job kill` print.
 #[cfg(test)]
@@ -195,7 +194,7 @@ fn name_cell(name: Option<&str>, redact: &(dyn Fn(&str) -> String + Send + Sync)
 /// Safe-render a metadata field to one line, then redact it. Metadata fields
 /// that came from a user or the host must not carry terminal controls or break
 /// the tab-separated or Markdown layout.
-fn cell(raw: &str, redact: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn cell(raw: &str, redact: &dyn Fn(&str) -> String) -> String {
     let safe = without_escapes(raw);
     let redacted = redact(&safe);
     redacted

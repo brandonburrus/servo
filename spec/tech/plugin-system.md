@@ -1302,10 +1302,15 @@ the owner allowed it ([executors](executors.md#listening-on-this-computer)).
   running.
 - Jobs run in the caller's cwd (`Invocation.cwd`). They inherit the session's
   environment policy without carrying approval grants or withheld credential variables.
-- `/jobs` defaults to `list` and supports `list`, `logs <id> [--tail N | --from BYTE]`,
-  and `kill <id>`, over processes and agents. It reads the same plugin records, refuses `start` with a hint to use
+- `/jobs` opens a [page to look through](../DESIGN.md#a-page-to-look-through) with the commands of the session,
+  those that run first, each beside its state and the last six lines of its log. Enter opens the last 2,000 lines, which follow
+  the log while the command runs, and `x` stops one after a question that starts on keeping it. The page is read
+  again every second. Agents are not on it: they are on [`/agents`](subagents.md#the-owners-side).
+  A surface with no pages gets the table of `list`.
+- `/jobs` also supports `list`, `logs <id> [--tail N | --from BYTE]`, and `kill <id>`. `list` leaves agents out,
+  and `kill` stops one by its number. It reads the same plugin records, refuses `start` with a hint to use
   `job start` through the model, prints `No background jobs` when empty, and renders a
-  Markdown table (`ID`, `Name`, `Status`, `Kind`, `Age`, `Log`, `Notes`) with redaction and
+  Markdown table (`ID`, `Name`, `Status`, `Age`, `Log`, `Notes`) with redaction and
   escaped pipes.
 
 ### `context` command
