@@ -26,12 +26,12 @@ use super::source::FactSource;
 use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
-    GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API,
-    ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
-    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API,
-    ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat, SandboxConfig,
-    SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
+    ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
+    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
+    SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
+    TuiConfig, by_glob,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -84,13 +84,11 @@ fn extract_providers(
     for (name, value) in providers {
         let field =
             |key: &str| -> KeyPath { vec!["providers".to_owned(), name.clone(), key.to_owned()] };
-        let api = string_field(value, "api", origins, &field("api"))?
-            .unwrap_or_else(|| DEFAULT_API.to_owned());
-        let base_url = string_field(value, "base_url", origins, &field("base_url"))?;
-        let api_key_env = string_field(value, "api_key_env", origins, &field("api_key_env"))?;
-        let api_key_secret =
+        let mut provider = routing_from(name, value, origins)?;
+        provider.api_key_env = string_field(value, "api_key_env", origins, &field("api_key_env"))?;
+        provider.api_key_secret =
             string_field(value, "api_key_secret", origins, &field("api_key_secret"))?;
-        let extra_body = match value.get("extra_body") {
+        provider.extra_body = match value.get("extra_body") {
             None => Map::new(),
             Some(Value::Object(map)) => map.clone(),
             Some(_) => {
@@ -102,7 +100,6 @@ fn extract_providers(
                 ));
             }
         };
-        let mut headers = BTreeMap::new();
         if let Some(configured) = value.get("headers") {
             let Some(configured) = configured.as_object() else {
                 return Err(wrong_type(
@@ -122,10 +119,13 @@ fn extract_providers(
                     ));
                 };
                 let header = header.to_ascii_lowercase();
-                let (reserved, why) = reserved_headers(&api);
-                if TRANSPORT_HEADERS.contains(&header.as_str())
-                    || reserved.contains(&header.as_str())
-                {
+                let owner = provider.possible_apis().into_iter().find(|api| {
+                    let (reserved, _) = reserved_headers(api);
+                    TRANSPORT_HEADERS.contains(&header.as_str())
+                        || reserved.contains(&header.as_str())
+                });
+                if let Some(api) = owner {
+                    let (_, why) = reserved_headers(api);
                     return Err(located(
                         origins,
                         &field("headers"),
@@ -135,70 +135,161 @@ fn extract_providers(
                         format!("remove providers.{name}.headers.{header}; {why}"),
                     ));
                 }
-                headers.insert(header, header_value.to_owned());
+                provider.headers.insert(header, header_value.to_owned());
             }
         }
-        let capabilities =
+        provider.capabilities =
             extract_capabilities(value.get("capabilities"), origins, &field("capabilities"))?;
-        let pricing = extract_pricing(value.get("pricing"), origins, &field("pricing"))?;
-        let models = extract_models(
+        provider.pricing = extract_pricing(value.get("pricing"), origins, &field("pricing"))?;
+        let caching = value.get("caching");
+        let (path, owner) = (field("caching"), format!("providers.{name}"));
+        let apis = provider.possible_apis();
+        let mode = extract_caching(
+            caching,
+            origins,
+            &path,
+            &owner,
+            &apis,
+            provider.unchosen(name),
+        )?;
+        let ttl = extract_cache_ttl(caching, origins, &path, &owner, &apis)?;
+        provider.caching = mode;
+        provider.cache_ttl = ttl;
+        provider.cache_rates = extract_cache_rates(caching, origins, &path, &owner)?;
+        provider.models = extract_models(
             value.get("models"),
             origins,
             &field("models"),
-            (name, &api),
-            &capabilities,
+            name,
+            &provider,
         )?;
-        let caching = extract_caching(
-            value.get("caching"),
-            origins,
-            &field("caching"),
-            &format!("providers.{name}"),
-            &api,
-        )?;
-        let cache_ttl = extract_cache_ttl(
-            value.get("caching"),
-            origins,
-            &field("caching"),
-            &format!("providers.{name}"),
-            &api,
-        )?;
-        let cache_rates = extract_cache_rates(
-            value.get("caching"),
-            origins,
-            &field("caching"),
-            &format!("providers.{name}"),
-        )?;
-        result.insert(
-            name.clone(),
-            ProviderConfig {
-                api,
-                base_url,
-                api_key_env,
-                api_key_secret,
-                extra_body,
-                headers,
-                capabilities,
-                pricing,
-                cache_rates,
-                models,
-                caching,
-                cache_ttl,
-            },
-        );
+        result.insert(name.clone(), provider);
     }
     Ok(result)
 }
 
+/// Which provider an entry reaches and how: its preset, its APIs, and its addresses.
+///
+/// An entry that says neither `preset` nor `api` takes the defaults of the provider at
+/// its `base_url`, if Servo knows that one. Anything the entry says itself wins.
+pub(super) fn routing_from(
+    name: &str,
+    value: &Value,
+    origins: &Origins,
+) -> Result<ProviderConfig, ConfigError> {
+    let field =
+        |key: &str| -> KeyPath { vec!["providers".to_owned(), name.to_owned(), key.to_owned()] };
+    let text = |key: &str| string_field(value, key, origins, &field(key));
+    let api = text("api")?;
+    let base_url = text("base_url")?;
+    let named = text("preset")?
+        .map(|preset| {
+            Preset::named(&preset).ok_or_else(|| {
+                located(
+                    origins,
+                    &field("preset"),
+                    format!("providers.{name}.preset is {preset}, which Servo does not have"),
+                    format!(
+                        "use one of: {}; or remove it and set providers.{name}.base_url and \
+                         providers.{name}.api",
+                        Preset::names()
+                    ),
+                )
+            })
+        })
+        .transpose()?;
+    let recognized = match (&named, &api, &base_url) {
+        (None, None, Some(base_url)) => Preset::at(base_url),
+        _ => None,
+    };
+    let preset = named.or(recognized);
+    let api_by_model = string_map(value, "api_by_model", origins, &field("api_by_model"))?;
+    let mut base_url_by_api =
+        string_map(value, "base_url_by_api", origins, &field("base_url_by_api"))?;
+    // Another address is another server, so none of the preset's go with it.
+    let own_address = named.is_some() && base_url.is_some();
+    if let Some(preset) = preset.filter(|_| !own_address) {
+        for (api, url) in preset.base_url_by_api {
+            base_url_by_api
+                .entry((*api).to_owned())
+                .or_insert_with(|| (*url).to_owned());
+        }
+    }
+    let base_url = match (named, recognized) {
+        (Some(preset), _) => base_url.or_else(|| Some(preset.base_url.to_owned())),
+        (None, Some(preset)) if !preset.base_url_by_api.is_empty() => {
+            Some(preset.base_url.to_owned())
+        }
+        _ => base_url,
+    };
+    let provider = ProviderConfig {
+        preset,
+        api_stated: api.is_some(),
+        api: api.unwrap_or_else(|| preset.map_or(DEFAULT_API, |preset| preset.api).to_owned()),
+        api_by_model,
+        base_url,
+        base_url_by_api,
+        ..ProviderConfig::default()
+    };
+    let configured = value.get("base_url_by_api").and_then(Value::as_object);
+    let apis = provider.possible_apis();
+    if let Some(unused) = configured
+        .into_iter()
+        .flat_map(Map::keys)
+        .find(|api| !apis.contains(api.as_str()))
+    {
+        return Err(located(
+            origins,
+            &append(&field("base_url_by_api"), &[unused]),
+            format!(
+                "providers.{name}.base_url_by_api has an address for {unused}, but no model of \
+                 {name} is asked over it"
+            ),
+            format!(
+                "name {unused} in providers.{name}.api_by_model, or use one of: {}",
+                apis.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+    Ok(provider)
+}
+
+/// An object whose values are all strings, empty when it is absent.
+fn string_map(
+    value: &Value,
+    field: &str,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<BTreeMap<String, String>, ConfigError> {
+    let Some(map) = value.get(field) else {
+        return Ok(BTreeMap::new());
+    };
+    let map = map
+        .as_object()
+        .ok_or_else(|| wrong_type(origins, path, &join_path(path), "an object"))?;
+    map.iter()
+        .map(|(key, value)| {
+            let path = append(path, &[key]);
+            let text = value
+                .as_str()
+                .ok_or_else(|| wrong_type(origins, &path, &join_path(&path), "a string"))?;
+            Ok((key.clone(), text.to_owned()))
+        })
+        .collect()
+}
+
 /// Read a `caching` block: its `mode`, or nothing when the block says none, so
 /// the endpoint's setting (or the default) applies. `owner` names the provider or
-/// model the block sits under, for the message. An API that has no markers to send
-/// refuses `markers`, which would otherwise read as something that is on.
+/// model the block sits under, for the message, and `apis` what it can be asked over.
+/// `markers` is refused when none of them has markers to send, because it would read as
+/// something that is on, and `unchosen` is the provider when nobody chose its API.
 fn extract_caching(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
     owner: &str,
-    api: &str,
+    apis: &BTreeSet<&str>,
+    unchosen: Option<&str>,
 ) -> Result<Option<CacheMode>, ConfigError> {
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
@@ -212,14 +303,23 @@ fn extract_caching(
             "a string",
         ));
     };
-    if matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
-        && text == CacheMode::Markers.as_str()
+    if text == CacheMode::Markers.as_str()
+        && !apis
+            .iter()
+            .any(|api| crate::provider::takes_cache_markers(api))
     {
+        let api = joined(apis);
         return Err(located(
             origins,
             &mode_path,
             format!("{owner}.caching.mode is markers, but api {api} has no cache markers"),
-            "remove it, or use one of: prefix, none".to_owned(),
+            match unchosen {
+                Some(provider) => format!(
+                    "remove it, use one of: prefix, none, or set providers.{provider}.api to \
+                     \"{DEFAULT_API}\", which takes them"
+                ),
+                None => "remove it, or use one of: prefix, none".to_owned(),
+            },
         ));
     }
     CacheMode::parse(text).map(Some).ok_or_else(|| {
@@ -243,7 +343,7 @@ fn extract_cache_ttl(
     origins: &Origins,
     path: &KeyPath,
     owner: &str,
-    api: &str,
+    apis: &BTreeSet<&str>,
 ) -> Result<Option<CacheTtl>, ConfigError> {
     let Some(ttl) = value.and_then(|block| block.get("ttl")) else {
         return Ok(None);
@@ -257,7 +357,8 @@ fn extract_cache_ttl(
             "a string",
         ));
     };
-    if api != MESSAGES_API {
+    if !apis.contains(MESSAGES_API) {
+        let api = joined(apis);
         return Err(located(
             origins,
             &ttl_path,
@@ -276,6 +377,10 @@ fn extract_cache_ttl(
             ),
         )
     })
+}
+
+fn joined(apis: &BTreeSet<&str>) -> String {
+    apis.iter().copied().collect::<Vec<_>>().join(", ")
 }
 
 /// What a refused cache rate points at, so the fix is a paste away.
@@ -476,8 +581,8 @@ fn extract_models(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
-    (provider, api): (&str, &str),
-    provider_capabilities: &ProviderCapabilities,
+    name: &str,
+    provider: &ProviderConfig,
 ) -> Result<BTreeMap<String, ModelProfile>, ConfigError> {
     let Some(models) = value.and_then(Value::as_object) else {
         return Ok(BTreeMap::new());
@@ -486,14 +591,7 @@ fn extract_models(
         .iter()
         .map(|(id, profile)| {
             let model_path = append(path, &[id]);
-            let model = extract_model(
-                profile,
-                origins,
-                &model_path,
-                (provider, id),
-                api,
-                provider_capabilities,
-            )?;
+            let model = extract_model(profile, origins, &model_path, (name, id), provider)?;
             Ok((id.clone(), model))
         })
         .collect()
@@ -504,9 +602,10 @@ fn extract_model(
     origins: &Origins,
     model_path: &KeyPath,
     (provider, id): (&str, &str),
-    api: &str,
-    provider_capabilities: &ProviderCapabilities,
+    entry: &ProviderConfig,
 ) -> Result<ModelProfile, ConfigError> {
+    let provider_capabilities = &entry.capabilities;
+    let api = entry.api_for(id);
     let owner = format!("providers.{provider}.models.{id}");
     let capabilities = model_capabilities_from(profile.get("capabilities"), origins, model_path)?;
     let request = request_from(
@@ -545,8 +644,22 @@ fn extract_model(
         &append(model_path, &["pricing"]),
     )?;
     let caching_path = append(model_path, &["caching"]);
-    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner, api)?;
-    let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
+    let apis = BTreeSet::from([api]);
+    let caching = extract_caching(
+        profile.get("caching"),
+        origins,
+        &caching_path,
+        &owner,
+        &apis,
+        entry.unchosen(provider),
+    )?;
+    let cache_ttl = extract_cache_ttl(
+        profile.get("caching"),
+        origins,
+        &caching_path,
+        &owner,
+        &apis,
+    )?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {
         default_reasoning_effort,
@@ -1047,7 +1160,7 @@ pub(super) fn check_request_against_facts(
                 } else {
                     None
                 };
-                let unstated = provider.api == INTERACTIONS_API
+                let unstated = provider.api_for(id) == INTERACTIONS_API
                     && knob == RequestParam::ResponseFormat
                     && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
                     && facts.structured_output().is_none()
@@ -2118,10 +2231,13 @@ pub(super) fn located(
 /// Whether the key variable is set or the secret exists is checked on first use,
 /// not here, so a keychain or unused role never blocks startup.
 ///
+/// With a model, it is the endpoint that model is served from. Without one it is the
+/// provider's own, where it lists its models.
+///
 /// `overridden` holds the key paths a `-c` override set; `SERVO_BASE_URL` and
 /// `SERVO_API_KEY_ENV` yield to one that names this provider's same key.
 pub(super) fn endpoint_for(
-    name: &str,
+    (name, model): (&str, Option<&str>),
     providers: &mut BTreeMap<String, ProviderConfig>,
     env: &BTreeMap<String, String>,
     apply_env_overrides: bool,
@@ -2141,6 +2257,7 @@ pub(super) fn endpoint_for(
             && !pinned("base_url")
         {
             provider.base_url = Some(value.clone());
+            provider.base_url_by_api.clear();
         }
         env.get("SERVO_API_KEY_ENV")
             .filter(|value| !value.is_empty())
@@ -2174,7 +2291,19 @@ pub(super) fn endpoint_for(
             format!("keep one of providers.{name}.api_key_env or providers.{name}.api_key_secret"),
         ));
     }
-    let base_url = provider.base_url.clone().ok_or_else(|| {
+    if let Some(model) = model
+        && let Err((one, other)) = by_glob(&provider.api_by_model, model)
+    {
+        return Err(ConfigError::global(
+            format!(
+                "{one} and {other} in providers.{name}.api_by_model fit {name}/{model} equally \
+                 well"
+            ),
+            "make one of them more specific, or remove one",
+        ));
+    }
+    let api = model.map_or(provider.api.as_str(), |model| provider.api_for(model));
+    let base_url = provider.url_for(api).map(str::to_owned).ok_or_else(|| {
         missing(
             "base_url",
             "SERVO_BASE_URL",
@@ -2184,15 +2313,10 @@ pub(super) fn endpoint_for(
     let key = if let Some(env_name) = env_override {
         KeySource::Env(env_name)
     } else {
-        match (&provider.api_key_env, &provider.api_key_secret) {
-            (Some(env_name), None) => KeySource::Env(env_name.clone()),
-            (None, Some(secret)) => KeySource::Secret(secret.clone()),
-            (None, None) => KeySource::Secret(format!("provider/{name}")),
-            (Some(_), Some(_)) => unreachable!("ambiguous key sources are rejected above"),
-        }
+        provider.key_source(name)
     };
     Ok(Endpoint {
-        api: provider.api.clone(),
+        api: api.to_owned(),
         base_url,
         key,
         extra_body: provider.extra_body.clone(),

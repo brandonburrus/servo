@@ -179,10 +179,13 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), or [`interactions`](#the-interactions-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
-| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
+| `preset` | Yes | string | The [built-in provider](#built-in-providers) this entry takes its API, URL, and caching from. Any key beside it wins. Without `preset` and `api`, an entry whose `base_url` is a built-in provider's gets the same defaults. |
+| `api` | Yes | string | The API the endpoint speaks: `chat_completions` (the default when no built-in provider is involved), [`messages`](#the-messages-api), [`responses`](#the-responses-api), [`generate_content`](#the-generate-content-api), or [`interactions`](#the-interactions-api), all contributed by `core`, or one a plugin adds. Every configured provider's value is validated after plugins load against enabled provider factories, even when unselected; the error names the key and registered ids. |
+| `api_by_model` | Yes | object | The API of the models a pattern matches, over `api`; see [An API for each model](#an-api-for-each-model). |
+| `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless `preset` names a built-in provider or `SERVO_BASE_URL` overrides it. |
+| `base_url_by_api` | Yes | object | The endpoint root of one API, for a provider that serves each API at its own URL. The other APIs use `base_url`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
-| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
+| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`, except a built-in provider on this machine, which is sent no key. `SERVO_API_KEY_ENV` overrides either source. |
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched, except the few that the section on each API below names. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
@@ -198,13 +201,86 @@ itself:
 - `messages`: `x-api-key`, `anthropic-version`, `content-type`, and `accept`
 - `generate_content` and `interactions`: `x-goog-api-key`, `content-type`, and `accept`
 
-Two providers may share one encoder. No provider definitions are built in; every
-provider is defined in config or by the environment-only default. The `core`
+Two providers may share one encoder. Every provider in use is defined in config or by
+the environment-only default. The `core`
 plugin registers the built-in `chat_completions`, `messages`, `responses`,
 `generate_content`, and `interactions` provider factories; other plugins can register
 more `api` factories. The built-in providers follow a
 redirect only when it is a 307 or 308 on the same origin, so your key never reaches a
 host you did not configure.
+
+### Built-in providers
+
+`preset` fills in what Servo knows about a provider, so an entry needs only its key:
+
+```jsonc
+{
+  "providers": {
+    "anthropic": { "preset": "anthropic", "api_key_env": "ANTHROPIC_API_KEY" }
+  }
+}
+```
+
+| Preset | API | Base URL | Prompt caching |
+|---|---|---|---|
+| `anthropic` | `messages` | `https://api.anthropic.com/v1` | `markers` |
+| `openai` | `responses` | `https://api.openai.com/v1` | `prefix`, with a cache key |
+| `google` | `interactions` | `https://generativelanguage.googleapis.com/v1` | `prefix` |
+| `xai` | `responses` | `https://api.x.ai/v1` | `prefix`, with a cache key |
+| `deepseek` | `chat_completions` | `https://api.deepseek.com` | `prefix` |
+| `mistral` | `chat_completions` | `https://api.mistral.ai/v1` | `prefix`, with a cache key |
+| `moonshot` | `chat_completions` | `https://api.moonshot.ai/v1` | `prefix` |
+| `zai` | `chat_completions` | `https://api.z.ai/api/paas/v4` | `prefix` |
+| `zai-coding` | `chat_completions` | `https://api.z.ai/api/coding/paas/v4` | `prefix` |
+| `minimax` | `messages` | `https://api.minimax.io/anthropic/v1` | `markers` |
+| `groq` | `chat_completions` | `https://api.groq.com/openai/v1` | `prefix` |
+| `cerebras` | `chat_completions` | `https://api.cerebras.ai/v1` | `prefix`, with a cache key |
+| `openrouter` | By model | `https://openrouter.ai/api/v1` | By model |
+| `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | By model |
+| `opencode` | By model | One for each API under `https://opencode.ai/inference` | By model |
+| `ollama` | `chat_completions` | `http://127.0.0.1:11434/v1` | `prefix` |
+| `lmstudio` | `chat_completions` | `http://127.0.0.1:1234/v1` | `prefix` |
+| `llamacpp` | `chat_completions` | `http://127.0.0.1:8080/v1` | `prefix` |
+
+- **A gateway uses the API of the model's maker**: `messages` for Claude models,
+  `responses` for GPT and Grok models, and `chat_completions` for everything else,
+  gpt-oss included. OpenCode follows the API that the models.dev catalog records for
+  the model first. Claude and Qwen models are cached with `markers`, the others with
+  `prefix`.
+- **A cache key** is the session's ID, sent as `prompt_cache_key` so that the provider
+  can find the cache again. A `prompt_cache_key` in `extra_body` replaces it, and
+  `null` sends none.
+- **The last three run on your machine** and are sent no key unless the entry names
+  one.
+- **An entry with no `preset` and no `api` gets the same defaults** when its
+  `base_url` is exactly one in this table. Set `"api": "chat_completions"` to use that
+  API instead, for example because you need `seed`, which `responses` does not take.
+- **A renamed entry keeps its prices and model facts**, because they are looked up by
+  the preset.
+
+### An API for each model
+
+`api_by_model` picks an API by the model's ID, for a gateway that serves several:
+
+```jsonc
+{
+  "providers": {
+    "work": {
+      "base_url": "https://llm.example.com/v1",
+      "api_by_model": { "claude-*": "messages" },
+      "base_url_by_api": { "messages": "https://llm.example.com/anthropic/v1" },
+      "api_key_env": "WORK_LLM_KEY"
+    }
+  }
+}
+```
+
+`*` stands for any run of characters, `/` included. When several patterns match, the
+one with the most characters that are not `*` wins, and two that tie are an error that
+names both. A model that no pattern matches uses `api`.
+
+Servo asks for the provider's model list once, over `api`. A `base_url_by_api` entry
+for an API that no model is asked over is an error.
 
 ### The Messages API
 

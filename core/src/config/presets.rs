@@ -1,0 +1,385 @@
+//! What Servo knows about the providers it ships support for: the API each is best
+//! asked over, its address, where its key usually is, and how it caches prompts.
+//!
+//! An entry takes these from the preset it names, or, when it says neither `preset`
+//! nor `api`, from the provider whose address it holds. Whatever the entry says itself
+//! wins.
+
+use super::{
+    CacheMode, DEFAULT_API, GENERATE_CONTENT_API, INTERACTIONS_API, MESSAGES_API, RESPONSES_API,
+};
+
+/// One provider Servo ships support for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Preset {
+    /// What `preset` in a config names, and what the entry is called by default.
+    pub name: &'static str,
+    /// What the provider calls itself.
+    pub title: &'static str,
+    /// The API a model is asked over when nothing says otherwise.
+    pub api: &'static str,
+    /// Whether that depends on who made the model, as it does behind a gateway.
+    pub by_maker: bool,
+    /// Where requests go.
+    pub base_url: &'static str,
+    /// Where they go instead, by API.
+    pub base_url_by_api: &'static [(&'static str, &'static str)],
+    /// The environment variables its key is usually in. A server on this machine has
+    /// none, and needs no key.
+    pub key_env: &'static [&'static str],
+    /// The provider's id in the models.dev catalog, when it is listed there.
+    pub catalog: Option<&'static str>,
+    /// Whether `chat_completions` there takes a key that names the conversation a
+    /// prompt cache belongs to.
+    pub(crate) chat_cache_key: bool,
+}
+
+/// A hosted provider with one API and one address.
+const fn hosted(
+    name: &'static str,
+    title: &'static str,
+    api: &'static str,
+    base_url: &'static str,
+    key_env: &'static [&'static str],
+) -> Preset {
+    Preset {
+        name,
+        title,
+        api,
+        by_maker: false,
+        base_url,
+        base_url_by_api: &[],
+        key_env,
+        catalog: Some(name),
+        chat_cache_key: false,
+    }
+}
+
+/// A server on this machine.
+const fn local(name: &'static str, title: &'static str, base_url: &'static str) -> Preset {
+    Preset {
+        catalog: None,
+        ..hosted(name, title, DEFAULT_API, base_url, &[])
+    }
+}
+
+/// Every preset, in the order they are offered.
+pub static PRESETS: &[Preset] = &[
+    hosted(
+        "anthropic",
+        "Anthropic",
+        MESSAGES_API,
+        "https://api.anthropic.com/v1",
+        &["ANTHROPIC_API_KEY"],
+    ),
+    hosted(
+        "openai",
+        "OpenAI",
+        RESPONSES_API,
+        "https://api.openai.com/v1",
+        &["OPENAI_API_KEY"],
+    ),
+    hosted(
+        "google",
+        "Google",
+        INTERACTIONS_API,
+        "https://generativelanguage.googleapis.com/v1",
+        &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    ),
+    hosted(
+        "xai",
+        "xAI",
+        RESPONSES_API,
+        "https://api.x.ai/v1",
+        &["XAI_API_KEY"],
+    ),
+    hosted(
+        "deepseek",
+        "DeepSeek",
+        DEFAULT_API,
+        "https://api.deepseek.com",
+        &["DEEPSEEK_API_KEY"],
+    ),
+    Preset {
+        chat_cache_key: true,
+        ..hosted(
+            "mistral",
+            "Mistral",
+            DEFAULT_API,
+            "https://api.mistral.ai/v1",
+            &["MISTRAL_API_KEY"],
+        )
+    },
+    Preset {
+        catalog: Some("moonshotai"),
+        ..hosted(
+            "moonshot",
+            "Moonshot AI",
+            DEFAULT_API,
+            "https://api.moonshot.ai/v1",
+            &["MOONSHOT_API_KEY"],
+        )
+    },
+    hosted(
+        "zai",
+        "Z.ai",
+        DEFAULT_API,
+        "https://api.z.ai/api/paas/v4",
+        &["ZHIPU_API_KEY"],
+    ),
+    Preset {
+        catalog: Some("zai-coding-plan"),
+        ..hosted(
+            "zai-coding",
+            "Z.ai Coding Plan",
+            DEFAULT_API,
+            "https://api.z.ai/api/coding/paas/v4",
+            &["ZHIPU_API_KEY"],
+        )
+    },
+    hosted(
+        "minimax",
+        "MiniMax",
+        MESSAGES_API,
+        "https://api.minimax.io/anthropic/v1",
+        &["MINIMAX_API_KEY"],
+    ),
+    hosted(
+        "groq",
+        "Groq",
+        DEFAULT_API,
+        "https://api.groq.com/openai/v1",
+        &["GROQ_API_KEY"],
+    ),
+    Preset {
+        chat_cache_key: true,
+        ..hosted(
+            "cerebras",
+            "Cerebras",
+            DEFAULT_API,
+            "https://api.cerebras.ai/v1",
+            &["CEREBRAS_API_KEY"],
+        )
+    },
+    Preset {
+        by_maker: true,
+        ..hosted(
+            "openrouter",
+            "OpenRouter",
+            DEFAULT_API,
+            "https://openrouter.ai/api/v1",
+            &["OPENROUTER_API_KEY"],
+        )
+    },
+    Preset {
+        by_maker: true,
+        ..hosted(
+            "vercel",
+            "Vercel AI Gateway",
+            DEFAULT_API,
+            "https://ai-gateway.vercel.sh/v1",
+            &["AI_GATEWAY_API_KEY"],
+        )
+    },
+    Preset {
+        by_maker: true,
+        base_url_by_api: &[
+            (MESSAGES_API, "https://opencode.ai/inference/anthropic/v1"),
+            (
+                GENERATE_CONTENT_API,
+                "https://opencode.ai/inference/google/v1beta",
+            ),
+        ],
+        ..hosted(
+            "opencode",
+            "OpenCode",
+            DEFAULT_API,
+            "https://opencode.ai/inference/openai/v1",
+            &["OPENCODE_API_KEY"],
+        )
+    },
+    local("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
+    local("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
+    local("llamacpp", "llama.cpp", "http://127.0.0.1:8080/v1"),
+];
+
+impl Preset {
+    /// The preset a config calls `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<&'static Self> {
+        PRESETS.iter().find(|preset| preset.name == name)
+    }
+
+    /// The provider served at `base_url`, which has to be its whole address: another
+    /// path on the same host can speak another API.
+    #[must_use]
+    pub fn at(base_url: &str) -> Option<&'static Self> {
+        let wanted = address(base_url)?;
+        PRESETS.iter().find(|preset| {
+            std::iter::once(preset.base_url)
+                .chain(preset.base_url_by_api.iter().map(|(_, url)| *url))
+                .any(|url| address(url).as_ref() == Some(&wanted))
+        })
+    }
+
+    /// Whether it is a server on this machine, which needs no key.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.key_env.is_empty()
+    }
+
+    /// Every API it asks a model over when nothing else says.
+    pub(crate) fn apis(&self) -> Vec<&'static str> {
+        let mut apis = vec![self.api];
+        if self.by_maker {
+            apis.extend([MESSAGES_API, RESPONSES_API]);
+        }
+        apis.extend(self.base_url_by_api.iter().map(|(api, _)| *api));
+        apis
+    }
+
+    /// The names `preset` takes, for a message.
+    pub(crate) fn names() -> String {
+        let names: Vec<_> = PRESETS.iter().map(|preset| preset.name).collect();
+        names.join(", ")
+    }
+
+    /// The API `model` is asked over when neither the config nor the catalog says.
+    pub(crate) fn api_for(&self, model: &str) -> &'static str {
+        if self.by_maker {
+            maker_api(model)
+        } else {
+            self.api
+        }
+    }
+
+    /// How the prompt cache of `model` is fed over `api`.
+    pub(crate) fn cache_mode(&self, api: &str, model: &str) -> CacheMode {
+        // Behind a gateway, Alibaba's models cache only what a request marks.
+        let marked = self.by_maker && api == DEFAULT_API && is_qwen(model);
+        if marked {
+            CacheMode::Markers
+        } else {
+            crate::provider::default_cache_mode(api)
+        }
+    }
+}
+
+/// A URL as far as it decides where a request goes, or `None` for one that carries
+/// something no preset has, such as a login or a query.
+fn address(url: &str) -> Option<(String, String, Option<u16>, String)> {
+    let url = reqwest::Url::parse(url.trim()).ok()?;
+    let plain = url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    let host = match url.host_str()? {
+        "localhost" => "127.0.0.1",
+        host => host,
+    };
+    plain.then(|| {
+        (
+            url.scheme().to_owned(),
+            host.to_owned(),
+            url.port_or_known_default(),
+            url.path().trim_end_matches('/').to_owned(),
+        )
+    })
+}
+
+/// A gateway's model id as its maker, when it names one, and the model's own name.
+fn maker_and_name(model: &str) -> (Option<String>, String) {
+    // OpenRouter writes an alias as `~maker/model`.
+    let model = model.trim_start_matches('~').to_ascii_lowercase();
+    match model.rsplit_once('/') {
+        Some((maker, name)) => (Some(maker.to_owned()), name.to_owned()),
+        None => (None, model),
+    }
+}
+
+/// The API of whoever made `model`, so that it keeps its own thinking and caching.
+fn maker_api(model: &str) -> &'static str {
+    let (maker, name) = maker_and_name(model);
+    let by = |makers: &[&str]| {
+        maker
+            .as_deref()
+            .is_some_and(|maker| makers.contains(&maker))
+    };
+    if name.starts_with("gpt-oss") {
+        // Its weights are open, so whoever serves it is not OpenAI.
+        DEFAULT_API
+    } else if by(&["anthropic"]) || name.starts_with("claude-") {
+        MESSAGES_API
+    } else if by(&["openai", "x-ai", "xai"])
+        || name.starts_with("gpt-")
+        || name.starts_with("grok-")
+    {
+        RESPONSES_API
+    } else {
+        DEFAULT_API
+    }
+}
+
+fn is_qwen(model: &str) -> bool {
+    let (maker, name) = maker_and_name(model);
+    maker
+        .as_deref()
+        .is_some_and(|maker| matches!(maker, "qwen" | "alibaba"))
+        || name.starts_with("qwen")
+}
+
+/// The API of the most specific of `globs` that matches `model`: the one with the most
+/// characters that are not `*`.
+///
+/// # Errors
+///
+/// Two that tie, which name no winner.
+pub(crate) fn by_glob<'a>(
+    globs: &'a std::collections::BTreeMap<String, String>,
+    model: &str,
+) -> Result<Option<&'a str>, (&'a str, &'a str)> {
+    let mut best: Option<(usize, &str, &str)> = None;
+    let mut tied = None;
+    for (glob, api) in globs {
+        if !matches(glob, model) {
+            continue;
+        }
+        let specific = glob.chars().filter(|character| *character != '*').count();
+        match best {
+            Some((most, _, _)) if most > specific => {}
+            Some((most, other, _)) if most == specific => tied = Some((other, glob.as_str())),
+            _ => {
+                best = Some((specific, glob, api));
+                tied = None;
+            }
+        }
+    }
+    match tied {
+        Some(tied) => Err(tied),
+        None => Ok(best.map(|(_, _, api)| api)),
+    }
+}
+
+/// Whether `glob`, where `*` is any run of characters and `/` is one like any other,
+/// matches all of `text`.
+fn matches(glob: &str, text: &str) -> bool {
+    let mut parts = glob.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        let Some(at) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
+}
+
+#[cfg(test)]
+mod tests;

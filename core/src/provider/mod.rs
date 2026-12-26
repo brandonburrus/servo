@@ -3,6 +3,7 @@
 //! Generate Content and Interactions APIs.
 
 mod chat_completions;
+mod check;
 mod generate_content;
 #[cfg(test)]
 mod golden;
@@ -15,7 +16,6 @@ mod responses;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
@@ -32,6 +32,7 @@ use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
+pub use check::{KeyVerdict, ProviderCheck, check_provider, keep_listing, running_locally};
 pub use list::model_list_is_public;
 pub use probe::{Probe, ProbeAnswer, ProbeOutcome, ProbeReport, ProbeSubject};
 
@@ -67,6 +68,12 @@ pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
     } else {
         CacheMode::Prefix
     }
+}
+
+/// Whether a request over `api` can mark what the endpoint should cache. A plugin's API
+/// is taken at the config's word.
+pub(crate) fn takes_cache_markers(api: &str) -> bool {
+    !matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
 }
 
 /// Whether `api` refuses a request that states no output limit.
@@ -170,6 +177,22 @@ fn same_origin_redirects() -> reqwest::redirect::Policy {
             attempt.follow()
         }
     })
+}
+
+/// The header that carries `key`, or none for a server that needs no key.
+pub(crate) fn bearer(key: &str) -> Result<reqwest::header::HeaderMap> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if !key.is_empty() {
+        let mut value =
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+                Error::Invalid(
+                    "the provider's key has a character that is not valid in a header".to_owned(),
+                )
+            })?;
+        value.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+    }
+    Ok(headers)
 }
 
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
@@ -497,6 +520,7 @@ pub fn resolve_key(
     store: Option<&dyn SecretStore>,
 ) -> Result<SecretValue> {
     match &endpoint.key {
+        KeySource::Unneeded => Ok(SecretValue::new("")),
         KeySource::Env(name) => env
             .get(name)
             .filter(|value| !value.is_empty())
@@ -612,6 +636,19 @@ fn refuse_forced_call(
     messages::refuse_forced_call(model, &reasoning.request, &endpoint.extra_body)
 }
 
+/// Refuse what `api` does not take of `params`, which it would answer with an error on
+/// every request.
+fn refuse_untaken(api: &str, params: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    match api {
+        crate::config::DEFAULT_API => chat_completions::refuse_discarded_answers(params),
+        MESSAGES_API => messages::refuse_removed_params(params),
+        RESPONSES_API => responses::refuse_unsupported(params),
+        GENERATE_CONTENT_API => generate_content::refuse_stored_or_discarded(params),
+        INTERACTIONS_API => interactions::refuse_params(params),
+        _ => Ok(()),
+    }
+}
+
 impl ConfiguredProviders {
     /// Providers resolved against `config`, with `env` the environment a key and
     /// an endpoint may come from, and the secret store a keychain-backed key is
@@ -712,22 +749,35 @@ impl ConfiguredProviders {
         model: &crate::config::ResolvedModel,
         endpoint: &Endpoint,
     ) -> Result<Arc<dyn ProviderFactory>> {
-        if endpoint.api == crate::config::DEFAULT_API {
-            chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
-        }
-        if endpoint.api == MESSAGES_API {
-            messages::refuse_removed_params(&endpoint.extra_body)?;
-        }
-        if endpoint.api == RESPONSES_API {
-            responses::refuse_unsupported(&endpoint.extra_body)?;
-        }
-        if endpoint.api == GENERATE_CONTENT_API {
-            generate_content::refuse_stored_or_discarded(&endpoint.extra_body)?;
-        }
-        if endpoint.api == INTERACTIONS_API {
-            interactions::refuse_params(&endpoint.extra_body)?;
-        }
+        let request = self
+            .config
+            .reasoning_profile_at(model, Some(endpoint))
+            .request;
+        refuse_untaken(&endpoint.api, &endpoint.extra_body)
+            .and_then(|()| refuse_untaken(&endpoint.api, &request))
+            .map_err(|error| self.name_the_way_back(error, model, endpoint))?;
         self.registered(&model.provider, &endpoint.api)
+    }
+
+    /// `error`, a setting `endpoint`'s API does not take, with the API that may take it
+    /// when nobody chose the one in use.
+    fn name_the_way_back(
+        &self,
+        error: Error,
+        model: &crate::config::ResolvedModel,
+        endpoint: &Endpoint,
+    ) -> Error {
+        let entry = self.config.provider(&model.provider);
+        let unchosen = entry
+            .unchosen(&model.provider)
+            .filter(|_| endpoint.api != crate::config::DEFAULT_API);
+        match (error, unchosen) {
+            (Error::Invalid(message), Some(provider)) => Error::Invalid(format!(
+                "{message}; or set providers.{provider}.api to \"{}\", which takes more settings",
+                crate::config::DEFAULT_API,
+            )),
+            (error, _) => error,
+        }
     }
 
     fn registered(&self, provider: &str, api: &str) -> Result<Arc<dyn ProviderFactory>> {
@@ -775,15 +825,7 @@ impl ConfiguredProviders {
             .map_err(|error| Error::Invalid(error.to_string()))?;
         let factory = self.registered(provider, &endpoint.api)?;
         let keyed = self.keyed_endpoint(&endpoint).await?;
-        let secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&keyed);
-        let models = factory
-            .list_models(&keyed, list::format_of(&endpoint.base_url))
-            .await
-            // The built-in APIs have named the address and cut the endpoint's own
-            // links already, and doing that again would cut the address too.
-            .map_err(|error| http::clean_error(error, |text| secrets.scrub(text)))?
-            .map(|models| list::kept(models, &secrets));
-        let listing = ModelListing::new(models, SystemTime::now());
+        let listing = check::ask_for_models(factory.as_ref(), &keyed).await?;
         let (listings, kept) = (self.config.listings.clone(), listing.clone());
         tokio::task::spawn_blocking(move || listings.save(&endpoint, &kept))
             .await

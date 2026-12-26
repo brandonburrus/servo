@@ -88,8 +88,8 @@ pub use config::{
     MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
     ModelCapabilities, ModelCatalog, ModelFacts, ModelListing, ModelListings, ModelProfile,
     ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
-    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate,
-    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    PARTS_CAPABILITIES_HINT, PRESETS, Part, PermissionsConfig, Preset, ProjectConfigPolicy,
+    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
     RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
     SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
@@ -100,11 +100,12 @@ pub use config::{
     set_plugin_disabled,
 };
 pub use config::{
-    KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, Override as ConfigOverride,
-    ResolvedSetting, UserConfig, applies as config_applies, changed_keys as changed_config_keys,
+    KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
+    Override as ConfigOverride, ResolvedSetting, UserConfig, add_provider,
+    applies as config_applies, changed_keys as changed_config_keys, check_provider_name,
     check_user_settings, config_json_schema, key_text as config_key_text,
     locate_key as locate_config_key, parse_key as parse_config_key,
-    parse_value as parse_config_value, read_user_config, replace_user_config_if,
+    parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, set_user_key_if as set_user_config_key_if,
     unset_user_key_if as unset_user_config_key_if,
 };
@@ -136,8 +137,9 @@ pub use prompt::{
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
-    InteractionsFactory, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome, ProbeReport,
-    ProbeSubject, ResponsesFactory, create_provider, model_list_is_public, resolve_key,
+    InteractionsFactory, KeyVerdict, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome,
+    ProbeReport, ProbeSubject, ProviderCheck, ResponsesFactory, check_provider, create_provider,
+    keep_listing, model_list_is_public, resolve_key, running_locally,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

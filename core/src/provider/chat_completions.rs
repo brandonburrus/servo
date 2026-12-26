@@ -308,7 +308,7 @@ impl Provider for ChatCompletions {
             .client
             .post(&url)
             .headers(self.headers.clone())
-            .header("authorization", format!("Bearer {}", self.api_key));
+            .headers(super::bearer(&self.api_key)?);
         http::send::<Reply>(request, &url, wire, cancel, &self.secrets, self.timeouts).await
     }
 }

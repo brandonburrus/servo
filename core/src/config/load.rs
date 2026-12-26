@@ -202,6 +202,7 @@ pub(super) fn price_table(
 ) -> PriceTable {
     let mut table = PriceTable::new().with_catalog(catalog);
     for (name, provider) in providers {
+        table = table.with_catalog_name(name, provider.catalog_name(name));
         if let Some(pricing) = &provider.pricing {
             table = table.with_provider(name, pricing.clone());
         }

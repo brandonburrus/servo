@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::Value;
-use servo_agent_sdk::EndpointSecrets;
 
 use super::extract::{self, Settings};
 use super::facts;
@@ -151,7 +150,7 @@ impl LoadedConfig {
         let settings = &self.settings;
         let (merged, origins) = (&self.layers.value, &self.layers.origins);
         // Resolving an endpoint folds the environment into its provider.
-        let mut providers = settings.providers.clone();
+        let mut providers = self.providers();
 
         let env_provides = env_provides(&sources.env);
 
@@ -220,7 +219,7 @@ impl LoadedConfig {
         checked.insert(default.provider.clone());
         let overridden = overridden_keys(origins);
         let endpoint = extract::endpoint_for(
-            &default.provider,
+            (&default.provider, Some(&default.id)),
             &mut providers,
             &sources.env,
             true,
@@ -237,7 +236,7 @@ impl LoadedConfig {
             if explicit && checked.insert(role.provider.clone()) {
                 let origin = origins.get(&vec!["model".to_owned(), role_name.to_owned()]);
                 extract::endpoint_for(
-                    &role.provider,
+                    (&role.provider, Some(&role.id)),
                     &mut providers,
                     &sources.env,
                     false,
@@ -253,23 +252,19 @@ impl LoadedConfig {
         extract::check_request_against_facts(
             &providers,
             |provider, model| {
-                let endpoint = if provider == default.provider {
-                    Some(endpoint.clone())
-                } else {
-                    let mut providers = providers.clone();
-                    extract::endpoint_for(
-                        provider,
-                        &mut providers,
-                        &sources.env,
-                        false,
-                        &overridden,
-                    )
-                    .ok()
-                };
+                let session_provider = provider == default.provider;
+                let endpoint = extract::endpoint_for(
+                    (provider, Some(model)),
+                    &mut providers.clone(),
+                    &sources.env,
+                    session_provider,
+                    &overridden,
+                )
+                .ok();
                 facts::known(
                     self.catalog(),
                     &listings,
-                    provider,
+                    (provider, &providers[provider]),
                     endpoint.as_ref(),
                     model,
                 )
@@ -305,6 +300,17 @@ impl LoadedConfig {
         })
     }
 
+    /// The configured providers, with what the catalog knows of a gateway's models.
+    fn providers(&self) -> std::collections::BTreeMap<String, super::ProviderConfig> {
+        let configured = self.settings.providers.iter();
+        configured
+            .map(|(name, provider)| {
+                let provider = provider.clone().with_cataloged_apis(self.catalog());
+                (name.clone(), provider)
+            })
+            .collect()
+    }
+
     /// Everything that needs no model or credential.
     ///
     /// `servo session inspect --system-prompt` has to answer on a machine that has not been
@@ -325,14 +331,8 @@ impl LoadedConfig {
             for value in provider.headers.values() {
                 push(&mut sensitive_values, value);
             }
-            let secrets = EndpointSecrets::derive(
-                provider.base_url.as_deref(),
-                None,
-                provider.headers.values().map(String::as_str),
-                &provider.extra_body,
-            );
-            for value in secrets.values() {
-                push(&mut sensitive_values, value);
+            for value in provider.secrets() {
+                push(&mut sensitive_values, &value);
             }
             if let Some(name) = &provider.api_key_env
                 && let Some(value) = env.get(name)
@@ -361,7 +361,7 @@ impl LoadedConfig {
             .is_some_and(|value| !value.is_empty());
         let pricing = price_table(&settings.providers, self.catalog().price_catalog());
         let runtime = RuntimeSelection {
-            providers: settings.providers.clone(),
+            providers: self.providers(),
             default_provider: default_model.as_ref().map(|model| model.provider.clone()),
             role_providers: role_models
                 .iter()

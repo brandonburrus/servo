@@ -415,7 +415,7 @@ fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
 
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
-    assert_eq!(replayed.encoder_version, 7);
+    assert_eq!(replayed.encoder_version, 8);
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
 }

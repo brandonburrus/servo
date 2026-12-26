@@ -670,6 +670,7 @@ impl Prepared {
     pub(crate) fn hint_context(&self) -> hint::Context {
         let provider = self.config.model.provider.clone();
         let key = match &self.config.endpoint.key {
+            KeySource::Unneeded => hint::KeyHint::Unneeded,
             KeySource::Env(name) => hint::KeyHint::Env(name.clone()),
             KeySource::Secret(name) => {
                 let default = self

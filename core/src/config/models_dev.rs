@@ -44,8 +44,8 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// Which facts a cache holds. One written with a lower number lacks some, and is
 /// stale until a refresh writes them: 2 added the effort levels and the image and
-/// PDF inputs.
-const FACTS_VERSION: u64 = 2;
+/// PDF inputs, and 3 the release date and the API a gateway serves the model over.
+const FACTS_VERSION: u64 = 3;
 
 /// The cache's file name under the servo home.
 const CACHE_FILE: &str = "models-dev.json";
@@ -85,6 +85,13 @@ pub struct ModelFacts {
     /// The most tokens the model can write in one reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    /// When the model came out, as `2026-12-01` or `2026-12`, which sorts by date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<String>,
+    /// The API this provider serves the model over, when that is recorded for the model
+    /// itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
 }
 
 impl ModelFacts {
@@ -116,6 +123,12 @@ impl ModelFacts {
             pdf_input: takes("pdf"),
             audio_input: takes("audio"),
             max_output_tokens: None,
+            released: model
+                .get("release_date")
+                .and_then(Value::as_str)
+                .filter(|date| is_date(date))
+                .map(str::to_owned),
+            api: model.get("provider").and_then(api_from).map(str::to_owned),
         }
     }
 
@@ -141,7 +154,50 @@ impl ModelFacts {
             pdf_input: same(listings, |facts| facts.pdf_input),
             audio_input: same(listings, |facts| facts.audio_input),
             max_output_tokens: same(listings, |facts| facts.max_output_tokens),
+            released: same(listings, |facts| facts.released.clone()),
+            // What one provider serves a model over says nothing about another.
+            api: None,
         }
+    }
+}
+
+/// Whether `date` is a year and a month, and maybe a day, in digits.
+fn is_date(date: &str) -> bool {
+    let shape: String = date
+        .chars()
+        .map(|character| {
+            if character.is_ascii_digit() {
+                '0'
+            } else {
+                character
+            }
+        })
+        .collect();
+    matches!(shape.as_str(), "0000-00-00" | "0000-00")
+}
+
+/// The API of a model's own `provider` record, which names the package that speaks it
+/// and, where that speaks two, which one.
+fn api_from(provider: &Value) -> Option<&'static str> {
+    let text = |key: &str| provider.get(key).and_then(Value::as_str);
+    let responses = match text("shape") {
+        Some("responses") => Some(true),
+        Some("completions") => Some(false),
+        _ => None,
+    };
+    let chat = |by_default: bool| {
+        Some(if responses.unwrap_or(by_default) {
+            super::RESPONSES_API
+        } else {
+            super::DEFAULT_API
+        })
+    };
+    match text("npm")? {
+        "@ai-sdk/anthropic" => Some(super::MESSAGES_API),
+        "@ai-sdk/google" => Some(super::GENERATE_CONTENT_API),
+        "@ai-sdk/openai" | "@ai-sdk/xai" => chat(true),
+        "@ai-sdk/openai-compatible" => chat(false),
+        _ => None,
     }
 }
 
@@ -389,6 +445,28 @@ impl ModelCatalog {
         ModelFacts::agreed(&listings)
     }
 
+    /// The API of each model the provider the catalog calls `provider` records one for.
+    pub(crate) fn apis(&self, provider: &str) -> BTreeMap<String, String> {
+        let models = self
+            .facts
+            .get(provider)
+            .into_iter()
+            .flat_map(|own| own.iter());
+        models
+            .filter_map(|(id, facts)| Some((id.clone(), facts.api.clone()?)))
+            .collect()
+    }
+
+    /// Every model the provider the catalog calls `provider` serves, with its facts.
+    pub fn models(&self, provider: &str) -> impl Iterator<Item = (&str, &ModelFacts)> {
+        let models = self
+            .facts
+            .get(provider)
+            .into_iter()
+            .flat_map(|own| own.iter());
+        models.map(|(id, facts)| (id.as_str(), facts))
+    }
+
     /// Whether it lists no model, as before the first refresh.
     pub(crate) fn is_empty(&self) -> bool {
         self.facts.is_empty()
@@ -536,7 +614,7 @@ impl<'de> Deserialize<'de> for RawModel {
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "interleaved" | "tool_call" | "structured_output" | "modalities"
-                        | "reasoning_options" => {
+                        | "reasoning_options" | "release_date" | "provider" => {
                             model.facts.insert(key, map.next_value::<Value>()?);
                         }
                         "limit" => {

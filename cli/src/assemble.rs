@@ -837,7 +837,7 @@ impl Installed {
             .chain(roles)
             .find_map(|(provider, endpoint)| match endpoint.key {
                 KeySource::Secret(secret) => Some(StoredKey { provider, secret }),
-                KeySource::Env(_) => None,
+                KeySource::Env(_) | KeySource::Unneeded => None,
             })
     }
 
@@ -1409,12 +1409,17 @@ pub(crate) fn ignored_effort_warnings(
             let everywhere = extra
                 .contains_key("reasoning_effort")
                 .then_some("reasoning_effort");
-            let nested = effort_setting(&provider.api).filter(|setting| {
+            let set = |setting: &&str| {
                 let mut keys = setting.split('.');
                 let outer = keys.next().and_then(|key| extra.get(key));
                 keys.fold(outer, |value, key| value?.get(key))
                     .is_some_and(|effort| !effort.is_null())
-            });
+            };
+            let nested = provider
+                .possible_apis()
+                .into_iter()
+                .filter_map(effort_setting)
+                .filter(set);
             everywhere
                 .into_iter()
                 .chain(nested)

@@ -1399,3 +1399,57 @@ fn what_the_endpoint_lists_reaches_the_model_and_the_checks_of_its_config() {
         "the diagnosis refuses what a load does"
     );
 }
+
+/// A config whose one provider is `entry`, called `p`, on `model`.
+fn on_a_preset(entry: &str, model: &str) -> ConfiguredProviders {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    let text = format!(r#"{{"model": {{"default": "p/{model}"}}, "providers": {{"p": {entry}}}}}"#);
+    std::fs::write(&path, text).expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("K", "k");
+    let config = load(&sources, None).expect("loads");
+    ConfiguredProviders::new(config, sources.env, None).with_factories([
+        Arc::new(super::ChatCompletionsFactory) as Arc<dyn ProviderFactory>,
+        Arc::new(super::ResponsesFactory),
+    ])
+}
+
+#[test]
+fn a_setting_the_preferred_api_lacks_names_the_api_that_takes_it() {
+    let url = r#""base_url": "https://api.openai.com/v1", "api_key_env": "K""#;
+    let seeded = r#""models": {"gpt-6.2-sol": {"request": {"seed": 7}}}"#;
+    for setting in [r#""extra_body": {"seed": 7}"#, seeded] {
+        let refused = |entry: String| {
+            on_a_preset(&entry, "gpt-6.2-sol")
+                .lazy_primary()
+                .err()
+                .map(|error| error.to_string())
+        };
+        let error = refused(format!("{{{url}, {setting}}}")).expect("responses has no seed");
+        assert!(error.contains("seed"), "{error}");
+        assert!(
+            error.contains(r#"set providers.p.api to "chat_completions""#),
+            "{error}"
+        );
+        let stated = refused(format!(r#"{{{url}, "api": "responses", {setting}}}"#));
+        assert!(!stated.expect("still refused").contains("chat_completions"));
+        let back = refused(format!(
+            r#"{{{url}, "api": "chat_completions", {setting}}}"#
+        ));
+        assert_eq!(back, None);
+    }
+}
+
+#[test]
+fn a_server_that_needs_no_key_is_sent_none() {
+    let providers = on_a_preset(r#"{"preset": "ollama"}"#, "qwen3.8:32b");
+    let key = super::resolve_key(&providers.config.endpoint, &BTreeMap::new(), None);
+    assert_eq!(key.expect("nothing to read").expose_secret(), "");
+    assert!(super::bearer("").expect("no header").is_empty());
+    let sent = super::bearer("sk-1").expect("a header");
+    assert_eq!(sent["authorization"], "Bearer sk-1");
+    let error = super::bearer("sk\n1").expect_err("not a header value");
+    assert!(!error.to_string().contains("sk"), "{error}");
+}

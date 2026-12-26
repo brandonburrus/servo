@@ -610,6 +610,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
 fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
     let mut openai = json!({
         "base_url": "https://api.openai.com/v1",
+        "api": "chat_completions",
         "api_key_env": "K",
         "models": {"gpt-5": model}
     });
@@ -661,6 +662,7 @@ fn a_model_the_config_does_not_name_inherits_the_endpoints_mode() {
         "model": {"default": "openai/gpt-6"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "caching": {"mode": "none"},
             "models": {"gpt-5": {"caching": {"mode": "markers"}}}
@@ -2036,7 +2038,7 @@ fn a_minimal_config_loads_with_every_default() {
     let config = load(&sources, None).expect("loads");
     assert_eq!(config.model.provider, "openai");
     assert_eq!(config.model.id, "gpt-5");
-    assert_eq!(config.endpoint.api, DEFAULT_API);
+    assert_eq!(config.endpoint.api, "responses");
     assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
     assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
     assert_eq!(config.sandbox.mode, default_sandbox_mode());

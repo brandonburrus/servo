@@ -101,7 +101,7 @@ static PARSED: Mutex<BTreeMap<PathBuf, (FileStamp, Arc<ModelListing>)>> =
 
 impl ModelListings {
     /// The lists kept under the servo home `env` names. With no home there are none.
-    pub(super) fn under_home(env: &BTreeMap<String, String>) -> Self {
+    pub(crate) fn under_home(env: &BTreeMap<String, String>) -> Self {
         Self {
             dir: files::servo_home(env).map(|home| home.join("cache").join("models")),
         }
@@ -186,8 +186,9 @@ impl ModelListings {
 /// from, with every credential a URL can hold taken out first.
 fn name(endpoint: &Endpoint) -> String {
     let (kind, key) = match &endpoint.key {
-        KeySource::Env(name) => ("env", name),
-        KeySource::Secret(name) => ("secret", name),
+        KeySource::Env(name) => ("env", name.as_str()),
+        KeySource::Secret(name) => ("secret", name.as_str()),
+        KeySource::Unneeded => ("none", ""),
     };
     let base_url = redacted_url(&endpoint.base_url);
     let identity = [

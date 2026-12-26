@@ -131,7 +131,7 @@ impl Provider for Responses {
             .client
             .post(&url)
             .headers(self.headers.clone())
-            .bearer_auth(&self.api_key);
+            .headers(super::bearer(&self.api_key)?);
         let timeouts = Timeouts::default();
         http::send::<decode::Decoder>(request, &url, wire, cancel, &self.secrets, timeouts).await
     }
