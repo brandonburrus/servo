@@ -1,6 +1,6 @@
 ---
 title: Managing Sessions
-description: "Go back to a conversation, switch between several, and fork, rename, move, export, archive, or inspect them."
+description: "Go back to a conversation, switch between several, and fork, rename, move, export, archive, delete, or inspect them."
 order: 10
 ---
 
@@ -281,6 +281,18 @@ To see what you archived:
 servo session ls --all --archived
 ```
 
+## Delete a session
+
+To remove a session for good, with its agents and its prompts in the history:
+
+```sh
+servo session rm <id>
+```
+
+Servo shows what goes and what stays before it asks. A worktree or a branch with work in it stays and
+is named. Nothing brings the session back, so [archive](#archive-a-session) it if you are not sure.
+Inside Servo, press `Ctrl+K` on a session in the `/sessions` list and choose `Delete`.
+
 ## Fork a session
 
 A fork is a new session that copies another up to a finished turn. Use it to try
@@ -392,6 +404,7 @@ and output field.
   are in. The session you leave goes on running.
 - `servo session export <id>` writes a session as Markdown, and `servo session archive <id>` hides one
   from the lists.
+- `servo session rm <id>` deletes a session for good, and leaves worktrees with work in them.
 - `/model` and `/effort` change the model for the conversation that follows.
 - `servo storage` shows what sessions take on disk, and `servo session keep <id>`
   protects one from the cleanup.

@@ -493,7 +493,7 @@ plain letter can be a key there, as in the list of agents.
 | `Up` / `Down` or `k` / `j` | Move between sessions, wrapping at the ends. |
 | `Enter` | Go to the session. |
 | `Right` | [Preview](/reference/slash-commands/sessions/#preview-a-session) the session. In a search, this works at the end of the text. |
-| `/` | Search by title and folder. |
+| `/` | Search titles and what was said. |
 | `Tab` | List the saved sessions of every project, or only of this one. |
 | `Ctrl+X` | Stop the session. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it running. |
 | `Ctrl+K` | List the other things you can do with the session, in a [picker](#picker). |
@@ -865,6 +865,10 @@ The list `/sessions` opens.
 | `search` | `/` | | Search by title and folder. |
 | `scope` | `tab` | | List the saved sessions of every project, or only of this one. |
 | `stop` | `ctrl+x` | | Ask whether to stop the session. |
+| `keep` | none | | Keep the session's files from every cleanup, or stop that. |
+| `export` | none | | Export the session as Markdown. |
+| `archive` | none | | Archive the session, or bring it back. |
+| `delete` | none | | Ask whether to delete the session for good. |
 | `more` | `ctrl+k` | | List what else can be done with the session. |
 | `close` | `esc`, `ctrl+c` | Fixed | Close the list, or go back to it. |
 
