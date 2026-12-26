@@ -6,6 +6,7 @@
 //! is what the loop waits on for it. It also comes up before there is a session, from
 //! [`crate::opening::choose`].
 
+mod compose;
 mod drafts;
 mod draw;
 #[cfg(test)]
@@ -17,21 +18,25 @@ mod watch;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use servo_agent_sdk::{Ended, Error, PickItem, Result, RunningSession, SessionId, SessionMeta};
 
-use crate::app::{App, notch, plain};
+use crate::app::{App, notch, plain, shorten};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
 use crate::picker::{self, Picker};
 
+use compose::Compose;
+pub(crate) use compose::Starting;
 pub(crate) use drafts::Drafts;
 pub(crate) use draw::draw;
 pub(crate) use preview::{Answer, Foot, Sending};
 use preview::{Did, Look, Preview};
 use rows::{Group, Row};
+use watch::Project;
 pub(crate) use watch::{Told, Watch};
 
 /// What a key asks for one of the sessions.
@@ -48,6 +53,7 @@ pub(crate) enum Ask {
     },
     Seen(SessionId),
     Send(Box<Sending>),
+    Start(Box<Starting>),
     Answer {
         id: SessionId,
         title: String,
@@ -88,6 +94,12 @@ pub(crate) enum Mode {
     Rename,
     /// One session in place of the list, and what is at its foot.
     Preview(Foot),
+    /// The task of a new session.
+    Task,
+    /// The folder of one.
+    Folder,
+    /// A new session that is being started.
+    Starting,
     /// A session is being opened, and whether that can be left.
     Opening { left: bool },
 }
@@ -134,6 +146,8 @@ pub(crate) struct Stored {
     pub(crate) ended: Vec<(SessionId, Ended)>,
     /// How many could not be read.
     pub(crate) unread: usize,
+    /// The folders of the projects they work in, the latest first.
+    pub(crate) projects: Vec<PathBuf>,
 }
 
 pub(crate) struct Saved {
@@ -165,6 +179,10 @@ pub(crate) struct Screen {
     moved: bool,
     /// The session that is shown in place of the list.
     preview: Option<Box<Preview>>,
+    /// The new session that is written in place of the list.
+    compose: Option<Compose>,
+    /// The session that was just started, which gets the cursor once it is listed.
+    started: Option<SessionId>,
     over: Option<Over>,
     notice: Option<Notice>,
     /// How the surface draws and edits, for the preview.
@@ -197,6 +215,8 @@ impl Screen {
             room: Cell::new(1),
             moved: false,
             preview: None,
+            compose: None,
+            started: None,
             over: None,
             notice: None,
             look: Look::of(app),
@@ -212,6 +232,13 @@ impl Screen {
 
     pub(crate) fn mode(&self) -> Mode {
         let any = self.selected().is_some();
+        if let Some(compose) = &self.compose {
+            return match compose.waits {
+                true => Mode::Starting,
+                false if compose.folders.is_some() => Mode::Folder,
+                false => Mode::Task,
+            };
+        }
         if let (None, Some(preview)) = (&self.over, &self.preview) {
             return Mode::Preview(preview.foot());
         }
@@ -232,8 +259,18 @@ impl Screen {
         self.preview.as_deref().map(Preview::app)
     }
 
+    /// The surface whose field has the keyboard, when it is one that is edited as the prompt.
+    pub(crate) fn field(&self) -> Option<&App> {
+        let task = self.compose.as_ref();
+        let task = task.filter(|compose| compose.folders.is_none());
+        task.map(Compose::app).or_else(|| self.preview())
+    }
+
     /// The folder of the session under the cursor, for the status row.
     pub(crate) fn folder(&self) -> String {
+        if let Some(compose) = &self.compose {
+            return shorten(&compose.dir);
+        }
         if let Some(preview) = &self.preview {
             return preview.place.clone();
         }
@@ -271,6 +308,7 @@ impl Screen {
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
         self.notice = None;
         match &mut self.over {
+            None if self.compose.is_some() => self.key_compose(key),
             None if self.preview.is_some() => self.key_preview(keymap, key),
             None => self.key_list(keymap, key),
             // Over a session it is only waited for. At a start, whoever goes back is not
@@ -357,6 +395,7 @@ impl Screen {
             Some(KeyAction::SessionsNext) => self.step(true),
             Some(KeyAction::SessionsOpen) => return self.open(),
             Some(KeyAction::SessionsPreview) if self.search_ends() => self.previews(),
+            Some(KeyAction::SessionsNew) => self.composes(),
             Some(KeyAction::SessionsScope) => return self.act(Act::Scope),
             Some(KeyAction::SessionsStop) => return self.act(Act::Stop),
             Some(KeyAction::SessionsMore) => self.more(keymap),
@@ -409,6 +448,33 @@ impl Screen {
         self.moved = true;
     }
 
+    /// Write a new session in place of the list.
+    fn composes(&mut self) {
+        // Where the terminal was opened, unless a session of another project is on screen.
+        let here = std::env::current_dir().ok();
+        let here = here.filter(|here| Project::of(&self.project).has(&here.to_string_lossy()));
+        let dir = here.unwrap_or_else(|| compose::main_of(&self.project));
+        self.compose = Some(Compose::new(dir, &self.look, self.drafts.clone()));
+    }
+
+    fn key_compose(&mut self, key: &KeyEvent) -> Outcome {
+        let known = self.stored.as_ref().map(|stored| &stored.projects[..]);
+        let Some(compose) = &mut self.compose else {
+            return Outcome::Stay;
+        };
+        let keymap = Arc::clone(&compose.app().keymap);
+        match compose.key(&keymap, key, known.unwrap_or_default()) {
+            compose::Did::Stay => {}
+            compose::Did::Back => self.compose = None,
+            compose::Did::Refuse(why) => self.refuse(&why),
+            compose::Did::Start(starting) => {
+                self.say(format!("Starting in {}", shorten(&starting.dir)));
+                return Outcome::Ask(Ask::Start(Box::new(starting)));
+            }
+        }
+        Outcome::Stay
+    }
+
     fn key_preview(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
         let Some(preview) = &mut self.preview else {
             return Outcome::Stay;
@@ -459,6 +525,7 @@ impl Screen {
     }
 
     fn goes_to(&mut self, row: usize) {
+        self.started = None;
         self.moved = true;
         self.picked = row;
     }
@@ -571,6 +638,9 @@ impl Screen {
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
+        if let Some(compose) = &mut self.compose {
+            return compose.paste(text);
+        }
         if let Some(preview) = self.preview.as_mut().filter(|_| self.over.is_none()) {
             return preview.paste(text);
         }
@@ -589,6 +659,9 @@ impl Screen {
 
     /// Move the cursor, which stops at the ends. Says whether that moved it.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if let Some(compose) = &mut self.compose {
+            return compose.wheel(event);
+        }
         if let Some(preview) = &mut self.preview {
             return self.over.is_none() && preview.wheel(event);
         }
@@ -681,14 +754,20 @@ impl Screen {
         let held = self.selected().map(|row| row.id.clone());
         self.rows = rows::of(self);
         let place = |id: &SessionId| self.rows.iter().position(|row| row.id == *id);
+        let started = self.started.as_ref().and_then(place);
         let kept = held.filter(|_| self.moved).as_ref().and_then(place);
         // The session that is open here is not one to go to.
         let other = || self.rows.iter().position(|row| !self.is_current(&row.id));
-        self.picked = match (kept, self.moved) {
+        let moved = self.moved || started.is_some();
+        self.picked = match (started.or(kept), moved) {
             (Some(row), _) => row,
             (None, true) => self.picked.min(self.rows.len().saturating_sub(1)),
             (None, false) => other().unwrap_or(0),
         };
+        if started.is_some() {
+            self.started = None;
+            self.moved = true;
+        }
         if let Some(preview) = &mut self.preview
             && let Some(row) = self.rows.iter().find(|row| row.id == preview.id)
         {
@@ -697,9 +776,10 @@ impl Screen {
         }
     }
 
-    /// Say what came of what was asked.
-    fn told(&mut self, told: Told) {
+    /// Say what came of what was asked. Answers with a session that is to be opened now.
+    fn told(&mut self, told: Told) -> Option<Chosen> {
         match told {
+            Told::Started(starting, started) => return self.has_started(*starting, started),
             Told::Stopped { title, stopped } => match stopped {
                 Ok(()) => self.say(format!("{title} was stopped")),
                 Err(error) => {
@@ -733,6 +813,43 @@ impl Screen {
                 self.refuse(&format!("It could not be marked as seen: {}", why(&error)));
             }
         }
+        None
+    }
+
+    fn has_started(&mut self, starting: Starting, started: Result<SessionId>) -> Option<Chosen> {
+        // Whoever went back meanwhile is not taken to it, and may write another one.
+        let waits = self.compose.as_ref().is_some_and(|compose| compose.waits);
+        let title = starting.title();
+        let id = match started {
+            Ok(id) => id,
+            Err(error) if waits => {
+                if let Some(compose) = &mut self.compose {
+                    compose.waits = false;
+                }
+                self.refuse(&format!("It did not start: {}", why(&error)));
+                return None;
+            }
+            Err(error) => {
+                match &mut self.compose {
+                    Some(compose) => compose.give_back(starting.draft),
+                    None => self.drafts.give_back_new(starting.draft),
+                }
+                self.refuse(&format!("{title} did not start: {}", why(&error)));
+                return None;
+            }
+        };
+        if waits {
+            self.compose = None;
+            self.ends_search();
+            self.started = Some(id.clone());
+        }
+        if waits && starting.open {
+            self.over = Some(Over::Opening(title.clone()));
+            let dir = None;
+            return Some(Chosen { id, title, dir });
+        }
+        self.say(format!("Started {title}"));
+        None
     }
 }
 

@@ -1515,6 +1515,8 @@ pub(crate) struct App {
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
+    /// Whether what is typed has no list to choose from.
+    pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1667,6 +1669,7 @@ impl App {
             diff: None,
             diff_tint: true,
             sessions: None,
+            unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             ticks: 0,
@@ -3543,7 +3546,7 @@ impl App {
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
         // Nothing is typed in NORMAL, whose keys the list would compete with.
-        if self.input.normal() == Some(true) {
+        if self.unlisted || self.input.normal() == Some(true) {
             return None;
         }
         let menu = Menu::of(
@@ -3886,6 +3889,7 @@ impl App {
             | KeyAction::SessionsOpen
             | KeyAction::SessionsSearch
             | KeyAction::SessionsPreview
+            | KeyAction::SessionsNew
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
             | KeyAction::SessionsMore

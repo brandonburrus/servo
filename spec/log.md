@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
 - The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
   and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
   (part of `S568`).

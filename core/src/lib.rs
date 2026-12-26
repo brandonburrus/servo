@@ -97,11 +97,11 @@ pub use config::{
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
     RequestParam, ResolvedModel, ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection,
     SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
-    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
-    refresh_models_dev, set_plugin_disabled,
+    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart,
+    default_sandbox_mode, diagnose as diagnose_config, edit_plugin_setting, in_repository,
+    list_themes, load, load_permissions_config, load_prompt_config_report, load_sandbox_config,
+    load_session_config, load_theme, load_tui_config, load_with, load_with_report,
+    project_config_files, refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,

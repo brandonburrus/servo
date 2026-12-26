@@ -813,6 +813,8 @@ pub struct TuiConfig {
     /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
     /// reads.
     pub diff_tint: bool,
+    /// What plain `servo` opens. User-only: a repository has no say in where a person starts.
+    pub start: TuiStart,
     /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
     pub notifications: Notifications,
@@ -832,11 +834,22 @@ impl Default for TuiConfig {
             submit_while_running: SubmitWhileRunning::default(),
             editing_mode: EditingMode::default(),
             diff_tint: true,
+            start: TuiStart::default(),
             notifications: Notifications::default(),
             notify_detached: NotifyDetached::default(),
             theme: Theme::default(),
         }
     }
+}
+
+/// `tui.start`: what `servo` with nothing after it opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TuiStart {
+    /// A new session.
+    #[default]
+    New,
+    /// The list of sessions.
+    Sessions,
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal

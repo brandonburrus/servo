@@ -503,15 +503,19 @@ impl Attended<'_> {
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
-                    let (changed, refused) = self.choosing.heard(
+                    let heard = self.choosing.heard(
                         app.sessions.as_mut(),
                         &self.shared.drafts(),
                         news,
                     );
-                    if let Some(refused) = refused {
+                    if let Some(refused) = heard.refused {
                         app.report(refused, "open /sessions to see how it stands");
                     }
-                    self.arrived |= changed;
+                    drop(app);
+                    self.arrived |= heard.changed;
+                    if let Some(chosen) = heard.open {
+                        self.ask_of_a_session(crate::sessions::Ask::Open(chosen));
+                    }
                 }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A

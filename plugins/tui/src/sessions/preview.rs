@@ -54,6 +54,12 @@ impl Look {
         }
     }
 
+    /// Have a surface of its own draw and edit as the terminal does.
+    pub(super) fn dress(&self, app: &mut App) {
+        self.give(app);
+        app.edit_with(self.hands.clone());
+    }
+
     fn give(&self, app: &mut App) {
         app.set_palette(self.palette.clone());
         app.keymap = Arc::clone(&self.keymap);
@@ -440,6 +446,6 @@ impl Drop for Preview {
 
 /// Whether `key` goes back from any part of the screen, which a letter that is typed never
 /// does.
-fn goes_back(keymap: &Keymap, key: &KeyEvent) -> bool {
+pub(super) fn goes_back(keymap: &Keymap, key: &KeyEvent) -> bool {
     !Key::of(key).is_typing() && keymap.sessions(key) == Some(KeyAction::SessionsClose)
 }
