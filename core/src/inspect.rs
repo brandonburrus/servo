@@ -7,46 +7,138 @@
 //! are read from the log on disk, verbatim, because a record re-serialized from what was
 //! parsed is not guaranteed to be the record that was written.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ApprovalId, AssistantBlock, CallId, Event, EventPayload, InspectedMessage, Inspection,
-    InvocationId, MsgId, PermissionId, StoredRecord,
+    ApprovalId, AssistantBlock, CallId, EVENTS_FILE, Event, EventPayload, InspectedAgent,
+    InspectedMessage, Inspection, InvocationId, MsgId, PermissionId, SessionId, StoredRecord,
 };
 
 use crate::events::Fanout;
 use crate::fold::{fold, sized};
 use crate::prompt::estimate_tokens;
-use crate::store::raw_records;
+use crate::store::{SessionStore, raw_records};
 
-/// What the session committed, with the lines behind it read from the log on disk.
+mod steps;
+
+/// What the session committed, with the lines behind it read from the log on disk, and
+/// what each agent below it did.
 ///
 /// The events are the fanout's own, so what is listed is what the session has
-/// committed this instant, and a record is read from disk only for a message that is
-/// listed. A log that cannot be read leaves every record without its line and says why
-/// once, on the inspection, rather than failing the view of messages it can still show.
+/// committed this instant. A log that cannot be read leaves every record without its line
+/// and says why once, on the inspection, rather than failing the view of messages it can
+/// still show.
 pub(crate) async fn inspect_fanout(fanout: &Fanout) -> Inspection {
-    let mut inspection = inspect(&fanout.committed());
-    let wanted = seqs(&inspection);
-    if wanted.is_empty() {
+    let events = Arc::new(fanout.committed());
+    let path = fanout.log().map(Path::to_path_buf);
+    // A log can be long, there can be one for each agent, and the reads are blocking, so it
+    // is not done on the task that answers a surface that is drawing.
+    match tokio::task::spawn_blocking(move || inspect_log(&events, path.as_deref())).await {
+        Ok(inspection) => inspection,
+        Err(error) => {
+            let mut inspection = Inspection::default();
+            inspection.unread = Some(format!("the log could not be read: {error}"));
+            inspection
+        }
+    }
+}
+
+/// `events` taken apart, with the lines of the log at `path`.
+fn inspect_log(events: &Arc<Vec<Event>>, path: Option<&Path>) -> Inspection {
+    let mut inspection = inspect(events);
+    if events.is_empty() {
         return inspection;
     }
-    let Some(path) = fanout.log().map(Path::to_path_buf) else {
-        inspection.unread = Some("this session keeps no log on disk".to_owned());
-        return inspection;
+    let (lines, unread) = match path {
+        Some(path) => lines_of(path, events),
+        None => (
+            steps::Lines::new(),
+            Some("this session keeps no log on disk".to_owned()),
+        ),
     };
-    // A log can be long and the read is blocking, so it is not done on the task that
-    // answers a surface that is drawing.
-    match tokio::task::spawn_blocking(move || raw_records(&path, &wanted)).await {
-        Ok(Ok(raw)) => {
-            attach(&mut inspection, &raw.lines);
-            inspection.unread = damage(&raw.damaged);
-        }
-        Ok(Err(error)) => inspection.unread = Some(error.to_string()),
-        Err(error) => inspection.unread = Some(format!("the log could not be read: {error}")),
+    inspection.unread = unread;
+    attach(&mut inspection, &lines);
+    let dir = path.and_then(Path::parent);
+    let log = steps::Log {
+        events,
+        lines: &lines,
+        dir,
+    };
+    inspection.steps = log.steps(&mut inspection.agents, None);
+    inspection.sent = log.sent();
+    if let Some(dir) = dir {
+        read_agents(&mut inspection.agents, dir);
     }
     inspection
+}
+
+/// Read the log of each of `agents`, and of the ones those started, which are added.
+///
+/// `dir` is the directory of the session at the top. Every session it started has one
+/// beside it.
+fn read_agents(agents: &mut Vec<InspectedAgent>, dir: &Path) {
+    let Some(root) = dir.parent() else {
+        return;
+    };
+    let store = SessionStore::at(root);
+    let mut seen: Vec<SessionId> = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(SessionId::from)
+        .into_iter()
+        .collect();
+    let mut at = 0;
+    while at < agents.len() {
+        if let Some(session) = steps::next(&agents[at], &seen) {
+            seen.push(session.clone());
+            read_agent(agents, at, &store, &session);
+        }
+        at += 1;
+    }
+}
+
+fn read_agent(
+    agents: &mut Vec<InspectedAgent>,
+    at: usize,
+    store: &SessionStore,
+    session: &SessionId,
+) {
+    let read = store
+        .dir(session)
+        .and_then(|dir| Ok((dir, Arc::new(store.committed(session)?))));
+    let (dir, events) = match read {
+        Ok(read) => read,
+        Err(error) => {
+            agents[at].unread = Some(error.to_string());
+            return;
+        }
+    };
+    if events.is_empty() {
+        // One that waits for a slot, or whose folder is gone.
+        agents[at].unread = Some("there is no log of it".to_owned());
+        return;
+    }
+    let (lines, unread) = lines_of(&dir.join(EVENTS_FILE), &events);
+    let log = steps::Log {
+        events: &events,
+        lines: &lines,
+        dir: Some(&dir),
+    };
+    let steps = log.steps(agents, Some(at));
+    agents[at].steps = steps;
+    agents[at].unread = unread;
+    agents[at].sent = log.sent();
+}
+
+/// The line of each of `events` in the log at `path`, and what is wrong with it.
+fn lines_of(path: &Path, events: &[Event]) -> (steps::Lines, Option<String>) {
+    let wanted = events.iter().filter_map(Event::seq).collect();
+    match raw_records(path, &wanted) {
+        Ok(raw) => (raw.lines, damage(&raw.damaged)),
+        Err(error) => (steps::Lines::new(), Some(error.to_string())),
+    }
 }
 
 /// What to tell a person about lines of the log that are not records, or nothing when
@@ -81,30 +173,7 @@ fn damage(damaged: &[usize]) -> Option<String> {
 /// What is listed is what the transcript holds: a message the fold dropped is not here,
 /// and the records of its calls are not attributed to anyone.
 pub(crate) fn inspect(events: &[Event]) -> Inspection {
-    let snapshot = fold(events.iter().cloned());
-    // The endpoint that was last asked says how much of the reasoning is sent back.
-    let (api, echo) = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.payload {
-            EventPayload::ModelRequest { api, dialect, .. } => {
-                Some((api.as_str(), dialect.reasoning_echo))
-            }
-            _ => None,
-        })
-        .unwrap_or_default();
-    let held: HashMap<MsgId, (&'static str, usize)> = sized(
-        snapshot
-            .messages
-            .iter()
-            .enumerate()
-            .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
-        api,
-        echo,
-    )
-    .into_iter()
-    .map(|size| (size.id, (size.role, size.bytes)))
-    .collect();
+    let held = sizes(events);
 
     let mut ledger = Ledger::default();
     for event in events {
@@ -212,6 +281,34 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
     inspection
 }
 
+/// What each message the transcript holds adds to a request: its role, and how many bytes.
+fn sizes(events: &[Event]) -> HashMap<MsgId, (&'static str, usize)> {
+    let snapshot = fold(events.iter().cloned());
+    // The endpoint that was last asked says how much of the reasoning is sent back.
+    let (api, echo) = events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::ModelRequest { api, dialect, .. } => {
+                Some((api.as_str(), dialect.reasoning_echo))
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    sized(
+        snapshot
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(at, message)| (snapshot.ids.get(at).and_then(Option::as_ref), message)),
+        api,
+        echo,
+    )
+    .into_iter()
+    .map(|size| (size.id, (size.role, size.bytes)))
+    .collect()
+}
+
 /// Where each record went, as the events are read in log order.
 #[derive(Default)]
 struct Ledger {
@@ -236,7 +333,8 @@ impl Ledger {
         seq: u64,
     ) -> Option<usize> {
         let (role, bytes) = *held.get(msg_id)?;
-        let mut message = InspectedMessage::new(msg_id.clone(), role, seq, kind_of(event));
+        let mut message =
+            InspectedMessage::new(msg_id.clone(), role, seq, event.payload.event_type());
         message.bytes = bytes;
         message.tokens = estimate_tokens(bytes);
         self.messages.push(message);
@@ -248,33 +346,17 @@ impl Ledger {
 
     /// Record that `event` is about the message at `position`.
     fn note(&mut self, position: usize, event: &Event, seq: u64) {
-        self.messages[position]
-            .records
-            .push(StoredRecord::new(seq, kind_of(event), None));
+        self.messages[position].records.push(StoredRecord::new(
+            seq,
+            event.payload.event_type(),
+            None,
+        ));
     }
-}
-
-/// The type an event is stored under, which is the tag of its payload.
-fn kind_of(event: &Event) -> String {
-    serde_json::to_value(&event.payload)
-        .ok()
-        .and_then(|value| value.get("type")?.as_str().map(str::to_owned))
-        // Never a blank: a record with no type to show says it has none.
-        .unwrap_or_else(|| "unknown".to_owned())
-}
-
-/// Every record the inspection lists, which is the set of lines to read.
-fn seqs(inspection: &Inspection) -> BTreeSet<u64> {
-    inspection
-        .messages
-        .iter()
-        .flat_map(|message| message.records.iter().map(|record| record.seq))
-        .collect()
 }
 
 /// Give each record the line the log holds for it. A seq the log had no line for
 /// stays without one, which is how a surface knows to say so.
-fn attach(inspection: &mut Inspection, lines: &BTreeMap<u64, std::sync::Arc<str>>) {
+fn attach(inspection: &mut Inspection, lines: &steps::Lines) {
     for record in inspection
         .messages
         .iter_mut()

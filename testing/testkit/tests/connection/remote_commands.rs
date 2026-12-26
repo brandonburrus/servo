@@ -9,7 +9,8 @@ use std::collections::VecDeque;
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CommandDoc, PageContent, PagePart, SessionDriver as _, SlashCommandOptions, StoredSession,
+    CommandDoc, HelpEntry, HelpSection, HelpTopic, PageContent, SessionDriver as _,
+    SlashCommandOptions, StoredSession,
 };
 use tokio::sync::Notify;
 
@@ -104,6 +105,21 @@ impl FrontendServices for Person {
             PageContent::Table { columns, rows } => {
                 self.sees(format!("page: {} {}", page.title, columns.join(", ")));
                 rows.clone()
+            }
+            PageContent::Browser { browser, sheets } => {
+                self.sees(format!("page: {} {browser:?}", page.title));
+                loop {
+                    let does = match self.next().await {
+                        "close" => return Ok(()),
+                        does => does,
+                    };
+                    let sheets = sheets.clone();
+                    let read = tokio::task::spawn_blocking(move || match does.parse() {
+                        Ok(row) => format!("{:?}", sheets.read(row, Sheet::Records)),
+                        Err(_) => format!("{does} is in {:?}", sheets.find(does)),
+                    });
+                    self.sees(read.await.unwrap());
+                }
             }
             content => {
                 self.sees(format!("page: {} {content:?}", page.title));
@@ -224,6 +240,11 @@ impl SlashCommand for Rich {
         vec![CommandDoc::new("more", "Has more").with_usage("<than>")]
     }
 
+    fn help_section(&self) -> Option<HelpSection> {
+        let entry = HelpEntry::new("one", "The first").with_insert("/rich one ");
+        Some(HelpSection::new("Riches", "What there is.").with_entries(vec![entry]))
+    }
+
     fn cancellable(&self) -> bool {
         true
     }
@@ -250,7 +271,9 @@ fn plain() -> Arc<SlashCommandEntry> {
 
 #[tokio::test]
 async fn a_surface_has_the_commands_of_the_host_as_the_host_has_them() {
-    let rich = SlashCommandOptions::new().with_kind("Skill");
+    let rich = SlashCommandOptions::new()
+        .with_kind("Skill")
+        .topic(HelpTopic::Files);
     let host = Host::with(Contributed {
         commands: vec![
             plain(),
@@ -266,7 +289,8 @@ async fn a_surface_has_the_commands_of_the_host_as_the_host_has_them() {
             command.details().to_owned(),
             aliases.collect::<Vec<_>>(),
             command.kind().map(str::to_owned),
-            command.subcommands(),
+            (command.subcommands(), command.help_section()),
+            command.help_topic(),
             (command.cancellable(), command.echoed()),
             command.is_for_surface(),
         )
@@ -381,6 +405,23 @@ async fn a_page_reads_what_is_behind_a_row_when_the_person_opens_it() {
     let (saw, ended) = alike(&host, &does).await;
     assert_eq!(saw[1], "m1, user opens Some(\"the record\")");
     invalid(ended, "there is no room");
+}
+
+/// What is behind the rows of a page to look through is read and searched where the
+/// session is, and only when the person does it.
+#[tokio::test]
+async fn a_page_to_look_through_is_the_same_page_from_afar() {
+    let source = Behind::default();
+    let read = Arc::clone(&source.0);
+    let host = Host::doing(Doing::new(move |services, _| {
+        let page = Page::browser("Look", behind(), source.clone());
+        Box::pin(async move { services.page(page).await })
+    }));
+    let (saw, ended) = alike(&host, &["0", "said", "close"]).await;
+    assert_eq!(ended, Ok(()));
+    assert!(saw[1].contains("Records of 0"), "{saw:?}");
+    assert_eq!(saw[2], "said is in [1]");
+    assert_eq!(read.load(Ordering::Relaxed), 4, "twice in each process");
 }
 
 /// The person who runs a command sees whether it did its work as they would have in one
@@ -933,4 +974,44 @@ async fn a_session_that_moved_has_ended_once_nothing_of_it_goes_on() {
     assert!(!session.activity().ended, "it goes on elsewhere");
     session.hang_up(true);
     assert!(session.activity().ended, "its host was lost");
+}
+
+/// A page to look through says why a row of it cannot be read, and that a search which
+/// failed found nothing.
+#[tokio::test]
+async fn a_page_to_look_through_says_what_it_cannot_read() {
+    let (mut host, session) = Scripted::join().await;
+    host.say(&[commands(&["do"])]).await;
+    eventually("it is told", || session.slash_commands().len() == 1).await;
+    let person = Arc::new(Person::who(&["0", "said", "close"]));
+    let running = start(&session, &person);
+    host.asked("slash.run").await;
+    let content = serde_json::json!({"type": "browser", "browser": behind()});
+    let page = serde_json::json!({"page_id": 4, "title": "Look", "content": content});
+    host.say(&[serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "ui.page", "params": page,
+    })])
+    .await;
+    for (method, params) in [
+        (
+            "page.detail",
+            serde_json::json!({"page_id": 4, "row": 0, "sheet": "records"}),
+        ),
+        (
+            "page.find",
+            serde_json::json!({"page_id": 4, "text": "said"}),
+        ),
+    ] {
+        let asked = host.asked(method).await;
+        assert_eq!(asked["params"], params);
+        let refused = serde_json::json!({
+            "jsonrpc": "2.0", "id": asked["id"], "error": {"code": -32000, "message": "it is gone"},
+        });
+        host.say(&[refused]).await;
+    }
+    eventually("it says so", || person.saw().len() == 3).await;
+    let saw = person.saw();
+    assert!(saw[1].contains("it is gone"), "{saw:?}");
+    assert_eq!(saw[2], "said is in []");
+    running.abort();
 }

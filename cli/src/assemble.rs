@@ -14,12 +14,14 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use servo_agent_core::storage::Room;
 use servo_agent_core::{
-    ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter, Endpoint,
-    FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir, OpenSession,
-    Permissions, PermissionsConfig, Place, ProviderConfig, REASONING_CAPABILITIES_HINT,
-    ResponseFormat, ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings,
-    SessionStore, StoreError, StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
+    ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
+    Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
+    OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
+    recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -1071,6 +1073,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         }
         _ => place.tree.limit_run(&open.meta().id, limits.into()),
     }
+    place.tree.set_room(Room::new(
+        store.clone(),
+        crate::storage::kinds()?,
+        prepared.config.session.storage.clone(),
+        open.meta().id.clone(),
+    ));
     let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an
@@ -1272,6 +1280,7 @@ async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<
 /// Re-reads config and plugin registrations for one live session.
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
+    pub(crate) changes: ChangeSources,
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a reload reads config under too.
     pub(crate) overrides: Given,
@@ -1379,7 +1388,10 @@ impl SessionRefresher for CliRefresher {
                 .check_review(&prepared.config.permissions, review)?;
         }
         let statuses = refreshed.statuses.clone();
+        let changes = self.changes.clone();
+        let change_sources = prepared.plugins.change_sources().to_vec();
         let on_commit = Box::new(move || {
+            changes.set(&change_sources);
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;

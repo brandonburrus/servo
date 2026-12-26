@@ -19,6 +19,10 @@ pub(crate) trait PaletteStyle {
     /// else, because whether a group is italic is the group's and not the theme's.
     fn code_style(&self, group: Code) -> Style;
 
+    /// The quiet fill of a row that `role` stands for, and nothing where the terminal has
+    /// no exact tones.
+    fn tint_style(&self, role: Role) -> Style;
+
     /// What a frame is laid with before anything is drawn on it: the page, and
     /// the theme's prose ink over it, so text that names no colour of its own
     /// reads against the page the theme chose. The terminal's own ink was chosen
@@ -39,6 +43,10 @@ impl PaletteStyle for Palette {
 
     fn code_style(&self, group: Code) -> Style {
         painted(self.code(group))
+    }
+
+    fn tint_style(&self, role: Role) -> Style {
+        painted(self.tint(role))
     }
 
     fn page_style(&self) -> Style {

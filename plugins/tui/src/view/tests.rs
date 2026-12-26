@@ -194,9 +194,12 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
+        help: None,
         models: None,
         form: None,
         agents: None,
+        diff: None,
+        behind: None,
         sessions: None,
         turn_ms: None,
         adornments: crate::adornments::builtin_slice(),
@@ -7404,15 +7407,11 @@ fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
         rows[1].starts_with('╭') && rows[1].contains("Keybinds"),
         "{drawn}"
     );
+    assert!(rows[3].contains("/ to search"), "{drawn}");
     assert!(
-        drawn.contains("Search by key, action, or context"),
-        "{drawn}"
+        rows[5].contains("Prompt") && rows[6].contains("Shift+Enter"),
+        "the place its keys work in is the heading over them: {drawn}"
     );
-    assert!(
-        drawn.contains("Shift+Enter") && drawn.contains("prompt"),
-        "{drawn}"
-    );
-    assert!(drawn.contains("Fixed"), "the fixed rows say so: {drawn}");
     assert!(
         !drawn.contains("run the tests"),
         "the transcript is covered: {drawn}"
@@ -7464,7 +7463,13 @@ fn a_narrowed_screen_lists_only_what_matches_and_counts_it() {
         ..view(&blocks, &status)
     };
     let drawn = drawn_at(&narrowed, 80, 24);
-    assert!(drawn.contains("Search scroll"), "{drawn}");
+    assert!(
+        drawn.contains("Transcript") && drawn.contains("Answer box"),
+        "each match is under its place: {drawn}"
+    );
+    assert!(!drawn.contains("Prompt"), "with no empty headings: {drawn}");
+    let status_row = drawn.lines().last().unwrap_or_default();
+    assert!(status_row.contains("Esc Back"), "{status_row}");
     // The four of the transcript and the two of the floated answer.
     assert!(
         drawn.contains(&format!("6 of {}", crate::keymap::DEFS.len())),
@@ -7531,7 +7536,7 @@ fn a_long_list_names_the_window_it_is_showing() {
     };
     let drawn = drawn_at(&view, 80, 14);
     assert!(
-        drawn.contains(&format!("1–7 of {}", crate::keymap::DEFS.len())),
+        drawn.contains(&format!("1–6 of {}", crate::keymap::DEFS.len())),
         "{drawn}"
     );
 }
@@ -7597,8 +7602,7 @@ fn the_keybinds_screen_survives_a_short_terminal() {
 
 /// A narrow box keeps what a row is for. The columns give way for the name of
 /// the action before a row leaves the box, so every row keeps its edges and the
-/// name, and the context and the mark of a fixed row are what a narrow box
-/// goes without.
+/// name, and the mark of a fixed row is what a narrow box goes without.
 #[test]
 fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
     let blocks = Vec::new();
@@ -7630,14 +7634,10 @@ fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
         "the name and the keys stay: {narrow}"
     );
     assert!(
-        !narrow.contains("transcript"),
-        "the context is what a narrow box goes without: {narrow}"
+        !narrow.contains("Fixed"),
+        "the mark is what a narrow box goes without: {narrow}"
     );
-    let wide = drawn_at(&view, 80, 40);
-    assert!(
-        wide.contains("transcript") && wide.contains("Fixed"),
-        "{wide}"
-    );
+    assert!(drawn_at(&view, 80, 40).contains("Fixed"));
 }
 
 /// What is typed gives up its front when the box is too narrow for it, so the row
@@ -7654,7 +7654,7 @@ fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
     let drawn = drawn_at(&view, 40, 24);
     let row = drawn
         .lines()
-        .find(|row| row.contains("Search"))
+        .find(|row| row.contains(" of "))
         .expect("the search line");
     assert!(row.starts_with('│') && row.ends_with('│'), "{row}");
     assert!(row.contains('…') && row.contains("long"), "{row}");

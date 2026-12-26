@@ -1,0 +1,120 @@
+---
+title: Plugins
+description: "Turn built-in features of Servo off and on, and see what each one adds."
+order: 30
+---
+
+Servo is a small core plus a set of optional features. Each feature ships as a
+plugin, so you can see what is installed, turn off what you do not use, or turn
+it back on later.
+
+## What is installed
+
+The default build includes these plugins:
+
+| Plugin | Default | What it adds |
+|---|---|---|
+| [`core`](/reference/built-in-plugins/core/) | Required | The model's `bash` tool, its questions to you, base instructions, and core settings |
+| [`tui`](/reference/built-in-plugins/tui/) | On | The terminal interface, and slash commands for it such as `/new` and `/theme` |
+| [`commands`](/reference/built-in-plugins/commands/) | On | Slash commands for the session, such as `/model`, `/config`, and `/reload` |
+| [`skills`](/reference/built-in-plugins/skills/) | On | [Skills](/docs/customize/skills/): loading them on demand, a slash command per skill, and the skill list in the prompt |
+| [`mcp`](/reference/built-in-plugins/mcp/) | On | One `mcp-<server>` command per configured server, and `/mcp` |
+| [`context_files`](/reference/built-in-plugins/context-files/) | On | [Context Files](/docs/customize/instructions/) and rule files |
+| [`context`](/reference/built-in-plugins/context/) | On | Context edits the model can make, and the meter it reads |
+| [`hooks`](/reference/built-in-plugins/hooks/) | On | User-configured [hooks](/docs/customize/hooks/) at session events |
+| [`worktree`](/reference/built-in-plugins/worktree/) | On | `/worktree`, `/branch`, and git worktrees for sessions |
+| [`checkpoints`](/reference/built-in-plugins/checkpoints/) | On | A restore point for each change to your checkout, and `/undo` |
+| [`jobs`](/reference/built-in-plugins/jobs/) | On | [Background jobs](/docs/use/background-jobs/), `/jobs`, and job records |
+| [`agents`](/reference/built-in-plugins/agents/) | On | [Agents](/docs/use/agents/), `/agents`, and [custom agents](/docs/customize/agents/) |
+| [`btw`](/reference/built-in-plugins/btw/) | On | `/btw`, a side question answered in a box that leaves no trace |
+| [`voice`](/reference/built-in-plugins/voice/) | On | [Voice input](/docs/use/voice/): speech written in the prompt field, and `/voice` |
+| [`compaction`](/reference/built-in-plugins/compaction/) | On | `/compact`, the compaction policy, and optional automatic compaction |
+| [`budgeting`](/reference/built-in-plugins/budgeting/) | On | Turn, request, token, and cost limits, and `servo usage` |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | On | The macOS sandbox, network proxy, and denial audit |
+| [`secrets`](/reference/built-in-plugins/secrets/) | On | Keychain secret storage, provider key lookup, and redaction |
+
+The core is required, so disabling it stops startup. The rest are optional.
+
+## Inspect and change plugins
+
+```sh
+servo plugin ls
+servo plugin ls --json
+servo plugin disable secrets
+servo plugin enable secrets
+```
+
+`servo plugin ls` shows every plugin this build includes, even ones you turned
+off. Each row has the ID, version, state, what the plugin contributes, and its
+description. `--json` prints one JSON object per line.
+
+`enable` and `disable` edit the `disabled` setting for that plugin in your user
+config and leave the rest of the file as it was. The command checks the result
+before writing and tells you whether the change waits for `/reload` or takes
+effect in the next session.
+
+Servo refuses a change that would remove something in use: a required plugin,
+the active frontend, a plugin your model provider or sandbox uses, or the
+secret store a provider reads its key from. It also refuses `enable` and
+`disable` inside commands the model runs, so the model cannot change the
+installed set on its own.
+
+The terminal interface offers the same operations as `/plugin`, and `/reload`
+starts the session again with the new set.
+
+Turning off `commands` also removes `/plugin` and `/config`. To bring them back,
+run `servo plugin enable commands` in your shell, then start a new session.
+
+## Turn a plugin off in config
+
+Each plugin owns a top-level block in your user config, keyed by its ID:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": { "disabled": true }
+}
+```
+
+`disabled` and `hook_timeout_s` belong to Servo. A plugin may add its own
+settings to the same block. A disabled plugin still appears in
+`servo plugin ls`, marked disabled, and adds nothing to the session. An unknown
+plugin block stops startup and lists the plugins this build installs.
+
+Some plugins change more than one command when disabled:
+
+- `tui`: turns off the terminal interface and its slash commands. `servo run`
+  continues to work.
+- `sandbox`: on macOS the default `sandbox.mode` is `macos`, which the `sandbox`
+  plugin provides. Disabling it while keeping that mode makes startup fail
+  because no sandbox is available for `macos`.
+- `context_files`: removes repository context files from the prompt.
+- `jobs`: the model can no longer start background jobs, and `/jobs` and the
+  plugin's hooks and records go away. Background jobs still run and are still
+  picked up on resume.
+- `agents`: the model can no longer start agents, custom agent files are not
+  read, and `servo run --agent` is refused. `/agents` in the terminal still shows
+  the agents a session has.
+- `hooks`: removes your configured handlers while built-in plugin hooks stay
+  active.
+
+## What a project may change
+
+A project `.servo.json` cannot disable a plugin or change `disabled` or
+`hook_timeout_s`. It can adjust presentation settings such as
+`tui.bash_verbosity` and `tui.transcript_verbosity`. Once you trust the project,
+it can also set a plugin's own settings, such as the servers under
+`mcp.servers`. Which plugins load stays in your user config.
+
+## Recap
+
+- Each optional feature is a plugin you can turn off and on.
+- `servo plugin ls` shows what a build includes; `/reload` applies a change to
+  the running session.
+- Turning off `sandbox` while macOS sandbox mode is set stops startup.
+- Which plugins load is always a user decision, never a project setting.
+
+## Next
+
+- [How Plugins Fit Together](/docs/understand/plugins-and-extensions/)
+- [Built-in plugins reference](/reference/built-in-plugins/)
+- [`servo plugin`](/reference/commands/plugin/)
