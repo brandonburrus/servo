@@ -1,0 +1,366 @@
+---
+title: Agents
+description: "The agents plugin: the agent command, /agents, agent definition files, read-only and worktree agents, and the agents settings."
+order: 30
+---
+
+`agents` lets a session start other sessions that each do one task and report
+back. It gives the model the `agent` command, gives a person `/agents`, and reads
+agent definition files. The host runs the agents, queues them, and delivers their
+answers. The default build links the plugin. Setting `agents.disabled: true` in
+user config removes it, and no agent can be started.
+
+```text
+agent start --agent reviewer --worktree "Fix the failing parser test."
+```
+
+## Contributions
+
+- The model-facing `agent` command: `start`, `run`, `list`, `send`, `wake`, `stop`,
+  and `transcript`. Its help, and its line in the model's command index, say to
+  prefer `agent wake` over `sleep`, and `start` over `run` unless the answer is
+  piped into another command.
+- The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
+- A prompt block, `agents.definitions`, that lists each definition's name and
+  description, cut to 60 words. It is left out when there are no definitions or
+  the session has no `agent` command.
+- [`servo run --agent <name>`](/reference/commands/run/#run-as-an-agent), which
+  runs a whole headless session as a definition.
+- The [`agents`](#settings) settings.
+
+## The `agent` command
+
+| Command | What it does |
+|---|---|
+| `agent start [options] "<task>"` | Start an agent in the background and print its ID. |
+| `agent run [options] "<task>"` | Start one, wait until it ends, and print its answer. The `bash` call's timeout does not run meanwhile. Interrupting the call stops the agent. |
+| `agent list [--all] [--json]` | List this session's agents. `--all` adds the ones they started. |
+| `agent send <id> "<message>"` | Redirect a running agent, add to the task of a queued one, or continue one that ended. |
+| `agent wake [all \| any \| <id>]` | Say which agents have to end before an [answer](#answers) starts a turn. Does not block. |
+| `agent stop <id>...` | Stop agents and everything they started. |
+| `agent transcript <id> [--tail N] [--full]` | Print an agent's messages, its commands with shortened output, and the agents it started. `--tail` keeps the last `N` of those, and `--full` shortens nothing. |
+
+Without a task argument, `start` and `run` read the task from standard input.
+`start` prints only the ID on standard output and `run` only the answer. Cautions
+and other remarks go to standard error.
+
+| Option of `start` and `run` | Meaning |
+|---|---|
+| `--agent <name>` | Use a [definition](#definition-files). |
+| `--name <label>` | What lists call it. Defaults to the definition's name, or `agent`. |
+| `--model <provider/model>` | The model it asks. Defaults to the definition's, then the starting session's. |
+| `--effort <level>` | Its reasoning effort. Defaults to the definition's, then the model's own default. |
+| `--worktree` | Work in a [git worktree of its own](#worktrees). |
+| `--read-only` | [No write access](#read-only-agents) to the project. |
+| `--fork` | Start with a copy of this conversation. Cannot be combined with `--agent`, `--model`, or `--effort`. |
+| `--max-requests <n>` | How many model requests it may make. |
+| `--max-tokens <n>` | How many input and output tokens it may use. |
+| `--max-cost <usd>` | How much it may cost, in US dollars. |
+
+An option wins over the definition, which wins over `agents.limits`. Each limit
+covers the agent and every agent below it.
+
+| Exit | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | A failure. `agent run` also exits `1` when its agent failed or was stopped. |
+| `2` | The command could not be read or was refused, such as for an unknown ID. |
+| `4` | `agent run` only: a limit ended the agent. |
+
+`agent list --json` prints one JSON object per line. A value that does not apply
+is `null`.
+
+| Key | Value |
+|---|---|
+| `id`, `label`, `task` | The agent's ID, its short name, and what it was last told to do. |
+| `state`, `reason` | A [state](#ids-and-states), and why it failed, was limited, or was stopped. |
+| `definition`, `session_id`, `depth` | The definition it started from, its session, and how far below the top session it is. |
+| `model`, `effort` | Its model as `provider/model`, and the effort it was started with. |
+| `requests`, `tokens`, `cost_usd` | Counted for the agent and everything below it. `cost_usd` is `null` when a model has no known price. |
+| `limits` | An object with its own `requests`, `tokens`, and `cost_usd` limits. |
+| `started_at_ms`, `ended_at_ms` | Milliseconds since the Unix epoch. |
+| `activity` | What it is doing now. |
+| `read_only`, `enforced` | Whether it has no write access, and whether the sandbox holds it to that. |
+| `branch` | The branch of its worktree. |
+
+## IDs and states
+
+An agent is a [job](/reference/built-in-plugins/jobs/) of the session that started
+it, so agents and commands share one set of IDs, `job list` shows both, and
+`job kill` stops either. An agent that agent 3 started is `1` to agent 3 and `3.1`
+to anyone above it. An ID reaches only a session's own agents and those below
+them.
+
+| State | Meaning | What a message does |
+|---|---|---|
+| `queued` | Waiting for a free place. | Joins its task. |
+| `running` | Working, or waiting for its own agents or jobs. | Reaches its next model request. |
+| `finished` | Its last turn completed and nothing it started is left. | Starts a new turn. |
+| `failed` | A turn ended on an error. | Starts a new turn. |
+| `limited` | A limit stopped it. | Refused while the limit still holds. |
+| `stopped` | You, or a session above it, stopped it. | Starts a new turn. |
+| `interrupted` | Servo exited while it worked. | Starts a new turn. |
+
+A continued agent keeps its ID, its conversation, and the restrictions it was
+started with, also after a restart and after its definition file changed.
+
+## What an agent starts with
+
+A new agent gets Servo's base prompt, the definition's skills and instructions, the project's
+[context files](/reference/built-in-plugins/context-files/), its command list, a
+note that its last message is its answer, and its task. It does not see the
+conversation of the session that started it. `--fork` gives it that conversation
+and the same system prompt instead, so a provider's prompt cache can apply.
+
+Its commands are those of the session that started it, less what the definition's
+`commands` leaves out. It never gains one. It has no `ask-user`, and a sandbox
+refusal is answered by
+[`permissions.approval.headless`](/reference/configuration/config-json/#permissions).
+Its sandbox settings, trust policy, redaction, and [permissions](#permission) come
+from the session that started it.
+
+## Answers
+
+When an agent ends, the session that started it is told once:
+
+- At its next model request when a turn is running, and otherwise as a new turn.
+  Agents that end together arrive in one message.
+- After `agent wake`, no answer starts a turn before the agents it named have
+  ended, and then one turn reads them all. `all`, the default, names every agent
+  queued or working at that moment, and an ID names one. `any` goes back to a turn
+  for each answer. A turn that is already running reads what is there. The last
+  call counts, and a restart ends the wait.
+- Servo's own message holds only facts it knows: the ID, state, requests, tokens,
+  cost, and branch. The agent's words follow in a separate message, between lines
+  marked with a random token the agent never saw.
+- An answer over the inline limit for command output is shortened. The whole text
+  is saved in the session's `outputs/` directory.
+- An answer is never treated as yours. It runs no `user_message` hook and does not
+  name the session.
+
+The terminal shows an answer as it shows a command: a line such as `reviewer agent
+completed` with the time it took, and the first line of the answer. `Ctrl+O` opens the
+rest.
+
+Nothing is delivered for an agent `agent run` waited on, or for one the session
+stopped itself before it finished. `servo run` stays until no agent is working and
+every answer has been read, and prints the answer of each of its turns.
+
+## Worktrees
+
+`--worktree`, or `worktree: true` in a definition, makes a linked git worktree on a
+new branch `agents/<label>`. A name an agent has used before gets a number, even
+when its branch is gone. The worktree goes under
+[`worktree.root`](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
+
+The agent starts from the current state of the checkout: `HEAD`, or a commit of
+your uncommitted changes. That commit holds staged, unstaged, and untracked files
+and leaves out ignored ones. Your checkout, index, and stash are not touched.
+`agent start` says how many untracked files were copied. They are in a commit on
+the agent's branch, so pushing that branch pushes them. With the macOS sandbox, a start
+is refused when a [`permissions.files`](/docs/use/sandbox-and-permissions/) entry keeps
+the model from reading one of those files, because the commit would show it.
+
+The worktree is [trusted](/reference/commands/trust/#worktrees) as any other is. An
+ignored `.servo.json`, `SKILL.md`, or definition file is only in your checkout, so
+the agent runs without it, and `agent start` names it.
+
+When the agent ends:
+
+1. Servo commits what the agent left uncommitted.
+2. The answer names the branch, the commits, the changed files, and a command that
+   takes only the agent's work.
+3. An agent that changed nothing loses its worktree and branch. Otherwise both stay
+   for a follow-up until the session ends, when the worktree is removed and the
+   branch kept.
+
+The command is a `git cherry-pick`. It is a `git apply` when the agent started from
+uncommitted changes, or merged or rewrote commits. It names commits by their whole
+IDs and turns off git's replacement refs, because an agent can write tags, branches,
+and refs that would make a shorter form point at something else.
+
+A worktree that holds an ignored file, such as `.env`, is kept and named, because no
+commit has that file. A directory that is ignored as a whole, such as `target/`,
+counts as build output and does not keep it. The commit the agent started from
+stays in the repository under `refs/servo/agents/`.
+
+A worktree is also kept, and the answer says why, when its changes cannot be
+committed, it is no longer on its branch, it is in the middle of a merge or a
+rebase, it holds a repository of its own, or it cannot be removed.
+
+Servo runs no repository hook for an agent, and runs the repository's filters, such
+as Git LFS, inside the sandbox. A start is refused outside a git checkout, in a
+repository with no commits, during a merge or rebase, with `--read-only`, and
+when the `worktree` plugin is disabled.
+
+## Read-only agents
+
+`--read-only`, or `read_only: true` in a definition, runs every command of the agent
+without write access to the project and its git history. Its temporary directory
+stays writable. No approval setting can grant the access back, and an agent it
+starts is read-only too.
+
+The sandbox enforces this, which the `macos` executor can and `none` cannot. Where it
+cannot be enforced the start is refused, unless `agents.allow_unenforced_read_only`
+is `true` or the session that starts the agent is
+[read-only itself](/reference/commands/run/#keep-a-run-from-writing). The agent is then only told not to write, and lists mark it
+`read-only (not enforced)`.
+
+Servo's own commands run outside the sandbox, so a read-only agent is offered only
+those that keep to the rule: `agent`, `context`, `job`, `skill`, and the
+`mcp-<server>` commands. An MCP tool is called only when its server tags it with
+`readOnlyHint: true` and not with `destructiveHint: true`. Tags are the server's
+own claim, so use a server you trust. The network is not affected.
+
+You can open a tool that has no `readOnlyHint` tag with an `allow` entry that spells
+out the server and the tool:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "mcp-github search_issues": "allow"
+    }
+  }
+}
+```
+
+- `"mcp-github": "allow"` and `"mcp-*": "allow"` open nothing here, and neither does an
+  answer for the session.
+- Answering `Always` to a question about the tool writes such an entry, so it opens the
+  tool to read-only agents too.
+- A tool tagged `readOnlyHint: false` or `destructiveHint: true` stays refused.
+- A `deny` or `ask` entry for the tool still applies first.
+
+A refused call exits `2` and names the tag, or the entry that would open the tool.
+
+## Permission
+
+An agent follows the
+[permission mode, entries, and session answers](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+of the session that started it, and so does every agent below it.
+
+- They are read live. A change holds from the agent's next command, and for an
+  agent that is continued after a restart.
+- Neither a definition nor the config of the directory an agent works in, its own
+  worktree included, can loosen them.
+- A command that would ask is put to you in the
+  [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
+  agent's number and name. The agent waits, and gives up its place among the
+  `agents.max_running` that work at once until you answer.
+- Stopping an agent withdraws its question. Under `servo run` without
+  `--detach` nobody can answer, so the command is refused and the agent is told why.
+
+The `agent` command is checked like any other. In `manual`, `agent start`, `run`,
+and `send` need permission. `agent list`, `transcript`, `wake`, and `stop` touch
+only the session and run without a question.
+
+## Definition files
+
+A definition is a Markdown file with YAML frontmatter. The text below the
+frontmatter becomes the agent's instructions.
+
+```markdown title="~/.servo/agents/reviewer.md"
+---
+name: reviewer
+description: Reviews a diff for bugs. Use after a change is complete.
+model: anthropic/claude-opus-5-6
+effort: high
+read_only: true
+commands: [mcp-github]
+limits: { requests: 40 }
+---
+
+Read the diff first. Report only problems you can explain with a failing case.
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Required. Lowercase letters, digits, `-`, and `_`, up to 64 characters. |
+| `description` | Required. The model sees it. |
+| `model` | A `provider/model`, or a short name from `agents.models`. |
+| `effort` | A reasoning effort level the model declares. |
+| `read_only`, `worktree` | `true` or `false`, default `false`. They cannot both be `true`. |
+| `commands` | A list of command names it is offered, where `*` stands for any text, as in `mcp-*`. |
+| `skills` | Names of [skills](/reference/built-in-plugins/skills/) to load before the agent starts, as a list or one text with commas. |
+| `limits` | `requests`, `tokens`, and `cost` in US dollars. |
+
+Servo reads the Markdown files directly in `agents/` under `.servo`, `.agents`,
+`.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot`: first in the project,
+when it is trusted, and then in your home directory. The first file with a name
+wins, and a second one is reported with both paths. Files are read when a session
+starts and on `/reload`.
+
+A file is a definition only when its frontmatter has the required fields and every
+field in the table above has a value Servo can read. Any other file is passed over
+without a warning. Asking for one by name, as in `--agent notes` for `notes.md`, is
+refused with the reason. A broken file still has its `name`, so a later file with the
+same one is not used in its place. A file that cannot be read at all is a warning.
+
+The skills are the ones the agent could load itself with `skill <name>`, from the
+directory it works in, and they come before the instructions in its prompt. A skill
+with `disable-model-invocation: true` is not loaded. Each skill that could not be
+loaded is named on standard error by `agent start` and `agent run`, and in a warning by
+`servo run --agent`, and the agent starts without it.
+
+### Files written for other tools
+
+| Their field | In Servo |
+|---|---|
+| `isolation: worktree` | `worktree: true` |
+| `maxTurns`, `max_turns`, `steps` | `limits.requests` |
+| `model: inherit` | The model of the session that starts it. |
+| `model` with a short name, such as `sonnet` | Looked up in `agents.models`. Starting it is refused when the name is missing there. |
+| Anything else, such as `tools` | Ignored. |
+
+A tool list in such a file restricts nothing here, because it names another
+program's tools. Use `commands` and `read_only` to restrict an agent.
+
+## Settings
+
+```jsonc title="~/.servo/config.json"
+{
+  "agents": {
+    "max_depth": 2,
+    "caution_at": 4,
+    "max_running": 8,
+    "limits": { "requests": 100 },
+    "models": { "sonnet": "anthropic/claude-sonnet-5-6" }
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_depth` | `2` | How many levels of agents a session can have below it. `1` keeps agents from starting agents, and `0` turns them off. At most `255`. |
+| `caution_at` | `4` | Starting an agent prints a line about the added context and cost when it brings the agents running or queued to more than this many. |
+| `max_running` | `8` | How many agents of one session's tree work at once. The rest wait in order. One that waits for its own agents takes no place. |
+| `limits` | none | `requests`, `tokens`, and `cost` for every agent that has none of its own. |
+| `models` | none | Full model names for the short names in definitions. |
+| `allow_unenforced_read_only` | `false` | Whether a read-only agent may start where nothing enforces it. User config only. |
+| `global_dirs` | see above | Your own definition directories, in order: absolute paths, or paths starting with `~/`. Replaces the default list. User config only. |
+| `project_dirs` | see above | The project's, relative to its root. Each must be an `agents/` directory under one of the names above, anywhere in the project except `.git`, `worktrees`, and `.worktrees`, because [trust](/docs/customize/configuration-and-trust/) covers only those. Replaces the default list. |
+
+A trusted project can only lower `max_depth`, `caution_at`, and `max_running`,
+whether you set them or not. It can lower a limit and add one you did not set. With
+the
+[budgeting plugin](/reference/built-in-plugins/budgeting/) disabled, starting an agent
+with a limit is refused, since nothing would enforce it.
+
+## After a restart
+
+Agents go on while their session runs, with or without a terminal, and stop when it ends.
+When you resume the session, those that were working or waiting are `interrupted`, their uncommitted work in a worktree is committed, and
+the session is told at your next prompt, together with any answer it had not read.
+Nothing starts again by itself. A [fork](/reference/commands/session/) of the
+session does not have its agents.
+
+## Related
+
+- [Agents](/docs/use/agents/) shows when and how to use them.
+- [Custom agents](/docs/customize/agents/) shows how to write a definition file.
+- [`/agents`](/reference/slash-commands/agents/)
+- [Jobs plugin](/reference/built-in-plugins/jobs/)
+- [Worktree plugin](/reference/built-in-plugins/worktree/)
+- [Budgeting plugin](/reference/built-in-plugins/budgeting/)
+- [Configuration](/reference/configuration/config-json/#agents)
