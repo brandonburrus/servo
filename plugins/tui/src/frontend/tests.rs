@@ -998,6 +998,7 @@ pub(super) fn caps(manager: &Arc<Where>) -> Capabilities {
         sessions: Arc::clone(manager) as Arc<dyn Sessions>,
         control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
         surfaces: Some(Arc::clone(manager) as Arc<dyn SessionSurfaces>),
+        providers: None,
     }
 }
 

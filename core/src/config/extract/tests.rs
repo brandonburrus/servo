@@ -505,7 +505,7 @@ fn an_endpoint_without_an_address_says_where_to_put_one() {
             providers.insert("acme".to_owned(), ProviderConfig::default());
         }
         let error = endpoint_for(
-            "acme",
+            ("acme", None),
             &mut providers,
             &BTreeMap::new(),
             overrides,
@@ -538,7 +538,8 @@ fn an_address_from_the_environment_is_not_used_over_one_pinned_on_the_command_li
     ]);
     let mut providers = BTreeMap::from([("acme".to_owned(), provider)]);
 
-    let endpoint = endpoint_for("acme", &mut providers, &env, true, &pinned).expect("an endpoint");
+    let endpoint =
+        endpoint_for(("acme", None), &mut providers, &env, true, &pinned).expect("an endpoint");
 
     assert_eq!(endpoint.base_url, "https://flag.test");
     assert_eq!(endpoint.key, KeySource::Secret("flag-secret".to_owned()));
@@ -555,7 +556,7 @@ fn a_provider_naming_two_key_sources_is_refused_rather_than_guessing() {
     let mut providers = BTreeMap::from([("acme".to_owned(), provider)]);
 
     let error = endpoint_for(
-        "acme",
+        ("acme", None),
         &mut providers,
         &BTreeMap::new(),
         false,

@@ -162,7 +162,7 @@ impl ConfiguredProviders {
     pub async fn probe(&self, model: &ResolvedModel) -> Result<Probe> {
         let endpoint = self
             .config
-            .provider_endpoint(&model.provider, &self.env)
+            .model_endpoint(model, &self.env)
             .map_err(|error| Error::Invalid(error.to_string()))?;
         let provider = self.lazy_provider(model.clone(), endpoint.clone())?;
         provider.prepare().await?;
@@ -186,7 +186,7 @@ impl ConfiguredProviders {
         let facts = published(
             &self.config.catalog,
             &self.config.listings,
-            &model.provider,
+            (&model.provider, &self.config.provider(&model.provider)),
             Some(&endpoint),
             &model.id,
         );

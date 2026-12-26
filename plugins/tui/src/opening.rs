@@ -13,11 +13,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEventKind};
+use futures::future::OptionFuture;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
-    PromptAdornment, Result, SessionControl, SessionHandle, SlashCommandEntry, StartupAnswer,
-    StartupQuestion, StartupStep, StatusContribution, TurnReason, Warning,
+    PromptAdornment, ProviderAdmin, Result, SessionControl, SessionHandle, SlashCommandEntry,
+    StartupAnswer, StartupQuestion, StartupStep, StatusContribution, TurnReason, Warning,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -32,6 +33,7 @@ use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
 use crate::keymap::Keymap;
+use crate::setup::Purpose;
 use crate::surface::{Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
 
@@ -244,6 +246,8 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
     // How long the person has been waiting, which they are not while they are asked.
     let mut since = Instant::now();
     let mut dirty = false;
+    // The person setting up a provider, without which no session opens, while they do.
+    let mut setup = OptionFuture::default();
     // Whether the last key pressed was an interrupt that did not leave, such as one that
     // threw away a draft. The next one leaves whatever is on screen: nothing the surface is
     // showing may keep somebody in a start that does not end.
@@ -264,6 +268,14 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         app.asking(question);
                         asked = Some(answer);
                     }
+                    News::Setup(admin, done) => {
+                        shared.app().activity = None;
+                        setup = Some(Box::pin(async move {
+                            let set_up = shared.set_up(&*admin, Purpose::First).await;
+                            let _ = done.send(set_up.map(|set_up| set_up.is_some()));
+                        }))
+                        .into();
+                    }
                     News::Settled => {
                         doing = "Opening the session";
                         work.settled = true;
@@ -271,6 +283,12 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                 }
                 dirty = true;
             }
+            Some(()) = &mut setup => {
+                setup = OptionFuture::default();
+                since = Instant::now();
+                dirty = true;
+            }
+            () = shared.frame_asked() => dirty = true,
             event = shared.next_key() => {
                 let Some(event) = event else {
                     return Err(Error::Other("the terminal was closed".to_owned()));
@@ -391,7 +409,7 @@ pub(crate) async fn without_terminal(
             },
             Some(news) = work.news.recv() => match news {
                 // There is nobody to ask.
-                News::Asked(..) => break (TurnReason::Error, Some(error)),
+                News::Asked(..) | News::Setup(..) => break (TurnReason::Error, Some(error)),
                 News::Settled => work.settled = true,
             },
         }
@@ -408,6 +426,8 @@ pub(crate) async fn without_terminal(
 enum News {
     /// The person has to be asked this first. It waits for the answer.
     Asked(StartupQuestion, oneshot::Sender<bool>),
+    /// There is no model for a session to ask. It waits for whether there is one now.
+    Setup(Arc<dyn ProviderAdmin>, oneshot::Sender<Result<bool>>),
     /// What the project may bring is decided and loaded.
     Settled,
 }
@@ -534,6 +554,22 @@ async fn prepare(
     else {
         return Ok(None);
     };
+    if let Some(providers) = &caps.providers
+        && start.model.is_none()
+        && start.resume.is_none()
+        // A config that cannot be read is what opening the session says.
+        && providers.needs_setup().await.unwrap_or(false)
+    {
+        let (done, set_up) = oneshot::channel();
+        let _ = news.send(News::Setup(Arc::clone(providers), done));
+        let there = match set_up.await {
+            Ok(set_up) => set_up?,
+            Err(_) => false,
+        };
+        if !there || !still_awaited(&mut left) {
+            return Ok(None);
+        }
+    }
     let _ = news.send(News::Settled);
     if let Some(presentation) = answer.presentation {
         start.presentation = presentation;
