@@ -201,8 +201,8 @@ Next trim: 41 sessions unused for 30 days, about 380 MiB
 - `--json` writes one object with `schema_version` 1, sizes in bytes, and the ten largest sessions.
 - Planned: folders that a [workflow](workflows.md) prepared are listed outside the limit. They are in
   `cache/workflows/`, and go after 30 unused days.
-- `/storage` prints the same in the terminal, then offers the ten largest sessions in a pick, where one
-  can be trimmed or kept. `/storage trim [--older-than <days>] [<kind>...]` always shows what goes and asks.
+- `/storage` prints the same in the terminal and opens nothing. `/storage sessions` offers the ten largest
+  sessions in a pick, where one can be trimmed or kept. `/storage trim [--older-than <days>] [<kind>...]` always shows what goes and asks.
   Both reach core through [`StorageAdmin`](plugin-system.md#session-api).
 - `trim` with no arguments does what the daily pass would, without its time limit. A `KIND` that is
   not in the `trim` setting is allowed here, since the owner named it, and the age and size rules still

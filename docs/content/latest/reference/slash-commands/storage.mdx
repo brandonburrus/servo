@@ -7,16 +7,17 @@ order: 46
 `/storage` shows how much disk space your stored sessions take and what the next
 cleanup removes. It prints the same rows as
 [`servo storage`](/reference/commands/storage/#what-is-stored), which explains
-each one, and then lists the ten largest sessions.
+each one, and changes nothing.
 
 ```text
 /storage
+/storage sessions
 /storage trim [--older-than <days>] [<kind>...]
 ```
 
-## The largest sessions
+## `/storage sessions`
 
-Each row shows what the session takes with its agents, how much of that can be
+Lists the ten largest sessions. Each row shows what the session takes with its agents, how much of that can be
 removed, and when it was last used. Pick one to choose what happens to it:
 
 | Choice | What it does |
