@@ -18,9 +18,19 @@ use rmcp::service::{
 };
 use rmcp::transport::IntoTransport;
 use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
+use tokio::sync::Notify;
 
 /// How long a server has to finish the handshake before the attempt fails.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What a server has said is not as it listed it.
+#[derive(Debug, Default)]
+pub(crate) struct Stale {
+    /// Set until the tools are listed again.
+    pub(crate) tools: AtomicBool,
+    /// Set off by a change to the prompts or the resources.
+    pub(crate) offers: Notify,
+}
 
 /// The session an MCP connection asks for help with server questions.
 ///
@@ -125,11 +135,11 @@ impl ElicitationBridge {
 /// The client's side of one connection.
 ///
 /// It answers the server's questions about who the client is, notes when the
-/// server says its tool list changed, so the plugin fetches it again on next use,
+/// server says that a list changed, so the plugin fetches it again,
 /// and routes authorisation requests to the session's owner.
 #[derive(Clone)]
 pub(crate) struct Handler {
-    stale: Arc<AtomicBool>,
+    stale: Arc<Stale>,
     project_root: Option<PathBuf>,
     server: Arc<str>,
     elicitation: Arc<ElicitationBridge>,
@@ -202,7 +212,15 @@ impl ClientHandler for Handler {
     }
 
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
-        self.stale.store(true, Ordering::SeqCst);
+        self.stale.tools.store(true, Ordering::SeqCst);
+    }
+
+    async fn on_prompt_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.stale.offers.notify_one();
+    }
+
+    async fn on_resource_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.stale.offers.notify_one();
     }
 }
 
@@ -229,12 +247,12 @@ pub(crate) enum StartError {
 ///
 /// The client first asks `server/discover` (protocol 2026-07-28) and, when the
 /// server is older, falls back to `initialize` with 2025-11-25, which servers
-/// back to 2024-11-05 accept. `stale` is set when the server reports that its
-/// tools changed.
+/// back to 2024-11-05 accept. `stale` is told when the server reports that a
+/// list changed.
 pub(crate) async fn serve<T, E, A>(
     transport: T,
     server: &str,
-    stale: Arc<AtomicBool>,
+    stale: Arc<Stale>,
     project_root: Option<&Path>,
     elicitation: Arc<ElicitationBridge>,
 ) -> Result<Client, StartError>

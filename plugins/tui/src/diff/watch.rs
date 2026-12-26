@@ -9,6 +9,7 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeView, Error, Result, SessionHandle};
 
+use super::comments::{Check, Checked, look_for};
 use super::text::Body;
 use crate::app::App;
 
@@ -39,6 +40,8 @@ pub(crate) enum Want {
         file: usize,
     },
     Copies,
+    /// Whether the lines that were commented on are still in their files.
+    Check(Vec<Check>),
 }
 
 /// What came of a [`Want`]. `level` is the comparison it was asked for, which may not be
@@ -60,6 +63,7 @@ pub(crate) enum News {
     },
     /// The agents that work in their own copy, each with what it changed there.
     Copies(Vec<(AgentInfo, ChangeSet)>),
+    Checked(Vec<Checked>),
 }
 
 /// The questions that are out.
@@ -140,6 +144,11 @@ fn asked(want: Want, session: Arc<dyn SessionHandle>) -> BoxFuture<'static, News
                 body: body(&*session, set, file).await,
             },
             Want::Copies => News::Copies(copies(&*session).await),
+            Want::Check(checks) => News::Checked(
+                tokio::task::spawn_blocking(move || look_for(checks))
+                    .await
+                    .unwrap_or_default(),
+            ),
         }
     })
 }

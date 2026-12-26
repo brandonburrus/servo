@@ -106,6 +106,7 @@ pub(super) async fn run(
             terms,
             run_as,
             no_stream: args.no_stream,
+            from_screen: false,
         }),
         ..Start::plain(session, given, project)
     };

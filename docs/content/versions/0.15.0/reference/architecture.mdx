@@ -1,0 +1,47 @@
+---
+title: Architecture
+description: "How the turn loop, plugin contract, event log, and session storage fit together, with links to the detailed references."
+order: 10
+---
+
+This section covers how Servo is put together beneath its user-facing behavior.
+Each page is a detailed reference for one part of the system. If you are looking
+for the plain-language version first, start with
+[Understand Servo](/docs/understand/how-a-turn-works/), which covers the same
+ground as a guide.
+
+## The pages
+
+| Page | What it covers |
+|---|---|
+| [Agentic Loop](/reference/architecture/agent-loop/) | The fixed turn loop, the single `bash` tool, executors, commands, child sessions, and the seams where plugins participate. |
+| [Session Storage](/reference/architecture/session-storage/) | The session directory, which files are authoritative, how a session is locked, and how resume recovers an interrupted turn. |
+| [Session Events](/reference/architecture/session-events/) | The append-only event log, the fold that produces the transcript, and what each event contributes. |
+| [Plugin Architecture](/reference/architecture/plugin-architecture/) | The crates, dependency directions, load order, startup checks, and the plugin contribution types. |
+
+For the field lists behind those pages, see the
+[Servo Events](/reference/servo-events/),
+[Session Files](/reference/session-files/), and
+[Servo Protocol](/reference/servo-protocol/) references.
+
+## At a glance
+
+- The core loop is fixed. A turn builds a request from the transcript, asks the
+  provider, runs tool calls, and repeats until a reply has no tool calls or the
+  turn stops.
+- The model gets one tool, `bash`. Every other capability is a command, and
+  every command runs through the session's executor.
+- A session is an append-only event log. The transcript the provider sees is
+  derived from it, and resume uses the same derivation as a live turn.
+- Plugins contribute commands, hooks, prompt blocks, frontends, executors,
+  provider factories, and related pieces. They do not run their own loop or edit
+  the transcript directly.
+
+## Related references
+
+- [Plugin SDK](/reference/plugin-sdk/) documents the traits, types, and
+  registration API for each seam.
+- [Built-in Plugins](/reference/built-in-plugins/) describes the plugins
+  compiled into the default build.
+- [Understand Servo](/docs/understand/how-a-turn-works/) explains the same ideas
+  as a guide, without implementation terms.

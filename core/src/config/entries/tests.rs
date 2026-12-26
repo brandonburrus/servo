@@ -62,6 +62,30 @@ fn a_model_that_is_not_the_default_is_named_in_the_entry() {
 }
 
 #[test]
+fn a_reviewer_is_written_in_place_of_the_one_before() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sources = sources(
+        &dir,
+        r#"{"model": {"default": "a/m", "permissions": "a/n"}}"#,
+    );
+    let provider = NewProvider {
+        model: Some("jev-1.16.0".to_owned()),
+        reviewer: true,
+        api_key_env: Some("K".to_owned()),
+        ..NewProvider::of(Preset::named("typesafe").expect("a preset"))
+    };
+    add_provider(&sources, &provider, accept).expect("adds");
+    let user = read_user_config(&sources).expect("reads");
+    assert_eq!(
+        user.settings,
+        json!({
+            "model": {"default": "a/m", "permissions": "typesafe/jev-1.16.0"},
+            "providers": {"typesafe": {"preset": "typesafe", "api_key_env": "K"}},
+        })
+    );
+}
+
+#[test]
 fn a_taken_name_a_bad_name_and_a_refused_file_write_nothing() {
     let dir = tempfile::tempdir().expect("temp dir");
     let before = r#"{"providers": {"anthropic": {}}}"#;
@@ -104,6 +128,7 @@ fn a_new_provider_is_asked_where_its_preset_or_its_url_says() {
         model: None,
         default: false,
         effort: None,
+        reviewer: false,
     };
     let endpoint = own.endpoint().expect("whole");
     assert_eq!(endpoint.base_url, "https://llm.test/v1");
@@ -139,6 +164,24 @@ fn a_model_with_no_provider_named_counts_for_its_family() {
     let settings = json!({"model": {"default": "claude-opus-5-6"}});
     assert_eq!(roles_on(&settings, "anthropic"), ["model.default"]);
     assert!(roles_on(&settings, "openai").is_empty());
+}
+
+/// A provider that a backup is on is in use, wherever the list is, unless it is its own.
+#[test]
+fn a_provider_that_serves_a_backup_counts_as_used() {
+    let settings = json!({
+        "model": {"backup": ["claude-opus-5-6", "spare/a"], "backup_switch": "ask"},
+        "providers": {
+            "main": {"models": {"big": {"backup": ["spare/a"]}}},
+            "spare": {"models": {"a": {"backup": ["spare/b"]}}},
+        },
+    });
+    assert_eq!(roles_on(&settings, "anthropic"), ["model.backup"]);
+    assert_eq!(
+        roles_on(&settings, "spare"),
+        ["model.backup", "providers.main.models.big.backup"]
+    );
+    assert!(roles_on(&settings, "main").is_empty());
 }
 
 #[test]

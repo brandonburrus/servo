@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use crate::{Error, OfferedModel, Result, SecretValue};
+use crate::{Error, OfferedModel, OfferedPrice, Result, SecretValue};
 
 /// What a surface can do about the providers in the person's config.
 ///
@@ -38,6 +38,17 @@ pub trait ProviderAdmin: Send + Sync + 'static {
     /// Ask a configured provider for its models, and say what is known about those the
     /// config names, in Markdown.
     async fn test(&self, name: &str) -> Result<String>;
+
+    /// The models that could review commands in the permission mode `auto`: those made for
+    /// decisions first, and then the ones the config names.
+    ///
+    /// `used` names the models that are sent the person's commands today, as
+    /// `provider/model`, which is what [`ReviewerChoice::new_to`] goes by. `also` is one
+    /// more model to list. The default is a host that cannot say.
+    async fn reviewers(&self, used: &[String], also: Option<&str>) -> Result<ReviewerChoices> {
+        let _ = (used, also);
+        Err(no_setup())
+    }
 }
 
 /// One configured provider.
@@ -138,6 +149,74 @@ impl ProviderChoice {
     );
 }
 
+/// The models that could review commands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReviewerChoices {
+    pub choices: Vec<ReviewerChoice>,
+    /// The same as [`ProviderChoices::keeps_keys`].
+    pub keeps_keys: bool,
+}
+
+impl ReviewerChoices {
+    #[must_use]
+    pub fn new(choices: Vec<ReviewerChoice>, keeps_keys: bool) -> Self {
+        Self {
+            choices,
+            keeps_keys,
+        }
+    }
+}
+
+/// A model that could review commands, and who is sent them when it does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReviewerChoice {
+    /// As `provider/model`.
+    pub model: String,
+    /// What to call it.
+    pub title: String,
+    /// What its provider calls itself.
+    pub provider: String,
+    /// It is made for decisions: it answers with probabilities and writes no reasons.
+    pub decides: bool,
+    /// It is the one that reviews while the config names no reviewer.
+    pub fallback: bool,
+    pub price: Option<OfferedPrice>,
+    /// The probability from which a decision model's answer counts as a yes, written as a
+    /// number.
+    pub flag_above: Option<String>,
+    /// Who is sent the commands, in the order they go through. Nobody when it runs on this
+    /// machine.
+    pub receives: Vec<String>,
+    /// Those of them who are sent none today.
+    pub new_to: Vec<String>,
+    /// The provider to add before it can be asked.
+    pub setup: Option<ProviderChoice>,
+}
+
+impl ReviewerChoice {
+    #[must_use]
+    pub fn new(model: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_provider => provider: String,
+        with_decides => decides: bool,
+        with_fallback => fallback: bool,
+        with_price => price: Option<OfferedPrice>,
+        with_flag_above => flag_above: Option<String>,
+        with_receives => receives: Vec<String>,
+        with_new_to => new_to: Vec<String>,
+        with_setup => setup: Option<ProviderChoice>,
+    );
+}
+
 /// Where the key of a provider that is being set up comes from.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
@@ -167,6 +246,8 @@ pub struct ProviderSetup {
     pub default_model: Option<String>,
     /// The effort that model is asked for, when it is not left to the model.
     pub default_effort: Option<String>,
+    /// The model of it that reviews commands from now on.
+    pub reviewer: Option<String>,
 }
 
 impl ProviderSetup {
@@ -185,6 +266,7 @@ impl ProviderSetup {
         with_key => key: SetupKey,
         with_default_model => default_model: Option<String>,
         with_default_effort => default_effort: Option<String>,
+        with_reviewer => reviewer: Option<String>,
     );
 }
 
