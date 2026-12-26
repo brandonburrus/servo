@@ -1,0 +1,69 @@
+---
+title: servo permissions
+description: "Say whether this folder's permission rules would allow, review, ask about, or deny a command, without running it."
+order: 45
+---
+
+`servo permissions check` says what would decide a command here, so you can try a
+[permission rule](/docs/use/sandbox-and-permissions/) before you rely on it. It runs nothing
+and starts no session.
+
+## Synopsis
+
+```text
+servo permissions [check] <command> [--mode all|auto|manual] [--json]
+```
+
+Quote the whole command, so your shell passes it as one argument.
+
+```sh
+servo permissions check "cargo test && git push"
+```
+
+```text
+ask
+
+VERDICT  ON          BECAUSE
+allow    cargo test  mode all
+ask      git push    entry "git push*" (/Users/you/.servo/config.json)
+```
+
+The first line is the verdict for the whole command: `allow`, `review`, `ask`,
+`deny`, or `unreadable` when Servo cannot read it and would hold it back.
+`review` means that `auto` mode would give the command to the reviewing model. It
+makes no request, so it does not say what the reviewer would answer. The table has a row for
+each command in it, each file a rule is about, and each file it redirects to.
+
+| `BECAUSE` | Meaning |
+|---|---|
+| `entry "<glob>" (<file>)` | That entry matched, from that file or `-c`. |
+| `mode <mode> (<file>)` | No entry matched, and the permission mode decided. |
+| `it only reads, or only touches the session` | `manual` and `auto` run it at once. |
+
+When a command only edits files of the project, a line below the table says that
+[`auto` runs it without a review](/docs/use/sandbox-and-permissions/#edits-that-skip-the-review)
+if a restore point can take it back. Whether one can is known only in a session.
+
+`--mode` decides in `all`, `auto`, or `manual` mode over the one your config sets. A
+project you have not trusted still tightens the rules, as it does in a session:
+its `ask` and `deny` entries count.
+
+`--json` prints one object: `command`, `verdict`, `mode`, and `items`. Each item
+has `command` or `path`, then `access` (`read` or `write` for a file), `verdict`,
+`entry`, and `source`, with `null` where there is none.
+
+The command exits `0` whatever the verdict, since a `deny` is an answer. It exits
+`2` for a usage or config problem.
+
+## What it does not cover
+
+- answers you gave in a session, which `/permissions` shows there;
+- [hooks](/reference/built-in-plugins/hooks/), which can block a call;
+- the [sandbox](/docs/use/sandbox-and-permissions/), which confines what an allowed command does;
+- what a tool of an MCP server does, which Servo learns only by starting the
+  server, so `manual` shows its command as asked.
+
+## Agent access
+
+It is refused from the model's `bash` tool, where it would let the model look for
+a spelling your entries miss.
