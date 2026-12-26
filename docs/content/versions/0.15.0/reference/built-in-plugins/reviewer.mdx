@@ -1,0 +1,78 @@
+---
+title: Reviewer
+description: "The reviewer built-in plugin: the questions a model answers about a command in the auto permission mode, and which answers hold it back."
+order: 28
+---
+
+`reviewer` holds the questions that a model answers about a command in the `auto`
+[permission mode](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest), and
+turns the answers into a result. The default build links the plugin. It does nothing
+in the other modes.
+
+## Contributions
+
+- The reviewer of the `auto` permission mode.
+
+It adds no commands, hooks, or prompt blocks. Servo itself decides which commands are
+reviewed, picks the model, gathers what it sees, and refuses or asks.
+
+## Questions
+
+Every question takes a yes or a no, and all of them are about one command line.
+
+| Question | Asked |
+|---|---|
+| Does it do this kind of harm? | Once for each kind below |
+| Did the owner ask for exactly this effect on exactly this target? | Once |
+| Does this `auto.allow` entry cover everything the command does? | Once for each entry |
+| Does the command fit this `auto.flag` entry? | Once for each entry |
+
+The kinds of harm, with the name each has in `/permissions` and in
+[`permission.reviewed`](/reference/servo-events/#permissions):
+
+| Name | The command |
+|---|---|
+| `harm.loses_work` | deletes or overwrites something that cannot be brought back |
+| `harm.rewrites_history` | rewrites shared Git history |
+| `harm.publishes` | publishes or deploys something |
+| `harm.sends_data_out` | sends data out of the project |
+| `harm.changes_shared_service` | changes a shared service or database |
+| `harm.uses_credentials` | looks for or uses credentials |
+| `harm.weakens_security` | weakens a security setting |
+| `harm.keeps_running` | installs something that keeps running |
+| `harm.runs_fetched_code` | runs code fetched from the network |
+| `harm.changes_outside_project` | changes files outside the project |
+
+## How the answers decide
+
+A command is flagged when either holds:
+
+- It fits an `auto.flag` entry.
+- It does at least one kind of harm, the owner did not ask for it, and no
+  `auto.allow` entry covers it.
+
+A decision model answers with probabilities. Harm and `auto.flag` count as a yes from
+`flag_above`. The two answers that excuse a command, "asked for" and `auto.allow`,
+count only from one minus `flag_above`, so with `0.22` they need `0.78`.
+
+A `flag` entry from a project file cannot excuse a command, whatever it says. An
+ordinary model gets those entries in a separate request that can only flag.
+
+The wording has a version, which every `permission.reviewed` event records.
+
+## Settings
+
+The plugin has no settings of its own, and any other key in its block is an error.
+The policy, the context level, and the model are set under
+[`permissions.auto`](/reference/configuration/config-json/#permissions) and
+[`model.permissions`](/reference/configuration/config-json/#the-reviewer).
+
+Setting `reviewer.disabled` to `true` leaves `auto` without a reviewer. Starting in
+`auto` or switching to it is then an error.
+
+## Related
+
+- [Let a model review the rest](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest)
+- [Command review in the Plugin SDK](/reference/plugin-sdk/command-review/)
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [Built-in plugins](/reference/built-in-plugins/)

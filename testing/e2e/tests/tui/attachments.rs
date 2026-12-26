@@ -256,20 +256,21 @@ fn the_key_attaches_what_was_copied_and_nothing_leaves_before_the_send() {
     assert_eq!(desk.asked(), 0, "only the key reads the clipboard");
 
     surface.type_at(CTRL_V);
-    surface.wait_for("pasted words [Image: Pasted image 1.png]");
+    surface.wait_for("pasted words [Image: pasted-1.png]");
     let mut kept = Vec::new();
     holding(&desk.at("home"), &image, &mut kept);
     assert_eq!(kept, Vec::<PathBuf>::new(), "nothing is kept yet");
     desk.copies("image/png", &png("second"));
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 2.png]");
+    surface.wait_for("[Image: pasted-2.png]");
     // The same one again is another place in the line, and no other image in the message.
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 3.png]");
+    // The box breaks the line inside this one.
+    surface.wait_for("pasted-3.png]");
     surface.type_at("what are these?");
     send(&mut surface, &said(0));
-    surface.wait_for("Image \u{b7} Pasted image 1.png");
-    surface.wait_for("Image \u{b7} Pasted image 2.png");
+    surface.wait_for("Image \u{b7} pasted-1.png");
+    surface.wait_for("Image \u{b7} pasted-2.png");
     assert_eq!(
         desk.sent(0),
         [
@@ -282,7 +283,7 @@ fn the_key_attaches_what_was_copied_and_nothing_leaves_before_the_send() {
 
     // Files with no words are a message too.
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 4.png]");
+    surface.wait_for("[Image: pasted-4.png]");
     send(&mut surface, &said(1));
     assert_eq!(desk.sent(1), ["<png second>"]);
     leave(surface);
@@ -302,7 +303,7 @@ fn the_key_can_be_moved() {
     surface.wait_for("typed");
     assert_eq!(desk.asked(), 0);
     surface.type_at("\u{1b}v");
-    surface.wait_for("[Image: Pasted image 1.png]");
+    surface.wait_for("[Image: pasted-1.png]");
     clear(&mut surface, "[Image");
     leave(surface);
 }
@@ -318,7 +319,7 @@ fn an_image_of_another_type_is_attached_or_refused_by_its_name() {
         command.env("DISPLAY", ":0");
     });
     surface.type_at(CTRL_V);
-    surface.wait_for("[Image: Pasted image 1.jpg]");
+    surface.wait_for("[Image: pasted-1.jpg]");
     send(&mut surface, &said(0));
     assert_eq!(desk.sent(0), ["<image>"]);
     desk.copies("image/bmp", b"BM");
@@ -978,6 +979,89 @@ fn a_resumed_session_shows_what_was_attached_in_it() {
     surface.wait_for("what is this?");
     surface.wait_for("Image \u{b7} shot.png");
     leave(surface);
+}
+
+/// A black image of 80 by 40 pixels.
+const SHOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoAQAAAABBG0CsAAAADklEQVR42mNgGAVDEQAAAbgAAdYa3E4AAAAASUVORK5CYII=";
+
+/// Send an image in a terminal that answers as kitty does and has `env`, resume the session
+/// in another one, and give what each was sent.
+fn sent_an_image(env: &[(&str, &str)]) -> (Desk, [String; 2]) {
+    let desk = Desk::new(replies(1));
+    desk.writes("elsewhere/shot.png", &STANDARD.decode(SHOT).expect("a PNG"));
+    let (work, home) = (desk.at("work"), desk.at("home"));
+    let open = |args: &[&str]| {
+        let set = |command: &mut CommandBuilder| {
+            for (name, value) in env {
+                command.env(name, value);
+            }
+        };
+        let mut surface = Surface::launch(
+            "servo",
+            &work,
+            &home,
+            args,
+            &desk.mock,
+            set,
+            Terminal::Kitty,
+        );
+        // One whose cells are 10 by 20 pixels.
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 800,
+            pixel_height: 480,
+        };
+        surface.master.resize(size).expect("the window has a size");
+        surface.wait_until_ready();
+        surface
+    };
+    let closes = |mut surface: Surface| {
+        surface.wait_until_idle();
+        surface.settle(Duration::from_millis(500));
+        surface.type_at("/quit\r");
+        assert_eq!(surface.wait_for_exit(), 0);
+        surface.settle(Duration::from_millis(200));
+        surface.raw.clone()
+    };
+
+    let mut surface = open(&[]);
+    paste(&mut surface, &desk.path("elsewhere/shot.png"));
+    surface.wait_for("[Image: shot.png]");
+    surface.type_at("what is this?");
+    send(&mut surface, &said(0));
+    let first = closes(surface);
+    let id = only_session(&home);
+    let mut surface = open(&["session", "resume", &id]);
+    surface.wait_for("Image \u{b7} shot.png");
+    let second = closes(surface);
+    (desk, [first, second])
+}
+
+#[test]
+fn an_image_is_drawn_in_a_terminal_that_shows_them() {
+    let (_desk, sent) = sent_an_image(&[("TERM", "xterm-kitty")]);
+    for sent in sent {
+        // 80 by 40 pixels in cells of 10 by 20.
+        assert!(sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=1,c=8,r=2,m=0;"));
+        assert!(sent.contains("\u{10eeee}\u{305}\u{305}"), "its first cell");
+        assert!(sent.contains("\u{10eeee}\u{30d}\u{33f}"), "its last cell");
+        let freed = sent.rfind("\u{1b}_Gq=2,a=d,d=I,i=1\u{1b}\\");
+        let left = sent.rfind("\u{1b}[?1049l");
+        assert!(freed.is_some() && freed < left, "it is freed at the end");
+    }
+}
+
+#[test]
+fn a_terminal_that_shows_no_images_is_sent_none() {
+    let others: [&[(&str, &str)]; 2] = [&[], &[("TERM", "xterm-kitty"), ("ZELLIJ", "0")]];
+    for env in others {
+        let (_desk, sent) = sent_an_image(env);
+        for sent in sent {
+            assert!(!sent.contains("\u{1b}_G"), "{env:?}");
+            assert!(!sent.contains('\u{10eeee}'), "{env:?}");
+        }
+    }
 }
 
 /// The specification asks for 50 ms at the 95th percentile for an image of 5 MiB from the
