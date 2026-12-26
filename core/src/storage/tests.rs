@@ -1,4 +1,4 @@
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use serde_json::json;
 use servo_agent_sdk::{EVENTS_FILE, Extra, Manifest, OUTPUTS_DIR, STORAGE_FILE};
@@ -116,6 +116,21 @@ impl Home {
 
     fn daily_for(&self, config: &StorageConfig, work: Duration) -> Option<Daily> {
         daily_at(&self.store, &self.kinds, config, self.now, work).expect("a pass")
+    }
+
+    /// Leave 32 KiB in the temporary folder of `id`, some of it where nothing can be
+    /// removed before the folder is opened up.
+    fn scratch(&self, id: &SessionId) {
+        let folder = self.dir(id).join("tmp/cache");
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(folder.join("compiled"), vec![b'x'; 32 * 1024]).expect("a file");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).expect("closed");
+    }
+
+    /// Whether `id` still has what [`Home::scratch`] left.
+    fn scratched(&self, id: &SessionId) -> bool {
+        assert!(self.dir(id).join("tmp").is_dir(), "the folder stays");
+        self.has(id, "tmp/cache/compiled")
     }
 
     /// Trim everything that may go, whatever its age.
@@ -418,7 +433,7 @@ fn a_resume_waits_for_the_session_that_is_being_trimmed() {
         .iter()
         .find(|unit| unit.top.id == id)
         .expect("it");
-    let Ok(held) = hold(&home.store, &home.kinds, &pass, unit) else {
+    let Ok(held) = hold(&home.store, &home.kinds, &pass, unit, false) else {
         panic!("nobody has it");
     };
     assert!(home.store.lock_only(&other).is_err(), "this one is open");
@@ -598,6 +613,103 @@ fn what_is_due_is_what_a_pass_removes() {
             "{config:?}"
         );
     }
+}
+
+#[test]
+fn a_pass_empties_the_temporary_folders_of_closed_sessions_whatever_their_age() {
+    for over_limit in [OverLimit::Trim, OverLimit::Warn] {
+        let home = Home::new();
+        let [new, old, open, kept] = [1, 40, 1, 1].map(|days| home.session(days));
+        let agent = home.agent(1, &new);
+        for id in [&new, &old, &open, &kept, &agent] {
+            home.scratch(id);
+        }
+        let _open = home.store.lock_only(&open).expect("the lock");
+        keep(&home.store, &kept, true).expect("kept");
+        let config = StorageConfig {
+            over_limit,
+            ..aged()
+        };
+        let trim = match over_limit {
+            OverLimit::Trim => Trim::by(&config),
+            OverLimit::Warn => Trim::temporary(),
+        };
+        let due = survey(&home.store, &home.kinds)
+            .expect("a survey")
+            .due_at(&trim, home.now);
+        let before = home.total();
+
+        let done = home.daily(&config).expect("a pass").trimmed;
+
+        assert_eq!(done.failed, []);
+        for (id, left) in [(&new, false), (&old, false), (&agent, false)] {
+            assert_eq!(home.scratched(id), left);
+        }
+        assert!(home.scratched(&open) && home.scratched(&kept));
+        assert!(home.has(&new, "outputs/bash-1.txt"));
+        assert_eq!(done.bytes(), due.bytes + due.temporary);
+        assert!(due.temporary >= 3 * 32 * 1024);
+        assert_eq!(done.total, before - done.bytes());
+        // What was trimmed is written down, which takes a block of its own.
+        assert!(home.total() - done.total <= 4096);
+        let trims = over_limit == OverLimit::Trim;
+        assert_eq!(due.sessions, usize::from(trims));
+        let of_old = done.freed.iter().find(|freed| freed.id == old);
+        let kinds = &of_old.expect("the old one").kinds;
+        assert_eq!(kinds.len(), if trims { 4 } else { 1 }, "{kinds:?}");
+        assert!(kinds.contains_key(TEMPORARY));
+    }
+}
+
+/// Over the limit, a session can be visited for its temporary files and again for the
+/// rest, and is still one session.
+#[test]
+fn temporary_files_go_before_anything_else_does() {
+    let home = Home::new();
+    let (older, newer) = (home.session(2), home.session(1));
+    home.scratch(&newer);
+    let total = home.total();
+
+    let done = home.daily(&sized(total - 1)).expect("a pass").trimmed;
+
+    assert_eq!(ids(&done), [&newer]);
+    assert!(home.has(&older, "plugins/checkpoints/repo"));
+
+    let home = Home::new();
+    let only = home.session(1);
+    home.scratch(&only);
+    let done = home.daily(&sized(1)).expect("a pass").trimmed;
+    assert_eq!(ids(&done), [&only]);
+    assert_eq!(done.freed[0].kinds.len(), 4);
+}
+
+#[test]
+fn a_session_that_ends_leaves_no_temporary_files_and_neither_do_its_agents() {
+    let home = Home::new();
+    let top = home.session(0);
+    let (agent, other) = (home.agent(0, &top), home.session(0));
+    let all = [&top, &agent, &other];
+    all.iter().for_each(|id| home.scratch(id));
+    // Sizes that are remembered would name files that are gone.
+    home.daily(&StorageConfig::default());
+    all.iter().for_each(|id| home.scratch(id));
+
+    ended(&home.store, &agent).expect("not a session of its own");
+    let open = home.store.lock_only(&agent).expect("the lock");
+    ended(&home.store, &top).expect("one of them is open");
+    drop(open);
+    assert!(all.iter().all(|id| home.scratched(id)));
+
+    ended(&home.store, &top).expect("emptied");
+    assert!(!home.scratched(&top) && !home.scratched(&agent));
+    assert!(home.scratched(&other));
+    let survey = survey(&home.store, &home.kinds).expect("a survey");
+    let of_top = survey.units.iter().find(|unit| unit.top.id == top);
+    assert_eq!(of_top.expect("the session").sizes.temporary, 0);
+
+    keep(&home.store, &other, true).expect("kept");
+    ended(&home.store, &other).expect("left alone");
+    assert!(home.scratched(&other));
 }
 
 /// An agent goes with the session that started it.

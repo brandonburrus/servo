@@ -103,6 +103,47 @@ fn a_start_trims_an_old_session_which_still_resumes_and_forks() {
     assert!(undo.is_dir(), "a new history began");
 }
 
+/// What commands leave in `$TMPDIR` goes when the session ends, also when the session goes
+/// on in the terminal first, and a kept one loses nothing.
+#[test]
+fn a_session_that_ends_empties_its_temporary_folder() {
+    let leaves = |name: &str| runs(&format!("mkdir $TMPDIR/{name} && seq 9 > $TMPDIR/{name}/a"));
+    let work = Workspace::new();
+    let mock = Mock::start(vec![
+        leaves("one"),
+        says("done"),
+        leaves("two"),
+        says("done again"),
+        leaves("three"),
+        says("left one there"),
+    ]);
+    let folder = |task: &str| {
+        let id = work.session_of(task);
+        (id.clone(), work.home.join("sessions").join(id).join("tmp"))
+    };
+    worked(servo(&work, &mock, false, &["run", "first"]));
+    let (id, tmp) = folder("first");
+    assert_eq!(std::fs::read_dir(&tmp).expect("the folder").count(), 0);
+
+    worked(servo(&work, &mock, false, &["session", "keep", &id]));
+    worked(servo(
+        &work,
+        &mock,
+        false,
+        &["run", "--resume", &id, "more"],
+    ));
+    assert!(tmp.join("two/a").exists());
+
+    let mut terminal = Terminal::start(&work.command(&mock));
+    terminal.wait_for("mock/scenario");
+    terminal.enter("third");
+    terminal.wait_for("left one there");
+    let (_, tmp) = folder("third");
+    assert!(tmp.join("three/a").exists());
+    terminal.enter("/quit");
+    wait_until("the folder is empty", || !tmp.join("three").exists());
+}
+
 /// The person can look, keep a session, and trim one. A session's own command can look.
 #[test]
 fn storage_is_shown_to_anyone_and_changed_only_by_the_person() {
@@ -168,8 +209,9 @@ fn choose(terminal: &mut Terminal, key: &str) {
     terminal.press(key);
 }
 
-/// In the terminal, `/storage` only prints, `/storage sessions` trims the session picked from its list once the person says
-/// so, and `/sessions keep` protects the one on screen, which is open.
+/// In the terminal, `/storage` only prints, `/storage sessions` trims the session picked
+/// from its list once the person says so, and `/sessions keep` protects the one on screen,
+/// which is open.
 #[test]
 fn the_terminal_shows_trims_and_keeps() {
     let work = Workspace::new();
