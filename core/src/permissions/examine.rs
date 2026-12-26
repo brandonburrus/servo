@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Command, CommandGlob, PermissionCause, PermissionItem, PermissionMode, PermissionModeSource,
+    Allowance, AllowedBy, Command, CommandGlob, PermissionCause, PermissionItem, PermissionMode,
     PermissionVerdict,
 };
 
@@ -147,6 +147,8 @@ pub(crate) struct Examined {
     pub(crate) hardened_git: bool,
     /// What a review needs, for a line the mode `auto` decides something about.
     pub(crate) review: Option<ToReview>,
+    /// What lets the commands run that `items` does not have.
+    pub(crate) allowed: Option<Allowance>,
 }
 
 /// What is known about a line that a model may have to review.
@@ -173,6 +175,19 @@ impl Examined {
             commands: Vec::new(),
             hardened_git: false,
             review: None,
+            allowed: None,
+        }
+    }
+
+    /// Take `allowance` as why a command of the line runs, unless there is one that says
+    /// more.
+    pub(crate) fn allow(&mut self, allowance: Allowance) {
+        if self
+            .allowed
+            .as_ref()
+            .is_none_or(|known| known.by < allowance.by)
+        {
+            self.allowed = Some(allowance);
         }
     }
 
@@ -269,11 +284,7 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
 
 /// The mode as what asks.
 fn mode_cause(policy: &Policy) -> PermissionCause {
-    let source = match &policy.mode_source {
-        PermissionModeSource::Config(file) => Some(file.clone()),
-        _ => None,
-    };
-    PermissionCause::mode(policy.mode, source)
+    PermissionCause::mode(policy.mode, policy.mode_file())
 }
 
 const SHADOWED: &str = "it gives a command it uses another meaning";
@@ -424,17 +435,23 @@ impl Check<'_> {
         let at = examined.commands.len();
         examined.commands.push(words.clone());
         let Some((verdict, cause)) = stands else {
+            examined.allow(self.allowance(command, &words));
             return;
         };
         let mut git_reads = false;
         if matches!(cause, PermissionCause::Mode { .. }) {
             if self.only_starts_agent(command) {
+                examined.allow(self.policy.allowance(AllowedBy::Mode));
                 return;
             }
             match reads.standings.get(at) {
-                Some(Standing::ReadOnly) => return,
+                Some(Standing::ReadOnly) => {
+                    examined.allow(self.policy.allowance(AllowedBy::ReadOnly));
+                    return;
+                }
                 Some(Standing::Git) if reads.git == GitReads::Yes => {
                     examined.hardened_git = true;
+                    examined.allow(self.policy.allowance(AllowedBy::ReadOnly));
                     return;
                 }
                 Some(Standing::Git) => git_reads = reads.git == GitReads::Depends,
@@ -504,6 +521,35 @@ impl Check<'_> {
             .any(|rule| self.covers(&rule.glob, command, words));
         (!allowed && policy.mode != PermissionMode::All)
             .then(|| (PermissionVerdict::Ask, mode_cause(policy)))
+    }
+
+    /// What lets a command run that nothing stands against.
+    fn allowance(&self, command: &LineCommand, words: &[Option<String>]) -> Allowance {
+        let policy = self.policy;
+        if policy.mode == PermissionMode::All {
+            return policy.allowance(AllowedBy::Mode);
+        }
+        let answered = policy.answers.iter().find_map(|answer| match answer {
+            Allowed::Command(glob) if self.covers(glob, command, words) => Some(glob),
+            _ => None,
+        });
+        if let Some(glob) = answered {
+            return policy
+                .allowance(AllowedBy::Session)
+                .with_entry(glob.as_str());
+        }
+        let name = Name::of(command.name());
+        let entry = self
+            .entries
+            .about(&name, PermissionVerdict::Allow)
+            .find(|rule| self.covers(&rule.glob, command, words));
+        let allowance = policy.allowance(AllowedBy::Entry);
+        match entry {
+            Some(rule) => allowance
+                .with_entry(rule.glob.as_str())
+                .with_source(rule.source.clone()),
+            None => allowance,
+        }
     }
 
     /// Whether a glob allows a command. One that names `cargo` does not allow

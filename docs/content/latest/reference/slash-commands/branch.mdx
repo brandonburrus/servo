@@ -31,6 +31,11 @@ session or a new worktree. It takes the first of these that exists:
    it;
 3. neither, so a new branch `<name>` is created from HEAD.
 
+After `/branch` and a space, the [completion list](/reference/configuration/keybinds/#completion)
+offers up to 100 branches that have what you type in their name, the newest commit first: the
+local ones, and those that only `origin` has. It leaves out branches that a
+checkout is already on.
+
 It then names the branch, the worktree, and the upstream it settled on. The
 title row of the terminal interface shows the new branch on the next frame.
 

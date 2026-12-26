@@ -3699,8 +3699,9 @@ Usage: servo storage trim [options] [<kind>...]
 Remove files that stored sessions can do without. With no arguments it does what
 the daily cleanup does: the kinds in `session.storage.trim` go from every session
 unused for `session.storage.trim_after_days`, and then from the least recently used
-sessions until the total is under `session.storage.limit`. It says what goes and
-asks first.
+sessions until the total is under `session.storage.limit`. The temporary folders of
+closed sessions are emptied too, unless you name a kind. It says what goes and asks
+first.
 
 Arguments:
   <kind>              Remove only this: `checkpoints`, `outputs`, or `jobs`; one

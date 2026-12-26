@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
+    SlashCommandOptions,
 };
 
 use crate::command::McpCommand;
@@ -64,11 +65,10 @@ impl Plugin for Mcp {
                 Arc::clone(&connections),
             )));
         }
-        registry.slash_command(Arc::new(McpSlash::new(
-            Arc::clone(&connections),
-            resolved,
-            secrets,
-        )));
+        registry.slash_command_with(
+            Arc::new(McpSlash::new(Arc::clone(&connections), resolved, secrets)),
+            SlashCommandOptions::new().topic(HelpTopic::Setup),
+        );
         let lifecycle = Arc::new(Lifecycle {
             connections: Arc::clone(&connections),
         });

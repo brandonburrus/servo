@@ -1,7 +1,7 @@
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
     ApprovalPolicy, Capabilities, Escalation, Event, PermissionEntry, PermissionVerdict,
-    PolicyEntry, ProjectMode, ReviewedLine, SessionDriver, SessionSnapshot, Transcript,
+    PolicyEntry, PriceTable, ProjectMode, ReviewedLine, SessionDriver, SessionSnapshot, Transcript,
 };
 
 use super::*;
@@ -16,7 +16,7 @@ fn fold(events: Vec<Event>) -> SessionSnapshot {
 /// with the hint. A report is printed, and what it did is a feedback message.
 async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, String)>) {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "permissions").expect("a command");
     command
         .run(args, &surface, session.clone())

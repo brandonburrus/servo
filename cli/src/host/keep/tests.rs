@@ -522,6 +522,7 @@ fn logged(payload: CommittedPayload) -> Event {
 
 fn started(call: &str, description: &str) -> Event {
     logged(CommittedPayload::ToolStarted {
+        allowed: None,
         call_id: call.into(),
         description: description.to_owned(),
         command: "make".to_owned(),
