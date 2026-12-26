@@ -205,12 +205,13 @@ fn a_fork_works_in_place_when_asked_or_when_there_is_no_worktree() {
 
     let writer = work.spawn(&mock, &["run", "-r", &source, "held"]);
     wait_until("the writer", || mock.received() == 2);
-    work.git(&["update-ref", "MERGE_HEAD", "HEAD"]);
+    let merging = work.project.join(".git/MERGE_HEAD");
+    std::fs::write(&merging, work.git(&["rev-parse", "HEAD"])).expect("a merge");
     let said = in_place(&[&source]);
     assert!(said.contains("merge"), "{said}");
     assert!(said.contains("both now edit the same files"), "{said}");
     writer.kill();
-    work.git(&["update-ref", "-d", "MERGE_HEAD"]);
+    std::fs::remove_file(merging).expect("the merge is over");
 
     work.configure(&json!({"worktree": {"disabled": true}}));
     let said = in_place(&[&source]);
