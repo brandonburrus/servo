@@ -166,6 +166,8 @@ fn what_an_agent_asks_is_answered_in_one_of_two_terminals() {
     assert!(!has("never"));
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     drop(other);
+    // The last terminal is the one that ends the session.
+    eventually("the other terminal is gone", || home.host().surfaces == 1);
     one.type_at("/quit\r");
     assert_eq!(one.wait_for_exit(), 0, "{}", one.last_words());
 }

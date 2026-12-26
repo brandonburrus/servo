@@ -17,7 +17,7 @@ expect:
   processes:
     - exit: 0
       stdout_contains:
-        - '"enabled":true,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","prompt_adornments":[],"prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":["fork","rename","sessions","model","system-prompt","inspect","effort","plugin","permissions","sandbox","storage","config","reload"]'
+        - '"enabled":true,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"commands","prompt_adornments":[],"prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":["fork","rename","model","system-prompt","inspect","effort","plugin","permissions","sandbox","storage","config","reload"]'
     - exit: 0
       stdout_contains:
         - '"changed":true'
