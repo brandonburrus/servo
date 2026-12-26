@@ -1415,6 +1415,8 @@ pub(crate) struct App {
     pub(crate) follow: bool,
     /// How far the view is from what is not loaded of the session.
     pub(crate) reading: Reading,
+    /// What the view goes to on its own, and marks.
+    aim: Option<aim::Aim>,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -1682,6 +1684,7 @@ impl App {
             sessions: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
+            aim: None,
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
@@ -2035,6 +2038,9 @@ impl App {
         self.viewport = settled.height;
         self.command = settled.command;
         self.near_first(settled.near_first);
+        if settled.reached {
+            self.reaches_aim();
+        }
         if settled.follow {
             self.frozen = None;
             self.frozen_high = 0;
@@ -2723,8 +2729,9 @@ impl App {
     }
 
     /// Take what the session opened with off the screen as a line goes to it, once the
-    /// person has had it in front of them.
+    /// person has had it in front of them, and the marks of what they searched for.
     fn put_startup_warnings_away(&mut self) {
+        self.aim = None;
         if self.seen {
             self.clear_startup_warnings();
         }
@@ -4326,12 +4333,14 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod agent_steps;
+mod aim;
 pub(crate) mod attaching;
 mod blocks;
 mod conversation;
 pub(crate) mod editing;
 pub(crate) mod modal;
 mod older;
+pub(crate) use aim::Aimed;
 #[cfg(test)]
 pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};

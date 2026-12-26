@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::stream::BoxStream;
 
 use crate::attention::AttentionKind;
 use crate::manager::Listing;
-use crate::protocol::SessionId;
+use crate::protocol::{SessionId, SessionMeta};
 use crate::session::{HistoryPage, SessionHandle};
 use crate::{Input, Result};
 
@@ -148,6 +149,144 @@ impl fmt::Debug for Preview {
     }
 }
 
+/// What to look for in the sessions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionQuery {
+    /// The words that a message has to hold, all of them, in any order and in any case.
+    /// Quotes keep words together.
+    pub text: String,
+    /// Only the sessions of the project that this folder is in.
+    pub project: Option<PathBuf>,
+    /// Only what was said on this day of UTC or later, as `YYYY-MM-DD`.
+    pub since: Option<String>,
+    /// How many sessions to find at most.
+    pub limit: usize,
+}
+
+impl SessionQuery {
+    /// Look for `text` in every project, for at most 50 sessions.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            project: None,
+            since: None,
+            limit: 50,
+        }
+    }
+
+    with_fields!(
+        with_project => project: Option<PathBuf>,
+        with_since => since: Option<String>,
+        with_limit => limit: usize,
+    );
+}
+
+/// What a line that was found is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FoundKind {
+    /// The title of the session.
+    Title,
+    /// What the owner typed, or the task an agent was given.
+    Prompt,
+    /// What the model said.
+    Reply,
+    /// A command, or its description.
+    Command,
+}
+
+/// A line of a session that matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FoundLine {
+    /// The session that it was said in, which is an agent's when an agent said it.
+    pub session: SessionId,
+    /// The number of its event in the log of `session`. It is 0 for a title.
+    pub seq: u64,
+    /// When it was said, as RFC 3339 UTC.
+    pub at: String,
+    pub kind: FoundKind,
+    /// The words around the match, on one line. They hold no secret that is known, and
+    /// nothing a terminal would act on.
+    pub text: String,
+}
+
+impl FoundLine {
+    #[must_use]
+    pub fn new(
+        session: SessionId,
+        seq: u64,
+        at: impl Into<String>,
+        kind: FoundKind,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            session,
+            seq,
+            at: at.into(),
+            kind,
+            text: text.into(),
+        }
+    }
+}
+
+/// A session in which something matches.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FoundSession {
+    pub meta: SessionMeta,
+    /// The title when that matches, then the newest lines first.
+    pub matches: Vec<FoundLine>,
+    /// How many more lines match.
+    pub more: usize,
+}
+
+impl FoundSession {
+    #[must_use]
+    pub fn new(meta: SessionMeta, matches: Vec<FoundLine>, more: usize) -> Self {
+        Self {
+            meta,
+            matches,
+            more,
+        }
+    }
+}
+
+/// A session that a search could not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Skipped {
+    pub id: SessionId,
+    pub why: String,
+}
+
+impl Skipped {
+    #[must_use]
+    pub fn new(id: SessionId, why: impl Into<String>) -> Self {
+        Self {
+            id,
+            why: why.into(),
+        }
+    }
+}
+
+/// What a search comes upon.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every item is a found session, and each is handed over once"
+)]
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum SearchItem {
+    Found(FoundSession),
+    Unread(Skipped),
+}
+
+/// What a search comes upon, as it does. Dropping it ends the search.
+pub type SearchStream = BoxStream<'static, Result<SearchItem>>;
+
 /// The sessions of this Servo home, whichever process has them.
 #[async_trait]
 pub trait SessionLibrary: Send + Sync + 'static {
@@ -169,4 +308,10 @@ pub trait SessionLibrary: Send + Sync + 'static {
     /// Send a message to a session without opening it. One that does not run is started for
     /// it, so its project has to be settled first, as for one that is opened.
     async fn send(&self, id: &SessionId, input: Input) -> Result<()>;
+    /// Look for sessions by what was said in them: this project's first, then the last used.
+    /// Each comes as soon as it is found.
+    async fn search(&self, query: SessionQuery) -> Result<SearchStream>;
+    /// The messages of a session around its event `seq`, as they are stored, also while it
+    /// runs. A long session has more before them, and can have more after them.
+    async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage>;
 }

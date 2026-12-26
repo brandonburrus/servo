@@ -4,27 +4,28 @@
 //! holds nothing up. Only what is done with one session connects to its host.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionStore, StoreError, rfc3339_millis};
 use servo_agent_sdk::{
-    AttentionKind, Ended, Error, Input, ListFilter, Preview, Result, RunningSession, RunningState,
-    SessionDriver as _, SessionId, SessionLibrary, SessionOps as _, SessionRef as _, Sessions as _,
-    StoredList,
+    AttentionKind, Ended, Error, HistoryPage, Input, ListFilter, Preview, Result, RunningSession,
+    RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary, SessionOps as _,
+    SessionQuery, SessionRef as _, Sessions as _, StoredList,
 };
 
 use super::hosted::Hosted;
 use super::start::Asked;
 use crate::manager::failed;
-use crate::sessions::{self, running, stopping};
+use crate::sessions::{self, running, searching, stopping};
 
 /// What a session came to whose process was killed while it was at work.
 const CRASHED: &str = "Its process ended before the work was done";
 
-/// About how many events the preview of a stored session shows. It has no older ones to ask
-/// for, and all of them are read either way.
+/// About how many events are shown of a session as it is stored. There is nobody to ask for
+/// others, and all of them are read either way.
 const NEWEST: usize = 4_000;
 
 #[async_trait]
@@ -104,14 +105,31 @@ impl SessionLibrary for Hosted {
         }
         let id = id.clone();
         self.at_home("the session", move |_, store| {
-            let page = store.newest(&id, NEWEST);
-            let page = page.and_then(|page| match page.events.is_empty() {
-                // A session has a first event as soon as it is stored.
-                true => Err(StoreError::NotFound(id.clone())),
-                false => Ok(page),
-            });
-            let page = page.map_err(|error| failed(sessions::fail(error)))?;
+            let page = stored_page(&id, store.newest(&id, NEWEST))?;
             Ok(Preview::Stored(page))
+        })
+        .await
+    }
+
+    async fn search(&self, query: SessionQuery) -> Result<SearchStream> {
+        let store = SessionStore::new(self.hosts.home());
+        let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+        let ends = Ends::default();
+        let stop = Arc::clone(&ends.0);
+        tokio::task::spawn_blocking(move || {
+            searching::stream(&store, &query, &stop, |item| tell.send(item).is_ok());
+        });
+        let items = futures::stream::unfold((told, ends), |(mut told, ends)| async move {
+            let item = told.recv().await?;
+            Some((item, (told, ends)))
+        });
+        Ok(Box::pin(items))
+    }
+
+    async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage> {
+        let id = id.clone();
+        self.at_home("the session", move |_, store| {
+            stored_page(&id, store.around(&id, seq, NEWEST))
         })
         .await
     }
@@ -154,6 +172,25 @@ impl Hosted {
         let done = tokio::task::spawn_blocking(move || work(home, store)).await;
         done.map_err(|error| Error::Other(format!("{what} could not be reached: {error}")))?
     }
+}
+
+/// Ends the search that it belongs to once nobody waits for what that finds.
+#[derive(Default)]
+struct Ends(Arc<AtomicBool>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `page` of the stored session `id`, which has a first event as soon as it is stored.
+fn stored_page(id: &SessionId, page: Result<HistoryPage, StoreError>) -> Result<HistoryPage> {
+    let page = page.and_then(|page| match page.events.is_empty() {
+        true => Err(StoreError::NotFound(id.clone())),
+        false => Ok(page),
+    });
+    page.map_err(|error| failed(sessions::fail(error)))
 }
 
 /// The session of `host` as a surface lists it, unless there is nothing in it to go to.

@@ -1,6 +1,6 @@
 ---
 title: /sessions
-description: "See what your sessions are doing in every project, go to one or answer it from the list, and keep the current session's files."
+description: "See what your sessions are doing in every project, search what was said in them, go to one or answer it from the list, and keep the current session's files."
 order: 11
 ---
 
@@ -10,6 +10,7 @@ project. Pick one to go to it. `Ctrl+G` opens the same screen from the prompt, a
 
 ```text
 /sessions [<title> | <id>]
+/sessions search <text>
 /sessions keep [off]
 ```
 
@@ -28,7 +29,7 @@ The folder of the selected one is at the bottom left.
 | `Saved` | The other sessions of this project, the last used first. |
 
 A project is a repository with all of its worktrees, or one folder outside a repository.
-Press `/` to find a session by its title or folder.
+Press `/` to [search](#search-your-sessions).
 
 | Key | Action |
 |---|---|
@@ -36,7 +37,7 @@ Press `/` to find a session by its title or folder.
 | `Enter` | Go to the session. |
 | `Right` | [Preview](#preview-a-session) the session. In a search, this works at the end of the text. |
 | `/` | Search. What you type goes to the search until you press `Esc`. |
-| `Tab` | List the saved sessions of every project, or only of this one. |
+| `Tab` | List the saved sessions of every project, or only of this one. In a search, look in every project or only in this one. |
 | `Ctrl+X` | Stop a running session, after a confirmation. |
 | `Ctrl+K` | List the other actions: stop, mark as seen, rename, and show all projects. |
 | `Esc` / `Ctrl+C` | End the search. Without one, go back to the session you came from. |
@@ -50,6 +51,30 @@ come back to that session in the same terminal.
 If the session belongs to a project you have not trusted, Servo
 [asks about it](/reference/commands/trust/#prompts-and-denial) first. When you decline, you are
 back at the list.
+
+## Search your sessions
+
+Press `/` and type, or start with the words:
+
+<Prompt>
+  /sessions search token bucket
+</Prompt>
+
+A search looks in every project. `Tab` narrows it to this one, and the right end of the field
+says which it is.
+
+| Group | Sessions |
+|---|---|
+| `Titles` | Their title has every word. |
+| `In conversations` | Something said in them does. The line below the title is the newest match. A `$` marks a command, and `+2 more` counts the other matches. |
+
+`Enter` opens a session at the match, with the words highlighted. If one of its agents said it,
+that agent's page opens. `Right` shows the part of the conversation around the match first.
+
+Every word has to be in the same message, in any order. Quotes keep words together, as in
+`"token bucket"`. The search covers what you typed, the replies, and the commands.
+[`servo session search`](/reference/commands/session/#servo-session-search-text-options) lists
+what it leaves out, and searches from the shell.
 
 ## Preview a session
 

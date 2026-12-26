@@ -35,8 +35,8 @@ use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::modal::Shown;
 use crate::app::{
-    Above, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind, Question,
-    Status, Summary, Tool, ToolState, Unit, carried_thought, group_normal_start,
+    Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind,
+    Question, Status, Summary, Tool, ToolState, Unit, carried_thought, group_normal_start,
     group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
@@ -136,6 +136,8 @@ pub(crate) struct View<'a> {
     pub(crate) follow: bool,
     /// What there is above the first of `blocks`.
     pub(crate) above: Above,
+    /// What the view goes to on its own, and marks.
+    pub(crate) aimed: Option<Aimed<'a>>,
     /// The last line the reply being written has streamed, for the status row.
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first, and the lines after them that
@@ -367,6 +369,7 @@ impl<'a> From<&'a App> for View<'a> {
             window: app.window,
             follow: app.follow,
             above: app.above(),
+            aimed: app.aimed(),
             preview: app.preview(),
             queued: app
                 .queue
@@ -491,6 +494,8 @@ pub(crate) struct Settled {
     pub(crate) command: Option<usize>,
     /// Whether the view is close to the first row loaded, with older ones to load.
     pub(crate) near_first: bool,
+    /// Whether the view went to what it was to go to on its own.
+    pub(crate) reached: bool,
     /// The transcript to keep frozen while the reader is scrolled away.
     pub(crate) frozen: Option<Snapshot>,
     /// Rows that have arrived below the frozen view since it froze.
@@ -514,6 +519,7 @@ impl Default for Settled {
             height: 0,
             command: None,
             near_first: false,
+            reached: false,
             frozen: None,
             unseen: 0,
             high: 0,
@@ -1309,16 +1315,26 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .collect();
     }
     if let Some(screen) = view.sessions {
-        use crate::sessions::Mode;
+        use crate::sessions::{Hit, Mode};
         return match screen.mode() {
             Mode::List { any } => vec![
                 hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
             ],
-            Mode::Search { any } => vec![
-                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
-                hint(KeyAction::SessionsClose, "Back"),
+            Mode::Search(hit) => vec![
+                hint(
+                    KeyAction::SessionsOpen,
+                    match hit {
+                        Hit::Said => "Open at match",
+                        _ => "Open",
+                    },
+                )
+                .filter(|_| hit != Hit::Nothing),
+                hint(KeyAction::SessionsPreview, "Preview").filter(|_| hit != Hit::Nothing),
+                hint(KeyAction::SessionsScope, screen.other_scope()),
+                hint(KeyAction::SessionsMore, "More"),
+                hint(KeyAction::SessionsClose, "Clear"),
             ],
             Mode::Confirm => vec![
                 hint(KeyAction::SessionsOpen, "Stop"),
@@ -1659,6 +1675,12 @@ fn place<'a>(
             // live one in the same frame rather than a frame later.
             (live_bottom, live_bottom, true, None)
         }
+    } else if let Some(aimed) = view.aimed.filter(|aimed| aimed.go) {
+        let at = live.around(aimed.block, aimed.words, height / 3);
+        let live_bottom = live.bottom(height);
+        freeze = at < live_bottom;
+        high = live_arrived;
+        (live_bottom, at.min(live_bottom), !freeze, None)
     } else if view.follow {
         // Following keeps the highest row the transcript has reached, so a live
         // block that grows and then folds leaves the rows above it where they
@@ -1776,7 +1798,17 @@ fn window_rows(
         }
         let from = skip.min(block.len());
         let to = block.len().min(skip + content - used);
+        let shown = visible.len();
         visible.extend(block[from..to].iter().cloned());
+        if let Some(aimed) = view.aimed
+            && sheet.start(index).is_some_and(|start| start <= aimed.block)
+            && sheet.start(index + 1).is_none_or(|next| aimed.block < next)
+        {
+            for line in &mut visible[shown..] {
+                let spans = std::mem::take(&mut line.spans);
+                line.spans = aimed.words.marked(spans, view.palette.match_style());
+            }
+        }
         used += to - from;
         skip = 0;
         index += 1;
@@ -1944,6 +1976,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         height: content,
         command,
         near_first,
+        reached: view.aimed.is_some_and(|aimed| aimed.go),
         frozen: freeze,
         unseen,
         high,

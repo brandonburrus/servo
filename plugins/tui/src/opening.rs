@@ -382,6 +382,7 @@ impl Choosing<'_> {
                 let Ask::Open(chosen) = ask else {
                     return self.watch.ask(ask, self.shared);
                 };
+                self.shared.places().set(&chosen.id, chosen.place);
                 let start = self.start.clone();
                 let start = start.with_resume(Some(ResumeTarget::Id(chosen.id.to_string())));
                 let project = chosen.dir.map_or(Project::Settled, Project::At);

@@ -12,6 +12,7 @@ use servo_agent_sdk::{
 };
 use tokio::task::JoinSet;
 
+use super::Place;
 use super::preview::Preview;
 use crate::app::App;
 use crate::files::Asking;
@@ -75,11 +76,12 @@ impl Looking {
         }
         if let Some(wait) = self.wait.take() {
             let (library, id) = (Arc::clone(library), preview.id.clone());
+            let found = preview.found.clone();
             self.reading.abort_all();
             self.reading = JoinSet::new();
             self.reading.spawn(async move {
                 tokio::time::sleep(wait).await;
-                read(&*library, &id).await
+                read(&*library, &id, found).await
             });
         }
         let Some((session, _)) = &self.running else {
@@ -185,8 +187,14 @@ impl Looking {
     }
 }
 
-/// Look at the session `id`, and lay out what it has said.
-async fn read(library: &dyn SessionLibrary, id: &SessionId) -> Result<Seen> {
+/// Look at the session `id`, and lay out what it has said, around what was `found` in it if
+/// that is why it is looked at.
+async fn read(library: &dyn SessionLibrary, id: &SessionId, found: Option<Place>) -> Result<Seen> {
+    if let Some(Place { agent, seq, .. }) = found {
+        let of = agent.as_ref().unwrap_or(id);
+        let page = library.around(of, seq).await?;
+        return Ok(Seen::Stored(Box::new(stored(of, page))));
+    }
     Ok(match library.preview(id).await? {
         servo_agent_sdk::Preview::Running(session) => {
             let (app, events) = crate::joining::join(&*session, None, &[]).await?;

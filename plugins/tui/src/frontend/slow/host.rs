@@ -17,10 +17,10 @@ use servo_agent_sdk::{
     ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
     PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
     Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession, RunningState,
-    SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
-    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, Standing,
-    StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
-    WatchFrom, Watched,
+    SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary,
+    SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
+    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList,
+    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -319,6 +319,15 @@ impl SessionLibrary for SlowHost {
     }
 
     async fn preview(&self, _: &SessionId) -> Result<Preview> {
+        Err(Error::Invalid("nothing is looked at here".to_owned()))
+    }
+
+    async fn search(&self, _: SessionQuery) -> Result<SearchStream> {
+        self.gates.pass(Call::Library).await?;
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    async fn around(&self, _: &SessionId, _: u64) -> Result<HistoryPage> {
         Err(Error::Invalid("nothing is looked at here".to_owned()))
     }
 

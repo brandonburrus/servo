@@ -17,9 +17,8 @@ Sessions run without a terminal, so the owner needs one place that says what is 
 them, and what is done. `/sessions` is that place, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
-**A search filters by title and folder at first**, over the sessions of the list that `Tab` chose. The
-session library (`F23`) comes after this screen and widens the same field to everything said in a
-session, archived ones included.
+**A search finds what was said in every project**, as the
+[session library](session-library.md#finding-a-session) says.
 
 The owner approved the commands, flags, keys, and config keys below, those of the planned parts included.
 
@@ -66,7 +65,7 @@ The bottom row names `→` and `Ctrl+N` once those parts are built.
   whose process crashed is there too, as failed.
 - **Then this project's saved sessions**, the most recently used first. A project is a repository with
   all of its worktrees, so a session that got one is still found here. `Tab` changes between this
-  project and all of them, also for a search. Archived sessions appear only in a search, with `F23`.
+  project and all of them. A search has its own `Tab`, and begins in every project. Archived sessions appear only in a search, with `F23`.
 - **The line for each session costs nothing to make.** It is the question that waits, else the
   description of the command that runs, which the model writes for every command, else the first words
   of the last reply, or the error. No model is asked for a summary.

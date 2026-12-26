@@ -19,6 +19,7 @@ use servo_agent_sdk::{
     QuestionReply, SessionId, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
 };
 
+use super::Place;
 use super::drafts::Drafts;
 use crate::app::vim::Field;
 use crate::app::{Action, App, Front};
@@ -122,6 +123,8 @@ enum Known {
     Runs,
     /// Nothing runs it, and its last messages are shown.
     Stored,
+    /// The messages around what was found in it are shown, as they are stored.
+    Around,
     /// Why there is nothing to show.
     Not(String),
 }
@@ -141,6 +144,8 @@ pub(crate) struct Preview {
     pub(super) place: String,
     /// Whether the list says that it has a process.
     pub(super) listed: bool,
+    /// What a search found in it, which is shown instead of its end.
+    pub(super) found: Option<Place>,
     known: Known,
     look: Look,
     /// Where what is written goes when the preview does.
@@ -175,6 +180,7 @@ impl Preview {
             cwd,
             place,
             listed,
+            found: None,
             known: Known::Reading,
             look,
             drafts,
@@ -199,7 +205,7 @@ impl Preview {
         match self.known {
             Known::Runs => true,
             Known::Stored => false,
-            Known::Reading | Known::Not(_) => self.listed,
+            Known::Reading | Known::Around | Known::Not(_) => self.listed,
         }
     }
 
@@ -382,9 +388,13 @@ impl Preview {
         self.look.give(&mut self.app);
         self.app.input = before.input;
         self.app.hands = before.hands;
-        self.known = match runs {
-            true => Known::Runs,
-            false => Known::Stored,
+        self.known = match (runs, &self.found) {
+            (true, _) => Known::Runs,
+            (false, Some(found)) => {
+                self.app.aim_at(found.seq, found.words.clone());
+                Known::Around
+            }
+            (false, None) => Known::Stored,
         };
         self.taking = false;
         self.arrange();
@@ -412,8 +422,11 @@ impl Preview {
             _ if self.app.held_back => Some(("It asks something", Role::Warn)),
             Known::Reading => Some(("Reading the session", Role::Dim)),
             Known::Not(why) => Some((why, Role::Warn)),
-            Known::Stored => Some(("Not running. A message starts it again", Role::Dim)),
             Known::Runs => None,
+            Known::Around if self.listed => None,
+            Known::Stored | Known::Around => {
+                Some(("Not running. A message starts it again", Role::Dim))
+            }
         }
     }
 

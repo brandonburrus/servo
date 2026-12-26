@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests/searching.rs
+expression: "surface.frame(100, 24)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ theme                                                                              Every project │
+│                                                                                                  │
+│ Titles                                                                                           │
+│   Theme colors                                                                            Dec 25 │
+│                                                                                                  │
+│ In conversations                                                                                 │
+│   Docs search                                                                             Dec 20 │
+│   The page takes its theme from the system.                                              +2 more │
+│   Invoice layout     /work/billing                                                        Dec 24 │
+│   $ cargo test theme                                                                             │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+/work/servo                      Enter Open  Right Preview  Tab This project  Ctrl+K More  Esc Clear

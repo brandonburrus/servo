@@ -226,7 +226,10 @@ pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
 #[cfg(feature = "plugin")]
-pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
+pub use library::{
+    Ended, FoundKind, FoundLine, FoundSession, Preview, RunningSession, RunningState, SearchItem,
+    SearchStream, SessionLibrary, SessionQuery, Skipped, StoredList,
+};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
