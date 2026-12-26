@@ -783,7 +783,7 @@ pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
         .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
-fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+pub(crate) fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
     git_ok(
         dir,
         &[
@@ -1027,7 +1027,8 @@ pub fn upstream(dir: &Path) -> Result<Option<String>, Refusal> {
     upstream_of(dir, "")
 }
 
-fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+/// What `branch` tracks, or what the branch of `dir` does when it is empty.
+pub(crate) fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
     Ok(run_git(
         dir,
         &[

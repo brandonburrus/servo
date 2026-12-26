@@ -5,7 +5,10 @@
 //! the session manager, which owns the trust decision a worktree carries; reading
 //! a checkout and switching its branch are plain git, done here.
 
-use servo_agent_sdk::{EndReason, NewSession, Page, SwitchTo, TurnReason, Warning};
+use servo_agent_sdk::{
+    EndReason, NewSession, OpenPage, Page, PageAnswer, PageChoice, PageField, PagePart,
+    PageQuestion, StoredSession, SwitchTo, TurnReason, Warning, WorktreeAdmin,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,12 +22,65 @@ use servo_agent_sdk::{
 
 use crate::git::{self, Checkout, Head, Refusal};
 
+mod screen;
+
+use screen::{Tree, Trees};
+
 /// How many files or commits a refusal names before it says how many more.
 const LISTED: usize = 20;
 
 /// How many lines of what a removal takes can be read around the list that
 /// asks about it.
 const REPORT_FITS: usize = 8;
+
+/// A session that a process has open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Holder {
+    id: String,
+    pid: u32,
+    /// Where it works.
+    cwd: PathBuf,
+    title: Option<String>,
+    /// Whether it is the session that asks.
+    me: bool,
+    /// Whether another session started it.
+    agent: bool,
+    /// Whether it is kept, so that it can be opened by its id.
+    saved: bool,
+}
+
+impl Holder {
+    /// What a person knows it by.
+    fn called(&self) -> String {
+        let title = self.title.clone();
+        title.unwrap_or_else(|| format!("session {}", self.id))
+    }
+}
+
+/// The worktree to remove.
+struct Removing<'a> {
+    worktrees: &'a dyn WorktreeAdmin,
+    entry: &'a git::Entry,
+    main: &'a Path,
+    /// Where this session works.
+    dir: &'a Path,
+    /// Whether that is in it.
+    current: bool,
+}
+
+/// What came of removing a worktree.
+enum Taken {
+    Removed(String),
+    /// It is still there, and why.
+    Kept(String),
+}
+
+/// What the person left the page of the worktrees for.
+enum Next {
+    New(String),
+    Start(PathBuf),
+    Go(String),
+}
 
 /// What a person agreed to lose.
 struct Confirmed {
@@ -125,6 +181,42 @@ async fn set_auto(
     Ok(())
 }
 
+/// Turn `worktree.auto` on or off from the page, and say what that means there.
+async fn turn(
+    services: &dyn FrontendServices,
+    session: &Arc<dyn SessionHandle>,
+    on: bool,
+) -> String {
+    let Some(config) = services.config() else {
+        return "This surface cannot manage configuration".to_owned();
+    };
+    let value = if on { "true" } else { "false" };
+    let set = config.config_set_for_session(session, "worktree.auto", value);
+    match (set.await, on) {
+        (Err(error), _) => error.to_string(),
+        (Ok(_), true) => {
+            "Each new session now gets a worktree of its own, unless its project says \
+                          otherwise"
+                .to_owned()
+        }
+        (Ok(_), false) => "New sessions stay in the folder you start them in, unless their \
+                           project says otherwise"
+            .to_owned(),
+    }
+}
+
+/// `text` on the one line that a page says something on.
+fn one_line(text: &str) -> String {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.collect::<Vec<_>>().join(". ")
+}
+
+/// The last part of `path`.
+fn leaf(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |leaf| leaf.to_string_lossy().into_owned())
+}
+
 /// `/branch`: report or switch the session's branch in place.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BranchCommand {
@@ -150,7 +242,7 @@ impl SlashCommand for WorktreeCommand {
     }
 
     fn summary(&self) -> &str {
-        "Show this session's checkout, or create, list, and remove worktrees"
+        "Look through the worktrees, and create or remove them"
     }
 
     fn usage(&self) -> &str {
@@ -158,8 +250,8 @@ impl SlashCommand for WorktreeCommand {
     }
 
     fn details(&self) -> &str {
-        "Reports this session's checkout, and creates, lists, and removes worktrees.\n\n\
-         - With no argument: the checkout, its branch and upstream, and other sessions in it\n\
+        "Shows the repository's worktrees, and creates and removes them.\n\n\
+         - With no argument: a page of them, with the session in each and what is not committed\n\
          - `new [name]`: a worktree on `<prefix>/<name>` from this HEAD, and a session in it\n\
          - `ls`: every worktree, the session holding it, and its dirty and unmerged counts\n\
          - `rm [name]`: remove one Servo created, after showing what is lost and asking\n\
@@ -215,15 +307,7 @@ impl SlashCommand for WorktreeCommand {
         let (verb, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
         let rest = rest.trim();
         match verb {
-            "" => {
-                status(
-                    services,
-                    &session,
-                    self.home.as_deref(),
-                    self.cwd.as_deref(),
-                )
-                .await
-            }
+            "" => self.look(services, &session).await,
             "new" => self.create(services, &session, rest).await,
             "ls" | "list" if rest.is_empty() => self.list(services, &session).await,
             "rm" | "remove" | "delete" => self.remove(services, &session, rest).await,
@@ -243,6 +327,253 @@ impl SlashCommand for WorktreeCommand {
 }
 
 impl WorktreeCommand {
+    /// Every worktree of the repository `dir` is in, with who is in each.
+    async fn survey(
+        &self,
+        services: &dyn FrontendServices,
+        me: &str,
+        dir: &Path,
+    ) -> Result<Result<Trees, Refusal>> {
+        let listed = blocking({
+            let dir = dir.to_path_buf();
+            move || git::list(&dir)
+        });
+        let entries = match listed.await? {
+            Ok(entries) => entries,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let main = entries.iter().find(|entry| entry.main).cloned();
+        let entries: Vec<_> = entries.into_iter().filter(|entry| !entry.bare).collect();
+        let paths: Vec<_> = entries.iter().map(|entry| entry.path.clone()).collect();
+        let dir = canonicalize(dir);
+        // A worktree can be in a folder of another one. A session is in the nearest.
+        let nearest = |of: &Path| {
+            let around = paths.iter().filter(|path| of.starts_with(path));
+            around.max_by_key(|path| path.components().count())
+        };
+        let control = services.control();
+        let held = holders(&*services.sessions(), control.as_deref(), me, &paths).await?;
+        let trees = entries.iter().zip(held).map(|(entry, mut held)| {
+            held.retain(|held| nearest(&held.cwd) == Some(&entry.path));
+            held.sort_by_key(|held| !held.me);
+            Tree {
+                made: !entry.main && self.manages(&entry.path),
+                here: nearest(&dir) == Some(&entry.path),
+                entry: entry.clone(),
+                held,
+            }
+        });
+        Ok(Ok(Trees::new(trees.collect(), main, self.home.clone())))
+    }
+
+    /// Show the worktrees, and do what the person asks for there.
+    async fn look(
+        &self,
+        services: &dyn FrontendServices,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let dir = directory(&**session, self.cwd.as_deref()).await?;
+        let detected = blocking({
+            let dir = dir.clone();
+            move || Checkout::detect(&dir).is_some()
+        });
+        if !detected.await? {
+            services.done();
+            services.notice(
+                NoticeKind::Feedback,
+                &format!("{} is not in a git checkout", self.shown(&dir)),
+            );
+            return Ok(());
+        }
+        match self.choose(services, session, &dir).await? {
+            None => Ok(()),
+            Some(Next::New(name)) => self.create(services, session, &name).await,
+            Some(Next::Go(id)) => {
+                let to = SwitchTo::Stored(StoredSession::new(id));
+                services.switch_to(to).await.map(drop)
+            }
+            Some(Next::Start(path)) => {
+                let new = NewSession::default().with_cwd(&path).without_worktree();
+                services.switch_to(SwitchTo::New(new)).await?;
+                let place = self.shown(&path);
+                services.notice(
+                    NoticeKind::Feedback,
+                    &format!("Opened a new session in {place}"),
+                );
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether the person's config gives each new session a worktree. `None` where the
+    /// surface cannot change that.
+    async fn automatic(services: &dyn FrontendServices) -> Result<Option<bool>> {
+        let Some(config) = services.config() else {
+            return Ok(None);
+        };
+        let set = config.config_get("worktree.auto").await?;
+        Ok(Some(set == Some(serde_json::Value::Bool(true))))
+    }
+
+    /// Have the page up until the person closes it, or wants to be somewhere else.
+    async fn choose(
+        &self,
+        services: &dyn FrontendServices,
+        session: &Arc<dyn SessionHandle>,
+        dir: &Path,
+    ) -> Result<Option<Next>> {
+        let me = session.id().to_string();
+        let mut trees = match self.survey(services, &me, dir).await? {
+            Ok(trees) => trees,
+            Err(refusal) => {
+                say(services, &refusal);
+                return Ok(None);
+            }
+        };
+        let mut auto = Self::automatic(services).await?;
+        let page = services.open_page(trees.page(&self.prefix, auto)).await?;
+        while let Some(act) = page.next().await {
+            let tree = act.row().and_then(|id| trees.named(id)).cloned();
+            let said = match (act.action.as_str(), tree) {
+                (screen::NEW, _) => match self.name(&trees, dir, &*page).await? {
+                    Some(name) => return Ok(Some(Next::New(name))),
+                    None => continue,
+                },
+                (screen::START, Some(tree)) => return Ok(Some(Next::Start(tree.entry.path))),
+                (screen::GO, Some(tree)) => match tree.to() {
+                    Some(held) => return Ok(Some(Next::Go(held.id.clone()))),
+                    None => continue,
+                },
+                (screen::AUTO, _) => turn(services, session, auto != Some(true)).await,
+                (screen::REMOVE, Some(tree)) => {
+                    let path = tree.entry.path;
+                    match self.discard(services, session, &path, dir, &*page).await? {
+                        Some(said) => said,
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
+            if let Ok(now) = self.survey(services, &me, dir).await? {
+                trees = now;
+            }
+            auto = Self::automatic(services).await?;
+            page.show(trees.page(&self.prefix, auto));
+            page.say(&one_line(&said));
+        }
+        Ok(None)
+    }
+
+    /// Ask what to call a new worktree, until the name is one that it can have.
+    async fn name(&self, trees: &Trees, dir: &Path, page: &dyn OpenPage) -> Result<Option<String>> {
+        let mut text = git::drawn_name("").unwrap_or_default();
+        let mut error = None;
+        loop {
+            let question = PageQuestion::new("Name the new worktree")
+                .with_text(vec![PagePart::note(
+                    "It branches from where you are now, and a new session opens in it. This \
+                     one keeps running.",
+                )])
+                .with_field(Some(PageField::new(text)))
+                .with_error(error)
+                .with_verb(Some("Create".to_owned()));
+            let Some(PageAnswer::Typed(name)) = page.ask(question).await else {
+                return Ok(None);
+            };
+            let name = name.trim().to_owned();
+            let branch = git::prefixed(&self.prefix, &name);
+            error = match git::validate_name(&name) {
+                Err(refusal) => Some(match refusal.hint {
+                    Some(hint) if !name.is_empty() => {
+                        format!("{}. {}", refusal.problem, capitalised(&hint))
+                    }
+                    _ => "It needs a name".to_owned(),
+                }),
+                Ok(()) => {
+                    let taken = trees.has(&branch)
+                        || blocking({
+                            let dir = dir.to_path_buf();
+                            move || git::branch_exists(&dir, &branch)
+                        })
+                        .await?
+                        .unwrap_or(false);
+                    taken.then(|| "There is already one with that name".to_owned())
+                }
+            };
+            if error.is_none() {
+                return Ok(Some(name));
+            }
+            text = name;
+        }
+    }
+
+    /// Ask whether to remove the worktree at `path`, and do it. Answers with what there is
+    /// to say of it, or `None` when it is kept.
+    async fn discard(
+        &self,
+        services: &dyn FrontendServices,
+        session: &Arc<dyn SessionHandle>,
+        path: &Path,
+        dir: &Path,
+        page: &dyn OpenPage,
+    ) -> Result<Option<String>> {
+        let Some(worktrees) = services.worktrees() else {
+            return Ok(Some("This surface cannot remove worktrees".to_owned()));
+        };
+        // The list can be old by now: another session may have gone in.
+        let trees = match self.survey(services, session.id().as_str(), dir).await? {
+            Ok(trees) => trees,
+            Err(refusal) => return Ok(Some(refusal.problem)),
+        };
+        let Some(tree) = trees.named(&path.display().to_string()).cloned() else {
+            return Ok(Some("It is gone already".to_owned()));
+        };
+        let entry = tree.entry.clone();
+        if let Some(why) = self.stays(session, &entry, &tree.held, tree.here).await {
+            return Ok(Some(why));
+        }
+        let taken = blocking({
+            let entry = entry.clone();
+            move || {
+                let lost = screen::takes(&trees, &tree)?;
+                let changes = git::changes(&entry.path)?;
+                let confirmed = Confirmed {
+                    force: changes.dirty_count > 0 || changes.truncated,
+                    shown: git::uncommitted(&entry.path)?,
+                };
+                Ok::<_, Refusal>((lost, confirmed, trees.main_path()))
+            }
+        });
+        let (lost, confirmed, main) = match taken.await? {
+            Ok((lost, confirmed, Some(main))) => (lost, confirmed, main),
+            Ok(_) => return Ok(Some("This repository has no main checkout".to_owned())),
+            Err(refusal) => return Ok(Some(refusal.problem)),
+        };
+        let name = entry.branch.clone().unwrap_or_else(|| leaf(&entry.path));
+        let question = PageQuestion::new(format!("Remove {name}?"))
+            .with_text(lost)
+            .with_choices(vec![PageChoice::new("Keep"), PageChoice::new("Remove")]);
+        if page.ask(question).await != Some(PageAnswer::Chosen(1)) {
+            return Ok(None);
+        }
+        let removing = Removing {
+            worktrees: &*worktrees,
+            entry: &entry,
+            main: &main,
+            dir: &canonicalize(dir),
+            current: false,
+        };
+        let taken = self.take(services, session, removing, confirmed).await;
+        Ok(Some(match taken {
+            Ok(Taken::Removed(said)) => {
+                services.done();
+                said
+            }
+            Ok(Taken::Kept(why)) => why,
+            Err(error) => error.to_string(),
+        }))
+    }
+
     async fn create(
         &self,
         services: &dyn FrontendServices,
@@ -325,6 +656,7 @@ impl WorktreeCommand {
         let mut held = holders(
             &*sessions,
             control.as_deref(),
+            session.id().as_str(),
             &entries
                 .iter()
                 .map(|entry| entry.path.clone())
@@ -354,7 +686,7 @@ impl WorktreeCommand {
                     "no"
                 },
                 held.iter()
-                    .map(|(id, pid)| format!("{id} (process {pid})"))
+                    .map(|held| format!("{} (process {})", held.id, held.pid))
                     .collect::<Vec<_>>()
                     .join(", "),
             ));
@@ -406,41 +738,9 @@ impl WorktreeCommand {
         else {
             return Ok(());
         };
-        if let Some((id, pid)) = held.first() {
-            services.notice(
-                NoticeKind::Feedback,
-                &format!(
-                    "Session {id} (process {pid}) is open in {}, so it is not removed\n\nHint: servo session stop {id} ends it",
-                    self.shown(&entry.path)
-                ),
-            );
-            return Ok(());
-        }
         let current = dir.starts_with(&entry.path);
-        // Leaving the session would interrupt the turn, which may be writing here.
-        if current && running(&**session).await {
-            services.notice(
-                NoticeKind::Feedback,
-                "A turn is running; remove this session's worktree after it ends",
-            );
-            return Ok(());
-        }
-        // git refuses a locked worktree even when forced, and finding that out
-        // after leaving it would move the person for nothing.
-        if let Some(reason) = &entry.locked {
-            let because = if reason.is_empty() {
-                String::new()
-            } else {
-                format!(" ({reason})")
-            };
-            services.notice(
-                NoticeKind::Feedback,
-                &format!(
-                    "{} is locked{because}, so it is not removed\n\nHint: run git worktree unlock {}",
-                    self.shown(&entry.path),
-                    entry.path.display()
-                ),
-            );
+        if let Some(why) = self.stays(session, &entry, &held, current).await {
+            services.notice(NoticeKind::Feedback, &why);
             return Ok(());
         }
         let Some(confirmed) = self
@@ -449,26 +749,91 @@ impl WorktreeCommand {
         else {
             return Ok(());
         };
+        let removal = Removing {
+            worktrees: &*worktrees,
+            entry: &entry,
+            main: &main,
+            dir: &dir,
+            current,
+        };
+        match self.take(services, session, removal, confirmed).await? {
+            Taken::Removed(said) => {
+                services.done();
+                services.notice(NoticeKind::Feedback, &said);
+            }
+            Taken::Kept(why) if why.is_empty() => {}
+            Taken::Kept(why) => services.notice(NoticeKind::Feedback, &why),
+        }
+        Ok(())
+    }
+
+    /// Why `entry` is not to be removed, before the person is asked anything. `held` is who
+    /// else is in it, and `current` whether this session is.
+    async fn stays(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        entry: &git::Entry,
+        held: &[Holder],
+        current: bool,
+    ) -> Option<String> {
+        if let Some(Holder { id, pid, .. }) = held.first() {
+            return Some(format!(
+                "Session {id} (process {pid}) is open in {}, so it is not removed\n\nHint: servo session stop {id} ends it",
+                self.shown(&entry.path)
+            ));
+        }
+        // Leaving the session would interrupt the turn, which may be writing here.
+        if current && running(&**session).await {
+            return Some(
+                "A turn is running; remove this session's worktree after it ends".to_owned(),
+            );
+        }
+        // git refuses a locked worktree even when forced, and finding that out
+        // after leaving it would move the person for nothing.
+        let reason = entry.locked.as_ref()?;
+        let because = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(" ({reason})")
+        };
+        Some(format!(
+            "{} is locked{because}, so it is not removed\n\nHint: run git worktree unlock {}",
+            self.shown(&entry.path),
+            entry.path.display()
+        ))
+    }
+
+    /// Remove a worktree that the person agreed to lose.
+    async fn take(
+        &self,
+        services: &dyn FrontendServices,
+        session: &Arc<dyn SessionHandle>,
+        removing: Removing<'_>,
+        confirmed: Confirmed,
+    ) -> Result<Taken> {
+        let Removing {
+            worktrees,
+            entry,
+            main,
+            dir,
+            current,
+        } = removing;
         let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
         payload.path = Some(entry.path.display().to_string());
         payload.root = self.root.as_ref().map(|root| root.display().to_string());
         payload.branch = entry.branch.clone();
         payload.cwd = Some(dir.display().to_string());
         if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
-            services.notice(
-                NoticeKind::Feedback,
-                &format!("Worktree removal was blocked: {reason}"),
-            );
-            return Ok(());
+            return Ok(Taken::Kept(format!(
+                "Worktree removal was blocked: {reason}"
+            )));
         }
         if current {
             // A background job can start a turn while the person is deciding.
             if running(&**session).await {
-                services.notice(
-                    NoticeKind::Feedback,
-                    "A turn started, so nothing was removed; try again after it ends",
-                );
-                return Ok(());
+                return Ok(Taken::Kept(
+                    "A turn started, so nothing was removed; try again after it ends".to_owned(),
+                ));
             }
             // A session's workspace is fixed, so leaving the worktree is a new
             // session in the main checkout. It is opened first: a refusal to open
@@ -486,7 +851,7 @@ impl WorktreeCommand {
                     format!("the worktree is kept, because the session being left did not close cleanly: {error}"),
                     format!("once nothing is using it, run /worktree rm {}", entry.path.display()),
                 ));
-                return Ok(());
+                return Ok(Taken::Kept(String::new()));
             }
         }
         // Forcing deletes whatever is there now, and a hook or the session being
@@ -494,25 +859,19 @@ impl WorktreeCommand {
         if confirmed.force {
             let path = entry.path.clone();
             if blocking(move || git::uncommitted(&path)).await?.ok() != Some(confirmed.shown) {
-                services.notice(
-                    NoticeKind::Feedback,
-                    &format!(
-                        "{} changed after you confirmed, so it is not removed; run /worktree rm again to see what it holds now",
-                        self.shown(&entry.path)
-                    ),
-                );
-                return Ok(());
+                return Ok(Taken::Kept(format!(
+                    "{} changed after you confirmed, so it is not removed; run /worktree rm again to see what it holds now",
+                    self.shown(&entry.path)
+                )));
             }
         }
         let removed = worktrees
             .remove_worktree(&entry.path, confirmed.force)
             .await?;
-        services.done();
-        services.notice(
-            NoticeKind::Feedback,
-            &removed_message(&self.shown(&removed.path), &removed),
-        );
-        Ok(())
+        Ok(Taken::Removed(removed_message(
+            &self.shown(&removed.path),
+            &removed,
+        )))
     }
 
     /// The worktree `name` asks for, or the one picked when it names none, with
@@ -525,7 +884,7 @@ impl WorktreeCommand {
         name: &str,
         me: &str,
         dir: &Path,
-    ) -> Result<Option<(git::Entry, Vec<(String, u32)>)>> {
+    ) -> Result<Option<(git::Entry, Vec<Holder>)>> {
         let sessions = services.sessions();
         let control = services.control();
         let candidates: Vec<_> = entries
@@ -535,6 +894,7 @@ impl WorktreeCommand {
         let held = holders(
             &*sessions,
             control.as_deref(),
+            me,
             &candidates
                 .iter()
                 .map(|entry| entry.path.clone())
@@ -545,7 +905,7 @@ impl WorktreeCommand {
             .into_iter()
             .zip(held)
             .map(|(entry, mut held)| {
-                held.retain(|(id, _)| id != me);
+                held.retain(|held| !held.me);
                 (entry, held)
             })
             .collect();
@@ -628,12 +988,7 @@ impl WorktreeCommand {
         if current {
             effect.push_str(", then opens a session in the main checkout");
         }
-        let name = entry.branch.clone().unwrap_or_else(|| {
-            entry
-                .path
-                .file_name()
-                .map_or_else(String::new, |leaf| leaf.to_string_lossy().into_owned())
-        });
+        let name = entry.branch.clone().unwrap_or_else(|| leaf(&entry.path));
         let items = vec![
             PickItem::new("Keep").with_detail("nothing is removed"),
             PickItem::new("Remove").with_detail(effect),
@@ -738,6 +1093,7 @@ impl SlashCommand for BranchCommand {
                     let held = holders(
                         &*services.sessions(),
                         control.as_deref(),
+                        session.id().as_str(),
                         std::slice::from_ref(&other),
                     )
                     .await?
@@ -745,7 +1101,9 @@ impl SlashCommand for BranchCommand {
                     .unwrap_or_default();
                     let by = held
                         .first()
-                        .map(|(id, pid)| format!(", where session {id} (process {pid}) is open"))
+                        .map(|held| {
+                            format!(", where session {} (process {}) is open", held.id, held.pid)
+                        })
                         .unwrap_or_default();
                     services.notice(NoticeKind::Feedback, &format!(
                         "{name} is checked out in {}{by}, so this checkout cannot switch to it\n\nHint: a branch can be checked out in one worktree at a time",
@@ -764,76 +1122,6 @@ impl BranchCommand {
     fn shown(&self, path: &Path) -> String {
         shown(path, self.home.as_deref())
     }
-}
-
-/// `/worktree` with no argument: the checkout, its branch, and who else is in it.
-async fn status(
-    services: &dyn FrontendServices,
-    session: &Arc<dyn SessionHandle>,
-    home: Option<&Path>,
-    cwd: Option<&Path>,
-) -> Result<()> {
-    let dir = directory(&**session, cwd).await?;
-    let found = blocking({
-        let dir = dir.clone();
-        move || {
-            Checkout::detect(&dir).map(|checkout| {
-                let upstream = git::upstream(&checkout.root).ok().flatten();
-                (checkout, upstream)
-            })
-        }
-    })
-    .await?;
-    let Some((checkout, upstream)) = found else {
-        services.done();
-        services.notice(
-            NoticeKind::Feedback,
-            &format!("{} is not in a git checkout", shown(&dir, home)),
-        );
-        return Ok(());
-    };
-    let mut lines = vec![match (checkout.is_linked(), checkout.main()) {
-        (false, _) => format!(
-            "Working in {}, the main checkout",
-            shown(&checkout.root, home)
-        ),
-        (true, Some(main)) => format!(
-            "Working in {}, a worktree of {}",
-            shown(&checkout.root, home),
-            shown(&main, home)
-        ),
-        (true, None) => format!(
-            "Working in {}, a worktree of a bare repository",
-            shown(&checkout.root, home)
-        ),
-    }];
-    lines.push(head_line(&checkout, upstream.as_deref()));
-    let control = services.control();
-    let others: Vec<_> = holders(
-        &*services.sessions(),
-        control.as_deref(),
-        std::slice::from_ref(&checkout.root),
-    )
-    .await?
-    .pop()
-    .unwrap_or_default()
-    .into_iter()
-    .filter(|(id, _)| *id != session.id().to_string())
-    .collect();
-    lines.push(if others.is_empty() {
-        "No other session is open in this checkout".to_owned()
-    } else {
-        format!(
-            "Also open in this checkout, on the same branch: {}",
-            others
-                .iter()
-                .map(|(id, pid)| format!("session {id} (process {pid})"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    });
-    services.print(&lines.join("\n\n"));
-    Ok(())
 }
 
 /// `/branch` with no argument.
@@ -884,7 +1172,7 @@ fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
 }
 
 /// For each of `dirs`, the sessions stored under it or one of its
-/// subdirectories that a process holds open now, as id and pid.
+/// subdirectories that a process holds open now, `me` being the one that asks.
 ///
 /// The session list is read once for every directory asked about, so a surface
 /// showing many worktrees does not list all stored sessions once per worktree.
@@ -896,8 +1184,9 @@ fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
 async fn holders(
     sessions: &dyn Sessions,
     control: Option<&dyn SessionControl>,
+    me: &str,
     dirs: &[PathBuf],
-) -> Result<Vec<Vec<(String, u32)>>> {
+) -> Result<Vec<Vec<Holder>>> {
     let canonical: Vec<_> = dirs.iter().map(|dir| canonicalize(dir)).collect();
     let listing = sessions
         .list(ListFilter::all().with_limit(usize::MAX))
@@ -906,7 +1195,9 @@ async fn holders(
     let Some(control) = control else {
         return Ok(held);
     };
-    for meta in listing.entries.into_iter().chain(listing.unsaved) {
+    let saved = listing.entries.into_iter().map(|meta| (meta, true));
+    let unsaved = listing.unsaved.into_iter().map(|meta| (meta, false));
+    for (meta, saved) in saved.chain(unsaved) {
         let cwd = canonicalize(Path::new(&meta.cwd));
         let matching: Vec<_> = canonical
             .iter()
@@ -918,8 +1209,18 @@ async fn holders(
             continue;
         }
         if let Some(pid) = control.holder(&meta.id).await? {
+            let id = meta.id.to_string();
+            let holder = Holder {
+                me: id == me,
+                id,
+                pid,
+                cwd,
+                title: meta.title,
+                agent: meta.parent_id.is_some(),
+                saved,
+            };
             for index in matching {
-                held[index].push((meta.id.to_string(), pid));
+                held[index].push(holder.clone());
             }
         }
     }
