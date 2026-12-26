@@ -127,7 +127,7 @@ impl ReferenceSource for Resources {
 }
 
 /// Whether an address can be typed after an `@` as it is.
-fn nameable(address: &str) -> bool {
+pub(crate) fn nameable(address: &str) -> bool {
     !address.is_empty()
         && !address.chars().any(|c| {
             c.is_control() || matches!(c, '"' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

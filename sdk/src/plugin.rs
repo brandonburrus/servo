@@ -1270,6 +1270,12 @@ pub struct CommandEntry {
     command: Arc<dyn Command>,
 }
 
+impl fmt::Debug for dyn Plugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Plugin").field(&self.manifest().id).finish()
+    }
+}
+
 impl fmt::Debug for CommandEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CommandEntry")

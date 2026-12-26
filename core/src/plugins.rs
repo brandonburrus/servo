@@ -106,6 +106,7 @@ impl std::error::Error for PluginError {}
 /// then shared behind an `Arc`, so it is immutable by construction.
 #[derive(Debug)]
 pub struct PluginSet {
+    linked: Vec<Arc<dyn Plugin>>,
     installed: Vec<Installed>,
     contributions: Contributions,
     warnings: Vec<Warning>,
@@ -289,11 +290,21 @@ impl PluginSet {
         warnings.extend(yielded);
 
         Ok(Self {
+            linked: plugins.to_vec(),
             installed,
             dormant_frontends,
             contributions,
             warnings,
         })
+    }
+
+    /// The plugins themselves, in load order, enabled or not.
+    ///
+    /// A session's reload registers these again, so that one can hand what it holds, such
+    /// as its running servers, to what it registers next.
+    #[must_use]
+    pub fn linked(&self) -> &[Arc<dyn Plugin>] {
+        &self.linked
     }
 
     /// Every plugin the build links, in load order, enabled or not.

@@ -626,6 +626,13 @@ impl Server {
         self.list(cwd).await.map(|(tools, _)| tools)
     }
 
+    /// The tools, when the server is up and has listed them.
+    pub(crate) fn known_tools(&self) -> Option<Arc<Vec<Tool>>> {
+        let state = self.state.try_lock().ok()?;
+        live_peer(&state)?;
+        state.tools.clone()
+    }
+
     /// The server's tools as it lists them now, and the connection that listed them. A
     /// server need not say that a tool's tags changed, so what decides on them cannot
     /// use the kept list, and holds for that connection only: see
@@ -1009,6 +1016,8 @@ impl Server {
             self.shutdown
                 .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
             state.tools = None;
+            // Whoever starts it again after this wants it tried.
+            state.failure = None;
             state.live.take()
         };
         if let Some(mut live) = live {
@@ -1117,11 +1126,47 @@ impl Connections {
         secrets: &SecretsHandle,
         starter: Arc<dyn Starter>,
     ) -> Self {
+        Self::asking(resolved, secrets, starter, Arc::default())
+    }
+
+    /// The connections of a session after `before`, its connections until now: they start in
+    /// the same place and ask the same session. With `keep` a server whose entry is as it was
+    /// goes on running.
+    pub(crate) fn after(
+        before: &Self,
+        keep: bool,
+        resolved: Resolved,
+        secrets: &SecretsHandle,
+        starter: Arc<dyn Starter>,
+    ) -> Self {
+        let elicitation = Arc::clone(&before.elicitation);
+        let mut after = Self::asking(resolved, secrets, starter, elicitation);
+        after.cwd.clone_from(&before.cwd);
+        let fallback = before
+            .fallback
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        after.fallback = Mutex::new(fallback.clone());
+        for (name, server) in after.servers.iter_mut().filter(|_| keep) {
+            if let Some(running) = before.servers.get(name)
+                && running.entry == server.entry
+            {
+                *server = Arc::clone(running);
+            }
+        }
+        after
+    }
+
+    fn asking(
+        resolved: Resolved,
+        secrets: &SecretsHandle,
+        starter: Arc<dyn Starter>,
+        elicitation: Arc<ElicitationBridge>,
+    ) -> Self {
         let project_root = resolved.project_root;
         let lock_dir = resolved.lock_dir;
         let pid_dir = resolved.pid_dir;
         let cache_dir = resolved.cache_dir;
-        let elicitation = Arc::new(ElicitationBridge::default());
         // A disabled server has no connection, so nothing can start or probe it.
         let servers = resolved
             .servers
@@ -1144,6 +1189,18 @@ impl Connections {
             cwd: OnceLock::new(),
             fallback: Mutex::new(None),
         }
+    }
+
+    /// Stop the servers that `after` no longer has.
+    pub(crate) async fn retire(&self, after: &Self) {
+        let gone = self.servers.iter().filter(|(name, server)| {
+            after
+                .servers
+                .get(*name)
+                .is_none_or(|kept| !Arc::ptr_eq(kept, server))
+        });
+        let closing = futures::future::join_all(gone.map(|(_, server)| server.shutdown()));
+        let _ = tokio::time::timeout(SHUTDOWN_BUDGET, closing).await;
     }
 
     /// Reap stdio server groups left behind by a `servo` process that was killed.

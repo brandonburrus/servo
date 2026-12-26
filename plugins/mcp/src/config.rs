@@ -1127,7 +1127,8 @@ fn approved_in_checkout(host: &HostContext, name: &str, written: &ServerDef, fil
     })
 }
 
-fn anchor_paths(def: &mut ServerDef, file: &Path) {
+/// Read the relative paths of `def` from where `file` is, which defines it.
+pub(crate) fn anchor_paths(def: &mut ServerDef, file: &Path) {
     let base = file
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());

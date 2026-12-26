@@ -2,6 +2,7 @@
 
 mod admin;
 mod args;
+mod changes;
 mod client;
 mod command;
 mod config;
@@ -18,6 +19,7 @@ mod prompts;
 mod remote;
 mod render;
 mod resources;
+mod screen;
 mod slash;
 mod sse;
 mod stdio;

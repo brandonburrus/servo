@@ -1,11 +1,11 @@
 use async_trait::async_trait;
 use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::{SwitchTo, Switched};
+use servo_agent_sdk::{OpenPage, Page, SecretsHandle, SwitchTo, Switched};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::config::Transport;
+use crate::config::{Resolved, Transport};
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 
 fn words(line: &str) -> Vec<String> {
@@ -88,18 +88,22 @@ use servo_agent_sdk::{
     Sessions, SettingChange, SettingEdit, SettingEditReport, Spawned, TurnId, TurnOutcome,
 };
 
+use crate::screen::tests::Person;
+use crate::surface::forget_removed_login;
 use crate::testing::{self, Fake, Step};
 
 /// A manager that writes nothing and remembers the edits it was asked for.
 #[derive(Default)]
-struct Edits {
-    recorded: Mutex<Vec<SettingEdit>>,
+pub(crate) struct Edits {
+    pub(crate) recorded: Mutex<Vec<SettingEdit>>,
+    /// The servers it was asked to approve, with the digest of each.
+    pub(crate) approved: Mutex<Vec<(String, String)>>,
     /// What every edit is refused with, as an untrusted project is.
-    refusal: Option<&'static str>,
+    pub(crate) refusal: Option<&'static str>,
 }
 
 impl Edits {
-    fn recorded(&self) -> Vec<SettingEdit> {
+    pub(crate) fn recorded(&self) -> Vec<SettingEdit> {
         self.recorded.lock().expect("not poisoned").clone()
     }
 }
@@ -166,6 +170,20 @@ impl PluginAdmin for Edits {
         };
         Ok(SettingEditReport::new(PathBuf::from(file)).with_changed(true))
     }
+
+    async fn approve_entry(
+        &self,
+        plugin: &str,
+        name: &str,
+        definition: &servo_agent_sdk::Sha256Hex,
+    ) -> Result<()> {
+        assert_eq!(plugin, "mcp");
+        self.approved
+            .lock()
+            .expect("not poisoned")
+            .push((name.to_owned(), definition.as_str().to_owned()));
+        Ok(())
+    }
 }
 
 /// The surface a command prints into, with the manager it reaches.
@@ -177,7 +195,9 @@ pub(crate) struct Said {
     printed: Mutex<Vec<String>>,
     /// Whether the command said that it did its work.
     done: AtomicBool,
-    manager: Arc<Edits>,
+    pub(crate) manager: Arc<Edits>,
+    /// The person at the pages it shows, for a surface that shows pages.
+    pub(crate) person: Option<Arc<Person>>,
 }
 
 impl Said {
@@ -185,13 +205,14 @@ impl Said {
         Self::with(Edits::default())
     }
 
-    fn with(manager: Edits) -> Self {
+    pub(crate) fn with(manager: Edits) -> Self {
         Self {
             printed: Mutex::new(Vec::new()),
             submitted: Mutex::default(),
             filled: Some(Mutex::default()),
             done: AtomicBool::new(false),
             manager: Arc::new(manager),
+            person: None,
         }
     }
 
@@ -250,10 +271,17 @@ impl FrontendServices for Said {
         Vec::new()
     }
 
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        match &self.person {
+            Some(person) => Ok(person.shown(page)),
+            None => Err(Error::Invalid("this surface shows no pages".to_owned())),
+        }
+    }
+
     fn quit(&self) {}
 }
 
-/// A session that does nothing, because `/mcp` never asks it anything.
+/// A session that does nothing, not even take a changed config up.
 pub(crate) struct Idle;
 
 #[async_trait]
@@ -306,12 +334,8 @@ impl SessionDriver for Idle {
 }
 
 fn command(resolved: Resolved, starter: Fake, secrets: SecretsHandle) -> McpSlash {
-    let connections = Arc::new(Connections::new(
-        resolved.clone(),
-        &secrets,
-        Arc::new(starter),
-    ));
-    McpSlash::new(connections, resolved, secrets)
+    let hub = Arc::<Hub>::default();
+    McpSlash::new(hub.set_up(resolved, secrets, Arc::new(starter)), hub)
 }
 
 fn serving(names: &[&str]) -> McpSlash {
@@ -459,7 +483,7 @@ async fn an_unapproved_project_server_is_listed_as_needing_approval() {
 }
 
 #[tokio::test]
-async fn tools_and_login_on_an_unapproved_project_server_keep_the_terminal_approval_hint() {
+async fn tools_and_login_on_an_unapproved_project_server_say_where_to_approve_it() {
     let slash = command(
         unapproved_project(&["local"]),
         Fake::serving(),
@@ -469,11 +493,9 @@ async fn tools_and_login_on_an_unapproved_project_server_keep_the_terminal_appro
     for args in ["tools local", "login local"] {
         let message = refusal(typed(&slash, &said, args).await);
         assert!(
-            message.contains("servo mcp approve local"),
+            message.contains("open /mcp to review it"),
             "{args}: {message}"
         );
-        assert!(message.contains("start a new session"), "{args}: {message}");
-        assert!(!message.contains("/mcp approve"), "{args}: {message}");
     }
     assert!(said.printed().is_empty());
 }
@@ -617,10 +639,11 @@ fn set_edit(name: &str, scope: ConfigScope, entry: Value) -> SettingEdit {
         SettingChange::Set(entry),
         scope,
     )
+    .with_keep_trust(scope == ConfigScope::Project)
 }
 
 #[tokio::test]
-async fn adding_a_stdio_server_has_the_host_write_it_and_says_it_applies_after_a_reload() {
+async fn adding_a_stdio_server_has_the_host_write_it_and_says_when_the_session_does_not_take_it() {
     let slash = serving(&[]);
     let said = Said::new();
 
@@ -639,7 +662,10 @@ async fn adding_a_stdio_server_has_the_host_write_it_and_says_it_applies_after_a
     let printed = said.printed();
     assert!(printed.contains("Added MCP server demo"), "{printed}");
     assert!(printed.contains("/home/me/.servo/config.json"), "{printed}");
-    assert!(printed.contains("after /reload"), "{printed}");
+    assert!(
+        printed.contains("The session does not use the change yet"),
+        "{printed}"
+    );
 }
 
 #[tokio::test]
@@ -802,6 +828,7 @@ fn remove_edit(name: &str, scope: ConfigScope, file: Option<&str>) -> SettingEdi
         scope,
     )
     .with_file(file.map(PathBuf::from))
+    .with_keep_trust(scope == ConfigScope::Project)
 }
 
 /// A secret handle backed by a store that holds the stored logins named in `held`.
@@ -823,7 +850,7 @@ fn holds(store: &testing::store::MemoryStore, name: &str) -> bool {
 }
 
 #[tokio::test]
-async fn removing_a_server_has_the_host_delete_it_and_says_it_applies_after_a_reload() {
+async fn removing_a_server_has_the_host_delete_it_and_says_when_the_session_does_not_take_it() {
     let slash = serving(&["demo"]);
     let said = Said::new();
 
@@ -836,7 +863,10 @@ async fn removing_a_server_has_the_host_delete_it_and_says_it_applies_after_a_re
     let printed = said.printed();
     assert!(printed.contains("Removed MCP server demo"), "{printed}");
     assert!(printed.contains("/home/me/.servo/config.json"), "{printed}");
-    assert!(printed.contains("after /reload"), "{printed}");
+    assert!(
+        printed.contains("The session does not use the change yet"),
+        "{printed}"
+    );
 }
 
 #[tokio::test]
@@ -980,7 +1010,7 @@ async fn removing_the_last_definition_deletes_the_stored_login_and_says_so() {
         "another server's login is untouched"
     );
     assert!(
-        said.printed().contains("Deleted its stored login"),
+        said.printed().contains("deleted its stored login"),
         "{}",
         said.printed()
     );
@@ -1281,7 +1311,7 @@ fn the_command_is_named_mcp_and_describes_each_form_it_takes() {
     ] {
         assert!(details.contains(form), "{form} missing: {details}");
     }
-    for word in ["`/reload`", "--scope", "`--`", "login"] {
+    for word in ["--scope", "`--`", "login"] {
         assert!(details.contains(word), "{word} missing: {details}");
     }
 }
