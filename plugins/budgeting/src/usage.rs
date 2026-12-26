@@ -611,7 +611,7 @@ impl Tally {
         {
             self.turns += 1;
         }
-        self.requests += u64::from(record.counted);
+        self.requests += u64::from(record.counted());
         let usage = record.usage.unwrap_or_default();
         if record
             .usage

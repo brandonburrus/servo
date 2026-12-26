@@ -20,11 +20,11 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
-    ChangeSet, ChangeView, ChildHandle, ChildSpec, ContentPart, Delivery, EndReason, Error,
-    EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId, QuestionReply,
-    QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError, SessionHandle,
-    SessionOps, SessionRef, Spawned, Standing, TurnOutcome, WakeTrigger, WatchFrom, Watched,
-    Withdrawal,
+    ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason,
+    Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId,
+    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
+    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, TurnOutcome,
+    WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -32,9 +32,11 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 use servo_agent_sdk::{
-    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+    PermissionAnswer, PermissionCheck, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport,
 };
 
+use crate::accounts::SpendingSources;
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
 use crate::attached_env::AttachedEnv;
@@ -47,12 +49,12 @@ use crate::connection::Attendance;
 use crate::events::{Fanout, SinkError};
 use crate::names;
 use crate::outside::check_outside_name;
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, check_permissions};
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
-    BlobStore, Ids, LastReply, OffersAsked, Providers, Session, SessionSettings, check_attachments,
-    keep_attachments,
+    BlobStore, Ids, LastReply, OffersAsked, Providers, RefreshedPermissions, Session,
+    SessionRefresher, SessionSettings, check_attachments, keep_attachments,
 };
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
@@ -87,6 +89,11 @@ enum Call {
     /// Rebuild config, plugins, and wiring; refused while a turn runs.
     Reload {
         reply: oneshot::Sender<Result<servo_agent_sdk::ReloadReport>>,
+    },
+    /// Do the same now, or when the turn that runs is over.
+    Apply {
+        /// `None` once whoever asked was told that it waits.
+        reply: Option<oneshot::Sender<Result<ConfigApplied>>>,
     },
     /// Say what the models it could switch to depend on.
     Offers {
@@ -533,11 +540,13 @@ pub(crate) fn launch(
     let permissions = session.permissions();
     let aside = session.aside_seed();
     let names = session.lookup();
+    let refresher = session.refresher().as_ref().map(Arc::downgrade);
     if let (Some(fanout), Some(title)) = (&fanout, session.called()) {
         fanout.call(title);
     }
     let published = session.shared_context().unwrap_or_default();
     let changes = session.change_sources();
+    let accounts = session.spending_sources();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
     if let Some(background) = session.background() {
@@ -586,10 +595,12 @@ pub(crate) fn launch(
     let driver_handle = Arc::new(Driven {
         approvals,
         permissions,
+        refresher,
         aside,
         names: names.clone(),
         published,
         changes,
+        accounts,
         hosted,
         calls,
         queue,
@@ -629,6 +640,10 @@ struct Driven {
     /// Changed here for the same reason: a mode chosen while a turn runs applies
     /// from its next command.
     permissions: Arc<Permissions>,
+    /// Reads what config says about them again, for the same reason. The session's own:
+    /// it holds the session's files, which are to be let go when the session ends, not
+    /// when the last handle on it does.
+    refresher: Option<Weak<dyn SessionRefresher>>,
     /// What a copy of the session is built from, read here for the same reason.
     aside: AsideSeed,
     /// The same session seen by a command running inside it, which can start
@@ -640,6 +655,8 @@ struct Driven {
     published: SharedContext,
     /// Who compares the files, asked here so that it answers while a turn runs.
     changes: ChangeSources,
+    /// Who keeps count of what is spent, asked here for the same reason.
+    accounts: SpendingSources,
     calls: mpsc::UnboundedSender<Call>,
     /// What waits to be read, for a message to be taken back from.
     queue: Queue,
@@ -935,7 +952,7 @@ impl SessionOps for Driven {
     }
 
     async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
-        Ok(self.names.complete(typed))
+        Ok(self.names.complete(typed).await)
     }
 }
 
@@ -1015,6 +1032,10 @@ impl SessionDriver for Driven {
         self.changes.files(self, view).await
     }
 
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        self.accounts.report(self).await
+    }
+
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
         self.changes.hunks(self, set, file).await
     }
@@ -1035,6 +1056,13 @@ impl SessionDriver for Driven {
         // Whoever tells a connected surface about the session takes the answer at once or
         // not at all, so nothing here may wait.
         Ok(self.permissions.report(sandboxed))
+    }
+
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck> {
+        let around = self.published.surroundings();
+        let around = around.ok_or_else(|| gone(&self.hosted.id()))?;
+        let policy = self.permissions.policy();
+        Ok(check_permissions(line, policy, around).await)
     }
 
     // These three are the owner's to make, so a command the model started that
@@ -1211,6 +1239,32 @@ impl SessionDriver for Driven {
         }
         let (reply, answer) = oneshot::channel();
         if self.calls.send(Call::Reload { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        reached_itself(&self.hosted.id())?;
+        if self.idle.busy() > 0
+            && let Some(refresher) = self.refresher.as_ref().and_then(Weak::upgrade)
+        {
+            let (model, permissions) = (self.model(), Arc::clone(&self.permissions));
+            off_the_runtime(move || {
+                if let Some(RefreshedPermissions { rules, review }) =
+                    refresher.permissions(&model)?
+                {
+                    permissions.check_review(&rules, &review)?;
+                    permissions.configure(&rules);
+                    permissions.review_with(review);
+                }
+                Ok(())
+            })
+            .await?;
+        }
+        let (reply, answer) = oneshot::channel();
+        let call = Call::Apply { reply: Some(reply) };
+        if self.calls.send(call).is_err() {
             return Err(gone(&"the session"));
         }
         answer.await.map_err(|_| gone(&"the session"))?
@@ -2713,6 +2767,13 @@ fn serve_while_running(
             )));
             None
         }
+        // Whoever asked need not wait for the turn, only the reload does.
+        Call::Apply { reply } => {
+            if let Some(reply) = reply {
+                let _ = reply.send(Ok(ConfigApplied::AfterTurn));
+            }
+            Some(Call::Apply { reply: None })
+        }
         // A background wake is a turn of its own, queued behind this one. Its
         // idle count was taken when the wake arrived.
         Call::Wake { input, trigger } => {
@@ -2904,6 +2965,15 @@ async fn serve_idle(
             let ((), left) = hold(paused, &cancel, ids, mailbox, queue, idle).await;
             finish_idle(mailbox, session, ids, queue, idle, left, false).await
         }
+        // The last of several reads the config as all of them left it.
+        Call::Apply { reply: None }
+            if mailbox
+                .deferred
+                .iter()
+                .any(|later| matches!(later, Call::Apply { .. })) =>
+        {
+            Served::Continue
+        }
         Call::Shut { quiet, reply } => {
             let shut = idle.busy() == 0 && quiet();
             let _ = reply.send(shut);
@@ -3058,6 +3128,16 @@ async fn serve(
         }
         Call::Reload { reply } => {
             let _ = reply.send(session.reload().await);
+            Served::Continue
+        }
+        Call::Apply { reply: Some(reply) } => {
+            let _ = reply.send(session.reload().await.map(ConfigApplied::Now));
+            Served::Continue
+        }
+        Call::Apply { reply: None } => {
+            if let Err(error) = session.reload().await {
+                session.config_not_applied(&error);
+            }
             Served::Continue
         }
         Call::Offers { reply } => {

@@ -124,6 +124,11 @@ Model roles are `<provider>/<model-id>` or a bare `<model-id>`.
 | `summarizer` | No | Summarization calls, including the title of a new session; falls back to the resolved default. |
 | `decision` | No | Lightweight decision calls; falls back to the resolved default. It can be a [decision model](#the-systemone-api). |
 | `permissions` | No, user-only | The model that reviews commands in the [`auto` permission mode](#the-reviewer). It can be a decision model too. |
+| `backup` | No, user-only | A list of models to go on with, in order, when a provider is down. See [backup models](#backup-models). |
+
+| Field | Default | Purpose |
+|---|---|---|
+| `backup_switch` | `"auto"` | User-only. `"auto"` goes on with a backup by itself. `"ask"` asks you first, and does not switch when nobody can answer. |
 
 With a provider prefix, the name before the first `/` must be a defined
 provider; everything after it is sent on the wire unchanged, so
@@ -160,6 +165,68 @@ it sets for the other roles, or as `extra_body` for the reviewer's provider, is 
 out of reviews. If only a project file names a model, `auto` is a configuration error
 that asks you to set `model.permissions`. Changing the session's model with `/model`
 does not change the reviewer.
+
+### Backup models
+
+```jsonc
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "backup": ["openai/gpt-6.2-sol"],
+    "backup_switch": "auto"
+  },
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-5-mini": { "backup": ["google/gemini-flash-latest"] }
+      }
+    }
+  }
+}
+```
+
+When a model cannot be reached, Servo uses the model's own `backup` list if it has one, and
+`model.backup` otherwise. An empty list on a model means that it has no backup. Only your
+own config can set these keys.
+
+| Failure, after the retries | Servo switches |
+|---|---|
+| Rate limit, overloaded provider, server error | Yes |
+| No connection, or no reply in time | Yes |
+| Rejected key, spent credit or quota | No |
+| Invalid request, conversation too long, refusal | No |
+| A reply that broke off after it had started | No |
+
+Each backup gets two attempts. Servo skips one, and records why, when:
+
+- its key is missing, or the keychain is locked
+- a `pre_model_switch` hook refuses it
+- it does not read a kind of file the conversation holds
+- its context window is too small for the conversation
+- a cost limit is set and its price is not known
+
+If every backup fails, the session returns to the model it was on. The turn ends with that
+model's first error, which names each backup and what was wrong with it.
+
+A switch keeps the reasoning effort when the backup has that level, and uses the backup's
+default otherwise. Resuming or forking the session starts on the main model, which is the
+last one you chose. If the backup fails too, the main model is tried first.
+
+These also use the list:
+
+- **Agents.** Each session decides for itself. An agent that takes its parent's model
+  starts on the one its parent is using.
+- **The summarizer.** Its errors name the backups it tried. Session titles do not use
+  backups.
+- **The reviewer of the `auto` mode.** Its backup can be an ordinary model or a
+  [decision model](#the-systemone-api). With a backup, each reviewer gets two attempts, or
+  one when it does not answer in time, because a command is waiting. The backup that
+  answered is asked first until the reviewer is started again.
+
+With `backup_switch` set to `"ask"`, Servo asks before it leaves a model: switch, keep
+trying, or stop. An agent's question appears in the session that started it. The summarizer
+and the reviewer switch without asking. While no terminal is attached, the question waits
+as `session.on_ask_detached` says.
 
 ## `providers`
 
@@ -257,6 +324,7 @@ host you did not configure.
 | `opencode` | By model | One for each API under `https://opencode.ai/inference` | By model |
 | `opencode-go` | By model | One for each API under `https://opencode.ai/inference/go` | By model |
 | `copilot` | `copilot` | `https://github.com`, through the Copilot CLI | By Copilot |
+| `typesafe` | `systemone` | `https://api.typesafe.ai/v1` | None |
 | `ollama` | `chat_completions` | `http://127.0.0.1:11434/v1` | `prefix` |
 | `lmstudio` | `chat_completions` | `http://127.0.0.1:1234/v1` | `prefix` |
 | `llamacpp` | `chat_completions` | `http://127.0.0.1:8080/v1` | `prefix` |
@@ -266,6 +334,9 @@ host you did not configure.
   gpt-oss included. The two OpenCode ones follow the API that the models.dev catalog
   records for the model first, and use `generate_content` for Gemini models. Claude and Qwen models are cached with `markers`, the others with
   `prefix`.
+- **`typesafe` serves only Jev**, a decision model that reviews commands and cannot hold
+  a conversation. `openrouter`, `opencode`, and `opencode-go` serve Jev too, and ask it
+  over [`systemone`](#the-systemone-api) without `api_by_model`.
 - **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
   OpenCode Go wants to know which session a request belongs to, so Servo sends the
   session's ID in `x-opencode-session`. A value under `headers` replaces it.
@@ -516,27 +587,37 @@ a probability. Servo sends `model`, `state`, and `questions` to `<base_url>/syst
 
 ```jsonc
 {
-  "model": { "permissions": "typesafe/jev-1.13" },
+  "model": { "permissions": "typesafe/jev-1.16.0" },
   "providers": {
     "typesafe": {
-      "api": "systemone",
-      "base_url": "https://api.typesafe.ai/v1",
+      "preset": "typesafe",
       "api_key_env": "TYPESAFE_API_KEY",
-      "models": { "jev-1.13": { "flag_above": 0.22 } }
+      "models": { "jev-1.16.0": { "flag_above": 0.22 } }
     }
   }
 }
 ```
 
-- For a gateway that also serves other models, name its decision models in
-  [`api_by_model`](#an-api-for-each-model), such as `{ "typesafe/jev*": "systemone" }`.
+- Four [built-in providers](#built-in-providers) serve Jev, under the names below. Servo
+  knows what these cost: $0.042 per million input tokens, and nothing for output. A
+  `pricing` of your own replaces that.
+
+  | Preset | Name of Jev 1.16 |
+  |---|---|
+  | `typesafe` | `jev-1.16.0` |
+  | `openrouter` | `typesafe/jev-1.16` |
+  | `opencode`, `opencode-go` | `jev-1.16` |
+
+- For any other gateway, name its decision models in
+  [`api_by_model`](#an-api-for-each-model), such as `{ "acme/judge-*": "systemone" }`. For
+  a server that has only decision models, set `"api": "systemone"` and its `base_url`.
 - Use it for `model.permissions` or `model.decision`. A decision model cannot hold a
   conversation, so naming one as `model.default`, `model.summarizer`, or with `-m` or
   `/model` is an error.
 - `flag_above` is the probability from which an answer counts as a risk, above `0` and
   at most `0.5`. A lower number flags more commands. The default is `0.22` for a Jev
   model and `0.2` for any other. Both are estimates.
-- Name a version, such as `jev-1.13`. An alias such as `jev-latest` can move to a model
+- Name a version, such as `jev-1.16.0`. An alias such as `jev-latest` can move to a model
   that needs another cutoff.
 - `extra_body` is sent with every request, except the keys `model`, `state`, and
   `questions`.

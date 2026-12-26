@@ -10,6 +10,7 @@
 //! local executor and shell manager, the `chat_completions`, `messages`, `responses`,
 //! `generate_content`, and `interactions` encoders, and the retry wrapper so far.
 
+mod accounts;
 mod actor;
 pub mod admin;
 mod agents;
@@ -19,6 +20,7 @@ mod attached_env;
 mod attachment;
 mod attention;
 mod background;
+mod backup;
 mod changed_messages;
 mod changes;
 mod child;
@@ -73,6 +75,7 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
+pub use accounts::SpendingSources;
 pub use actor::{Closer, Held, LastTurn, Started, start};
 pub use agents::{AgentTable, AgentWork};
 pub use attached_env::AttachedEnv;
@@ -86,23 +89,24 @@ pub use child::{
 };
 pub use clock::rfc3339_millis;
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CatalogProvider,
-    CommandRule, Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
-    ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
-    FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig,
-    MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
-    ModelCapabilities, ModelCatalog, ModelFacts, ModelListing, ModelListings, ModelProfile,
-    ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
-    PARTS_CAPABILITIES_HINT, PRESETS, Part, PermissionsConfig, Preset, ProjectConfigPolicy,
-    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
-    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
-    RequestParam, ResolvedModel, ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection,
-    SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart,
-    default_sandbox_mode, diagnose as diagnose_config, edit_plugin_setting, in_repository,
-    list_themes, load, load_permissions_config, load_prompt_config_report, load_sandbox_config,
-    load_session_config, load_theme, load_tui_config, load_with, load_with_report,
-    project_config_files, refresh_models_dev, set_plugin_disabled,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BackupSwitch, Backups, BashConfig, BudgetsConfig,
+    CacheMode, CatalogProvider, CommandRule, Config, ConfigDiagnosis, ConfigDiagnosisSettings,
+    ConfigEdit, ConfigError, ConfigLayerDiagnosis, ConfigLayerState, Cutoff, DEFAULT_API,
+    DEFAULT_SANDBOX_MODE, Endpoint, FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig,
+    LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL,
+    MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts, ModelListing,
+    ModelListings, ModelProfile, ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect,
+    OtlpConfig, OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, PRESETS, Part, PermissionsConfig,
+    Preset, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities,
+    ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
+    ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, ReviewerModel,
+    RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
+    Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
+    TuiConfig, TuiStart, approve_plugin_entry, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -112,7 +116,7 @@ pub use config::{
     locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, set_user_key_if as set_user_config_key_if,
-    unset_user_key_if as unset_user_config_key_if,
+    settings as config_settings, unset_user_key_if as unset_user_config_key_if,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -156,9 +160,9 @@ pub use review::ReviewSource;
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    AnswerCheck, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice, OffersAsked, Providers,
-    ResumeFindings, SCHEMA_VERSION, Session, SessionRefresh, SessionRefresher, SessionSettings,
-    Turn, recorded_read_only,
+    AnswerCheck, BackupSummarizer, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice,
+    OffersAsked, Providers, RefreshedPermissions, ResumeFindings, SCHEMA_VERSION, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

@@ -18,6 +18,10 @@ pub struct ModelOffers {
     /// About how many tokens the conversation holds, which another model reads again.
     pub conversation_tokens: u64,
     pub providers: Vec<ProviderOffers>,
+    /// What the model is chosen for, such as `Reviewer`, when it is not to hold the
+    /// conversation. It is then only chosen: no effort, and no default to save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 impl ModelOffers {
@@ -34,6 +38,7 @@ impl ModelOffers {
     with_fields!(
         with_default => default: Option<String>,
         with_conversation_tokens => conversation_tokens: u64,
+        with_role => role: Option<String>,
     );
 }
 
@@ -180,14 +185,17 @@ pub enum Unusable {
 }
 
 /// The model a person chose.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ModelPick {
     /// As `provider/model`.
     pub model: String,
     /// The effort level, or `None` for the model's own choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// Whether new sessions start on it too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub save_default: bool,
 }
 

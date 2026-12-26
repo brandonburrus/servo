@@ -44,6 +44,7 @@ pub(crate) use examine::Unsettled;
 pub(crate) use examine::{
     Examined, InShell, Surroundings, ToReview, examine, examine_command, remembered_as,
 };
+pub(crate) use explain::check_permissions;
 pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissions};
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;

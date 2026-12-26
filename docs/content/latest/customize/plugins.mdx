@@ -26,7 +26,7 @@ The default build includes these plugins:
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | On | A restore point for each change to your checkout, and `/undo` |
 | [`jobs`](/reference/built-in-plugins/jobs/) | On | [Background jobs](/docs/use/background-jobs/), `/jobs`, and job records |
 | [`agents`](/reference/built-in-plugins/agents/) | On | [Agents](/docs/use/agents/), `/agents`, and [custom agents](/docs/customize/agents/) |
-| [`btw`](/reference/built-in-plugins/btw/) | On | `/btw`, a side question answered in a box that leaves no trace |
+| [`btw`](/reference/built-in-plugins/btw/) | On | `/btw`, a side question answered in a sidebar that leaves no trace |
 | [`reviewer`](/reference/built-in-plugins/reviewer/) | On | The questions a model answers about a command in the [`auto` permission mode](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) |
 | [`voice`](/reference/built-in-plugins/voice/) | On | [Voice input](/docs/use/voice/): speech written in the prompt field, and `/voice` |
 | [`compaction`](/reference/built-in-plugins/compaction/) | On | `/compact`, the compaction policy, and optional automatic compaction |
@@ -61,8 +61,8 @@ secret store a provider reads its key from. It also refuses `enable` and
 `disable` inside commands the model runs, so the model cannot change the
 installed set on its own.
 
-The terminal interface offers the same operations as `/plugin`, and `/reload`
-starts the session again with the new set.
+Inside a session, `/plugin` shows what each plugin does and turns it on or off.
+The session uses the new set at once, or when the running turn ends.
 
 Turning off `commands` also removes `/plugin` and `/config`. To bring them back,
 run `servo plugin enable commands` in your shell, then start a new session.

@@ -12,6 +12,7 @@ mod agents;
 mod command;
 mod hooks;
 mod manager;
+mod page;
 mod render;
 mod settings;
 mod slash;
@@ -48,7 +49,7 @@ impl Plugin for Jobs {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Background jobs: the model's `job` command, `/jobs`, and job lifecycle bookkeeping",
+            "Lets the model keep commands running in the background.",
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
     }

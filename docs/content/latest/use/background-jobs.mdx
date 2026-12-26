@@ -66,22 +66,26 @@ would mean running the job a second time, which Servo does not do.
 
 ## Check on a job
 
-`/jobs` lists your jobs, each with a number. Use the number to read or stop one:
+`/jobs` opens a list of your jobs. The ones that are still running come first, and the
+last lines each one printed are beside the list.
 
-| Type this | To do this |
+| Press this | To do this |
 |---|---|
-| `/jobs` | See every job and whether it is still running |
-| `/jobs logs 2` | Read the last 200 lines job 2 printed |
-| `/jobs kill 2` | Stop job 2 |
+| `Enter` | Read the whole log, which grows while the job runs |
+| `x` | Stop the job, after a question |
+| `/` | Find a job by its name, its command, or what it printed |
 
-A job that ended by itself shows its exit code, such as `exited 0`. One that was stopped
-shows `killed`.
+A job that ended by itself is `Finished`, or `Failed` with its exit code. One that was
+stopped is `Stopped`.
+
+Each job also has a number. When you know it, `/jobs logs 2` prints the last 200 lines of
+job 2, and `/jobs kill 2` stops it. `/jobs list` prints the numbers.
 
 You can also ask in your own words, such as "Why did the build fail?", and the model
 looks at the log for you.
 
-[Agents](/docs/use/agents/) are in the list too. An agent has a conversation and not a
-log, so use `/agents` to see what it is doing.
+[Agents](/docs/use/agents/) work in the background too, and have a screen of their own.
+Use `/agents` to see what each one is doing.
 
 ## Stop every job at once
 
@@ -104,8 +108,8 @@ the model to start the ones you still need. A fork of the session starts without
 | A server ends as soon as it starts | The sandbox may have refused its port. See [Run a server](#run-a-server). |
 | A job ended and nothing happened | The model was not watching it. Ask for the result now, and next time say what to do when the job ends. |
 | A job is stuck on a question | A job has no keyboard input, so nobody can answer it. Ask for a form of the command that does not ask, such as one with a `--yes` flag. |
-| A job is marked `truncated` | Its log is full. A log keeps the first 50 MiB, and later output is lost. Start the job again for a fresh log, or raise [`jobs.max_log_bytes`](/reference/built-in-plugins/jobs/#settings) first. |
-| A job is marked `unverified` | Servo cannot tell whether the job is still running, and does not guess. The note beside it says why. |
+| A log says it reached its size limit | A log keeps the first 50 MiB, and later output is lost. Start the job again for a fresh log, or raise [`jobs.max_log_bytes`](/reference/built-in-plugins/jobs/#settings) first. |
+| A job is `Unknown` | Servo cannot tell whether the job is still running, and does not guess. The line under it says why. |
 
 ## Recap
 

@@ -1,15 +1,13 @@
-use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use servo_agent_sdk::{
     AssistantBlock, CommittedPayload, FinishReason, MsgId, ReqId, SessionHandle, TurnId,
     TurnReason, Usage,
 };
 
-use super::fake::{FakeTree, agent, event, said};
+use super::fake::{FakeTree, agent, event, frame, said};
 use super::*;
 use crate::app::{Action, Block};
-use crate::view::View;
+use crate::keymap::Key;
 
 /// A surface with the screen up over a session's agents, driven as the loop drives
 /// it, with the clock stopped at an hour, two minutes, and three seconds.
@@ -21,11 +19,21 @@ struct Surface {
 
 const NOW: u64 = 3_723_000;
 
+/// What has the keyboard.
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    List,
+    Asks,
+    Open,
+}
+
 impl Surface {
     /// The screen once the first list has arrived.
     async fn over(tree: &Arc<FakeTree>) -> Self {
         let mut app = App::new("a/model".to_owned(), History::at(None));
-        app.agents = Some(Screen::new(&app));
+        let mut screen = Screen::new(&app, Vec::new());
+        screen.now_ms = NOW;
+        app.agents = Some(screen);
         app.cwd = "~/src/servo".to_owned();
         app.branch = Some("main".to_owned());
         let mut surface = Self {
@@ -66,10 +74,24 @@ impl Surface {
         self.chord(code, KeyModifiers::NONE);
     }
 
+    /// Press a key at what a terminal with room for both sides shows.
     fn chord(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        self.frame(120, 24);
+        self.app.caught_up();
         if let Action::Agents(ask) = self.app.key(KeyEvent::new(code, modifiers)) {
             self.watch.ask(ask, &self.session);
         }
+    }
+
+    /// Go down to agent `id`.
+    fn go_to(&mut self, id: &str) {
+        for _ in 0..8 {
+            if self.at() == id {
+                return;
+            }
+            self.press(KeyCode::Down);
+        }
+        panic!("agent {id} is not listed");
     }
 
     fn type_line(&mut self, text: &str) {
@@ -83,22 +105,22 @@ impl Surface {
         self.app.agents.as_ref().expect("the screen is up")
     }
 
+    fn mode(&self) -> Mode {
+        match self.screen().list() {
+            None => Mode::Open,
+            Some(list) if list.question().is_some() => Mode::Asks,
+            Some(_) => Mode::List,
+        }
+    }
+
+    /// The agent the cursor is on.
+    fn at(&self) -> &str {
+        &self.screen().selected().expect("on an agent").id
+    }
+
     /// The whole surface as it is drawn.
     fn frame(&mut self, width: u16, height: u16) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
-        let mut settled = Settled::default();
-        terminal
-            .draw(|frame| settled = view::draw(frame, &View::from(&self.app)))
-            .expect("the frame renders");
-        self.app.settle(settled);
-        let buffer = terminal.backend().buffer();
-        (0..height)
-            .map(|y| {
-                let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
-                row.trim_end().to_owned()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        frame(&mut self.app, width, height)
     }
 }
 
@@ -181,19 +203,11 @@ async fn the_list_shows_every_agent_under_the_one_that_started_it() {
     insta::assert_snapshot!(surface.frame(80, 24));
 }
 
-/// The numbers give way before what an agent is doing, and nothing leaves the box.
 #[tokio::test(start_paused = true)]
-async fn the_list_gives_up_its_numbers_on_a_narrow_terminal() {
-    let tree = tree();
-    tree.get("1").info.lock().unwrap().cost_micros = Some(41_900);
-    let mut surface = Surface::over(&tree).await;
-    let wide = surface.frame(100, 24);
-    assert!(
-        wide.contains("Requests") && wide.contains("$0.04"),
-        "{wide}"
-    );
+async fn the_list_stays_in_its_box_at_any_size() {
+    let mut surface = Surface::over(&tree()).await;
     insta::assert_snapshot!(surface.frame(48, 14));
-    for (width, height) in [(30, 10), (14, 8), (12, 5), (1, 1)] {
+    for (width, height) in [(130, 30), (30, 10), (14, 8), (12, 5), (1, 1)] {
         let frame = surface.frame(width, height);
         for row in frame.lines() {
             assert!(
@@ -205,19 +219,15 @@ async fn the_list_gives_up_its_numbers_on_a_narrow_terminal() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_session_with_no_agents_says_so_in_one_line() {
+async fn a_session_with_no_agents_says_how_one_starts() {
     let mut surface = Surface::over(&FakeTree::of([])).await;
     let frame = surface.frame(80, 24);
-    assert!(
-        frame.contains("No agent has been started in this session"),
-        "{frame}"
-    );
-    assert!(!frame.contains("Requests"), "there is no table: {frame}");
-    assert_eq!(surface.screen().mode(), Mode::List { any: false });
+    assert!(frame.contains("No agents yet."), "{frame}");
+    assert!(frame.contains("/agents start"), "{frame}");
     // Nothing is there to open or stop, and Esc still leaves.
     surface.press(KeyCode::Enter);
     surface.press(KeyCode::Char('x'));
-    assert_eq!(surface.screen().mode(), Mode::List { any: false });
+    assert_eq!(surface.mode(), Mode::List);
     surface.press(KeyCode::Esc);
     assert!(surface.app.agents.is_none());
 }
@@ -234,7 +244,7 @@ async fn agents_that_cannot_be_listed_say_why() {
     );
     *tree.unlisted.lock().unwrap() = None;
     tree.add(agent("1", "late", AgentState::Running));
-    surface.until("1 late").await;
+    surface.until("late").await;
 }
 
 /// The list is read again while it is up, and asks for a frame only when a row says
@@ -247,18 +257,17 @@ async fn the_list_keeps_itself_current_and_draws_only_what_changed() {
 
     tree.get("1").info.lock().unwrap().activity = Some("Running the tests".to_owned());
     assert!(surface.turn().await);
-    assert!(surface.frame(100, 24).contains("Running the tests"));
+    assert!(surface.frame(120, 24).contains("Running the tests"));
 
-    // The clock of a row is in seconds, and only an agent at work has one that moves.
+    // An age is drawn again only once it says something else: 80 seconds are a minute.
     let screen = surface.app.agents.as_mut().unwrap();
     assert!(!screen.spin(NOW + 400));
-    assert!(screen.spin(NOW + 1_000));
-    for id in ["1", "1.1.1"] {
-        tree.get(id).end(AgentState::Finished);
-    }
+    tree.get("1.1.1").end(AgentState::Finished);
     surface.turn().await;
     let screen = surface.app.agents.as_mut().unwrap();
-    assert!(!screen.spin(NOW + 9_000), "every agent has ended");
+    screen.spin(NOW + 60_000);
+    assert!(!screen.spin(NOW + 61_000), "every age is in minutes");
+    assert!(screen.spin(NOW + 120_000));
 }
 
 /// The cursor is on an agent and not on a row: one started above it does not move
@@ -270,39 +279,48 @@ async fn the_cursor_stays_on_its_agent_when_the_list_grows() {
         agent("2", "second", AgentState::Running),
     ]);
     let mut surface = Surface::over(&tree).await;
+    assert_eq!(surface.at(), "2", "the ones at work are first");
     surface.press(KeyCode::Down);
-    assert_eq!(surface.screen().selected().unwrap().id, "2");
+    assert_eq!(surface.at(), "1");
 
-    let grown = FakeTree::of([
-        agent("1", "first", AgentState::Finished),
-        agent("1.1", "between", AgentState::Running),
-        agent("2", "second", AgentState::Running),
-    ]);
-    surface.session = grown;
-    surface.watch = Watch::default();
-    surface.turn().await;
-    assert_eq!(surface.screen().selected().unwrap().id, "2");
+    tree.add(agent("3", "third", AgentState::Running));
+    surface.until("third").await;
+    assert_eq!(surface.at(), "1");
     surface.press(KeyCode::Char('j'));
-    assert_eq!(
-        surface.screen().selected().unwrap().id,
-        "1",
-        "the list wraps"
-    );
+    assert_eq!(surface.at(), "3", "the list wraps");
+}
+
+/// A session in a process of its own can answer the first time from before the newest
+/// agent. The list still opens on its first row, and stays put from the next list on.
+#[tokio::test(start_paused = true)]
+async fn the_list_opens_on_its_first_row_when_the_first_answer_was_old() {
+    let tree = FakeTree::of([agent("1", "first", AgentState::Running)]);
+    let mut surface = Surface::over(&tree).await;
+    tree.add(agent("2", "second", AgentState::Running));
+    surface.until("second").await;
+    assert_eq!(surface.at(), "2");
+
+    tree.add(agent("3", "third", AgentState::Running));
+    surface.until("third").await;
+    assert_eq!(surface.at(), "2");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_list_longer_than_the_box_scrolls_with_the_cursor() {
-    let many = (1..=30).map(|n| agent(&n.to_string(), "worker", AgentState::Running));
+    let many = (1..=30).map(|n| {
+        let id = n.to_string();
+        agent(&id, &format!("worker {n}."), AgentState::Running)
+    });
     let mut surface = Surface::over(&FakeTree::of(many)).await;
     let frame = surface.frame(80, 24);
     assert!(
-        frame.contains("1 worker") && frame.contains("of 30"),
+        frame.contains("worker 30.") && frame.contains("1 of 30"),
         "{frame}"
     );
     surface.press(KeyCode::Up);
     let frame = surface.frame(80, 24);
-    assert!(frame.contains("30 worker"), "{frame}");
-    assert!(!frame.contains(" 1 worker"), "{frame}");
+    assert!(frame.contains("worker 1."), "{frame}");
+    assert!(!frame.contains("worker 30."), "{frame}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -310,7 +328,7 @@ async fn enter_opens_the_live_conversation_of_an_agent() {
     let tree = talking();
     let mut surface = Surface::over(&tree).await;
     surface.press(KeyCode::Enter);
-    assert_eq!(surface.screen().mode(), Mode::Open);
+    assert_eq!(surface.mode(), Mode::Open);
     surface.until("I am reading it now.").await;
     // The rest arrives as it happens, once each.
     tree.get("1").commit(replied(4, "It has two bugs."));
@@ -345,7 +363,7 @@ async fn a_conversation_fits_a_narrow_terminal() {
         }
     }
     let frame = surface.frame(48, 14);
-    assert!(frame.contains("Agent 1 (reviewer)"), "{frame}");
+    assert!(frame.contains("Agents \u{203a} reviewer"), "{frame}");
     assert!(frame.contains("I am reading it now."), "{frame}");
 }
 
@@ -368,7 +386,7 @@ async fn an_agent_that_ends_while_it_is_read_keeps_its_conversation() {
 
     // The message starts it again, and what it says next is followed.
     surface.type_line("fix them");
-    surface.until("Agent 1 works again, on your message").await;
+    surface.until("reviewer works again, on your message").await;
     assert_eq!(*agent.sent.lock().unwrap(), ["fix them"]);
     for _ in 0..4 {
         surface.turn().await;
@@ -384,6 +402,7 @@ async fn an_interrupted_agent_is_not_drawn_as_working() {
     let tree = talking();
     tree.get("1").end(AgentState::Interrupted);
     let mut surface = Surface::over(&tree).await;
+    surface.go_to("1");
     surface.press(KeyCode::Enter);
     let frame = surface.until("I am reading it now.").await;
     assert!(frame.contains("A message puts it back to work"), "{frame}");
@@ -401,7 +420,7 @@ async fn an_agent_whose_own_starter_has_ended_says_which_one_goes_first() {
     surface.press(KeyCode::Down);
     surface.press(KeyCode::Enter);
     surface
-        .until("A message is refused until agent 3 goes on")
+        .until("A message is refused until lead goes on")
         .await;
 }
 
@@ -434,9 +453,7 @@ async fn a_queued_agent_is_watched_once_it_starts() {
         .until("A message is added to its task, which waits for a slot \u{b7} the task of late")
         .await;
     surface.type_line("and the tests");
-    surface
-        .until("Added to the task agent 1 waits to start")
-        .await;
+    surface.until("Added to the task late waits to start").await;
 
     let agent = tree.get("1");
     agent.info.lock().unwrap().state = AgentState::Running;
@@ -455,7 +472,7 @@ async fn a_message_to_a_working_agent_says_it_was_delivered() {
     surface.press(KeyCode::Enter);
     surface.type_line("/look at @src too");
     let frame = surface
-        .until("Delivered: agent 1 reads it before its next request")
+        .until("Delivered: reviewer reads it before its next request")
         .await;
     assert!(frame.contains("│ "), "{frame}");
     assert_eq!(
@@ -481,6 +498,7 @@ async fn a_refused_message_says_why_and_comes_back_to_the_field() {
     tree.get("1").info.lock().unwrap().reason = Some("5 of 5 requests used".to_owned());
     *tree.get("1").refuses.lock().unwrap() = Some("its limit of 5 requests still holds".to_owned());
     let mut surface = Surface::over(&tree).await;
+    surface.go_to("1");
     surface.press(KeyCode::Enter);
     surface
         .until("A message is refused while its limit holds \u{b7} 5 of 5 requests used")
@@ -509,7 +527,7 @@ async fn a_message_refused_after_its_conversation_was_left_is_quoted() {
     surface.type_line("hello");
     surface.press(KeyCode::Esc);
     surface
-        .until("Not sent to agent 1: it is open somewhere else \u{b7} hello")
+        .until("Not sent to reviewer: it is open somewhere else \u{b7} hello")
         .await;
 }
 
@@ -537,6 +555,7 @@ async fn a_refusal_after_the_screen_closed_is_said_in_the_transcript() {
     let accepted = FakeTree::of([agent("1", "a", AgentState::Running)]);
     let mut surface = Surface::over(&accepted).await;
     surface.press(KeyCode::Char('x'));
+    surface.press(KeyCode::Down);
     surface.press(KeyCode::Enter);
     surface.press(KeyCode::Esc);
     assert!(!surface.turn().await, "a stop that worked needs no line");
@@ -550,27 +569,29 @@ async fn stopping_asks_first_and_does_not_hold_the_screen() {
     agent.stops.send_replace(false);
     let mut surface = Surface::over(&tree).await;
     surface.press(KeyCode::Char('x'));
-    assert_eq!(surface.screen().mode(), Mode::Confirm);
-    insta::assert_snapshot!(surface.frame(80, 24));
+    assert_eq!(surface.mode(), Mode::Asks);
+    insta::assert_snapshot!(surface.frame(120, 24));
 
+    // It starts on keeping the agent.
+    surface.press(KeyCode::Down);
     surface.press(KeyCode::Enter);
-    assert!(surface.frame(80, 24).contains("Stopping agent 1"));
+    assert!(surface.frame(120, 24).contains("Stopping reviewer"));
     // It takes its time, and the list goes on meanwhile.
     tree.get("1.1.1").info.lock().unwrap().state = AgentState::Running;
     assert!(surface.turn().await);
     surface.press(KeyCode::Down);
-    assert_eq!(surface.screen().selected().unwrap().id, "1.1");
+    assert_ne!(surface.at(), "1");
 
     agent.stops.send_replace(true);
-    let frame = surface.until("Agent 1 was stopped").await;
-    assert!(frame.contains("1 reviewer        stopped"), "{frame}");
+    surface.until("Stopped reviewer").await;
+    assert!(!tree.get("1").info.lock().unwrap().state.is_live());
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_wheel_moves_the_cursor_between_the_ends_and_not_during_a_question() {
     let mut surface = Surface::over(&FakeTree::of([
-        agent("1", "one", AgentState::Running),
-        agent("2", "two", AgentState::Running),
+        agent("2", "one", AgentState::Running),
+        agent("1", "two", AgentState::Running),
     ]))
     .await;
     let notch = |surface: &mut Surface, kind| {
@@ -580,15 +601,17 @@ async fn the_wheel_moves_the_cursor_between_the_ends_and_not_during_a_question()
             row: 0,
             modifiers: KeyModifiers::NONE,
         });
-        (moved, surface.screen().selected().unwrap().id.clone())
+        assert!(moved);
+        surface.at().to_owned()
     };
     let (up, down) = (MouseEventKind::ScrollUp, MouseEventKind::ScrollDown);
-    assert_eq!(notch(&mut surface, up), (false, "1".to_owned()));
-    assert_eq!(notch(&mut surface, down), (true, "2".to_owned()));
-    assert_eq!(notch(&mut surface, down), (false, "2".to_owned()));
+    surface.frame(120, 24);
+    assert_eq!(notch(&mut surface, up), "2");
+    assert_eq!(notch(&mut surface, down), "1");
+    assert_eq!(notch(&mut surface, down), "1");
 
     surface.press(KeyCode::Char('x'));
-    assert_eq!(notch(&mut surface, up), (false, "2".to_owned()));
+    assert_eq!(notch(&mut surface, up), "1");
 }
 
 /// The last word went to the agent, so nothing claims to have stopped it.
@@ -597,62 +620,61 @@ async fn an_agent_that_finished_before_the_stop_reached_it_was_not_stopped() {
     let tree = FakeTree::of([agent("1", "quick", AgentState::Running)]);
     let mut surface = Surface::over(&tree).await;
     surface.press(KeyCode::Char('x'));
+    surface.press(KeyCode::Down);
     surface.press(KeyCode::Enter);
     tree.get("1").end(AgentState::Finished);
-    surface.until("Agent 1 ended by itself").await;
+    surface.until("quick ended by itself").await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stop_that_is_cancelled_stops_nothing() {
-    let tree = tree();
+async fn a_stop_that_is_not_meant_stops_nothing() {
+    let tree = FakeTree::of([agent("1", "one", AgentState::Running)]);
     let mut surface = Surface::over(&tree).await;
-    for leave in [KeyCode::Esc, KeyCode::Char('c')] {
+    // The first answer keeps it, so a second press of a key says nothing.
+    for leave in [KeyCode::Esc, KeyCode::Enter] {
         surface.press(KeyCode::Char('x'));
-        // Any other key is not an answer, and neither is a key that repeats.
-        surface.press(KeyCode::Down);
-        surface.app.key(KeyEvent::new_with_kind(
-            KeyCode::Enter,
-            KeyModifiers::NONE,
-            KeyEventKind::Repeat,
-        ));
-        assert_eq!(surface.screen().mode(), Mode::Confirm);
-        let held = match leave {
-            KeyCode::Char(_) => KeyModifiers::CONTROL,
-            _ => KeyModifiers::NONE,
-        };
-        surface.chord(leave, held);
-        assert_eq!(surface.screen().mode(), Mode::List { any: true });
-        assert!(surface.frame(80, 24).contains("Agent 1 was not stopped"));
+        assert_eq!(surface.mode(), Mode::Asks);
+        surface.press(leave);
+        assert_eq!(surface.mode(), Mode::List);
     }
+    // Keys that came before the question was on screen were not typed at it.
+    surface.press(KeyCode::Char('x'));
+    let early = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+    surface.app.key(early);
+    surface.press(KeyCode::Enter);
     surface.turn().await;
     assert!(tree.get("1").info.lock().unwrap().state.is_live());
 }
 
 #[tokio::test(start_paused = true)]
 async fn only_an_agent_at_work_can_be_stopped() {
-    let tree = tree();
+    let tree = FakeTree::of([
+        agent("1", "done", AgentState::Finished),
+        agent("2", "stuck", AgentState::Running),
+        agent("3", "quick", AgentState::Running),
+    ]);
     let mut surface = Surface::over(&tree).await;
-    surface.press(KeyCode::Down);
-    surface.press(KeyCode::Char('x'));
-    let frame = surface.frame(80, 24);
-    assert!(frame.contains("Agent 1.1 has already ended"), "{frame}");
-
-    // One that ends while the question stands takes the question with it.
     surface.press(KeyCode::Up);
     surface.press(KeyCode::Char('x'));
-    tree.get("1").end(AgentState::Finished);
-    surface.turn().await;
-    assert_eq!(surface.screen().mode(), Mode::List { any: true });
-    assert!(surface.frame(80, 24).contains("Agent 1 ended by itself"));
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("done has already ended"), "{frame}");
 
-    // A stop the session cannot carry out says why.
-    *tree.get("1.1.1").refuses.lock().unwrap() = Some("it would not die".to_owned());
-    surface.press(KeyCode::Down);
+    // One that ends while the question stands takes the question with it.
     surface.press(KeyCode::Down);
     surface.press(KeyCode::Char('x'));
+    assert_eq!(surface.mode(), Mode::Asks);
+    tree.get("3").end(AgentState::Finished);
+    surface.until("quick ended by itself").await;
+    assert_eq!(surface.mode(), Mode::List);
+
+    // A stop the session cannot carry out says why.
+    *tree.get("2").refuses.lock().unwrap() = Some("it would not die".to_owned());
+    surface.press(KeyCode::Home);
+    surface.press(KeyCode::Char('x'));
+    surface.press(KeyCode::Down);
     surface.press(KeyCode::Enter);
     surface
-        .until("Agent 1.1.1 could not be stopped: it would not die")
+        .until("stuck could not be stopped: it would not die")
         .await;
 }
 
@@ -662,11 +684,11 @@ async fn escape_goes_back_a_level_and_then_closes() {
     let mut surface = Surface::over(&talking()).await;
     surface.press(KeyCode::Enter);
     surface.press(KeyCode::Char('x'));
-    assert_eq!(surface.screen().mode(), Mode::Open, "a letter is text here");
+    assert_eq!(surface.mode(), Mode::Open, "a letter is text here");
     surface.chord(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    assert_eq!(surface.screen().mode(), Mode::Open, "the line went first");
+    assert_eq!(surface.mode(), Mode::Open, "the line went first");
     surface.press(KeyCode::Esc);
-    assert_eq!(surface.screen().mode(), Mode::List { any: true });
+    assert_eq!(surface.mode(), Mode::List);
     surface.press(KeyCode::Esc);
     assert!(surface.app.agents.is_none());
 
@@ -715,7 +737,7 @@ async fn an_open_conversation_scrolls_folds_and_takes_a_paste() {
     assert!(surface.frame(80, 24).contains("pasted words"));
     // The editor belongs to the session's own line.
     surface.chord(KeyCode::Char('e'), KeyModifiers::CONTROL);
-    assert_eq!(surface.screen().mode(), Mode::Open);
+    assert_eq!(surface.mode(), Mode::Open);
 }
 
 /// The field of a conversation has vim editing when the prompt does. They share
@@ -732,7 +754,7 @@ async fn a_conversation_has_vim_editing_and_the_prompts_register() {
     for ch in "0dw".chars() {
         app.key(KeyEvent::from(KeyCode::Char(ch)));
     }
-    app.agents = Some(Screen::new(&app));
+    app.agents = Some(Screen::new(&app, Vec::new()));
     app.cwd = "~/servo".to_owned();
     let mut surface = Surface {
         app,
@@ -749,7 +771,7 @@ async fn a_conversation_has_vim_editing_and_the_prompts_register() {
     }
     surface.press(KeyCode::Esc);
     assert_eq!(
-        surface.screen().mode(),
+        surface.mode(),
         Mode::Open,
         "Esc left INSERT and not the conversation"
     );
@@ -759,10 +781,10 @@ async fn a_conversation_has_vim_editing_and_the_prompts_register() {
     // An unfinished command takes one press, and the next goes back.
     surface.press(KeyCode::Char('d'));
     surface.press(KeyCode::Esc);
-    assert_eq!(surface.screen().mode(), Mode::Open);
+    assert_eq!(surface.mode(), Mode::Open);
     surface.press(KeyCode::Char('x'));
     surface.press(KeyCode::Esc);
-    assert_eq!(surface.screen().mode(), Mode::List { any: true });
+    assert_eq!(surface.mode(), Mode::List);
     surface.press(KeyCode::Esc);
     assert!(surface.app.agents.is_none());
 
@@ -773,37 +795,162 @@ async fn a_conversation_has_vim_editing_and_the_prompts_register() {
     assert_eq!(surface.app.input.text(), "t he prompt");
 }
 
-/// The keys that scroll the transcript move through the list, which has no plain
-/// page keys of its own.
+/// Where the details have no room beside the list, the keys that scroll the transcript
+/// move through it.
 #[tokio::test(start_paused = true)]
 async fn the_scroll_keys_move_through_the_list() {
     let tree = FakeTree::of(
         (1..=40).map(|at| agent(&at.to_string(), &format!("a{at}"), AgentState::Running)),
     );
     let mut surface = Surface::over(&tree).await;
-    surface.frame(80, 24);
-    let at = |surface: &Surface| -> usize {
-        let id = surface.screen().selected().expect("one").id.to_string();
-        id.parse().expect("a number")
+    let mut to = |code, modifiers| -> usize {
+        surface.frame(80, 24);
+        surface.app.key(KeyEvent::new(code, modifiers));
+        41 - surface.at().parse::<usize>().expect("a number")
     };
-    assert_eq!(at(&surface), 1);
-    surface.press(KeyCode::PageDown);
-    let page = at(&surface);
+    let (ctrl, none) = (KeyModifiers::CONTROL, KeyModifiers::NONE);
+    let page = to(KeyCode::PageDown, none);
     assert!(page > 5, "{page}");
-    surface.press(KeyCode::PageUp);
-    surface.chord(KeyCode::Char('d'), KeyModifiers::CONTROL);
-    let half = at(&surface);
+    assert_eq!(to(KeyCode::PageUp, none), 1);
+    let half = to(KeyCode::Char('d'), ctrl);
     assert!(half > 1 && half < page, "{half} of {page}");
-    surface.chord(KeyCode::Char('u'), KeyModifiers::CONTROL);
-    assert_eq!(at(&surface), 1);
-    surface.chord(KeyCode::Down, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
-    assert_eq!(at(&surface), 2);
-    surface.chord(KeyCode::End, KeyModifiers::CONTROL);
-    assert_eq!(at(&surface), 40);
-    surface.chord(KeyCode::Down, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
-    assert_eq!(at(&surface), 40, "scrolling does not wrap");
-    surface.chord(KeyCode::Home, KeyModifiers::CONTROL);
-    assert_eq!(at(&surface), 1);
+    assert_eq!(to(KeyCode::Char('u'), ctrl), 1);
+    let line = ctrl | KeyModifiers::SHIFT;
+    assert_eq!(to(KeyCode::Down, line), 2);
+    assert_eq!(to(KeyCode::End, ctrl), 40);
+    assert_eq!(to(KeyCode::Down, line), 40, "scrolling does not wrap");
+    assert_eq!(to(KeyCode::Home, ctrl), 1);
+}
+
+fn reviewer() -> HelpEntry {
+    HelpEntry::new("reviewer", "Reviews a change and changes nothing.")
+        .with_fact("Model", "the same as your session")
+        .with_insert("/agents start --agent reviewer ")
+}
+
+/// Agents a person set up are below the others, and one is started where it is.
+#[tokio::test(start_paused = true)]
+async fn an_agent_a_person_set_up_is_started_from_the_list() {
+    let tree = FakeTree::of([agent("1", "docs", AgentState::Finished)]);
+    let mut surface = Surface::over(&tree).await;
+    let mut screen = Screen::new(&surface.app, vec![reviewer()]);
+    screen.now_ms = NOW;
+    surface.app.agents = Some(screen);
+    surface.watch = Watch::default();
+    surface.turn().await;
+
+    surface.press(KeyCode::Up);
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("You can start"), "{frame}");
+    assert!(frame.contains("Reviews a change"), "{frame}");
+    surface.press(KeyCode::Enter);
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("What should the reviewer do?"), "{frame}");
+    assert!(frame.contains("Its task, in your words"), "{frame}");
+    surface.press(KeyCode::Enter);
+    assert!(surface.frame(120, 24).contains("Give it a task"));
+
+    surface.app.caught_up();
+    surface.app.paste("check the parser");
+    let ask = surface
+        .app
+        .key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let Action::Agents(Ask::Start { name, line }) = ask else {
+        panic!("it starts one");
+    };
+    assert_eq!(line, "/agents start --agent reviewer check the parser");
+    let started = tree.clone();
+    surface.watch.starts(
+        name,
+        Box::pin(async move {
+            started.add(agent("2", "reviewer", AgentState::Running));
+            Ok("Started agent 2 (reviewer)".to_owned())
+        }),
+    );
+    surface.until("Started agent 2 (reviewer)").await;
+    // The person is on it once it is there.
+    for _ in 0..4 {
+        surface.turn().await;
+    }
+    assert_eq!(surface.at(), "2");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_was_not_started_says_why() {
+    let mut surface = Surface::over(&tree()).await;
+    let refused = async { Err(Error::Invalid("4 agents run already".to_owned())) };
+    surface
+        .watch
+        .starts("reviewer".to_owned(), Box::pin(refused));
+    surface
+        .until("The reviewer was not started: 4 agents run already")
+        .await;
+}
+
+/// What an agent said last stands beside it, read when the cursor comes to it.
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_has_ended_shows_its_answer() {
+    let tree = FakeTree::of([agent("1", "tester", AgentState::Finished)]);
+    tree.get("1").commit(replied(1, "All three tests pass."));
+    let mut surface = Surface::over(&tree).await;
+    surface.turn().await;
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("Its answer"), "{frame}");
+    assert!(frame.contains("All three tests pass."), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slash_finds_an_agent_by_what_it_was_asked() {
+    let mut surface = Surface::over(&tree()).await;
+    for ch in "/task of docs".chars() {
+        surface.press(KeyCode::Char(ch));
+    }
+    assert_eq!(surface.at(), "2");
+    let frame = surface.frame(120, 24);
+    assert!(!frame.contains("lexer"), "{frame}");
+    surface.press(KeyCode::Esc);
+    assert!(surface.frame(120, 24).contains("lexer"));
+}
+
+/// A click on the row under the cursor is what `Enter` is.
+#[tokio::test(start_paused = true)]
+async fn a_click_goes_to_a_row_and_then_opens_it() {
+    let mut surface = Surface::over(&tree()).await;
+    let frame = surface.frame(120, 24);
+    let row = frame.lines().position(|line| line.contains("tokens"));
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 6,
+        row: row.expect("it is listed") as u16,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(surface.app.click(&click).is_some());
+    assert_eq!((surface.at(), surface.mode()), ("1.1.1", Mode::List));
+    surface.frame(120, 24);
+    surface.app.click(&click);
+    assert_eq!(surface.mode(), Mode::Open);
+}
+
+/// A key a person gave to an action of the list does it here.
+#[tokio::test(start_paused = true)]
+async fn the_keys_of_the_list_can_be_moved() {
+    let mut keys = Keymap::default_keys();
+    keys[KeyAction::AgentsStop as usize] = vec![Key::parse("s").unwrap()];
+    keys[KeyAction::AgentsNext as usize] = vec![Key::parse("n").unwrap()];
+    let mut surface = Surface::over(&tree()).await;
+    surface.app.keymap = Arc::new(Keymap::from_keys(keys));
+    let mut screen = Screen::new(&surface.app, Vec::new());
+    screen.now_ms = NOW;
+    surface.app.agents = Some(screen);
+    surface.watch = Watch::default();
+    surface.turn().await;
+    let first = surface.at().to_owned();
+    surface.press(KeyCode::Char('n'));
+    assert_ne!(surface.at(), first);
+    let frame = surface.frame(120, 24);
+    assert!(frame.contains("s Stop"), "{frame}");
+    surface.press(KeyCode::Char('s'));
+    assert_eq!(surface.mode(), Mode::Asks);
 }
 
 /// A model's own words fill these rows, and none of them reach the terminal as
@@ -813,7 +960,7 @@ async fn what_a_model_wrote_is_drawn_as_text_on_one_row() {
     let tree = FakeTree::of([agent("1", "a\u{1b}[2Jb\nc", AgentState::Running)
         .with_activity(Some("line one\nline two\u{202e}".to_owned()))]);
     let mut surface = Surface::over(&tree).await;
-    let frame = surface.frame(80, 24);
+    let frame = surface.frame(120, 24);
     assert!(frame.contains("line one line two"), "{frame}");
     assert!(
         !frame.contains(['\u{1b}', '\u{202e}']),
@@ -837,10 +984,10 @@ async fn a_question_from_the_session_comes_before_the_screen() {
     ));
     let frame = surface.frame(80, 24);
     assert!(frame.contains("Which branch?"), "{frame}");
-    assert!(!frame.contains("1.1 lexer"), "{frame}");
+    assert!(!frame.contains("tokens"), "{frame}");
     surface.press(KeyCode::Esc);
-    assert_eq!(surface.screen().selected().unwrap().id, "1.1");
-    assert!(surface.frame(80, 24).contains("1.1 lexer"));
+    assert_eq!(surface.at(), "1.1.1");
+    assert!(surface.frame(80, 24).contains("tokens"));
 }
 
 #[test]
@@ -860,21 +1007,4 @@ fn the_numbers_of_a_row_read_as_a_person_says_them() {
     assert_eq!(cost(0), "$0.00");
     assert_eq!(cost(9_999), "<$0.01");
     assert_eq!(cost(1_234_567), "$1.23");
-}
-
-#[test]
-fn a_row_marks_what_holds_an_agent() {
-    let plain = agent("1", "a", AgentState::Running);
-    assert_eq!(about(&plain), Vec::<String>::new());
-    let held = plain
-        .clone()
-        .with_read_only(true)
-        .with_branch(Some("agents/a".to_owned()))
-        .with_activity(Some("thinking".to_owned()))
-        .with_reason(Some("not yet".to_owned()));
-    assert_eq!(about(&held), ["read-only", "agents/a", "thinking"]);
-    assert_eq!(
-        about(&held.with_enforced(false))[0],
-        "read-only (not enforced)"
-    );
 }

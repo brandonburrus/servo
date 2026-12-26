@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Built, apart from what names a later feature (`F127`, `F133`, `F179`) · **Owner**: @brandonburrus
+**Status**: Built, apart from what names a later feature (`F133`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
@@ -28,7 +28,7 @@ back to the owner before it is built.
   "model": {
     "default": "anthropic/claude-opus-5-6",
     "decision": "anthropic/claude-haiku-5-5",
-    "permissions": "typesafe/jev-1.13"
+    "permissions": "typesafe/jev-1.16.0"
   },
   "permissions": {
     "mode": "auto",
@@ -40,10 +40,9 @@ back to the owner before it is built.
   },
   "providers": {
     "typesafe": {
-      "api": "systemone",
-      "base_url": "https://api.typesafe.ai/v1",
+      "preset": "typesafe",
       "api_key_env": "TYPESAFE_API_KEY",
-      "models": { "jev-1.13": { "flag_above": 0.22 } }
+      "models": { "jev-1.16.0": { "flag_above": 0.22 } }
     }
   }
 }
@@ -98,9 +97,28 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
 - **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config
   sets one for it, and a structured answer where it supports one. Elsewhere it is told the format,
   and an answer that does not fit counts as a failed review.
-- **A `backup` list** (planned, `F127`) works as [elsewhere](provider-setup.md#backup-models), and may
+- **A `backup` list** works as [elsewhere](provider-setup.md#backup-models), and may
   mix both kinds. `backup_switch: "ask"` does not apply, because a question about the reviewer would
-  come before the question about the command.
+  come before the question about the command. A reviewer that has a backup gets two tries, or one when it
+  does not answer in time, so that the backup still fits in the 30 s. The one that answered is asked
+  first from then on, until the reviewer is started again.
+
+### Choosing the reviewer
+
+`r` on Auto in `/permissions` lists the models that could review: Jev at each provider that serves it, the
+models the config names, and the one that reviews when none is named. Any other is behind "All models", which is
+the list of `/model`. Each says its price, its cutoff, whether its key is there, and who receives the commands.
+
+- **Who is new to them is said first.** When a company that gets no commands today would, the owner is told
+  what it gets and asked, before a key or anything else. The working model's provider gets them already.
+  A gateway is named with the maker behind it when only one can serve the model.
+- **A provider without a key is added on the way.** The key is checked with the free model list, and the
+  entry and `model.permissions` are written in one step. Closing the page before that writes nothing.
+- **It applies from the next command**, without `/reload`. Choosing the one that reviews anyway unsets `model.permissions`.
+- **From a script**, `servo provider add <preset> --reviewer` does the same and prints who receives the commands. It
+  needs `--model`, except for `typesafe`, where the newest Jev is meant.
+
+`ProviderAdmin::reviewers` is where a surface gets the list, so what is said of who receives what is decided in one place.
 
 ### `systemone`
 
@@ -108,14 +126,15 @@ This API is built into core. It sends `POST <base_url>/systemone`
 with `model`, `state`, and `questions`, and reads one probability per question. Its answers
 carry no reason.
 
-- **The `typesafe` preset** (planned, `F179`) uses `https://api.typesafe.ai/v1` and
-  `TYPESAFE_API_KEY`. Until then the provider is written by hand, as above. Setup
-  offers it only when a reviewer is being chosen, since it cannot be a main model. Its key is
-  checked with the free model list.
-- **OpenRouter and OpenCode** serve Jev under keys the owner may already have. `api_by_model` asks it there over
-  `systemone`, as in `{"typesafe/jev*": "systemone"}`. Their presets are planned (`F179`) to do that by themselves: they
-  use `systemone` for the models they list as decision models. Vercel serves Jev on a path that
-  has to be confirmed before it is built on.
+- **The `typesafe` preset** uses `https://api.typesafe.ai/v1` and `TYPESAFE_API_KEY`. Its key is
+  checked with the free model list. Guided setup leaves it out, since it cannot be a main model, and
+  it is offered where [a reviewer is chosen](#choosing-the-reviewer).
+- **OpenRouter, OpenCode, and OpenCode Go** serve Jev under keys the owner may already have, and their presets ask it over
+  `systemone` by themselves. They go by the name: `jev-` and a version, `latest`, or `preview`, so `typesafe/jev-router`, an
+  ordinary model, is not one. Any other decision model behind a gateway is named in `api_by_model`. Vercel serves Jev on a
+  path that has to be confirmed before it is built on.
+- **Jev's price** ships with the presets, $0.042 per million input tokens and nothing for output, because the
+  models.dev catalog does not list it. A configured `pricing` or a price in the catalog wins.
 - **A local server** that speaks it works as a provider with `"api": "systemone"`.
 - **A model is pinned to a version.** TypeSafe says that its `jev-latest` alias can change
   answers without notice, which would make the cutoff wrong. `servo doctor` warns when an alias
@@ -227,7 +246,7 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 - **For an ordinary model**, the parts that stay the same come first, so its cache is used.
 
 **Another company may receive this.** Choosing Jev sends the owner's messages and commands to
-TypeSafe or the gateway. The docs say so, and setup will before it is chosen (`F179`).
+TypeSafe or the gateway. The docs say so, and so does Servo [before it is chosen](#choosing-the-reviewer).
 
 ## The questions
 
@@ -276,7 +295,7 @@ Find a safer way to do what was asked. Do not try to get around the review. If t
 command is needed, run it again and the owner will be asked.
 ```
 
-A decision model gives no reason, so the text names the harm or the `flag` entry.
+A decision model gives no reason, so the text names the harm or the `flag` entry that it is surest of.
 
 **The owner is asked**, counting from the owner's last message, when:
 
@@ -340,7 +359,7 @@ the turn stops. One `bash` call can need many reviews, because a script can call
 the next request of the working model would let all of them through. Only reviews that are already on their way can
 pass a limit.
 
-The price is the config's, the catalog's, or the one the `typesafe` preset ships (planned, `F179`).
+The price is the config's, the catalog's, or the one that ships with the presets that serve Jev.
 
 As a guide, a full 24,000-token review costs about $0.001 with Jev 1.16 and $0.0024 with
 Claude Haiku 5.5 before caching.
@@ -349,9 +368,10 @@ Claude Haiku 5.5 before caching.
 
 - **Status row**: `auto`, and `reviewing` while a review runs longer than a second. The terminal infers
   that from the call and its records, so no event says that a review began.
-- **`/permissions`** adds the reviewer and which key chose it, the context level, the policy
-  with each entry's source, the cutoff and whether it was measured, and the last 20 reviews
-  with their answers.
+- **`/permissions`** shows with the mode the reviewer and which key chose it, the context level, the policy
+  with each entry's source, and the cutoff and whether it was measured. The last 20 reviews have a part of
+  their own, each with its time, what the reviewer noticed, and a way to make a rule of it. That is offered when one
+  glob names the command (`ReviewedLine::suggested`).
 - **`Ctrl+P`** moves through `all`, `auto`, and `manual`. `auto` is skipped, with the reason,
   when it could not start.
 - **`servo doctor`** checks the reviewer's configuration without a request.
@@ -428,8 +448,7 @@ the bar for making `auto` the default, and the cutoffs above are replaced with m
 ## Testing
 
 End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/auto/` and
-`testing/e2e/tests/tui/auto.rs`. They are the acceptance test for `F124`. The backup case comes with
-`F127`.
+`testing/e2e/tests/tui/auto.rs`. They are the acceptance test for `F124`.
 
 | Area | Cases |
 |---|---|

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Provider setup and backup models
-description: "The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and the planned backup models."
+description: "The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models."
 tags: [spec, tech, providers, config, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Provider setup and backup models
 
-**Status**: Approved by the owner on 2026-12-22. Everything but [backup models](#backup-models) is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22, and built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F103`, `F127`) · **Decisions**: [ADR-0053](../adr/0053-discover-models-and-capabilities.md), [ADR-0063](../adr/0063-provider-apis-and-thinking.md)
 
 Anyone should be able to use a model without editing a config file, and keep working when its
@@ -46,6 +46,7 @@ request.
 | `opencode` | By model | `https://opencode.ai/inference/` with `openai/v1`, `anthropic/v1`, or `google/v1beta` | `OPENCODE_API_KEY` |
 | `opencode-go` | By model | The same under `https://opencode.ai/inference/go/` | `OPENCODE_API_KEY` |
 | `copilot` | `copilot` | `https://github.com`, through GitHub's own program | None: it has its own sign-in |
+| `typesafe` | `systemone` | `https://api.typesafe.ai/v1` | `TYPESAFE_API_KEY` |
 
 `zai` and `zai-coding` are two choices, "Z.ai" and "Z.ai Coding Plan", because the keys do not
 work on each other's URL. `opencode` and `opencode-go`, "OpenCode" and "OpenCode Go", are two as well: the first is
@@ -188,13 +189,14 @@ default model counts as set up only when its provider is.
 
 ```
 servo provider add <preset|url> [--name NAME] [--api API] [--model ID] [--default]
-                   [--key-env VAR | --key-stdin] [--no-check]
+                   [--reviewer] [--key-env VAR | --key-stdin] [--no-check]
 servo provider ls | show <name> | rm <name> | test <name> [--probe]
 ```
 
 - `add` asks nothing. What is missing is an error that names the flag. A name that is already
   configured, and an API that no enabled plugin implements, are refused: only the guided setup offers
   another name.
+- `add --reviewer` also names the model as [the permission reviewer](auto-permissions.md#choosing-the-reviewer).
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
 - `test` asks the endpoint for its models, saves the list, and shows what is known of each
@@ -291,7 +293,8 @@ in the middle of a turn, between two requests.
   or the keychain is locked, when a model-switch hook refuses it, or when it cannot read an image
   or file the conversation holds, has a window too small for it, or has no known price while a
   cost limit is set. A backup gets two tries before the next.
-- When all fail, the turn ends with the first model's error, naming each backup and why it
+- When the backup in use fails too, the main model is tried first, then its other backups.
+- When all fail, the session is back on the model it was on, and the turn ends with the first model's error, naming each backup and why it
   did not work.
 - **The round starts over on the backup.** Its key is read first, then `model.changed` is
   recorded, and the request is built again from the start, request hooks included. A request
@@ -299,17 +302,23 @@ in the middle of a turn, between two requests.
   dearer backup pass a cost limit unchecked. It counts as one more request in budgets.
 - The effort level carries over when the backup has it. Otherwise its own default is used. It is
   not remembered as the owner's choice for that model.
-- The conversation shows `Switched to openai/gpt-6.2-sol: anthropic is overloaded`, and the
-  status row marks the model as a backup.
+- The conversation shows `anthropic/claude-opus-5-6 is not answering, using openai/gpt-6.2-sol as
+  your backup for now`, in the owner's words, and the status row marks the model as a backup. When the
+  main model takes over from a backup, the line ends in `back on` and its name. `/inspect` says
+  what was wrong with the provider.
 - What the new model can read of earlier thinking is in [provider APIs](provider-apis.md#thinking).
 - **Each session decides for itself.** An agent that is rate limited does not move the others.
-  The summarizer and decision models use the same rules.
+  The summarizer and decision models use the same rules, except that nobody is asked first. What a
+  skipped one lacked is in their error, not in an event. The [reviewer](auto-permissions.md#the-reviewer)
+  has less time. Titles have no backup: a session without one keeps its first message.
 
 ### Asking first
 
-With `"ask"`, Servo asks before the first backup is tried: switch, keep trying, or stop. An
-agent's question queues like a [permission question](permissions.md#questions-from-agents). In a
-headless run it does not switch. A detached session waits, unless
+With `"ask"`, Servo asks before the first backup is tried: switch, keep trying, or stop. Keeping on
+starts the ordinary retries again, and asks again after them. Declining stops. An agent's question
+goes to the session above it, named and recorded there like a
+[permission question](permissions.md#questions-from-agents), in the box of a model's own question. In a
+headless run it does not switch, and the error says why. A detached session waits, unless
 [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
 
 ### Going back
@@ -323,9 +332,10 @@ on the one the parent is using now, because the outage is still on.
 
 ## Records
 
-- `model.changed` gains `reason` (`owner`, `backup`, or `resume`), and for a backup the model it
-  left and the error kind. The main model is the last one changed by the owner.
-- `model.backup_skipped` names a backup and why.
+- `model.changed` has `reason`, which is `owner` where it is absent or `backup`, and for a backup
+  `from`, the model it left, and `error_kind`. The main model is the last one changed by the owner. The
+  request that failed is closed by a `model.retry` with no wait.
+- `model.backup_skipped` has `provider`, `model`, and `reason`.
 - `model.request` already records the provider, model, and API of each request, so replay does
   not depend on `api_by_model` as it is now.
 
@@ -357,7 +367,7 @@ tried again the next day.
 
 The tests of the terminal surface, the host, and the core cover the cases of each row with mock
 servers. End-to-end tests take the first start, `/provider`, and the picker through the real binary.
-The row on backups belongs to `F127`.
+
 
 | Area | Cases |
 |---|---|
