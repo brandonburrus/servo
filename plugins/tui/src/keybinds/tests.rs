@@ -28,10 +28,11 @@ fn editor(home: &std::path::Path) -> Editor {
     Editor::open(Arc::new(keymap), Some(home.to_owned()), "", 40)
 }
 
-/// Move the cursor to the row for `action`, the way a person would: by typing
-/// what finds it and taking the first row.
+/// Move the cursor to the row for `action`, the way a person would: by searching for
+/// it and taking the first row.
 fn on(editor: &mut Editor, action: KeyAction) {
     let def = action.def();
+    editor.key(&press(KeyCode::Char('/')));
     for ch in format!("{} {}", def.context.id(), def.id).chars() {
         editor.key(&press(KeyCode::Char(ch)));
     }
@@ -73,6 +74,7 @@ fn typing_narrows_the_list_by_key_context_and_action_and_backspace_widens_it() {
     let found = |editor: &Editor| -> Vec<&'static str> {
         editor.visible().iter().map(|def| def.id).collect()
     };
+    editor.key(&press(KeyCode::Char('/')));
     for ch in "ctrl+o".chars() {
         editor.key(&press(KeyCode::Char(ch)));
     }
@@ -96,10 +98,12 @@ fn typing_narrows_the_list_by_key_context_and_action_and_backspace_widens_it() {
     );
 
     let mut by_words = self::editor(&home);
+    by_words.key(&press(KeyCode::Char('/')));
     by_words.type_filter("approval deny");
     assert_eq!(found(&by_words), ["deny"], "every word has to be found");
 
     let mut nothing = self::editor(&home);
+    nothing.key(&press(KeyCode::Char('/')));
     nothing.type_filter("zzz");
     assert!(nothing.visible().is_empty());
     assert_eq!(nothing.selected().map(|def| def.id), None);
@@ -119,22 +123,17 @@ fn the_cursor_moves_wraps_and_pages_within_the_rows_that_match() {
     let home = temporary();
     let mut editor = editor(&home);
     editor.resize(14);
-    assert_eq!(editor.room, 7);
+    assert_eq!(room(editor.band), 7);
     editor.key(&press(KeyCode::Up));
-    assert_eq!(
-        editor.window.picked,
-        DEFS.len() - 1,
-        "up from the top wraps"
-    );
+    assert_eq!(editor.picked, DEFS.len() - 1, "up from the top wraps");
     editor.key(&press(KeyCode::Down));
-    assert_eq!(editor.window.picked, 0, "and down from the bottom");
+    assert_eq!(editor.picked, 0, "and down from the bottom");
     editor.key(&press(KeyCode::PageDown));
-    assert_eq!(editor.window.picked, 7);
+    assert_eq!(editor.picked, 6, "a box of rows, one of them the heading");
     editor.key(&press(KeyCode::End));
-    assert_eq!(editor.window.picked, DEFS.len() - 1);
-    assert!(editor.window.first + editor.room > editor.window.picked);
+    assert_eq!(editor.picked, DEFS.len() - 1);
     editor.key(&press(KeyCode::Home));
-    assert_eq!((editor.window.picked, editor.window.first), (0, 0));
+    assert_eq!((editor.picked, editor.first), (0, 0));
 }
 
 #[test]
@@ -452,6 +451,7 @@ fn a_repeat_does_not_answer_while_the_screen_waits_for_a_key() {
 
     // Browsing takes a repeat: a held Backspace is how a filter is cleared.
     let mut browsing = self::editor(&home);
+    browsing.key(&press(KeyCode::Char('/')));
     browsing.type_filter("abc");
     let backspace = KeyEvent::new_with_kind(
         KeyCode::Backspace,
@@ -523,13 +523,13 @@ fn the_wheel_moves_the_cursor_while_browsing_only() {
     let home = temporary();
     let mut open = editor(&home);
     open.wheel(false);
-    assert_eq!(open.window.picked, 0, "no wrap to the last row");
+    assert_eq!(open.picked, 0, "no wrap to the last row");
     open.wheel(true);
-    assert_eq!(open.window.picked, 1);
+    assert_eq!(open.picked, 1);
     open.key(&press(KeyCode::Enter));
     assert_ne!(open.mode(), Mode::Browse, "waiting for a key");
     open.wheel(true);
-    assert_eq!(open.window.picked, 1, "the row asked about stays");
+    assert_eq!(open.picked, 1, "the row asked about stays");
 }
 
 /// The vim keys have no rows, so the screen says where they are, until it has
@@ -555,22 +555,113 @@ fn the_transcripts_scroll_keys_move_through_the_rows() {
     let home = temporary();
     let mut editor = editor(&home);
     editor.resize(17);
-    let room = editor.room;
+    let room = room(editor.band);
     editor.key(&ctrl('f'));
-    let page = editor.window.picked;
+    let page = editor.picked;
     assert!(page > 1 && page <= room, "{page} of {room}");
     editor.key(&ctrl('b'));
-    assert_eq!(editor.window.picked, 0);
+    assert_eq!(editor.picked, 0);
     editor.key(&ctrl('d'));
-    let half = editor.window.picked;
+    let half = editor.picked;
     assert!(half >= 1 && half < page, "{half} of {page}");
     editor.key(&ctrl('u'));
-    assert_eq!(editor.window.picked, 0);
+    assert_eq!(editor.picked, 0);
     let held = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
     editor.key(&KeyEvent::new(KeyCode::Down, held));
-    assert_eq!(editor.window.picked, 1);
+    assert_eq!(editor.picked, 1);
     editor.key(&KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
-    assert_eq!(editor.window.picked, DEFS.len() - 1);
+    assert_eq!(editor.picked, DEFS.len() - 1);
     editor.key(&KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
-    assert_eq!(editor.window.picked, 0);
+    assert_eq!(editor.picked, 0);
+}
+
+/// The list has the keyboard until `/`, so a letter moves in it or does nothing.
+#[test]
+fn letters_move_in_the_list_and_are_text_only_in_a_search() {
+    let home = temporary();
+    let mut editor = editor(&home);
+    for ch in "jjkx".chars() {
+        editor.key(&press(KeyCode::Char(ch)));
+    }
+    editor.type_filter("pasted");
+    editor.key(&press(KeyCode::Backspace));
+    assert_eq!((editor.picked, editor.filter.as_str()), (1, ""));
+    assert!(!editor.searching());
+
+    editor.key(&press(KeyCode::Char('/')));
+    for ch in "j/k".chars() {
+        editor.key(&press(KeyCode::Char(ch)));
+    }
+    assert_eq!(editor.filter, "j/k");
+}
+
+#[test]
+fn leaving_a_search_goes_back_to_the_list_on_the_row_that_was_found() {
+    for leave in [press(KeyCode::Esc), ctrl('c')] {
+        let home = temporary();
+        let mut editor = editor(&home);
+        on(&mut editor, KeyAction::AgentsStop);
+        assert!(matches!(editor.key(&leave), Outcome::Stay));
+        assert!(!editor.searching());
+        assert_eq!(editor.visible().len(), DEFS.len());
+        assert_eq!(
+            editor.selected().map(|def| def.action),
+            Some(KeyAction::AgentsStop)
+        );
+        let first = editor.first_line(&editor.lines(editor.band), room(editor.band));
+        assert!(first > 0, "the list is scrolled to it");
+        assert!(matches!(editor.key(&leave), Outcome::Close));
+    }
+
+    let home = temporary();
+    let mut nothing = editor(&home);
+    nothing.key(&press(KeyCode::Char('/')));
+    nothing.type_filter("zzz");
+    nothing.key(&press(KeyCode::Esc));
+    assert_eq!(nothing.picked, 0);
+}
+
+/// A context whose actions were not together in the table would be listed twice.
+#[test]
+fn each_context_is_one_heading_over_its_own_actions() {
+    let home = temporary();
+    let editor = editor(&home);
+    let mut titles = Vec::new();
+    for line in editor.lines(AIRY) {
+        match line {
+            Drawn::Heading(context) => titles.push(context.title()),
+            Drawn::Action(_, def) => assert_eq!(Some(&def.context.title()), titles.last()),
+            Drawn::Blank => {}
+        }
+    }
+    let mut once = titles.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), titles.len(), "{titles:?}");
+}
+
+/// Wherever the cursor goes, its row is drawn, and the first of a context is under its
+/// heading.
+#[test]
+fn the_cursor_is_always_among_the_lines_that_are_drawn() {
+    let home = temporary();
+    let mut editor = editor(&home);
+    for height in [8, 9, 14, 16, 17, 24] {
+        editor.resize(height);
+        let room = room(editor.band);
+        for key in [KeyCode::Down, KeyCode::Up] {
+            for _ in 0..DEFS.len() {
+                editor.key(&press(key));
+                let lines = editor.lines(editor.band);
+                let drawn = &lines[editor.first..(editor.first + room).min(lines.len())];
+                let at = drawn
+                    .iter()
+                    .position(|line| matches!(line, Drawn::Action(at, _) if *at == editor.picked));
+                assert!(at.is_some(), "{height}: row {} is drawn", editor.picked);
+            }
+        }
+        if room > 1 {
+            assert_eq!(editor.first, 0, "{height}: and the first heading is back");
+        }
+    }
 }

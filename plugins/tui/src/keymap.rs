@@ -74,6 +74,21 @@ impl Context {
         }
     }
 
+    /// The heading `/keybinds` lists its actions under.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Prompt => "Prompt",
+            Self::Transcript => "Transcript",
+            Self::Completion => "Completion list",
+            Self::Picker => "Picker",
+            Self::Approval => "Approval question",
+            Self::Aside => "Answer box",
+            Self::Question => "Owner question",
+            Self::ForceStop => "Force-stop question",
+            Self::Agents => "Agents",
+        }
+    }
+
     pub(crate) fn from_id(id: &str) -> Option<Self> {
         [
             Self::Prompt,

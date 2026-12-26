@@ -2,16 +2,16 @@
 //! to move one.
 //!
 //! The screen is the other way to write `keybinds.json`. It lists each action with
-//! the keys that run it and the place they work in, narrows the list as a person
-//! types, and rebinds the row they are on: press Enter, press the key. A key that
+//! the keys that run it, under the place they work in, narrows the list to what a
+//! person searches for, and rebinds the row they are on: press Enter, press the key. A key that
 //! another action of the same set already runs is named and asked about before it
 //! moves, never swapped. The change is written to the file at once and the keys
 //! the surface answers are swapped for the file's, so the next keypress already
 //! means what the screen said.
 //!
-//! The screen's own keys are not bindings: typing is the filter, so a letter cannot
-//! also be a command, and the keys that move, choose, and leave are fixed here
-//! whatever a person has given a picker.
+//! The list has the keyboard when the screen opens, and `/` begins a search, in which
+//! every plain character is text. The screen's own keys are not bindings: the keys that
+//! move, search, choose, and leave are fixed here whatever a person has given a picker.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,9 +31,15 @@ use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
 
-/// The rows of the box that are not rows of the list: its two edges, the filter
+/// The rows of the box that are not rows of the list: its two edges, the search
 /// line, and the line a prompt or a refusal is said on.
 const FRAME: usize = 4;
+
+/// The blank rows an airy box has besides, above and below the search line.
+const AIR: usize = 2;
+
+/// A box that is shorter gives up its blank rows, to show more keys.
+const AIRY: usize = 14;
 
 /// The rows of the terminal the screen leaves to the surface: the title, the blank
 /// row above the status line, and the status line.
@@ -42,7 +48,7 @@ const CHROME: usize = 3;
 /// What the screen is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Browsing: typing narrows the list and Enter rebinds the row.
+    /// In the list or its search: Enter rebinds the row.
     Browse,
     /// Waiting for the key that `action` should run.
     Capture(KeyAction),
@@ -80,10 +86,15 @@ pub(crate) struct Editor {
     /// Where `keybinds.json` is kept, when there is a home to keep it in.
     home: Option<PathBuf>,
     filter: String,
-    window: list::Window,
-    /// The rows of the list the terminal has room for: what scrolling is measured
-    /// in, set when the screen opens and again when the terminal changes size.
-    room: usize,
+    /// Whether what is typed goes to the search. The filter is empty otherwise.
+    searching: bool,
+    /// The action the cursor is on, counted among those the filter lets through.
+    picked: usize,
+    /// The first line of the list the box draws, headings and blank rows counted.
+    first: usize,
+    /// The rows of the band the terminal has for the box, set when the screen opens and
+    /// again when the terminal changes size.
+    band: usize,
     mode: Mode,
     notice: Option<Notice>,
     /// Whether vim editing is on, whose keys are not in the list.
@@ -93,26 +104,44 @@ pub(crate) struct Editor {
 /// Why a person who edits with vim keys does not find them here.
 const VIM: &str = "Vim editing is on. Its keys are fixed and not listed.";
 
-/// The rows of the list a terminal `height` rows tall has room for.
-pub(crate) fn room(height: u16) -> usize {
-    (height as usize).saturating_sub(CHROME + FRAME).max(1)
+/// The rows of the band a terminal `height` rows tall has for the box.
+fn band(height: u16) -> usize {
+    (height as usize).saturating_sub(CHROME)
+}
+
+/// The rows of the list a box `band` rows tall has room for.
+fn room(band: usize) -> usize {
+    let air = if band >= AIRY { AIR } else { 0 };
+    band.saturating_sub(FRAME + air).max(1)
+}
+
+/// One line of the list.
+#[derive(Clone, Copy, Debug)]
+enum Drawn {
+    Blank,
+    Heading(Context),
+    /// An action, with its place among those the filter lets through.
+    Action(usize, &'static Def),
 }
 
 impl Editor {
-    /// The screen over `keymap`, narrowed to `filter`, on a terminal `height` rows
-    /// tall.
+    /// The screen over `keymap` on a terminal `height` rows tall, in a search for
+    /// `filter` unless that is empty.
     pub(crate) fn open(
         keymap: Arc<Keymap>,
         home: Option<PathBuf>,
         filter: &str,
         height: u16,
     ) -> Self {
+        let filter = filter.trim().to_owned();
         Self {
             keymap,
             home,
-            filter: filter.trim().to_owned(),
-            window: list::Window::default(),
-            room: room(height),
+            searching: !filter.is_empty(),
+            filter,
+            picked: 0,
+            first: 0,
+            band: band(height),
             mode: Mode::Browse,
             notice: None,
             vim: false,
@@ -131,13 +160,18 @@ impl Editor {
 
     /// Take a new terminal height: the list may now hold a different number of rows.
     pub(crate) fn resize(&mut self, height: u16) {
-        self.room = room(height);
+        self.band = band(height);
         self.follow();
     }
 
-    /// Text typed or pasted into the filter.
+    /// Whether the search has the keyboard, rather than the list.
+    pub(crate) fn searching(&self) -> bool {
+        self.searching
+    }
+
+    /// Text typed or pasted into the search.
     pub(crate) fn type_filter(&mut self, text: &str) {
-        if self.mode != Mode::Browse {
+        if self.mode != Mode::Browse || !self.searching {
             return;
         }
         self.filter
@@ -159,6 +193,7 @@ impl Editor {
                     def.label.to_lowercase(),
                     def.id.to_owned(),
                     def.context.id().to_owned(),
+                    def.context.title().to_lowercase(),
                 ];
                 for key in self.keymap.keys(def.action) {
                     text.push(key.to_string());
@@ -173,30 +208,93 @@ impl Editor {
 
     /// The row the cursor is on.
     fn selected(&self) -> Option<&'static Def> {
-        self.visible().get(self.window.picked).copied()
+        self.visible().get(self.picked).copied()
     }
 
     fn refilter(&mut self) {
-        self.window = list::Window::default();
+        self.picked = 0;
+        self.first = 0;
         self.notice = None;
+    }
+
+    /// Go back to the whole list, with the cursor on the action it is on now.
+    fn end_search(&mut self) {
+        let held = self.selected().map(|def| def.action);
+        self.searching = false;
+        self.filter.clear();
+        self.refilter();
+        self.picked = DEFS
+            .iter()
+            .position(|def| Some(def.action) == held)
+            .unwrap_or(0);
+        self.follow();
+    }
+
+    /// The lines of the whole list in a box `band` rows tall: the actions the filter lets
+    /// through, each context's under its name.
+    fn lines(&self, band: usize) -> Vec<Drawn> {
+        let mut lines = Vec::with_capacity(DEFS.len() + 16);
+        let mut above = None;
+        for (at, def) in self.visible().into_iter().enumerate() {
+            if above != Some(def.context) {
+                if above.is_some() && band >= AIRY {
+                    lines.push(Drawn::Blank);
+                }
+                above = Some(def.context);
+                lines.push(Drawn::Heading(def.context));
+            }
+            lines.push(Drawn::Action(at, def));
+        }
+        lines
+    }
+
+    /// The first of `lines` to draw in `room` rows: the one the box was left on, moved no
+    /// further than it takes to show the cursor's row, and the heading right above it.
+    fn first_line(&self, lines: &[Drawn], room: usize) -> usize {
+        let at = lines
+            .iter()
+            .position(|line| matches!(line, Drawn::Action(at, _) if *at == self.picked))
+            .unwrap_or(0);
+        let headed = at
+            .checked_sub(1)
+            .is_some_and(|above| matches!(lines[above], Drawn::Heading(_)));
+        let top = if headed && room > 1 { at - 1 } else { at };
+        self.first
+            .min(top)
+            .max((at + 1).saturating_sub(room))
+            .min(lines.len().saturating_sub(room))
     }
 
     fn follow(&mut self) {
         let len = self.visible().len();
-        self.window.picked = self.window.picked.min(len.saturating_sub(1));
-        self.window.follow(|_| 1, self.room.max(1));
-        self.window.first = self.window.first.min(len.saturating_sub(self.room));
+        self.picked = self.picked.min(len.saturating_sub(1));
+        self.first = self.first_line(&self.lines(self.band), room(self.band));
+    }
+
+    /// How many actions are on screen, which is what a page is.
+    fn page(&self) -> usize {
+        self.lines(self.band)
+            .iter()
+            .skip(self.first)
+            .take(room(self.band))
+            .filter(|line| matches!(line, Drawn::Action(..)))
+            .count()
+            .max(1)
     }
 
     /// Move the cursor `rows` down (negative is up), stopping at the ends.
     fn shift(&mut self, rows: isize) {
-        let len = self.visible().len();
-        if len == 0 {
-            return;
-        }
-        let last = len - 1;
-        self.window.picked = self.window.picked.saturating_add_signed(rows).min(last);
+        self.picked = self.picked.saturating_add_signed(rows);
         self.follow();
+    }
+
+    /// Move the cursor one row, wrapping at the ends.
+    fn step(&mut self, down: bool) {
+        let len = self.visible().len();
+        if len > 0 {
+            self.picked = (self.picked + if down { 1 } else { len - 1 }) % len;
+            self.follow();
+        }
     }
 
     /// Move the cursor a row for a notch of the wheel, while the screen is
@@ -244,31 +342,39 @@ impl Editor {
         if !Self::changes_a_row(event)
             && let Some(scroll) = self.keymap.scroll(event, Context::Transcript)
         {
-            self.window.scroll(self.visible().len(), self.room, scroll);
+            let mut window = list::Window {
+                picked: self.picked,
+                first: 0,
+            };
+            window.scroll(self.visible().len(), self.page(), scroll);
+            self.picked = window.picked;
             self.follow();
             return Outcome::Stay;
         }
+        let leaves = event.code == KeyCode::Esc || (ctrl && event.code == KeyCode::Char('c'));
+        if leaves && self.searching {
+            self.end_search();
+            return Outcome::Stay;
+        }
+        if leaves {
+            return Outcome::Close;
+        }
+        let plain = !ctrl && !alt;
         match event.code {
-            KeyCode::Esc => Outcome::Close,
-            KeyCode::Char('c') if ctrl => Outcome::Close,
             KeyCode::Up => {
-                let len = self.visible().len();
-                self.window.step(len, self.room, false);
-                self.follow();
+                self.step(false);
                 Outcome::Stay
             }
             KeyCode::Down => {
-                let len = self.visible().len();
-                self.window.step(len, self.room, true);
-                self.follow();
+                self.step(true);
                 Outcome::Stay
             }
             KeyCode::PageUp => {
-                self.shift(-(self.room as isize));
+                self.shift(-(self.page() as isize));
                 Outcome::Stay
             }
             KeyCode::PageDown => {
-                self.shift(self.room as isize);
+                self.shift(self.page() as isize);
                 Outcome::Stay
             }
             KeyCode::Home => {
@@ -281,14 +387,27 @@ impl Editor {
             }
             KeyCode::Enter => self.begin(),
             KeyCode::Char('r') if ctrl => self.reset(),
-            KeyCode::Backspace => {
+            KeyCode::Backspace if self.searching => {
                 self.filter.pop();
                 self.refilter();
                 Outcome::Stay
             }
-            KeyCode::Char(ch) if !ctrl && !alt => {
+            KeyCode::Char(ch) if plain && self.searching => {
                 self.filter.push(ch);
                 self.refilter();
+                Outcome::Stay
+            }
+            KeyCode::Char('/') if plain => {
+                self.searching = true;
+                self.notice = None;
+                Outcome::Stay
+            }
+            KeyCode::Char('k') if plain => {
+                self.step(false);
+                Outcome::Stay
+            }
+            KeyCode::Char('j') if plain => {
+                self.step(true);
                 Outcome::Stay
             }
             _ => Outcome::Stay,
@@ -506,26 +625,6 @@ impl Editor {
             },
         }
     }
-
-    /// The rows the box draws when it has `capacity` rows to spend, with the index
-    /// each has in the list.
-    ///
-    /// The window the cursor scrolled to is what is drawn, unless the frame is
-    /// shorter than the room the terminal last reported: then the window is pulled
-    /// up rather than cut, so the row the cursor is on is never the one that falls
-    /// off.
-    fn shown(&self, capacity: usize) -> (Vec<(usize, &'static Def)>, usize) {
-        let all = self.visible();
-        let len = all.len();
-        let room = capacity.min(self.room).max(1);
-        let mut first = self.window.first.min(len);
-        if first + room <= self.window.picked {
-            first = (self.window.picked + 1).saturating_sub(room);
-        }
-        first = first.min(len.saturating_sub(room));
-        let rows = all.into_iter().enumerate().skip(first).take(room).collect();
-        (rows, len)
-    }
 }
 
 /// Keys in the key column: each cap in the key tone, the `+` between caps in
@@ -607,7 +706,7 @@ fn spell(keys: &[Key]) -> String {
 
 /// Draw the screen over `area`: the band between the title and the status row.
 ///
-/// Returns where the filter's caret goes while the screen is listening for text.
+/// Returns where the search's caret goes while the screen is listening for text.
 pub(crate) fn draw(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -622,10 +721,11 @@ pub(crate) fn draw(
     // in a page the theme paints.
     frame.buffer_mut().set_style(area, palette.page_style());
     let width = area.width as usize;
-    let capacity = (area.height as usize) - FRAME;
-    let (rows, total) = editor.shown(capacity);
-    let first = rows.first().map_or(0, |(index, _)| *index);
-    let last = rows.last().map_or(0, |(index, _)| *index);
+    // The frame can be shorter than what the terminal last reported, so what is drawn is
+    // measured from it.
+    let band = area.height as usize;
+    let all = editor.lines(band);
+    let total = editor.visible().len();
     let dim = palette.style(Role::Dim);
     let faint = palette.style(Role::Faint);
     let prose = palette.style(Role::Prose);
@@ -644,7 +744,14 @@ pub(crate) fn draw(
         palette,
     ));
 
-    // The filter line: what is typed, and how many rows it leaves. What is typed
+    let airy = band >= AIRY;
+    let blank = || list::row(width, Vec::new(), Vec::new(), false, palette);
+    if airy {
+        lines.push(blank());
+    }
+    let caret_row = area.y + lines.len() as u16;
+
+    // The search line: what is typed, and how many rows it leaves. What is typed
     // gives up its beginning when the box is too narrow for it, because the caret
     // is after its end.
     let inner = width.saturating_sub(4);
@@ -652,25 +759,22 @@ pub(crate) fn draw(
         true => String::new(),
         false => format!("{total} of {}", DEFS.len()),
     };
-    let label = "Search ";
-    let room = inner.saturating_sub(label.len() + list::cells(&count) + list::GAP);
+    let room = inner.saturating_sub(list::cells(&count) + list::GAP);
     let typed = tail_fit(&editor.filter, room);
     let caret = list::cells(&typed);
     let typed = match editor.filter.is_empty() {
-        true => Span::styled(list::fit("by key, action, or context", room), faint),
+        true if editor.searching => Span::styled(list::fit("Key, action, or context", room), faint),
+        true => Span::styled(list::fit("/ to search", room), faint),
         false => Span::styled(typed, prose),
     };
     let counted = match count.is_empty() {
         true => Vec::new(),
         false => vec![Span::styled(count, faint)],
     };
-    lines.push(list::row(
-        width,
-        vec![Span::styled(label, dim), typed],
-        counted,
-        false,
-        palette,
-    ));
+    lines.push(list::row(width, vec![typed], counted, false, palette));
+    if airy {
+        lines.push(blank());
+    }
 
     // One width for each column, from every row rather than the ones on screen, so
     // the columns do not jump as the list scrolls.
@@ -679,15 +783,25 @@ pub(crate) fn draw(
         .map(|def| list::cells(&spell(editor.keymap.keys(def.action))))
         .max()
         .unwrap_or(0);
-    let context = DEFS
-        .iter()
-        .map(|def| list::cells(def.context.id()))
-        .max()
-        .unwrap_or(0);
-    let columns = Columns::of(inner, widest, context);
+    let columns = Columns::of(inner, widest);
 
     let defaults = Keymap::default_keys();
-    for (index, def) in &rows {
+    let fits = self::room(band);
+    let mut on_screen = Vec::new();
+    for line in all.iter().skip(editor.first_line(&all, fits)).take(fits) {
+        let (index, def) = match line {
+            Drawn::Blank => {
+                lines.push(blank());
+                continue;
+            }
+            Drawn::Heading(context) => {
+                let title = Span::styled(list::fit(context.title(), inner), dim);
+                lines.push(list::row(width, vec![title], Vec::new(), false, palette));
+                continue;
+            }
+            Drawn::Action(index, def) => (index, def),
+        };
+        on_screen.push(*index);
         let held = editor.keymap.keys(def.action);
         let changed = held != defaults[def.action as usize];
         let keys = columns.keys;
@@ -696,13 +810,6 @@ pub(crate) fn draw(
         left.push(Span::raw(
             " ".repeat(keys.saturating_sub(text_cells) + list::GAP),
         ));
-        if columns.context > 0 {
-            left.push(Span::styled(
-                format!("{:<1$}", def.context.id(), columns.context),
-                dim,
-            ));
-            left.push(Span::raw(" ".repeat(list::GAP)));
-        }
         let marker = if def.fixed && columns.mark > 0 {
             FIXED
         } else {
@@ -722,11 +829,11 @@ pub(crate) fn draw(
             width,
             left,
             right,
-            *index == editor.window.picked,
+            *index == editor.picked,
             palette,
         ));
     }
-    if rows.is_empty() {
+    if all.is_empty() {
         lines.push(list::row(
             width,
             vec![Span::styled("No binding matches that", faint)],
@@ -738,7 +845,7 @@ pub(crate) fn draw(
     // The box is exactly the band it was given, so the line and the edge under the
     // list stay where they are however short the list is.
     while lines.len() < area.height as usize - 2 {
-        lines.push(list::row(width, Vec::new(), Vec::new(), false, palette));
+        lines.push(blank());
     }
 
     let (said, role) = editor
@@ -751,13 +858,15 @@ pub(crate) fn draw(
         false,
         palette,
     ));
+    let first = on_screen.first().copied().unwrap_or(0);
+    let last = on_screen.last().copied().unwrap_or(0);
     let range =
         (first > 0 || last + 1 < total).then(|| format!("{}–{} of {total}", first + 1, last + 1));
     lines.push(picker::bottom(width, range, palette));
     frame.render_widget(Paragraph::new(lines), area);
 
-    (editor.mode == Mode::Browse)
-        .then(|| (area.x + 2 + label.len() as u16 + caret as u16, area.y + 1))
+    (editor.mode == Mode::Browse && editor.searching)
+        .then(|| (area.x + 2 + caret as u16, caret_row))
 }
 
 /// The mark on a row a person cannot move.
@@ -770,31 +879,24 @@ const LABEL_MIN: usize = 10;
 /// this and the gap after it are what is left of the least of them.
 const KEYS_MIN: usize = 6;
 
-/// How the cells of a row are shared: the keys, the context they are in, and the
-/// mark of a fixed row. A column that is `0` wide is not drawn.
+/// How the cells of a row are shared: the keys and the mark of a fixed row, which is
+/// not drawn when it is `0` wide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Columns {
     keys: usize,
-    context: usize,
     mark: usize,
 }
 
 impl Columns {
     /// The columns of a box `inner` cells wide, with the keys as wide as the
-    /// longest list of them and the context as wide as the longest name.
+    /// longest list of them.
     ///
     /// The name of the action is what a person came for, so it keeps
-    /// [`LABEL_MIN`] cells and the others give way for it: the context first, then
-    /// the mark, and last the keys, which are cut down to [`KEYS_MIN`] before the
-    /// row would leave the box.
-    fn of(inner: usize, widest: usize, context: usize) -> Self {
-        let mark = list::cells(FIXED);
-        for (context, mark) in [(context, mark), (0, mark), (0, 0)] {
-            let columns = Self {
-                keys: widest,
-                context,
-                mark,
-            };
+    /// [`LABEL_MIN`] cells and the others give way for it: the mark first, and then the
+    /// keys, which are cut down to [`KEYS_MIN`] before the row would leave the box.
+    fn of(inner: usize, widest: usize) -> Self {
+        for mark in [list::cells(FIXED), 0] {
+            let columns = Self { keys: widest, mark };
             if columns.spent() + LABEL_MIN <= inner {
                 return columns;
             }
@@ -803,16 +905,19 @@ impl Columns {
             keys: inner
                 .saturating_sub(list::GAP + LABEL_MIN)
                 .clamp(KEYS_MIN, widest.max(KEYS_MIN)),
-            context: 0,
             mark: 0,
         }
     }
 
-    /// The cells a row takes before its label, with the gap that follows each
-    /// column and the one that holds the mark away from it.
+    /// The cells a row takes before its label, with the gap after the keys and the one
+    /// that holds the mark away from the label.
     fn spent(self) -> usize {
-        let gapped = |width: usize| if width > 0 { width + list::GAP } else { 0 };
-        self.keys + list::GAP + gapped(self.context) + gapped(self.mark)
+        let mark = if self.mark > 0 {
+            self.mark + list::GAP
+        } else {
+            0
+        };
+        self.keys + list::GAP + mark
     }
 }
 
