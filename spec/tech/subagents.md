@@ -500,7 +500,8 @@ visual system for a future surface that draws agent or subagent messages inline;
 nothing emits it today and no log or protocol value carries it yet.
 
 **The parent is told when the owner steps in.** A message to an agent, a stop, or a start is
-noted at the parent's next request. The note does not start a turn, except for a stop when the
+noted at the parent's next request. ([Agent mentions](agent-mentions.md#contracts), `F178`, move the owner's words out of that
+note and into a `user` message.) The note does not start a turn, except for a stop when the
 parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves

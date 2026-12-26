@@ -486,7 +486,7 @@ Failure never allows.
 
 **Editing a plugin's settings.** `PluginAdmin::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
 
-**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and `/plugin`. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, statuses, frontends, secret stores, redactors, executors, providers, context policies, external commands, and, planned with `F95`, reference sources — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
+**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and `/plugin`. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, statuses, frontends, secret stores, redactors, executors, providers, context policies, external commands, and, planned with `F95`, name sources — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
 
 **Ordering:** ascending `HookPhase` (`Early`, `Normal`, `Late`, `Last`), then plugin id, then registration order. Configured handlers follow, in configuration order. The first `Stop`, `Deny`, `Allow`, `Ask`, or `Block` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
@@ -629,43 +629,56 @@ pub struct FrontendStart {
 - **Secret store and redactor:** at most one enabled plugin may contribute each; a second is a startup error naming both plugins. The host treats values as opaque through `SecretValue` (redacted `Debug`, explicit `expose_secret`, no `Display`/`Serialize`). The host redaction boundary uses those contributions at loop boundaries even without a hook, so a contributed redactor is not optional advice: prompts are redacted before storage and hashing, user input and tool metadata/errors before commit, model requests and streamed deltas before encoding/display, replies before persistence/display, tool results regardless of hook cancellation, and child spawn specs before logging. Streamed redaction uses the redactor's bounded `RedactionStream`; a redactor that does not implement one gets a bounded fallback that withholds later output after 16 KiB rather than retaining an unbounded tail. A child inherits the parent boundary's known values before its own prompt is redacted, so a parent credential is scrubbed without another keychain read. The `secrets` plugin's pattern redactor streams safe prefixes with a bounded hold-back and implements `RedactionStream`, and it also runs hooks at `SessionStart`, `UserMessage`, `ModelRequest`, and `ToolAfter`. Redaction never includes a value, prefix, or surrounding line in diagnostics; only the `[redacted]` marker and count appear. With `secrets.disabled: true` or the plugin absent, its contributions are skipped: no keychain storage or retrieval, no `api_key_secret`/default keychain provider resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations, no redaction hooks, and an inert host boundary. A live session is the exception: a `/reload` onto a set with no redactor keeps the one the session had, with every value it knew, and children spawned afterwards inherit both, so disabling the plugin never exposes what the session already protected. The local diagnostic log, telemetry, and provider error scrubbing continue through the same SDK pattern engine and rule set without the plugin, seeded from configured endpoint and environment credentials; `SERVO_BASH` remains an implicit guardrail, not containment, and the real boundary is the executor/sandbox (`F35`, keychain access controls).
 - **Reading secrets from another plugin.** `HostContext::secrets()` returns a `SecretsHandle`, and `SecretsHandle::store()` gives the build's `SecretStore`, if any. A plugin registers before the plugin that owns the store may have, and reads a value only later, when a command runs or a connection opens, so the host fills a `SecretsSlot` on the `HostContext` once every enabled plugin has registered: `store()` is `None` inside `register`, and afterwards when no enabled plugin contributed a store (the `secrets` plugin is disabled or not linked). A plugin keeps a clone of the handle and reads through it. A reload builds a fresh set and a fresh handle; the `SecretsSlot` that fills it is in the SDK's host-only surface, so a plugin cannot write the store.
 - **Live status contributions** are polled while a frontend draws and let a plugin say what is happening without a turn event. `StatusContribution` returns a short label or `None`; polling is cheap, in-process, and side-effect free, and never touches the keychain, network, a prompt, or files. `needs_owner` says that the plugin waits for the owner: an attended session asks every status once a second and announces each wait once, as [`session.attention`](protocols.md#event-schema). A plugin answers only once a wait has lasted a couple of seconds. Statuses are ordered by plugin priority ascending and then registration order, and the first non-empty status wins. A frontend gives that status precedence over an owner question and over its built-in turn status; the TUI draws it as an accent spinner and dim label above the prompt, hides every duration timer while it shows, and keeps ticking on an idle surface. Whitespace is trimmed, control characters are stripped, and only the first line is shown. `Frontend::install_statuses` supplies the statuses before `run`; `StartupAnswer::statuses` updates them once the project is settled, and `SessionSurfaces::statuses` after `/reload` or when a frontend switches sessions, both applied through `FrontendServices::replace_statuses`. `servo plugin ls` lists each status as `id@priority` and `--json` as `{id, priority}`. The `secrets` plugin's `keychain` status contributes `Waiting for OS Keychain...` while its store is blocked on the person, or on another Servo that is. `servo run`, `servo secret`, and `servo mcp` have no surface to draw a status, so they print it on stderr as `servo: <status>`, once for each wait that needs the owner. It is also how a plugin says what it is busy with: the `worktree` plugin counts the worktrees its git library is adding and removing, the host's own included, and reports `Creating new worktree` or `Removing worktree`, so no separate activity API exists.
-- **Reference sources** (planned, `F95`, [GitHub references](github.md)) answer the composer's
-  `#` tokens. A plugin registers a `ReferenceSource` with `Registry::reference_source`. The session
-  holds the sources, a reload replaces them, and they are ordered by `Manifest::priority` ascending
-  and then registration order. No frontend installs one: it asks the session, so a terminal in another
-  process has the same list and the same references. The session gives both calls a deadline of its
-  own, and both calls only read. `Inactive` means there is nothing to offer here: the list stays
-  closed and a message goes as typed with no warning. `Unavailable` and `Failed` carry one fixed line
-  of the plugin's own wording that the list row or the warning under the line shows, never a raw
-  command's output. The owner approved this addition; its exact names and signatures are worked out
-  against the code and reviewed with the owner before it is built:
+- **Name sources** (planned, `F95` and `F178`) say what a name that a person typed in a message means: `#123`
+  is an issue to the `github` plugin ([GitHub references](github.md)), and `@reviewer` an agent to the
+  `agents` plugin ([agent mentions](agent-mentions.md)). A plugin registers one with `Registry::name_source`.
+  - **The session holds the sources**, and a reload replaces them. They are ordered by `Manifest::priority`
+    ascending and then registration order, and the first that `holds` a name has it. An `@` name that none holds
+    is a file. No frontend installs one: it asks the session, so a terminal in another process has the same
+    list and the same names.
+  - **`holds` answers from memory.** The session gives the other calls a deadline of its own. `complete` and
+    `read` only read. `direct` is the one that acts.
+  - **`Inactive` means there is nothing to offer here**: the list stays closed and a message goes as typed with
+    no warning. `Unavailable` and `failed` carry one fixed line of the plugin's own wording that the list row or
+    the warning under the line shows, never a raw command's output.
+  - **The host writes the blocks** from `references`, so a plugin cannot get the escaping wrong, and sends `note`
+    as a developer message after the message. A note holds no words of a model or a definition.
+
+  The owner approved the contract on 2026-12-26:
 
   ```rust
-  pub enum ReferenceKind { Issue, PullRequest }
+  pub enum NameSign { At, Hash }                 // the character a name starts with
+
+  pub enum NameCompletion {
+      Inactive,                                  // no list opens for this sign
+      Rows(Completions),
+      Unavailable(String),                       // the list's one row says why
+  }
 
   #[non_exhaustive]
-  pub struct ReferenceCandidate { pub number: u32, pub kind: ReferenceKind, pub title: String, pub closed: bool }
+  pub struct NamedLine { pub text: String, pub names: Vec<Range<usize>> }  // the names this source holds
+
+  #[non_exhaustive]
+  pub struct NameText {                          // `Default`, with setters
+      pub references: Vec<ResolvedReference>,    // each becomes a block of the message
+      pub failed: Vec<(String, String)>,         // a name sent as typed, and why
+      pub note: Option<String>,                  // for the model, beside the message
+  }
+
+  pub enum ReferenceKind { Issue, PullRequest }
 
   #[non_exhaustive]
   pub struct ResolvedReference { pub number: u32, pub kind: ReferenceKind, pub url: String, pub title: String, pub body: Option<String> }
 
-  pub enum ReferenceCompletion {
-      Inactive,                       // no list opens
-      Rows(Vec<ReferenceCandidate>),  // the list's rows
-      Unavailable(String),            // the list's one row says why
-  }
-
-  pub enum ReferenceResolution {
-      Inactive,                       // the message goes as typed, with no warning
-      Resolved(ResolvedReference),
-      Failed(String),                 // the warning under the line says why
-  }
-
   #[async_trait]
-  pub trait ReferenceSource: Send + Sync + 'static {
+  pub trait NameSource: Send + Sync + 'static {
       fn id(&self) -> &str;
-      async fn complete(&self, query: &str, session: Arc<dyn SessionHandle>) -> ReferenceCompletion;
-      async fn resolve(&self, number: u32, session: Arc<dyn SessionHandle>) -> ReferenceResolution;
+      fn sign(&self) -> NameSign;
+      fn holds(&self, name: &str) -> bool;       // the name without its sign
+      async fn complete(&self, typed: &str, session: Arc<dyn SessionHandle>) -> NameCompletion;
+      async fn read(&self, line: &NamedLine, session: Arc<dyn SessionHandle>) -> NameText;
+      /// Take a line that starts with a name of this source, in place of the session.
+      async fn direct(&self, _line: &NamedLine, _session: Arc<dyn SessionHandle>) -> Result<Option<DirectLine>> { Ok(None) }
   }
   ```
 - **A dictation source writes spoken text into the prompt field.** At most one enabled plugin may contribute one; a second is a startup error naming both plugins. The source listens and recognizes, and the frontend owns the key, the field, and the drawing, so nothing a source says is sent by itself. `Frontend::install_dictations` supplies it before `run`, `StartupAnswer::dictations` once the project is settled, and `SessionSurfaces::dictations` after `/reload` or a session switch, applied through `FrontendServices::replace_dictations`. `FrontendServices::dictate()` starts or stops a recording from a slash command, which always toggles, since there is no key to hold. When `setup()` names a slash line, the key runs that line in place of recording. `servo plugin ls` lists the source's id under `DICTATION` and in `dictations`. What the terminal does with it is in [voice input](voice.md#using-it).
@@ -1192,7 +1205,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
-| `github` (planned, `F95`) | servo-agent-plugin-github | A composer reference source and the `github.references` prompt block ([GitHub references](github.md)) |
+| `github` (planned, `F95`) | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |
 | `external` (planned, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
+  record, and one [`NameSource`](tech/plugin-system.md#other-contribution-traits) for `@agent` and `#123`, which replaces the planned
+  `ReferenceSource` of `F95`. A mock of the prompt field is still to be reviewed.
 - Dropped the local model provider plugin (`F98`). [Presets](tech/provider-setup.md#local) for Ollama, LM Studio, and
   llama.cpp cover it, over the APIs that core already speaks.
 - [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner

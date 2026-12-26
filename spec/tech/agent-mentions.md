@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Agent mentions
 
-**Status**: Planned, nothing built. The owner approved the [decisions](#decisions) on 2026-12-26. The [contracts](#what-it-needs) and a mock of the [prompt field](#in-the-prompt-field) go to them before it is built · **Owner**: @brandonburrus
+**Status**: Planned, nothing built. The owner approved the [decisions](#decisions) and the [contracts](#contracts) on 2026-12-26. A mock of the [prompt field](#in-the-prompt-field) goes to them before it is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F178`) · **Builds on**: [Subagents](subagents.md), [names in a message](sessions.md#names-in-a-message)
 
 Today the owner opens `/agents` to message an agent, or types `/agents start --agent reviewer <task>`
@@ -119,20 +119,38 @@ The owner's message names these agents. Give each the part of the message meant 
 - **The field shows where the line will go before `Enter`**: to an agent, which one and whether it starts,
   or to the main session. The owner reviews a mock of this and of the rows before it is built.
 
-## What it needs
+## Contracts
 
 The session decides what a mention means, because a terminal can be a
-[client of a session in another process](detached-sessions.md#the-connection). The contracts are to be
-proposed to the owner before they are built:
+[client of a session in another process](detached-sessions.md#the-connection).
 
-- A way for the `agents` plugin to give the session its names and the note's words, so core knows nothing
-  of definitions.
-  [GitHub references](github.md#what-the-sdk-needs) (`F95`) plan a `ReferenceSource` for `#123`, so one contribution
-  should serve both.
-- Agents in `SessionOps::complete`, marked apart from files.
-- A message to an agent only if it is still at work. `/agents send` continues one that has ended.
-- A record in the main session's log of a direct line.
-- An answer to a sent line that says which agent took it, also over a connection.
+- **The `agents` plugin is a [`NameSource`](plugin-system.md#other-contribution-traits) for `@`**, the contribution that
+  [GitHub references](github.md#what-the-sdk-needs) (`F95`) use for `#`. `holds` knows the definitions, `read` writes the note
+  of [a line for the main session](#a-line-for-the-main-session), and `direct` starts or messages the agent. Core knows
+  nothing of definitions.
+- **A surface marks an agent mention as it marks a file**, in `Input::expand`, and the session tells them apart.
+- **`SessionDriver::direct(input) -> Result<Option<DirectLine>>`**, and `direct` on the
+  [connection](protocols.md#session-connection), which takes `text`, `expand`, and `attachments`:
+
+  ```json
+  {"method": "direct", "params": {"text": "@reviewer check the parser", "expand": [{"start": 0, "end": 9}]}}
+  {"result": {"agent": {"id": "3", "label": "reviewer", "started": true}}}
+  ```
+
+  Without `agent` in the answer nothing was done, and the surface sends the line with `send` or `steer`, which stay as
+  they are. An error leaves the line in the field. A surface calls it only for a line that starts with an `@` name, and
+  `servo run` and `servo session send` never do.
+- **`ChildHandle::send_if_working(message) -> Result<Option<AgentSent>>`** messages an agent that is queued or working, and
+  answers `None` for one that has ended. `send` would continue it.
+- **A row of `complete` has `kind: "agent"`** when it is an agent. That is also how the field knows that a whole name is
+  one. Which are running, and from which definition, is in `state.agents` already.
+- **`agent.directed {id, label, started, text}`** in the main session's log, written when the agent has the line. The
+  transcript row is drawn from it. It adds nothing to the conversation where it stands, because a reply may be under way.
+- **`developer.message` gains `directed?: [seq]`**, the records it tells the model of. It is written before the next
+  request, and folds to its own text and then one `user` message with the words of each record. So a record that no
+  message names has not been read yet, also after a crash. `/agents start` and `/agents send` write the same records.
+
+The event schema and the session protocol each get a new number.
 
 It is built after image attachments (`S229`), which change how `@` is read.
 
@@ -145,6 +163,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F178`.
 | Direct | None, one, and two running; one queued; one that ended; while the main turn runs; a file in the line; no words after the name; a refused start; an attached file; an agent that ends as the line is sent; a resume; pasted text stays out of the developer message; the main session's model gets no request, and is told at its next one |
 | To the main session | A mention in the middle; two agents; one agent twice; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none |
 | Names | A file with an agent's name and `@./name`; a quoted name; ending punctuation; another case; a misspelled name; a pasted `@`; a `/` and a `!` line; a conversation with an agent; `servo run`; a label that is no definition; the plugin off; an untrusted project |
+| Recovery | A crash after a direct line and before the next request: the model is told once, after the resume; one while a reply is under way does not change what was already sent |
 | Field | Agents before files; the top edge; a running agent's row; the color of an agent, a file, and a half-typed name; where the line goes, before `Enter`; a client in another process |
 
 ## Decisions
