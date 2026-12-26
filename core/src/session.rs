@@ -1331,6 +1331,10 @@ impl Session {
             self.settings.session_id.clone(),
         )));
         self.shell.lent_by(place.tree.attached_env());
+        if let Some(room) = place.tree.room() {
+            self.hooks.set_room(Arc::clone(&room));
+            self.shell.set_room(room);
+        }
         self.place = place;
     }
 
@@ -2456,6 +2460,9 @@ impl Session {
         // left: a failed reload must leave the old shell's service untouched.
         refresh.shell.adopt_background(self.shell.background());
         refresh.shell.lent_by(self.place.tree.attached_env());
+        if let Some(room) = self.place.tree.room() {
+            refresh.shell.set_room(room);
+        }
         self.shell = refresh.shell;
         self.hooks.set_confinement(&self.shell);
         self.hooks.set_ending(false);
@@ -4725,6 +4732,10 @@ impl Session {
         cancel: &CancellationToken,
     ) -> CommittedPayload {
         let (mut output, annotations) = self.after_hooks(call_id, &outcome, cancel).await;
+        if let Some(room) = self.place.tree.room() {
+            // Nothing waits for the answer, and a panic there is not this call's.
+            let _ = tokio::task::spawn_blocking(move || room.tidy()).await;
+        }
         self.keep_output(&mut output, note);
         let annotations = self.keep_annotations(annotations);
         self.observe_tool_output(call_id, &output, cancel).await;

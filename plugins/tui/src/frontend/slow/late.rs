@@ -541,7 +541,7 @@ async fn the_commands_of_plugins_that_are_loaded_again_are_there_without_being_a
     desk.sends("/work");
     desk.shows("there is no /work").await;
     desk.sends("/help");
-    desk.shows("@ for file mentions").await;
+    desk.shows("/changelog  /help").await;
 }
 
 /// A line that waits behind a command which loads the plugins again is read with the

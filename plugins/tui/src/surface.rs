@@ -1026,6 +1026,21 @@ impl Shared {
         }
     }
 
+    /// Show the `/help` screen, until it is closed. `redact` hides what the session would
+    /// not show, since a file can say anything of itself.
+    pub(crate) async fn help(&self, redact: impl Fn(&str) -> String) {
+        let clean = |text: &str| redact(&servo_agent_sdk::display_safe(text));
+        let (heard, closed) = oneshot::channel();
+        let shown = Shown::Help {
+            screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
+            typing: self.app().released,
+            heard,
+        };
+        if self.wait_at(shown, closed).await.is_ok() {
+            seen::done();
+        }
+    }
+
     /// How many rows the terminal has, for a box that has to be sized before the
     /// frame that draws it is built.
     ///
@@ -1509,23 +1524,7 @@ fn adopted(mut app: App, commands: &[Arc<SlashCommandEntry>], level: CommandLeve
 /// a command and not a second one, so it belongs on that command's entry rather
 /// than as a peer: see [`crate::commands::listing`], which is where it is named.
 pub(crate) fn listed(commands: &[Arc<SlashCommandEntry>]) -> Vec<CommandDoc> {
-    commands
-        .iter()
-        .map(|command| {
-            CommandDoc::new(command.name(), command.summary())
-                .with_usage(command.usage())
-                .with_kind(command.kind().map(str::to_owned))
-                .with_details(command.details())
-                .with_aliases(
-                    command
-                        .aliases()
-                        .iter()
-                        .map(|alias| (*alias).to_owned())
-                        .collect(),
-                )
-                .with_subcommands(command.subcommands())
-        })
-        .collect()
+    commands.iter().map(|command| command.doc()).collect()
 }
 
 /// Whether a terminal report is something the person at the keyboard did.

@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::git::testing::run;
 use crate::testing::{Project, Shape};
-use servo_agent_sdk::{ChangeStatus, ChangedFile, LineSide};
+use servo_agent_sdk::{ChangeStatus, ChangedFile, LineSide, StorageRoom};
 
 async fn set(project: &Project, view: ChangeView) -> ChangeSet {
     Turns.files(&*project.handle, &view).await.expect("files")
@@ -266,4 +266,43 @@ async fn content_that_no_set_can_have_named_is_refused() {
             .to_string()
             .contains("names no content")
     );
+}
+
+#[tokio::test]
+async fn a_turn_that_there_was_no_room_to_keep_is_not_compared_with_the_one_before() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.settled().await;
+    project.write("a", "1\n");
+    project.end_turn().await;
+    project.rooms(|| StorageRoom::Stop("the disk is full".to_owned()));
+    project.turn("second").await;
+    project.settled().await;
+    project.write("b", "2\n");
+    project.end_turn().await;
+    let turn = set(&project, ChangeView::Turn).await;
+    assert!(turn.files.is_empty());
+    assert!(turn.about.contains("there was no room"), "{}", turn.about);
+    assert!(project.warnings().is_empty(), "no command ran");
+    let session = seen(&project, ChangeView::Session).await;
+    assert_eq!(session, ["A a +1 -0", "A b +1 -0"]);
+}
+
+#[tokio::test]
+async fn a_file_that_is_too_large_is_in_neither_view_and_is_named() {
+    let project = Project::shaped(Shape {
+        max_file_size: 1024,
+        ..Shape::default()
+    });
+    project.turn("go").await;
+    project.settled().await;
+    project.write("a", "1\n");
+    project.write("large.bin", &"x".repeat(2000));
+    assert_eq!(seen(&project, ChangeView::Turn).await, ["A a +1 -0"]);
+    project.end_turn().await;
+    assert_eq!(seen(&project, ChangeView::Turn).await, ["A a +1 -0"]);
+    assert_eq!(seen(&project, ChangeView::Session).await, ["A a +1 -0"]);
+    let warnings = project.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message.contains("large.bin"), "{warnings:?}");
 }

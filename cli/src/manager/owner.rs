@@ -213,6 +213,7 @@ impl Manager {
         };
         let closer = registered.closer;
         let closed = closer.close_with(reason, answer).await;
+        crate::storage::ended(&**session).await;
         let stopping = closed.err().filter(|error| !closer.is_log_failure(error));
         self.tidy(session).await;
         (stopping, closer.log_failure())

@@ -402,6 +402,13 @@ impl HookChain {
         self.inner.state.set_spending(spending);
     }
 
+    /// Have `room` answer what every plugin may store.
+    pub(crate) fn set_room(&self, room: Arc<crate::storage::Room>) {
+        self.inner
+            .state
+            .set_storage(Arc::new(move |plugin| room.answer(plugin)));
+    }
+
     /// Publish the session facts every plugin's context reads.
     pub fn set_view(&self, view: servo_agent_sdk::SessionView) {
         self.inner.state.set_view(view);

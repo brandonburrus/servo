@@ -11,7 +11,7 @@ export const pageIcons: Record<string, IconName> = {
   'use/voice': 'mic',
   'use/scripting': 'file-terminal',
   'use/sessions': 'history',
-  'use/detach': 'square-arrow-right-exit',
+  'use/detach': 'log-out',
   'use/models': 'graph-star',
   'use/worktrees': 'folder-git-2',
   'use/checkpoints': 'undo-2',

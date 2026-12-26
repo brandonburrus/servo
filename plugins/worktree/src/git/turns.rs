@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::ChangedFile;
 use servo_agent_sdk::changes::git::{self as compare, Problem};
+use servo_agent_sdk::{ChangedFile, StorageRoom};
 
 use super::agent::{Copied, Repo, Sandbox, Scratch, as_now, no_worktree_for, quoted};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
@@ -30,7 +30,20 @@ const MOST_ADDED: u64 = 100 * 1024 * 1024;
 /// How many turns are let go before their files are, since that writes the others again.
 const LET_GO: usize = 20;
 
+/// Why the files of a turn that were kept no longer are.
+const REMOVED: &str = "they were removed to free disk space";
+
 const MESSAGE: &str = "The files at the end of an earlier turn, copied for a fork";
+
+/// What [`record`] needs of the session whose turn it was.
+#[derive(Clone, Copy)]
+pub(crate) struct Session<'a> {
+    pub(crate) sandbox: Sandbox<'a>,
+    /// Whether that is one.
+    pub(crate) confined: bool,
+    /// What the session may still store.
+    pub(crate) room: &'a dyn Fn() -> StorageRoom,
+}
 
 /// One turn at a time, since they share a folder.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -124,6 +137,13 @@ impl Record {
         }
         self.let_go += extra;
     }
+
+    /// The turns whose files take space, the oldest first.
+    fn stored(&mut self) -> impl Iterator<Item = &mut Turn> {
+        self.turns
+            .iter_mut()
+            .filter(|turn| matches!(&turn.files, Files::Kept { head, commit } if head != commit))
+    }
 }
 
 fn unwritable(path: &Path, error: &std::io::Error) -> Refusal {
@@ -160,10 +180,10 @@ pub(crate) fn is_recorded(cwd: &Path) -> bool {
 }
 
 /// Record the files of the checkout `cwd` is in as those that `turn` left, and keep the
-/// files of the `most` latest turns. `dir` is the plugin's own folder of the session, and
-/// `confined` is whether `sandbox` is one.
+/// files of the `most` latest turns. `dir` is the plugin's own folder of the session.
 ///
-/// Files that cannot be recorded are no error: why not is recorded.
+/// Files that cannot be recorded, or that there is no room for, are no error: why not is
+/// recorded. The oldest turns go when that makes room.
 ///
 /// # Errors
 ///
@@ -173,9 +193,9 @@ pub(crate) fn record(
     cwd: &Path,
     turn: &str,
     most: usize,
-    confined: bool,
-    sandbox: Sandbox<'_>,
+    session: Session<'_>,
 ) -> Result<(), Refusal> {
+    let sandbox = session.sandbox;
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let checkout = checkout_of(cwd)?;
     let mut record = Record::read(dir);
@@ -191,11 +211,14 @@ pub(crate) fn record(
     let store = store(dir)?;
     let files = match no_worktree_for(cwd) {
         // Nobody asked for this, so it starts no program that a command can have named.
-        Ok(None) if !confined && has_filter(&checkout) => Files::Unknown(
+        Ok(None) if !session.confined && has_filter(&checkout) => Files::Unknown(
             "this repository's git config has a filter, which only runs in a sandbox".to_owned(),
         ),
-        Ok(None) => capture(&checkout, &store, sandbox)
-            .unwrap_or_else(|refusal| Files::Unknown(refusal.problem)),
+        Ok(None) => match no_room(dir, &checkout, &mut record, session)? {
+            Some(why) => Files::Unknown(why),
+            None => capture(&checkout, &store, sandbox)
+                .unwrap_or_else(|refusal| Files::Unknown(refusal.problem)),
+        },
         Ok(Some(why)) => Files::Unknown(why),
         Err(refusal) => Files::Unknown(refusal.problem),
     };
@@ -211,6 +234,84 @@ pub(crate) fn record(
         record.write(dir)?;
     }
     Ok(())
+}
+
+/// Why nothing more may be stored in `dir`, if that is so. The oldest turns go when that is
+/// what it takes.
+fn no_room(
+    dir: &Path,
+    checkout: &Checkout,
+    record: &mut Record,
+    session: Session<'_>,
+) -> Result<Option<String>, Refusal> {
+    let mut helped = true;
+    loop {
+        let bytes = match (session.room)() {
+            StorageRoom::Free => return Ok(None),
+            StorageRoom::Trim(bytes) if helped => bytes,
+            // The host has something else to go once there is nothing here, or says stop.
+            StorageRoom::Trim(_) => return Ok(Some("there was no more room for them".to_owned())),
+            StorageRoom::Stop(why) => return Ok(Some(why)),
+            _ => return Ok(None),
+        };
+        helped = drop_oldest(dir, checkout, record, bytes, session.sandbox)?;
+    }
+}
+
+/// Let the oldest turns go until `bytes` are free or none is left. Whether that freed any.
+fn drop_oldest(
+    dir: &Path,
+    checkout: &Checkout,
+    record: &mut Record,
+    bytes: u64,
+    sandbox: Sandbox<'_>,
+) -> Result<bool, Refusal> {
+    let store = dir.join(STORE);
+    let objects = store.join("objects");
+    let before = size(&objects);
+    let enough = before.saturating_sub(bytes);
+    let mut now = before;
+    while now > enough {
+        let stored = record.stored().count();
+        // Each round writes what stays again, so a few turns at a time are too few.
+        for turn in record.stored().take(stored.div_ceil(4)) {
+            turn.files = Files::Unknown(REMOVED.to_owned());
+        }
+        // Before the files go, so that none is taken for one that is there.
+        record.write(dir)?;
+        if stored <= 1 {
+            // Out here, since a sandbox may not be able to start on a full disk.
+            if objects.exists() {
+                fs::remove_dir_all(&objects).map_err(|error| unwritable(&objects, &error))?;
+            }
+            record.let_go = 0;
+            return Ok(before > 0);
+        }
+        if clear(checkout, &store, record, sandbox).is_err() {
+            break;
+        }
+        record.let_go = 0;
+        now = size(&objects);
+    }
+    Ok(now < before)
+}
+
+/// How many bytes the files in `dir` and below have.
+fn size(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
+        .map(|(path, meta)| {
+            if meta.is_dir() {
+                size(&path)
+            } else {
+                meta.len()
+            }
+        })
+        .sum()
 }
 
 /// Whether the configuration of the repository itself, and not the owner's own, names a
@@ -366,7 +467,7 @@ pub fn find(
     }
     if commit != head {
         if !objects.is_dir() {
-            return Ok(Err("they were removed to free disk space".to_owned()));
+            return Ok(Err(REMOVED.to_owned()));
         }
         let without = format!("^{head}");
         // It fails for an object that is not there.

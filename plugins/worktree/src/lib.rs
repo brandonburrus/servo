@@ -19,7 +19,8 @@ pub mod taken;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Extra, Manifest, NarrowRule, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+    Extra, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+    SlashCommandOptions,
 };
 
 use commands::{BranchCommand, WorktreeCommand};
@@ -80,12 +81,18 @@ impl Plugin for Worktree {
             ));
             registry.register(RegisteredHook::tool_before(ID, Arc::new(snapshots::Before)));
         }
-        registry.slash_command(Arc::new(WorktreeCommand::from_host(
-            root,
-            settings.default_prefix,
-            host,
-        )));
-        registry.slash_command(Arc::new(BranchCommand::from_host(host)));
+        registry.slash_command_with(
+            Arc::new(WorktreeCommand::from_host(
+                root,
+                settings.default_prefix,
+                host,
+            )),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
+        registry.slash_command_with(
+            Arc::new(BranchCommand::from_host(host)),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
         // Shown while the host adds or removes a worktree through this library.
         registry.status(Arc::new(activity::Status));
         Ok(())

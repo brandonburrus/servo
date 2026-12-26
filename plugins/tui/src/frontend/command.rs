@@ -222,6 +222,21 @@ impl Attended<'_> {
             });
             return;
         }
+        // So is the help, which reads every command and runs none.
+        if name == commands::HELP && args.is_empty() {
+            self.begins(Job::command(line, name, false), None);
+            let shared = Arc::clone(&self.shared);
+            self.call(Kind::Command, |session| async move {
+                let shown = shared.help(|text| session.redact_text(text));
+                let ((), saw) = seen::watch(shown).await;
+                Came::Ran(Ran::Finished {
+                    failure: None,
+                    saw,
+                    warned: false,
+                })
+            });
+            return;
+        }
         // A command can want back what a session put away holds until it is closed: its log,
         // or the worktree it works in.
         let closed = (!commands::leaves(&line)).then(|| self.monitor.calls.all_closed());
