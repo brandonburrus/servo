@@ -231,9 +231,9 @@ pub use inspection::{
 pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
 #[cfg(feature = "plugin")]
 pub use manager::{
-    ConfigAdmin, CreateOpts, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter, Listing,
-    OpenOptions, Opened, Placed, PluginAdmin, Presentation, ResumeOpts, ResumeTarget,
-    SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion, StartupStep,
+    ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
+    Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, ResumeOpts, ResumeTarget,
+    SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion, StartupStep, Taken,
     ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]

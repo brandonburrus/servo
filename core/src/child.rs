@@ -20,8 +20,8 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
-    ContextInfo, Event, Message, MsgId, PromptReport, SessionId, SessionSnapshot, TranscriptEntry,
-    TurnId, TurnReason,
+    ContextInfo, Event, ForkTake, Message, MsgId, PromptReport, SessionId, SessionSnapshot,
+    TranscriptEntry, TurnId, TurnReason,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -824,6 +824,17 @@ pub struct CurrentSession {
 }
 
 impl CurrentSession {
+    /// Add `payload` to the log now, also while a turn runs.
+    fn committed(&self, payload: CommittedPayload) -> Result<()> {
+        self.lineage.emitter.commit(payload);
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The handle to hand a command that runs inside `hosting`'s session.
     ///
     /// `emitter` must be the one that writes the session's log: `child.spawned`
@@ -1356,18 +1367,42 @@ impl SessionOps for CurrentSession {
                 "the session has no log yet: send a message, then rename it".to_owned(),
             ));
         }
-        self.lineage
-            .emitter
-            .commit(CommittedPayload::SessionRenamed {
-                title,
-                generated: false,
-            });
-        match self.lineage.emitter.failure() {
-            Some(error) => Err(Error::Other(format!(
-                "the session log could not be written: {error}"
-            ))),
-            None => Ok(()),
+        self.committed(CommittedPayload::SessionRenamed {
+            title,
+            generated: false,
+        })
+    }
+
+    // From here for the same reason. Whoever asks keeps every turn of the fork from
+    // starting, so one that waits must not be waited for.
+    async fn record_take(&self, take: ForkTake) -> Result<()> {
+        if !self.lineage.hosting.identity.written() {
+            return Err(Error::Invalid("the session has no log yet".to_owned()));
         }
+        self.committed(taken(take)?)
+    }
+}
+
+/// What the log of a fork says of `take`.
+///
+/// # Errors
+///
+/// It is of a kind that this version does not know.
+pub fn taken(take: ForkTake) -> Result<CommittedPayload> {
+    match take {
+        ForkTake::Taken {
+            snapshot,
+            to,
+            files,
+        } => Ok(CommittedPayload::ForkTaken {
+            snapshot,
+            to,
+            files,
+        }),
+        ForkTake::Untaken { snapshot } => Ok(CommittedPayload::ForkUntaken { snapshot }),
+        _ => Err(Error::Invalid(
+            "the log has no record for that take".to_owned(),
+        )),
     }
 }
 

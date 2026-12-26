@@ -5116,6 +5116,56 @@
       ],
       "type": "object"
     },
+    "ForkTake": {
+      "description": "What became of the changes of a fork, for the log of that fork.",
+      "oneOf": [
+        {
+          "description": "They were brought into the files the fork was made from, as `fork.taken` says.",
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "taken",
+              "type": "string"
+            },
+            "snapshot": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "snapshot",
+            "to",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The take of `snapshot` was reversed, as `fork.untaken` says.",
+          "properties": {
+            "kind": {
+              "const": "untaken",
+              "type": "string"
+            },
+            "snapshot": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "snapshot"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ForkWorkspace": {
       "description": "Where a fork works, and what its files started as.",
       "properties": {
@@ -10255,6 +10305,14 @@
       },
       "reply": {
         "$ref": "#/$defs/ModelOffers"
+      }
+    },
+    "session.take": {
+      "params": {
+        "$ref": "#/$defs/ForkTake"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "set": {

@@ -901,6 +901,10 @@ impl SessionOps for Driven {
         self.hosted.allowed_by_name(argv)
     }
 
+    async fn record_take(&self, take: servo_agent_sdk::ForkTake) -> Result<()> {
+        self.hosted.record_take(take).await
+    }
+
     async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
         self.hosted.context().await
     }

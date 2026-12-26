@@ -31,7 +31,7 @@ use crate::offers::ModelOffers;
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{PermissionAnswer, PermissionReport};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
+    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, ForkTake, NoticeKind,
     PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
     SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, id_type,
 };
@@ -155,6 +155,7 @@ methods! {
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
+        ForkTake => "session.take" -> EmptyResult,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,

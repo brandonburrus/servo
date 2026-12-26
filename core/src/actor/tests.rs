@@ -993,6 +993,17 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
             generated: false,
         }]
     );
+    // What became of the changes of a fork is written the same way: whoever takes them keeps
+    // every turn from starting, and waiting for one would be waiting for ever.
+    let snapshot = "abc".to_owned();
+    let back = servo_agent_sdk::ForkTake::Untaken {
+        snapshot: snapshot.clone(),
+    };
+    driven.record_take(back).await.expect("a record");
+    assert_eq!(
+        keep.0.lock().expect("the record").last(),
+        Some(&servo_agent_sdk::EventPayload::ForkUntaken { snapshot })
+    );
     assert!(mailbox.try_recv().is_err(), "the turn was not asked");
 }
 

@@ -18,12 +18,12 @@ use servo_agent_core::{
     TuiConfig,
 };
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, ForkStart, Forked, HookOutcome,
-    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
+    ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
+    HookOutcome, HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
     PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
     Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
     SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
-    StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -35,6 +35,7 @@ use crate::assemble::{self, Built, First, Installed, Opening, Request};
 use crate::child::check_limits_kept;
 use crate::config;
 use crate::forks;
+use crate::forks::take::{Fork, Log};
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::run;
@@ -1602,6 +1603,49 @@ impl Manager {
     }
 }
 
+impl Manager {
+    /// Do `work` with the fork `session`, whose log it adds to. The fork can be open here,
+    /// in another process, or nowhere.
+    async fn with_fork(
+        &self,
+        session: &SessionId,
+        work: impl FnOnce(&Fork<'_>, Log<'_>) -> std::result::Result<Taken, Fail> + Send + 'static,
+    ) -> Result<Taken> {
+        let id = session.clone();
+        let here = {
+            let registry = self.registry()?;
+            registry.get(&id).and_then(|open| open.session.upgrade())
+        };
+        let mut away = None;
+        if here.is_none() {
+            let hosts = crate::host::for_script().map_err(failed)?;
+            away = hosts.running(&id).await?;
+        }
+        let open = here.or_else(|| away.clone().map(|away| away as Arc<dyn SessionHandle>));
+        let runtime = tokio::runtime::Handle::current();
+        let done = self.on_blocking_pool("the files of the fork", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            let Some(open) = open else {
+                let (fork, log) = Fork::closed(&store, &id, manager.given()).map_err(failed)?;
+                return work(&fork, log).map_err(failed);
+            };
+            let write = |take| {
+                let written = runtime.block_on(open.record_take(take));
+                written.map_err(|error| Fail::new(error.message(), "try again"))
+            };
+            // No turn can add to what is read from here on.
+            let log = Log::running(&store, &id, &write).map_err(failed)?;
+            let fork = Fork::stored(&store, &id, manager.given()).map_err(failed)?;
+            work(&fork, log).map_err(failed)
+        });
+        let done = done.await;
+        if let Some(away) = away {
+            let _ = away.leave().await;
+        }
+        done
+    }
+}
+
 #[async_trait]
 impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
@@ -1675,6 +1719,50 @@ impl Sessions for Manager {
             forks::Asked::of(&store, &source, &opts, manager.given())
                 .start()
                 .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        let id = session.clone();
+        self.on_blocking_pool("the comparison", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            Fork::stored(&store, &id, manager.given())
+                .and_then(|fork| fork.changes())
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        let no_file = || Error::Invalid("there is no such file".to_owned());
+        let file = changes.files.get(file).cloned().ok_or_else(no_file)?;
+        let id = changes.session.clone();
+        self.on_blocking_pool("the comparison", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            Fork::stored(&store, &id, manager.given())
+                .and_then(|fork| fork.file(&file))
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        let seen = seen.to_owned();
+        self.with_fork(session, move |fork, log| fork.take(log, Some(&seen)))
+            .await
+    }
+
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        let id = session.clone();
+        // Named by the session it came into, a take is found by when it was.
+        let last = self.on_blocking_pool("the search", move |_| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            Fork::taken_last(&store, &id).map_err(failed)
+        });
+        let fork = last.await?;
+        self.with_fork(fork.as_ref().unwrap_or(session), |fork, log| {
+            fork.untake(log)
         })
         .await
     }
