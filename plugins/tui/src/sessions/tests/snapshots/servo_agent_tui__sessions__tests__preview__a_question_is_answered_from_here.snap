@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests/preview.rs
+expression: frame
+---
+~/src/servo ⤷ main
+╭ Rate limiter ────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ ◆ Limit the login route                                                      │
+│                                                                              │
+│ ● The limiter counts each address on its own.                                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ ◜ Waiting for permission...                                                  │
+├─ Run this command? ──────────────────────────────────────────────────────────┤
+│ Command: git push origin main                                                │
+│                                                                              │
+│ Asked by permission mode manual                                              │
+│                                                                              │
+│ › No                                                                         │
+│   Once                                                                       │
+│   This session                                                               │
+│   Always                                                                     │
+│                                                                              │
+│ Tab to give the model a reason.                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+/work/api                           ↑/↓ Move  Tab Reason  Enter Choose  Esc Back

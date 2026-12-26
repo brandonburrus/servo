@@ -176,6 +176,7 @@ impl Log {
             command: format!("do {call}"),
             timeout_s: 60,
             shell: None,
+            allowed: None,
         })
     }
 

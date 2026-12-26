@@ -199,6 +199,7 @@ fn tool_started(description: &str, command: &str) -> EventPayload {
         command: command.into(),
         timeout_s: 30,
         shell: Some("zsh".into()),
+        allowed: None,
     }
 }
 

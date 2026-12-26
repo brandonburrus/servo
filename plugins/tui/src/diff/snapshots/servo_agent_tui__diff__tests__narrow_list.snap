@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/diff/tests.rs
+expression: "surface.frame(80, 24)"
+---
+~/src/shop ⤷ fix/invoice-cents
+╭ Diff · 3 files · +8 -1 ──────────────────────────────────────────────────────╮
+│ Diff › Last turn › shop/totals.py                                            │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ Last turn  Uncommitted  Session  Branch                                      │
+│ Since you asked “Round discounts the same way”. Includes your own edits and  │
+│ jobs.                                                                        │
+│                                                                              │
+│ ./                                                                           │
+│ M logo.png                                                            binary │
+│                                                                              │
+│ shop/                                                                        │
+│ M totals.py                                                         +4    -1 │
+│                                                                              │
+│ tests/                                                                       │
+│ A test_discount.py                                                  +4       │
+│                                                                              │
+│ In an agent's own copy                                                       │
+│ ◇ csv-export                                                        +3       │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                  Enter Open  Tab View  / Find  Esc Close

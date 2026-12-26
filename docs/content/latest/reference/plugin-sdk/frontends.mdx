@@ -46,7 +46,8 @@ conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
-for a frontend that lists them. `args` is that text. A `Completion` is built with
+for a frontend that lists them. `args` is that text, and is empty when only the
+space after the name is typed. A `Completion` is built with
 `Completion::new(value, detail)`, and `with_label` shows something else in place
 of the value. Taking a row replaces everything after the name with `value`. The
 terminal interface asks as the person types, one question at a time, so the
@@ -113,7 +114,7 @@ line to submit as if the person had typed it), `attachments` (files for the prom
 field, which wait there with nothing sent), `notice` (a line to show for as long as
 the frontend is open, whichever session it shows), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`,
-`submit_while_running`, `editing_mode`, and `notifications`, as the user's own config sets them), and `theme`, the
+`submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -133,7 +134,7 @@ process starts, so it is the same in every workspace the surface opens
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
-| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. `Page::browser(title, browser, source)` is a [page to look through](#a-page-to-look-through). Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
 | `switch_to` | Open a session and move the frontend to it once the command returns. It takes `SwitchTo::Stored(StoredSession::new(id))`, for a stored session's id or a prefix that names one, or `SwitchTo::New(NewSession)`, and returns `Switched { id, cwd }`. The session is opened before it answers, so a command hears `Error::Locked` for one another process is writing. The frontend says the warnings the session was opened with, and what the command printed goes with it. |
@@ -145,6 +146,58 @@ process starts, so it is the same in every workspace the surface opens
 | `dictate` | Start a recording into the prompt field once the command returns, or stop the one that is on. The default refuses. |
 | `quit` | Ask the frontend to exit. |
 
+#### A page to look through
+
+`Page::browser` takes a `Browser`, which describes the rows, and a `BrowserSource`, which
+reads what is behind one when a person looks. `/inspect` is built with it.
+
+```rust
+struct Jobs(Vec<Job>);
+
+impl BrowserSource for Jobs {
+    fn read(&self, row: usize, _sheet: Sheet) -> Vec<PagePart> {
+        vec![PagePart::field("Command", &self.0[row].command)]
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let says = |job: &Job| job.command.to_lowercase().contains(&text.to_lowercase());
+        (0..self.0.len()).filter(|row| says(&self.0[*row])).collect()
+    }
+}
+
+let mark = || BrowserCell::new("$", Role::Accent);
+let rows = jobs.iter().map(|job| BrowserRow::new(&job.name, mark(), vec![0])).collect();
+let views = vec![BrowserView::new("Everything", Vec::new())];
+let page = Page::browser("Jobs", Browser::new(views, Vec::new(), rows), Jobs(jobs));
+services.page(page).await
+```
+
+- A `BrowserView` names the columns it shows. `with_headings` gives them a heading line, and
+  `with_within` also lists the rows that are within other rows.
+- A `BrowserRow` lists the views it is in. `with_under` puts it under a `Head` row, and
+  `with_within` puts it inside a row that a person has to open to see it.
+- `with_faded` marks a row as a thing of the past, such as a step the model is no longer
+  sent. The terminal dims it and draws a dotted line beside it.
+- A `BrowserCell` with a `value` can be sorted when its `BrowserColumn` has `sorted`, the
+  words shown while it is.
+- `Sheet` is what is read: `Details`, `Records`, `Request`,
+  `RequestBody`, `Review`, or `ReviewBody`. A row lists the ones it has in `sheets`,
+  which is only `Details` by default.
+- `read` and `find` can take as long as reading a file does. A frontend calls them away from
+  the thread that draws.
+
+What `read` returns are `PagePart` values. These are the ones a browser adds:
+
+| `PagePart` | What it is |
+|---|---|
+| `Heading { text, note, tone }` | What the parts after it are about, with a dimmed note beside it. |
+| `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
+| `Command { text }`, `Output { text }` | A command line, and what it printed. |
+| `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
+| `Link { text, row, sheet }` | Leads to a row, a sheet, or both. |
+| `Record { seq, kind, clock, json }` | A log record, which the frontend lays out or shows as it is stored. |
+| `Fold { name, preview, size, new, open, parts }` | Parts that a person opens and closes. |
+
 `Registry::slash_command_with(command, options)` registers a command with a
 `SlashCommandOptions`, and `Registry::slash_command` registers it with the
 defaults. A frontend receives each one as a `SlashCommandEntry`, which pairs the
@@ -153,12 +206,31 @@ command with its options and answers `yields()`, `kind()`, and
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
-completed, and list that kind's commands in a table of their own. Use a
+completed, and list that kind's commands in a section of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
 
 A command is for the session unless it says otherwise, so any frontend can offer
 it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
 frontend that runs it, as the terminal's `/theme` and `/copy` do.
+
+`SlashCommandOptions::topic` takes a `HelpTopic` (`Sessions`, `Conversation`,
+`Model`, `Files`, `Background`, `Permissions`, or `Setup`), which is the group
+that `/help` lists the command in. A command without one is listed under Other:
+
+```rust
+registry.slash_command_with(
+    Arc::new(Deploy),
+    SlashCommandOptions::new().topic(HelpTopic::Files),
+);
+```
+
+`help_section` adds a list to `/help` of things a person set up and uses through
+the command. The `agents` plugin lists agent definitions this way. Return a
+`HelpSection` with a name, a sentence or two about the entries, and one
+`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`insert` text that choosing the entry writes in the prompt. `with_empty` sets
+what is shown when there are no entries. The default is `None`, which adds
+nothing.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
@@ -365,7 +437,7 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, `submit_while_running`, `editing_mode`, and `notifications`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
@@ -495,6 +567,7 @@ pub trait SessionRef: Send + Sync {
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
     fn hooks_active(&self, plugin: &str) -> bool;
     fn sandbox(&self) -> Option<SandboxPosture>;
+    fn read_denied(&self) -> Option<Vec<PathBuf>>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
@@ -516,6 +589,7 @@ pub trait SessionOps: SessionRef {
     async fn rename(&self, title: &str) -> Result<()>;
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
+    async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
     async fn complete(&self, typed: &str) -> Result<Completions>;
@@ -715,6 +789,15 @@ started on is no longer in `queue` and is refused, so it is either edited or run
 with `with_from` can be dropped and not taken back, because sending it again would make it
 the owner's.
 
+`queue` and `unsent` describe the files of each message in `files`, as `QueuedFile` values with
+a `name`, a `kind` such as `image/png`, its size in `bytes`, and the `sha256` of its bytes.
+When the session runs in another process, a message with files can be taken back only by the
+frontend that sent them.
+
+`read_denied` lists the paths a frontend must not attach a person's file from: the protected
+paths and `sandbox.read_deny`, whatever the executor. `None` means the session cannot say.
+Then attach only files inside its folder.
+
 `unsent` holds the messages that still waited when the session was last open, as
 `UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the
 `expand` ranges. The
@@ -775,6 +858,10 @@ changed.
 `edit_context` commits a `context.edit` built with `ContextEdit::drop_messages`
 , `summarize`, `pin`, or `unpin`; an edit that names no message, a message the
 session does not hold, or a summary with no text is refused and commits nothing.
+
+`log_warning(code, warning)` keeps a warning in the log as a `session.warning`, so
+that a person can look it up later. Use your plugin's id as the `code`. It does not
+answer the person who ran a command: also call `services.warn` for that.
 
 `context_text(ids)` returns the named messages as text a model can read, with
 the calls an assistant message made and their results, each shortened to 4000
@@ -872,7 +959,33 @@ the log's own line in `json`: an `Option<Arc<str>>` shared by every record read 
 the same line, and `None` for a record the log has no line for). When something is wrong
 with the log on disk, `unread` says what: if it could not be read every `json` is
 `None`, and if only some of its lines are not records the others are still given. It is
-built from the committed events, so it answers while a turn runs. `PromptReport`,
+built from the committed events, so it answers while a turn runs.
+
+An `Inspection` also has the session as steps:
+
+- `steps` is everything the session did, in order, as `InspectedStep` values. Each has a
+  `StepKind`, its `text`, the message it is `under`, and the `events` and `records` it was
+  made from. Every record of the log is on at least one step.
+- A step of kind `Compaction` is one compaction with everything it logged. One of kind
+  `End` is the end of a turn that did not complete, with the tries at the request when
+  a failed one ended it.
+- `replaced_by` is set on a step the model is no longer sent. It is the place of the
+  compaction whose summary the model gets instead, or of the step that dropped it or
+  found that the provider refuses it. `replaced_bytes` of a compaction or a drop is how
+  much it took out.
+- `agents` is the agents the session started, and the ones those started, as
+  `InspectedAgent` values. Each has its `label`, how it ended in `state`, and its own
+  `steps`. A step that started an agent has its place in `agent`.
+- `sent.read(seq)` builds the request at `seq` again as a `SentRequest`: its system prompt,
+  tools, and messages, and `earlier`, how many of the messages the request before it had
+  too, from the first. `again` has the places of the others it had, which follow
+  something that changed. `body` is the exact body when it matches the hash in the log, and `unverified` says
+  why there is none. It reads files, so call it away from the thread that draws.
+- `sent.review(req_id)` reads what a permission review asked as a `SentReview`: its
+  `instructions`, the `state` the reviewer saw, and its `questions`. `kept` is the file as
+  it is stored. It reads a file too.
+
+`PromptReport`,
 `PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and
 `PageRow` are `#[non_exhaustive]`, and `PageDetail` is built only with its constructors:
 build them so a field added later does not break a frontend or a plugin.

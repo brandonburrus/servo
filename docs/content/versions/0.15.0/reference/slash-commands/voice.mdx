@@ -1,0 +1,68 @@
+---
+title: /voice
+description: "Start or stop recording speech into the prompt field, and set voice input up the first time."
+order: 38
+---
+
+`/voice` starts recording, or stops the recording that is on. What you say appears
+in the prompt field, and nothing is sent until you press `Enter`. The `dictate`
+key, `Ctrl+T`, does the same.
+
+It comes from the [voice plugin](/reference/built-in-plugins/voice/) and exists
+only while that plugin is enabled.
+
+```text
+/voice
+```
+
+It takes no arguments and has no aliases. The line you type is not shown in the
+conversation.
+
+## The first time
+
+When the model for your `voice.language` is not on this machine, `/voice` lists
+what it would download, with each file's size, source, and license, and asks.
+**Not now** changes nothing, and the next `/voice` asks again.
+
+The download runs while you work, and a status above the prompt shows its
+progress. `/voice` meanwhile says how far it is. When it fails, a status says so,
+and the next `/voice` gives the reason and offers it again.
+
+## The first words
+
+A recording that has to load the model first takes a few seconds to show words, and
+a status above the prompt says so. Keep talking: what you say meanwhile is
+recognized once the model has loaded. It stays loaded until 5 minutes pass without
+a recording.
+
+## While recording
+
+| Key | Action |
+|---|---|
+| `Ctrl+T` | Stop. The words still being recognized settle, and the text stays. |
+| `Enter` | The same. It does not send. |
+| `Esc` | Stop and remove what this recording added. A running turn goes on. |
+| Any typing | Stop and keep the text. |
+
+Words that may still change are drawn apart from settled ones. Recording also
+stops when you leave the session, open the editor, are asked a question, or reach
+`voice.max_recording_s`.
+
+## Errors
+
+| Message | What to do |
+|---|---|
+| `There is no microphone to listen to` | Connect one to the machine the terminal runs on. |
+| `The microphone could not be opened` | On macOS, check the input device in System Settings, under Sound. On Linux, install `parecord` or `arecord`. |
+| `The microphone hears only silence` | On macOS, allow the terminal app under Privacy & Security, then open it again. On Linux, check that the microphone is not muted. |
+| `Recognition is falling behind what you say` | Nothing. The text catches up. |
+| `Voice input is in use in another terminal` | Close that terminal, or wait 5 minutes after its last recording. |
+| `The speech program could not go on` | Start again. If it keeps failing, run [`servo voice rm`](/reference/commands/voice/) and set it up again. |
+
+A recording that ends with an error keeps the words that had settled.
+
+## Related
+
+- [Voice Input](/docs/use/voice/)
+- [Built-in plugins: voice](/reference/built-in-plugins/voice/)
+- [Keybinds](/reference/configuration/keybinds/)

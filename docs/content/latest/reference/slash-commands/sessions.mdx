@@ -1,18 +1,105 @@
 ---
 title: /sessions
-description: "Keep the current session's files from being removed to free disk space."
-order: 13
+description: "See what your sessions are doing in every project, go to one or answer it from the list, and keep the current session's files."
+order: 11
 ---
+
+`/sessions` lists the sessions that run now, in every project, and the saved ones of this
+project. Pick one to go to it. `Ctrl+G` opens the same screen from the prompt, and
+`/resume` is a second name for the command.
+
+```text
+/sessions [<title> | <id>]
+/sessions keep [off]
+```
+
+The session you leave keeps running, so you can switch during a turn and Servo does not ask.
+
+## The screen
+
+Each session shows its title, what it is doing or what it said last, and for how long.
+The folder of the selected one is at the bottom left.
+
+| Group | Sessions |
+|---|---|
+| `Needs you` | They wait for an answer from you. The one that has waited longest is first. |
+| `Running` | They work, or are open with nothing to do. |
+| `Finished` | Their work ended while no terminal showed them. A `✗` marks a failure. They stay here until you open them or mark them as seen, for at most 7 days. |
+| `Saved` | The other sessions of this project, the last used first. |
+
+A project is a repository with all of its worktrees, or one folder outside a repository.
+Press `/` to find a session by its title or folder.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between sessions. |
+| `Enter` | Go to the session. |
+| `Right` | [Preview](#preview-a-session) the session. In a search, this works at the end of the text. |
+| `/` | Search. What you type goes to the search until you press `Esc`. |
+| `Tab` | List the saved sessions of every project, or only of this one. |
+| `Ctrl+X` | Stop a running session, after a confirmation. |
+| `Ctrl+K` | List the other actions: stop, mark as seen, rename, and show all projects. |
+| `Esc` / `Ctrl+C` | End the search. Without one, go back to the session you came from. |
+
+The [keybinds reference](/reference/configuration/keybinds/#sessions) says how to change
+these.
+
+What you wrote and did not send stays with its session. It is in the prompt again when you
+come back to that session in the same terminal.
+
+If the session belongs to a project you have not trusted, Servo
+[asks about it](/reference/commands/trust/#prompts-and-denial) first. When you decline, you are
+back at the list.
+
+## Preview a session
+
+`Right` shows the selected session in place of the list. You read its conversation, send it a
+message, or answer its question, and stay in the session you came from.
+
+| Key | Action |
+|---|---|
+| `Enter` | Send the message. While a turn runs, the message queues or steers as it does in [the session itself](/docs/use/steering-and-questions/). With nothing written, go to the session. |
+| `Ctrl+Y` | Bring up a question that waits behind what you are writing. |
+| `PgUp` / `PgDn` | Scroll the conversation. |
+| `Esc` / `Ctrl+C` | Go back to the list. |
+
+A question or a permission request takes the place of the message field, with the same choices
+as in its session. `Esc` leaves it open and refuses nothing. A command that is too long to
+show in full can only be approved in its session, and `Enter` goes there.
+
+`@` names a text file, as in the prompt. To attach an image, a PDF, or a recording, open the
+session. Files that are already in an unsent message go with it. A line that starts with `/` or `!` needs the session open.
+Press `Enter` a second time to go there with the line in the prompt.
+
+A saved session shows its last messages. Your message starts it again, and Servo asks about the
+project first if you have not trusted it.
+
+Looking does not count as a terminal that shows the session. It still ends after 10 minutes with
+nothing to do, and [`session.on_disconnect`](/reference/configuration/config-json/#session)
+applies as before. A time limit in `session.on_ask_detached` does not run out while you look.
+
+## Open a session by title or ID
+
+Add words from a title to go straight to a session of this repository:
+
+<Prompt>
+  /sessions parser bug
+</Prompt>
+
+Letters can be left out of a word, as in `cfg` for `config`. When several titles match, you
+pick from those. When none does, Servo says so and shows them all. A session ID works too, or
+as much of one as only one session has.
+
+A session runs in the folder where it was started. One that another terminal shows opens here
+as well, and both show the same conversation. One that `servo run` works in is refused, and
+Servo says which process has it.
+
+## Keep a session's files
 
 `/sessions keep` protects the session you are in. Neither the
 [daily cleanup](/reference/commands/storage/#the-daily-cleanup) nor a trim you ask
 for removes its restore points, saved output, or job logs, and the same holds for
 its agents.
-
-```text
-/sessions keep
-/sessions keep off
-```
 
 `/sessions keep off` stops that, and the cleanup may trim the session once you
 have not used it for a while. Both work while a turn is running.
@@ -23,12 +110,8 @@ does the same for any session, and
 [`/storage sessions`](/reference/slash-commands/storage/#storage-sessions) does it
 for the largest ones.
 
-`/sessions` with nothing after it, or with another word, says how it is used and
-changes nothing. To open another session, use
-[`/resume`](/reference/slash-commands/resume/).
-
 ## Related
 
+- [`servo --sessions`](/reference/commands/#open-the-list-of-sessions)
 - [`/storage`](/reference/slash-commands/storage/)
-- [`servo storage`](/reference/commands/storage/)
-- [Sessions](/docs/use/sessions/#limit-what-sessions-take-on-disk)
+- [Managing Sessions](/docs/use/sessions/)

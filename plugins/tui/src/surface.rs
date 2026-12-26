@@ -25,6 +25,7 @@
 use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
 use std::future::{Future, poll_fn};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,23 +34,26 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
+use futures::StreamExt as _;
 use futures::future::{BoxFuture, OptionFuture};
+use futures::stream::FuturesUnordered;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    ModelOffers, ModelPick, NoticeKind, NotifyMethod, OwnerNotice, Page, PickItem, PluginAdmin,
-    PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle,
-    SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin, StreamItem,
-    Warning, WorktreeAdmin,
+    ListFilter, ModelOffers, ModelPick, NoticeKind, NotifyMethod, OwnerNotice, Page, PickItem,
+    PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
+    SessionHandle, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
+    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::app::modal::{Reading, Row, Shown};
 use crate::app::{App, Block, Compactor};
-use crate::clipboard::Copied;
+use crate::browser::{Ask, Browser, Got};
+use crate::clipboard::{self, Copied};
 use crate::editor::{self, Edited};
 use crate::frontend::here;
 use crate::history;
@@ -60,6 +64,7 @@ use crate::notify::{Known, Presence};
 use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
+use crate::sessions::Drafts;
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
@@ -94,6 +99,10 @@ pub(crate) fn nowhere() -> Tty {
     )
     .expect("a fixed viewport needs no terminal")
 }
+
+/// Why the list of sessions is still there after a person said no to a project.
+pub(crate) const NOT_TRUSTED: &str =
+    "The session was not opened, because its project is not trusted";
 
 /// More bytes than a full frame of a large terminal comes to.
 const FRAME: usize = 256 * 1024;
@@ -251,6 +260,8 @@ pub(crate) struct Shared {
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
     host: FrontendHost,
+    /// What was written and not sent in the sessions that are not on screen.
+    drafts: Drafts,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
@@ -261,7 +272,7 @@ pub(crate) struct Shared {
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     /// Told when something beside the loop changed what is to be shown.
-    changed: Notify,
+    changed: Arc<Notify>,
     frames: Mutex<Frames>,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
@@ -303,12 +314,13 @@ impl Shared {
             dictate: AtomicBool::new(false),
             level: Mutex::new(level),
             host,
+            drafts: Drafts::default(),
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
             warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
-            changed: Notify::new(),
+            changed: Arc::new(Notify::new()),
             frames: Mutex::new(Frames::new()),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
@@ -556,9 +568,13 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if screen.reclaim() {
-            terminal.clear().map_err(terminal_error)?;
+            // Not `clear`, which asks the terminal where the cursor is: the keyboard's
+            // reader can take the answer, and two seconds without one end the surface.
+            let size = terminal.size().map_err(terminal_error)?;
+            terminal.resize(size.into()).map_err(terminal_error)?;
         }
         let mut settled = view::Settled::default();
+        let mut more = false;
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
@@ -577,8 +593,17 @@ impl Shared {
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
+                // Ahead of the frame, which is written when this returns.
+                let (pictures, unsent) = crate::pictures::show(frame.buffer_mut(), &self.changed);
+                more = unsent;
+                if !pictures.is_empty() {
+                    screen.tell(&pictures);
+                }
             })
             .map_err(terminal_error)?;
+        if more {
+            self.ask_for_frame();
+        }
         screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
@@ -730,7 +755,7 @@ impl Shared {
     /// Copy an answer that is not in the conversation, and say what came of it in a few
     /// words.
     pub(crate) async fn copy_answer(&self, text: &str) -> String {
-        let (text, _) = crate::clipboard::plain(text);
+        let (text, _) = clipboard::plain(text);
         match self.copy(&text).await {
             Ok(Copied::Tool(_)) => "Copied the answer".to_owned(),
             Ok(Copied::Terminal) => "Asked the terminal to copy the answer".to_owned(),
@@ -740,7 +765,7 @@ impl Shared {
 
     #[cfg(not(test))]
     async fn copy(&self, text: &str) -> std::result::Result<Copied, String> {
-        crate::clipboard::copy(text).await
+        clipboard::copy(text).await
     }
 
     #[cfg(test)]
@@ -810,6 +835,104 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         named(&commands, name).cloned()
+    }
+
+    /// Open the session that `to` names, for the loop to show once what asked for it is over.
+    pub(crate) async fn open(&self, to: SwitchTo) -> Result<Switched> {
+        let sessions = self.host.sessions();
+        let opening = Raised::new(&self.opening);
+        let opened = match to {
+            SwitchTo::Stored(stored) => {
+                sessions
+                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
+                    .await?
+            }
+            SwitchTo::New(new) => {
+                let mut opts = CreateOpts::none();
+                opts.cwd = new.cwd;
+                opts.worktree = new.worktree;
+                sessions.create(opts).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface cannot open what the command asked for".to_owned(),
+                ));
+            }
+        };
+        drop(opening);
+        for warning in &opened.warnings {
+            self.warn(warning);
+        }
+        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
+        // Held until the loop has caught up: the session is open here and shown
+        // there, and the loop is the one that can close what it replaces.
+        let unshown = self
+            .switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .replace(opened.session);
+        if let Some(unshown) = unshown {
+            self.discard(unshown).await;
+        }
+        seen::done();
+        Ok(switched)
+    }
+
+    /// Where the stored session `id` works, when its project may have to be asked about: one
+    /// that runs has settled that.
+    async fn works_in(&self, id: &str) -> Option<PathBuf> {
+        let running = self.host.library()?.running().await.unwrap_or_default();
+        if running.iter().any(|session| session.id.as_str() == id) {
+            return None;
+        }
+        let all = ListFilter::all().with_limit(usize::MAX);
+        let listed = self.host.sessions().list(all).await.ok()?;
+        // The start of an id is enough for the store, which refuses one that two have.
+        let mut entries = listed.entries.into_iter();
+        let named = entries.find(|meta| meta.id.as_str().starts_with(id))?;
+        Some(PathBuf::from(named.cwd))
+    }
+
+    /// Settle what a session in `dir` may be given of its project, asking the person when
+    /// that has to be. It is an error when they say no.
+    pub(crate) async fn settle_in(&self, dir: &Path) -> Result<()> {
+        let Some(control) = self.host.control() else {
+            return Ok(());
+        };
+        let answer = match control.startup_in(dir).await? {
+            StartupStep::Ready(answer) => answer,
+            StartupStep::Ask(question) => {
+                seen::asked();
+                let (reply, answered) = oneshot::channel();
+                self.app().asking_here(question, reply);
+                self.ask_for_frame();
+                // Nobody is there to say yes any more.
+                let accept = answered.await.unwrap_or(false);
+                control.answer_startup(accept).await?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "this surface does not know what the session asks for".to_owned(),
+                ));
+            }
+        };
+        for warning in &answer.warnings {
+            self.warn(warning);
+        }
+        match answer.proceed {
+            true => Ok(()),
+            false => Err(Error::Invalid(NOT_TRUSTED.to_owned())),
+        }
+    }
+
+    /// What was written and not sent in the sessions that are not on screen.
+    pub(crate) fn drafts(&self) -> Drafts {
+        self.drafts.clone()
+    }
+
+    /// Every session there is, when the host can say.
+    pub(crate) fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
+        self.host.library()
     }
 
     /// Put `shown` up and wait at it, for as long as the caller goes on waiting.
@@ -932,6 +1055,21 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
+            typing: self.app().released,
+            heard,
+        };
+        if self.wait_at(shown, closed).await.is_ok() {
+            seen::done();
+        }
+    }
+
+    /// Show the `/help` screen, until it is closed. `redact` hides what the session would
+    /// not show, since a file can say anything of itself.
+    pub(crate) async fn help(&self, redact: impl Fn(&str) -> String) {
+        let clean = |text: &str| redact(&servo_agent_sdk::display_safe(text));
+        let (heard, closed) = oneshot::channel();
+        let shown = Shown::Help {
+            screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
             typing: self.app().released,
             heard,
         };
@@ -1145,10 +1283,16 @@ impl FrontendServices for Shared {
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
         let (heard, mut keys) = mpsc::unbounded_channel();
-        let pager = Pager::new(page, self.height());
+        let mut pager = Pager::new(page, self.height());
+        let sheets = pager.browser().map(Browser::sheets);
+        if let Some(browser) = pager.browser_mut() {
+            let _ = heard.send(Reading::Asked(browser.wants()));
+        }
         let closed = async move {
             // The detail of the row opened last. One that was left is nothing to wait for.
             let mut reading = OptionFuture::default();
+            let mut asked = FuturesUnordered::new();
+            let mut copying = OptionFuture::default();
             loop {
                 tokio::select! {
                     key = keys.recv() => match key {
@@ -1156,9 +1300,46 @@ impl FrontendServices for Shared {
                             let read = move || (row, detail.text().into_owned());
                             reading = Some(tokio::task::spawn_blocking(read)).into();
                         }
+                        Some(Reading::Asked(asks)) => {
+                            for ask in asks {
+                                let Some(sheets) = sheets.clone() else {
+                                    continue;
+                                };
+                                asked.push(tokio::task::spawn_blocking(move || match ask {
+                                    Ask::Sheet(row, sheet) => {
+                                        Got::Sheet(row, sheet, sheets.read(row, sheet))
+                                    }
+                                    Ask::Find(text) => {
+                                        let rows = sheets.find(&text);
+                                        Got::Found(text, rows)
+                                    }
+                                }));
+                            }
+                        }
+                        Some(Reading::Copied(text)) => {
+                            let copy = async move { (text.lines().count(), clipboard::copy(&text).await) };
+                            copying = Some(Box::pin(copy)).into();
+                        }
                         Some(Reading::Closed) => return true,
                         None => return false,
                     },
+                    Some(got) = asked.next() => {
+                        match got.map_err(tokio::task::JoinError::try_into_panic) {
+                            Ok(got) => self.app().page_got(got),
+                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
+                            Err(Err(_)) => return false,
+                        }
+                        self.ask_for_frame();
+                    }
+                    Some((lines, copied)) = &mut copying => {
+                        copying = OptionFuture::default();
+                        self.app().page_told(match copied {
+                            Ok(_) if lines == 1 => "Copied 1 line".to_owned(),
+                            Ok(_) => format!("Copied {lines} lines"),
+                            Err(why) => format!("Could not copy: {why}"),
+                        });
+                        self.ask_for_frame();
+                    }
                     Some(read) = &mut reading => {
                         reading = OptionFuture::default();
                         // What fails in the command's own code fails the command.
@@ -1233,43 +1414,12 @@ impl FrontendServices for Shared {
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
-        let sessions = self.host.sessions();
-        let opening = Raised::new(&self.opening);
-        let opened = match to {
-            SwitchTo::Stored(stored) => {
-                sessions
-                    .resume(ResumeOpts::new(ResumeTarget::Id(stored.id), here()?))
-                    .await?
-            }
-            SwitchTo::New(new) => {
-                let mut opts = CreateOpts::none();
-                opts.cwd = new.cwd;
-                opts.worktree = new.worktree;
-                sessions.create(opts).await?
-            }
-            _ => {
-                return Err(Error::Invalid(
-                    "this surface cannot open what the command asked for".to_owned(),
-                ));
-            }
-        };
-        drop(opening);
-        for warning in &opened.warnings {
-            self.warn(warning);
+        if let SwitchTo::Stored(stored) = &to
+            && let Some(dir) = self.works_in(&stored.id).await
+        {
+            self.settle_in(&dir).await?;
         }
-        let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
-        // Held until the loop has caught up: the session is open here and shown
-        // there, and the loop is the one that can close what it replaces.
-        let unshown = self
-            .switched
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .replace(opened.session);
-        if let Some(unshown) = unshown {
-            self.discard(unshown).await;
-        }
-        seen::done();
-        Ok(switched)
+        self.open(to).await
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {
@@ -1411,23 +1561,7 @@ fn adopted(mut app: App, commands: &[Arc<SlashCommandEntry>], level: CommandLeve
 /// a command and not a second one, so it belongs on that command's entry rather
 /// than as a peer: see [`crate::commands::listing`], which is where it is named.
 pub(crate) fn listed(commands: &[Arc<SlashCommandEntry>]) -> Vec<CommandDoc> {
-    commands
-        .iter()
-        .map(|command| {
-            CommandDoc::new(command.name(), command.summary())
-                .with_usage(command.usage())
-                .with_kind(command.kind().map(str::to_owned))
-                .with_details(command.details())
-                .with_aliases(
-                    command
-                        .aliases()
-                        .iter()
-                        .map(|alias| (*alias).to_owned())
-                        .collect(),
-                )
-                .with_subcommands(command.subcommands())
-        })
-        .collect()
+    commands.iter().map(|command| command.doc()).collect()
 }
 
 /// Whether a terminal report is something the person at the keyboard did.

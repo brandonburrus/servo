@@ -203,7 +203,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
-| `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt |
+| `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt, and the name of an agent on the help screen |
 | `Shell` | `#ff9d2e` | `#9e4700` | the typed leading `!` of a shell line, its border and send control, and a `!` in inline code |
 | `Band` | `#231f29` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#2f293a` | `#efe5cd` | the fill under the completion cursor |
@@ -276,7 +276,8 @@ slash command and the `/` shortcut, never a command's outcome. Orange is a queue
 send and shell mode. Purple is a held paste.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
-selected completion row. The page itself is the theme's, and optional: `dark`,
+selected completion row. Only `/diff` has another, the tint of a changed line, which
+[its section](#the-diff-screen) describes. The page itself is the theme's, and optional: `dark`,
 `light` and both high-contrast themes paint one, `ansi` never does, and a user
 theme may. It is painted only where the terminal takes an exact tone, which is
 24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
@@ -531,6 +532,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   control characters removed, and one with nothing left in it is a file with no
   name. A message of files alone still draws its `◆` row, with the files under it,
   so the mark never stands over nothing.
+- **An image is drawn under its row where the terminal can.** It starts in the body's column, right
+  under `Image · shot.png`, with no border and no caption, on at most 60 columns and 16 rows
+  ([rules](tech/terminal-attachments.md#an-image-in-the-transcript)). It is the only thing on the surface
+  that is not text, and only the owner puts one there. A terminal that shows none has the row alone.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
   on the band when the line it carried failed — a `/nonesuch` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
@@ -667,12 +672,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   with `/<name>` and a space when one does not follow, and a typed mid-prompt
   `/name` that matches a skill, exact or by alias, is drawn `ACCENT` in the
   field.
-- **An argument row is what the command offers.** Past a command's name, once
-  something is typed, the list is headed `╭─ Arguments ─╮` and each row shows the
+- **An argument row is what the command offers.** From the space after a
+  command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
   and its detail at the right. A label takes up to two thirds of the row. `Tab`
   takes a row. `Enter` runs the line as typed until a row has been moved to,
-  because what was typed may be what was meant. The list is gone when the command
+  because what was typed may be what was meant, so no row is drawn as selected
+  before that and the first `Down` selects the first one. The list is gone when the command
   offers nothing and when the line already holds a row whole.
 
 ### The reply's state mark and its thought
@@ -922,8 +928,9 @@ inferred from the words, and the kinds never trade places.
   not drawn while it is up.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
-- `/resume` is this box; a command hands over rows and waits, the surface draws
-  and moves it. It offers every checkout of the repository, and a row from another
+- `/sessions` with words that fit several titles is this box, while the whole list
+  is [a screen](tech/sessions-screen.md). A command hands over rows and waits, the
+  surface draws and moves it. It offers every checkout of the repository, and a row from another
   checkout starts its detail with that checkout's folder name.
 
 ### Aside sidebar
@@ -1162,25 +1169,29 @@ the line already ran once and was stopped at a guarded file.
   the conversation. It is exactly the band it is given, so a short terminal gives
   up list rows and the message line and the bottom edge stay where they are; a
   terminal too small for the box draws none.
-- **No field caret.** The box's own caret sits on the search line while the screen
-  listens for text, and is gone while it waits for a key or an answer.
-- **The first row is the search.** `Search ` in `DIM`, then what is typed in
-  `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 57` (the rows matching, of all of them) is held against
-  the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
-  binding matches that`.
-- **One row per action, in the order of the table** (the order the status row
-  teaches: field, transcript, completion list, picker, approval, aside sidebar,
-  question box, force-stop question, list of agents), never the order the code branches. Four
-  cells, left to right: the keys, the context, the label,
-  and `Fixed` against the right edge on an action that cannot move. The keys are
+- **No field caret.** The box's own caret sits on the search line during a search,
+  and there is none in the list or while it waits for a key or an answer.
+- **The search line comes first**, with a blank row above and below it in a box of 14
+  rows or more. It says `/ to search` in `FAINT` until a search begins, then
+  `Key, action, or context` in `FAINT` until something is typed, then what is typed in
+  `PROSE`. Once something is typed, `N of 57` (the rows matching, of all of them) is
+  held against the right edge in `FAINT`. A search nothing matches is one `FAINT` row,
+  `No binding matches that`.
+- **The actions are grouped by where they work**, each group under its name in `DIM`
+  (`Prompt`, `Transcript`, `Completion list`, `Picker`, `Approval question`,
+  `Answer sidebar`, `Owner question`, `Force-stop question`, `Agents`, `Diff`,
+  `Sessions`), with a blank row
+  between two groups in a box of 14 rows or more. The rows are in the order of the
+  table, never the order the code branches, and a group that a search leaves empty has
+  no heading. Three cells, left to right: the keys, the label, and `Fixed` against the
+  right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: each key
   cap in `KEY` green with the `+` in `PROSE`, and `no key` in `FAINT` when the
-  action has none. The context is `DIM`, the label `PROSE`, or `ACCENT` on a row
-  whose keys differ from the defaults, and `Fixed` is `FAINT`. The keys and context columns are as wide as their widest cell over every
-  row, not the rows on screen, so the columns do not move as the list scrolls; on a
+  action has none. The label is `PROSE`, or `ACCENT` on a row
+  whose keys differ from the defaults, and `Fixed` is `FAINT`. The keys column is as wide as its widest cell over every
+  row, not the rows on screen, so it does not move as the list scrolls; on a
   narrow terminal the columns give way for the label, which keeps at least ten cells:
-  the context goes first, then `Fixed`, and only then are the keys cut with `…`, so
+  `Fixed` goes first, and only then are the keys cut with `…`, so
   a row never leaves the box.
 - **The selection is the completion list's and the picker's**, from the same code
   (`list::row`): `#2f293a` fill and a bright left edge, plain right edge, so a choice
@@ -1197,13 +1208,14 @@ the line already ran once and was stopped at a guarded file.
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
   then `of` and the total: rows 1 to 17 of 57), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
-  `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
+  `Ctrl+R Reset`, `Esc Close`, which is `Esc Back` in a search; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
-- **Keys:** typing or pasting narrows the list and Backspace widens it, Up and Down
-  move and wrap, PageUp and PageDown move by a box, Home and End jump to the ends,
-  Enter starts a rebind, Ctrl+R resets the row, Esc or Ctrl+C closes. These are the
-  screen's own and are not bindings: typing is the search, so a letter cannot also
-  be a command, and the keys cannot be moved from the file. The wheel moves the
+- **Keys:** the list has the keyboard when the screen opens, as in the sessions screen.
+  Up and Down, or `k` and `j`, move and wrap, PageUp and PageDown move by a box, Home and
+  End jump to the ends, Enter starts a rebind, Ctrl+R resets the row, `/` begins a search,
+  and Esc or Ctrl+C closes. In a search every plain character is text and the other keys do
+  the same, except that Esc or Ctrl+C goes back to the whole list, on the row that was
+  found. These are the screen's own keys and cannot be moved from the file. The wheel moves the
   cursor a row a notch while the screen is browsing.
 - **`ACCENT` here means a person's own.** It marks the label of a row whose keys
   are not the defaults and nothing else on the screen; every key cap stays `KEY`.
@@ -1239,6 +1251,32 @@ the line already ran once and was stopped at a guarded file.
 - **It steps aside** for an approval request, a permission question, or an owner question and comes
   back as it was.
   The session behind it goes on being read.
+
+### The diff screen
+
+- **The `/keybinds` box over the same band**, `╭ Diff · 3 files · +5 -2 ─╮`, with `still running` in
+  `ACCENT` after the totals while the last turn runs. What the screen has to say, such as
+  `Files changed since you opened this  Ctrl+R shows them`, is a row under the breadcrumbs.
+- **Breadcrumbs first**: `Diff › Last turn › shop/totals.py › change 1 of 1`, `DIM` with the last
+  part in `PROSE`, over a rule. An agent's own copy is one more part.
+- **The views on one row**, the open one in `PROSE` and the others `DIM`, and under them one `DIM`
+  sentence with what is compared.
+- **The files by folder**, each folder a `FAINT` heading with a blank row before it. A row is the
+  status letter (`A`, `M`, `D`, `R`), the name, and the counts at the right. `A` is `USER`, `D` is `ALERT`,
+  and the others `DIM`. The row under the cursor has the selected fill.
+- **The file beside the list** from 110 columns up, behind a `FAINT` rule. It begins with the path and
+  its counts, then `Changed by` in `FAINT` with the command's description in `ACCENT` and the time.
+- **A line** has its number in `FAINT`, its sign, and its code. A removed line has the old number,
+  and an added one the new. Added and kept lines have syntax colors, and removed ones are `DIM`, so
+  what is there now reads first.
+- **The tint** fills an added line with 15% of `USER` over the page and a removed one with 15% of
+  `ALERT`. Prose on it still reads at 7:1 in every built-in theme. It is drawn only with exact tones,
+  and not with `tui.diff_tint: false`. The line under the cursor of an open file has the selected fill
+  in place of it.
+- **The status row teaches** `Enter Open`, `Tab View`, `/ Find`, `Esc Close` in the list, and
+  `[ ] Change`, `← → File`, `Esc Back to files` in a file.
+- **It steps aside for nothing but the question before leaving.** A question that waits behind it is one row
+  in `WARN` under the breadcrumbs, `? Servo asks: <what>  Close this screen to answer`.
 
 ### Page
 
@@ -1304,81 +1342,113 @@ at the size of the band, so the two read as one kind of object.
   is still named and no text is ever covered.
 - **It never reaches the model or the log.** A page is looked at and left.
 
-### `/help` listing
+#### A page to look through
 
-- **A table with no header.** One row per command: the name in the first cell,
-  typed exactly as it is typed — arguments included, `` `/resume [title | session-id]` ``
-  — and its summary in the second. The name takes the accent and the arguments
-  after it take the dim tone, so the column still reads as one clean list of what
-  to type while what comes after the name stays visibly optional. The header row is empty on purpose — a command
-  and its summary need no captions, and a header would be a row of chrome above a
-  list that explains itself — and an all-empty row is not drawn at all, so the
-  table starts at its first command.
-- **Headings say what each list is.** Ordinary commands, the ones no kind
-  names, sit under **Slash Commands**. Commands that name a kind follow under
-  the kind's name in the plural, and a **Shortcuts** section sits between those
-  command tables and **Skills**. Each heading is a bold line above its list,
-  with one blank line after it.
-- **A kind of command is a table of its own.** Commands that name a kind, such
-  as skills, follow the ones a build ships in their own table under the kind's
-  name in the plural, and the rows do not repeat the kind. Skills are last: their
-  **Skills** table sits at the very bottom of the listing, after every other
-  table. The list that opens as a command is typed marks them `[Skill]` instead,
-  since its rows are not grouped.
-- **Shortcuts sit between commands and skills.** The **Shortcuts** section is
-  a borderless, compact multi-column list of the common prompt gestures and
-  default keys — `@` for file mentions, `!` for shell commands, `/` for
-  commands and skills, and the edit, newline, completion, alternate submit,
-  output toggle, interrupt, cancel, prompt recall, and follow keys. It is not a
-  table: entries flow into three columns when the width affords them, two or
-  one when it does not, and wrap inside their column. Each key stays inline
-  code, drawn by what it means: `@` in `STEER` blue, `!` in `SHELL` orange, `/`
-  in the accent cyan, and a key chord with its key caps in `KEY` green and `+` and
-  `/` in `PROSE`, with its action in the ordinary tone beside it. Keys are the keymap's defaults; `/keybinds` shows and changes them.
-- **One row is one line.** A description that does not fit the terminal gives up
-  its end, ending in `…`, before the row wraps; an alias note is kept until it
-  would leave the description less than a dozen cells, and dropped then (`/help
-  <name>` still names it). An argument hint over thirty cells is shown as `[cmd]`
-  in the listing; `/help <name>` still spells the command's full usage. A terminal
-  with nothing to cut to leaves the table to wrap, as it does for any table.
-- **`/help` takes a name or a path.** `/help resume` answers for that command
-  alone: the spelling it is typed by as a heading, its summary, then the sentences
-  a row has no room for — what the arguments do, what it refuses — and the other
-  spellings it answers to. Those sentences are written as one short lead and then
-  a bullet for each fact, never as a paragraph. A path reaches a subcommand directly, with or without
-  its slashes (`/help jobs list`, `/help /jobs list`), and each word resolves
-  through the command before it, aliases included under that parent. A command
-  with subcommands lists them under **Subcommands** after its own details: one
-  row per subcommand with the parent path in its spelling (`/jobs list`), alias
-  notes carrying that path (`/jobs list`), the same grid and width fallback as
-  the listing, and the same `[cmd]` cap on a hint over thirty cells. An unknown
-  subcommand is reported under its parent path and points at `/help <parent>`; a
-  name nothing answers to is reported as a name this build does not have, and
-  the table is one keystroke away.
+`/inspect` is a list with what is behind the chosen row beside it. It is the page's box and
+its rules hold here, with these of its own:
+
+- **The path is the first line:** `Session › Fix the build › Run tests › Records`, in `DIM`
+  with the last part bold. A message and a step give way when it does not fit, down to 12
+  cells. What a person went into is never cut. Each part is a way back.
+- **The views are on a line under it**, each with its count, the one in use bold and
+  underlined. A search stands at the end of that line in the steer tone, and what it found
+  is reversed in the `WARN` tone.
+- **The top edge has the totals** of the level a person is at. The facts before a problem
+  give way first.
+- **110 columns hold both.** The list has five twelfths of the width, or half under
+  headings, and ` │ ` stands between them. A narrower page has the list alone, and `Enter`
+  puts what is behind the row in its place, as it does on a wide page.
+- **A message is bold with a blank row before it**, and its steps are two cells in. An
+  agent's name is in the paste tone, which no other words on the page have.
+- **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
+  it, so that the steps one summary replaced read as one stretch. Its mark and how it came
+  out keep their tone. A compaction or a drop is `▰` in the steer tone,
+  refused thinking is `▰` in the `WARN` tone, and a compaction that failed is `▲`.
+- **A turn that ended early says so at its end,** in a row of its own: `■` for one that was
+  stopped and `✗` for one that failed. What Servo added to a message is `FAINT` at the end of
+  its row (`+ skill`), and never in the words of the person.
+- **The status row has the keys**, since the top edge has the totals. When they do not all
+  fit, `Enter`, `Tab`, `/` and `Esc` stay the longest.
+- **A heading in the details is never in the ink of what it heads.** It is bold in the steer
+  tone, and a `FAINT` `─` rule goes from its end to the edge, so it stays a heading without
+  colour. What a row is called and the type of a record have the same form, with their time
+  after the rule. A heading that tells how something came out keeps the tone of that.
+- **Details read from the top down:** headings, fields with their names in one `FAINT`
+  column, a bar for a share of time, and a link in the accent.
+- **A record is laid out by field:** its type as a heading, its time and `seq` at the right, names
+  in `FAINT`, numbers in the accent, hashes in `FAINT`, and text of several lines behind a
+  `│`.
+- **What is behind a row is asked for, not waited for.** It is empty until it is there, and
+  every key works meanwhile.
+
+### Help screen
+
+- **`/help` alone is a screen** in the `/keybinds` box over the same band, `╭─╮` with no
+  title. It lists and explains; it runs nothing.
+- **The first row says where the person is**: `Help › Files and git › /worktree`, with ` › `
+  in `FAINT`, the last part bold in `PROSE`, and the ones before it in `DIM`. A `FAINT` rule
+  runs under it.
+- **Topics beside their commands.** The topics have 24 cells on the left: Sessions,
+  Conversation, Model, Files and git, Background work, Permissions, Setup, and Other for a
+  command that names none. After a blank row come what the person set up: Agents, then any
+  other kind of command, then Skills. A topic whose commands are all missing is left out.
+  The commands of the chosen topic are to the right of ` │ ` in `FAINT`, each a name and its
+  summary on one line, cut with `…`.
+- **What a topic is about is at the foot of the pane**, a sentence or two in `DIM` under a
+  `FAINT` rule. Conversation adds `@` in `STEER`, `!` in `SHELL` and `/` in `ACCENT`, each
+  with what it does. It gives way when fewer than four rows of the list would be left.
+- **Enter goes into a topic**: its commands on the left, and all that is known of the chosen
+  one on the right. That is its name in bold and its arguments in `DIM`, its summary, its other
+  names, its details, and a table of its subcommands. An agent has its facts (model, access,
+  commands, limits, skills, file) and its instructions instead. The names of commands and
+  skills are `ACCENT` and those of agents `PASTE`. Headings are bold in `STEER` with a
+  `FAINT` rule to the edge. Prose stops at 78 cells.
+- **Enter on a command closes the screen and writes it in the field**, with a space after it
+  when it takes arguments. A line that was there already stays, after it. Nothing is
+  sent. An agent writes `/agents start --agent <name> `.
+- **`/` searches everything**: commands, subcommands, other names, agents, skills, and the three
+  signs. What is typed follows a `/` in `STEER` under the path. A name that starts with it comes
+  first, then a name or another name that has it, then a summary, then the rest of the help. What
+  matched is reversed in `WARN`, in the list and in the help beside it. The bottom edge counts
+  them (`4 found`) in `FAINT`.
+- **Below 110 columns one list has the whole width.** The topics have the names of their commands
+  beside them in `DIM`, and Enter on a command shows its help in place of the list; Enter
+  there writes it.
+- **The chosen row is the picker's**: the `Selected` fill, and a bright left edge. The bottom edge
+  names the rows on screen (`1–20 of 34`) when the help is longer than its pane.
+- **Keys** are written, not read from the keymap, as on the `/keybinds` screen. Up, Down, `j`,
+  `k`, Home and End move; PageUp, PageDown and the transcript's scrolling keys scroll the
+  help; Right and Left go in and back; Esc goes back one step and then closes; Ctrl+C closes. The
+  wheel scrolls the help when it is over it, and otherwise moves the cursor.
+
+### What a command prints of itself
+
+- **`/help` takes a name or a path** and then prints. `/help sessions` answers for that command
+  alone: the spelling it is typed by as a heading, its summary, then what the arguments do
+  and what it refuses, and the other spellings it answers to. Those sentences are written as one
+  short lead and then a bullet for each fact, never as a paragraph. A path reaches a subcommand
+  directly, with or without its slashes (`/help jobs list`, `/help /jobs list`), and each word
+  resolves through the command before it, aliases included under that parent. An unknown
+  subcommand is reported under its parent path and points at `/help <parent>`; a name nothing
+  answers to is reported as a name this build does not have.
+- **Subcommands are a table with no header.** A command with subcommands lists them under
+  **Subcommands** after its own details: one row each, with the parent path in its
+  spelling (`/jobs list`). The name takes the accent and the arguments after it the dim tone, so
+  the column reads as one clean list of what to type.
+- **One row is one line.** A description that does not fit the terminal gives up its end, ending
+  in `…`, before the row wraps. An alias is named at the end of the summary, backticked, and is
+  kept until it would leave the description less than a dozen cells. A hint over
+  thirty cells is shown as `[cmd]`.
+- **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` / `│` /
+  `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide as the widest cell in
+  it, and any room left over goes to the last column. The widest give way when the table is too wide
+  for the surface, so a cell wraps rather than running past the edge, and the row goes on
+  under the cell it broke in.
 - **A skill's own help is its metadata and files.** `/help <skill>` heads with
   the skill's spelling and description once, then its scope, path, full argument
   hint, and who may invoke it, and then its reference files (`./…`, the files a
   load would name, bounded and sorted). It does not repeat the description as
   detail.
-- **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
-  `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
-  `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered
-  is none of these, so it keeps its registered place after them rather than being
-  sorted among names this file does not own; skills follow everything, in their
-  own final table.
-- **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
-  `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
-  as the widest cell in it, measured once the whole table has been read, and any
-  room left over goes to the last column so the table spans the surface's body
-  from its left margin to the matching right margin. The widest give way when
-  the table is too wide for the surface, so a cell wraps rather than running past
-  the edge, and the row goes on under the cell it broke in — a summary too long
-  for the row continues in the summary's column instead of running back under the
-  names.
-- **An alias is named at the end of the summary**: ``Leave the surface (alias:
-  `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
-  the left column stays one clean list of what you can type; backticked, so it
-  still reads as something to type rather than as prose.
 - **What a command says is a sentence.** Everything a slash command prints is
   capitalised and ends without a full stop — *Model is currently set to
   `provider/model`* — because it is a line of the conversation, not a log line.
@@ -1658,6 +1728,8 @@ at the size of the band, so the two read as one kind of object.
   while it waits for a key; `Enter Move` and `Esc Keep` while it asks about a
   conflict), which are written rather than read from the keymap because they are not
   bindings.
+  The help screen does the same: `↑/↓ Move`, `Enter Open`, `/ Search`, `Esc Close`, with
+  `Enter Write in prompt` where it does that.
 - **The model leads.** The left side starts with the model in `PROSE`, and no
   state word joins it — a status word like `ready` would be the row's loudest
   claim while saying the least, and the surface's state is said on the sticky
@@ -1721,7 +1793,7 @@ at the size of the band, so the two read as one kind of object.
   `index`, and `---`/`+++` before the first hunk) take `PreProc`, a `@@` hunk line
   `Type`, and a context line `Normal`.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
-  space — `` `/resume [title | session-id]` `` — which takes `DIM`: the name is what you
+  space — `` `/sessions [title | id | keep]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
   the arguments stop competing with it. Code that merely contains a bracket
   (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is

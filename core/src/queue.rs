@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
     Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Input, QueueId,
-    QueuedInput, Result, TransientPayload, TurnId, UnsentInput, Withdrawal,
+    QueuedFile, QueuedInput, Result, TransientPayload, TurnId, UnsentInput, Withdrawal,
 };
 
 use crate::events::Emitter;
@@ -160,6 +160,12 @@ impl Board {
             expand: names::moved(&message.input.text, &text, &message.input.expand),
             text,
             files: message.files.clone(),
+            sizes: message
+                .input
+                .attachments
+                .iter()
+                .map(|file| file.bytes().len() as u64)
+                .collect(),
             front: message.input.front,
             typed: message.input.typed.as_ref().map(redacted),
             from,
@@ -350,6 +356,7 @@ impl Left {
                         // A log can be edited, and these are cut out of the text.
                         expand: names::held(text, expand.clone()),
                         files: attachments.clone(),
+                        sizes: Vec::new(),
                         front: *front,
                         from: from.clone(),
                         typed: typed.clone(),
@@ -373,6 +380,15 @@ impl Left {
         left
     }
 
+    /// Say how large each file is that `blobs` still has.
+    pub(crate) fn measure(&mut self, blobs: &dyn BlobStore) {
+        for message in &mut self.messages {
+            let sizes = message.stored();
+            let sizes = sizes.map(|(_, _, blob)| blobs.size(blob).unwrap_or_default());
+            message.sizes = sizes.collect();
+        }
+    }
+
     fn remove(&mut self, id: &QueueId, steered: &mut usize) {
         if let Some(at) = self.messages.iter().position(|left| left.id == *id) {
             self.messages.remove(at);
@@ -389,6 +405,8 @@ pub(crate) struct Described {
     /// Where its names are in `text`.
     expand: Vec<Range<usize>>,
     files: Vec<ContentPart>,
+    /// How large each of `files` is.
+    sizes: Vec<u64>,
     /// Whether it goes ahead of what is queued.
     front: bool,
     /// Where it came from, when it is not its owner's.
@@ -399,10 +417,11 @@ pub(crate) struct Described {
 
 impl Described {
     fn reading_in(self, turn: TurnId, steering: bool) -> QueuedInput {
-        let files = self.names();
+        let files = self.described_files();
         QueuedInput::new(self.id.clone(), turn, self.shown())
             .with_steering(steering)
-            .with_attachments(files)
+            .with_attachments(called(&files))
+            .with_files(files)
             .with_expand(self.expand)
     }
 
@@ -419,7 +438,7 @@ impl Described {
             Error::Other("this session has no blob store, so its attachments are gone".to_owned())
         })?;
         let read = move || {
-            let files = self.stored().map(|(name, blob)| {
+            let files = self.stored().map(|(name, _, blob)| {
                 stored_attachment(blobs.as_ref(), blob).map(|bytes| Attachment::new(name, bytes))
             });
             files.collect::<Result<Vec<_>>>()
@@ -428,8 +447,10 @@ impl Described {
     }
 
     fn unsent(&self) -> UnsentInput {
+        let files = self.described_files();
         UnsentInput::new(self.id.clone(), self.shown())
-            .with_attachments(self.names())
+            .with_attachments(called(&files))
+            .with_files(files)
             .with_expand(self.expand.clone())
     }
 
@@ -442,23 +463,50 @@ impl Described {
         }
     }
 
-    /// What its files are called.
-    fn names(&self) -> Vec<String> {
-        self.stored().map(|(name, _)| name.to_owned()).collect()
+    /// What a list of what waits says of its files.
+    fn described_files(&self) -> Vec<QueuedFile> {
+        let sizes = self.sizes.iter().copied().chain(std::iter::repeat(0));
+        let files = self.stored().zip(sizes);
+        let files = files.map(|((name, kind, blob), bytes)| {
+            let hash = blob.as_str();
+            QueuedFile::new(name)
+                .with_kind(kind.to_owned())
+                .with_bytes(bytes)
+                .with_sha256(hash.strip_prefix("sha256:").unwrap_or(hash).to_owned())
+        });
+        files.collect()
     }
 
-    /// The name of each of its files, and where the bytes are.
-    fn stored(&self) -> impl Iterator<Item = (&str, &BlobRef)> {
+    /// The name and the media type of each of its files, and where the bytes are.
+    fn stored(&self) -> impl Iterator<Item = (&str, &str, &BlobRef)> {
         self.files.iter().filter_map(|part| match part {
-            ContentPart::Document { name, blob, .. } | ContentPart::Audio { name, blob, .. } => {
-                Some((name.as_str(), blob))
+            ContentPart::Document {
+                name,
+                blob,
+                media_type,
             }
-            ContentPart::Image { name, blob, .. } => {
-                Some((name.as_deref().unwrap_or_default(), blob))
-            }
+            | ContentPart::Audio {
+                name,
+                blob,
+                media_type,
+            } => Some((name.as_str(), media_type.as_str(), blob)),
+            ContentPart::Image {
+                name,
+                blob,
+                media_type,
+            } => Some((
+                name.as_deref().unwrap_or_default(),
+                media_type.as_str(),
+                blob,
+            )),
             _ => None,
         })
     }
+}
+
+/// What `files` are called.
+fn called(files: &[QueuedFile]) -> Vec<String> {
+    files.iter().map(|file| file.name.clone()).collect()
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use super::attaching::{Named, READING};
 use super::placing::{Next, OPENING, Outgoing, PLACING};
 use super::{
     Attended, CLOSING, NOTICE, Unclosed, asked, panicked, refresh_branch, refresh_reasoning, route,
@@ -30,6 +31,7 @@ use crate::calls::{Came, Kind};
 use crate::commands;
 use crate::held::{Ahead, Ending, Work};
 use crate::leaving::Parting;
+use crate::mention::Mention;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
 use crate::surface::Shared;
@@ -50,6 +52,12 @@ pub(super) enum Job {
         line: String,
         name: String,
         cancellable: bool,
+    },
+    /// Reading the files that what is to be sent names at `mentions`. The person can take it
+    /// back meanwhile.
+    Attach {
+        outgoing: Option<Outgoing>,
+        mentions: Vec<Mention>,
     },
     /// Asking where the session belongs, for what is to be sent to it. The person can take
     /// that back meanwhile.
@@ -72,6 +80,8 @@ pub(crate) enum Ran {
     },
     /// It was stopped, or told to before it had begun.
     Stopped,
+    /// The files that a line names were read.
+    Attached(Named),
     /// The manager said where the session belongs.
     Placed(Result<Placed>),
     /// The session that is shown next was read.
@@ -79,7 +89,7 @@ pub(crate) enum Ran {
 }
 
 impl Ran {
-    fn died(why: String) -> Self {
+    pub(super) fn died(why: String) -> Self {
         Self::refused(Refused {
             problem: format!("the command did not finish: {why}"),
             hint: "reload the plugin or try the command again".to_owned(),
@@ -100,6 +110,7 @@ impl Running {
     fn label(&self) -> String {
         match &self.job {
             Job::Command { name, .. } => format!("Running /{name}"),
+            Job::Attach { .. } => READING.to_owned(),
             Job::Place(_) => PLACING.to_owned(),
             Job::Open { .. } => OPENING.to_owned(),
         }
@@ -107,7 +118,9 @@ impl Running {
 
     fn outgoing(&self) -> Option<&Outgoing> {
         match &self.job {
-            Job::Place(outgoing) | Job::Open { outgoing, .. } => outgoing.as_ref(),
+            Job::Attach { outgoing, .. } | Job::Place(outgoing) | Job::Open { outgoing, .. } => {
+                outgoing.as_ref()
+            }
             Job::Command { .. } => None,
         }
     }
@@ -168,6 +181,22 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if name == commands::DIFF
+            && let Some(view) = crate::diff::view_named(args)
+        {
+            let mut app = self.shared.app();
+            app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
+        if commands::SESSIONS.contains(&&*name) && args.is_empty() && self.show_sessions() {
+            // What was sent behind it was meant for the session that is picked, and it cannot
+            // go to the one that is still here.
+            let mut app = self.shared.app();
+            app.give_back_because(None, "no session has been picked yet");
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
         let Some(command) = self.shared.find(&name) else {
             let mut app = self.shared.app();
             app.command_failed(
@@ -206,6 +235,21 @@ impl Attended<'_> {
             let shared = Arc::clone(&self.shared);
             self.call(Kind::Command, |_| async move {
                 let ((), saw) = seen::watch(shared.keybinds(&args)).await;
+                Came::Ran(Ran::Finished {
+                    failure: None,
+                    saw,
+                    warned: false,
+                })
+            });
+            return;
+        }
+        // So is the help, which reads every command and runs none.
+        if name == commands::HELP && args.is_empty() {
+            self.begins(Job::command(line, name, false), None);
+            let shared = Arc::clone(&self.shared);
+            self.call(Kind::Command, |session| async move {
+                let shown = shared.help(|text| session.redact_text(text));
+                let ((), saw) = seen::watch(shown).await;
                 Came::Ran(Ran::Finished {
                     failure: None,
                     saw,
@@ -269,14 +313,15 @@ impl Attended<'_> {
         let mut app = self.shared.app();
         app.running = true;
         app.placing = match &job {
-            Job::Place(outgoing) | Job::Open { outgoing, .. } => {
-                outgoing.as_ref().map(Outgoing::typed)
+            Job::Attach { outgoing, .. } | Job::Place(outgoing) | Job::Open { outgoing, .. } => {
+                let outgoing = outgoing.as_ref();
+                outgoing.filter(|it| it.comes_back()).map(Outgoing::typed)
             }
             Job::Command { .. } => None,
         };
         app.asking = match &job {
             Job::Command { line, .. } => Some(line.clone()),
-            Job::Place(_) | Job::Open { .. } => None,
+            Job::Place(_) | Job::Open { .. } | Job::Attach { .. } => None,
         };
         app.cancellable = matches!(
             job,
@@ -287,7 +332,7 @@ impl Attended<'_> {
         );
         drop(app);
         self.fell = None;
-        if !matches!(job, Job::Open { .. } | Job::Place(_)) {
+        if let Job::Command { .. } = job {
             self.chosen = None;
         }
         self.running = Some(Running {
@@ -329,7 +374,9 @@ impl Attended<'_> {
             let mut app = self.shared.app();
             app.by_command(|app| app.give_back_after(Work::Command, Ending::Cancelled));
         }
-        let (Job::Place(outgoing) | Job::Open { outgoing, .. }) = &mut running.job else {
+        let (Job::Attach { outgoing, .. } | Job::Place(outgoing) | Job::Open { outgoing, .. }) =
+            &mut running.job
+        else {
             return;
         };
         if let Some(outgoing) = outgoing.take() {
@@ -393,6 +440,9 @@ impl Attended<'_> {
         self.dirty = true;
         match (job, ran) {
             (Job::Command { line, name, .. }, ran) => self.command_ended(line, &name, ran),
+            (Job::Attach { outgoing, mentions }, Ran::Attached(read)) => {
+                self.is_attached(outgoing, &mentions, read);
+            }
             (Job::Place(outgoing), Ran::Placed(placed)) => self.is_placed(outgoing, placed),
             (
                 Job::Open {
@@ -403,7 +453,7 @@ impl Attended<'_> {
                 Ran::Read(read),
             ) => self.is_read(next, said, outgoing, read)?,
             // Each comes to its own.
-            (Job::Place(_) | Job::Open { .. }, _) => {}
+            (Job::Attach { .. } | Job::Place(_) | Job::Open { .. }, _) => {}
         }
         Ok(())
     }
@@ -550,8 +600,10 @@ impl Attended<'_> {
         })
         .await;
         let running = self.running.take()?;
-        if let Some(Outgoing::Prompt(input)) = running.outgoing() {
-            self.shared.app().recall(&input.text);
+        if let Some(outgoing) = running.outgoing()
+            && let Some(words) = outgoing.unsaid()
+        {
+            self.shared.app().recall(words);
         }
         // A session that nobody will see is closed with the rest.
         match running.job {
@@ -561,7 +613,7 @@ impl Attended<'_> {
                     self.shared.keep_unshown(Arc::clone(&opened.session));
                 }
             }
-            Job::Command { .. } => {}
+            Job::Command { .. } | Job::Attach { .. } => {}
         }
         match ran {
             Some(Ran::Finished { failure, .. }) => failure,
@@ -578,7 +630,7 @@ fn lowered(label: &str) -> String {
 }
 
 impl Job {
-    fn command(line: String, name: String, cancellable: bool) -> Self {
+    pub(super) fn command(line: String, name: String, cancellable: bool) -> Self {
         Self::Command {
             line,
             name,

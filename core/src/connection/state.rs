@@ -102,7 +102,7 @@ impl Surfaces {
 
     pub(super) fn docs(&self) -> Vec<CommandDoc> {
         let commands = self.live().commands.clone();
-        commands.iter().map(|command| described(command)).collect()
+        commands.iter().map(|command| command.doc()).collect()
     }
 
     /// What a surface shows around the conversation, as it is now. The commands are left
@@ -118,6 +118,9 @@ impl Surfaces {
         // A path that is not UTF-8 cannot be told, and would keep the rest from being.
         let cwd = session.cwd().filter(|cwd| cwd.to_str().is_some());
         let sandbox = session.sandbox().filter(writable);
+        let read_denied = session
+            .read_denied()
+            .filter(|denied| denied.iter().all(|path| path.to_str().is_some()));
         let phase = match (activity.ended, activity.busy) {
             (true, _) => Phase::Ended,
             (false, true) => Phase::Working,
@@ -165,7 +168,8 @@ impl Surfaces {
                 SessionState::new(session.id())
                     .with_cwd(cwd)
                     .with_title(session.title())
-                    .with_branch(branch),
+                    .with_branch(branch)
+                    .with_read_denied(read_denied),
             ))
             .with_activity(Some(
                 ActivityState::new(phase, activity.last.as_deref().map(TurnEnd::from))
@@ -183,7 +187,7 @@ impl Surfaces {
                 commands
                     .iter()
                     .map(|command| {
-                        SlashState::new(described(command), command.cancellable(), command.echoed())
+                        SlashState::new(command.doc(), command.cancellable(), command.echoed())
                     })
                     .collect()
             }))
@@ -266,6 +270,18 @@ fn redact_doc(doc: &mut CommandDoc, clean: &impl Fn(&str) -> String) {
     for doc in &mut doc.subcommands {
         redact_doc(doc, clean);
     }
+    let Some(section) = &mut doc.section else {
+        return;
+    };
+    for text in [&mut section.about, &mut section.empty] {
+        *text = clean(text);
+    }
+    for entry in &mut section.entries {
+        let facts = entry.facts.iter_mut().map(|(_, says)| says);
+        for text in facts.chain([&mut entry.summary, &mut entry.text]) {
+            *text = clean(text);
+        }
+    }
 }
 
 /// The same for one agent. Its label is clean before it is kept.
@@ -274,21 +290,6 @@ pub(super) fn redacted_agent(mut agent: AgentInfo, clean: impl Fn(&str) -> Strin
     agent.reason = agent.reason.as_deref().map(&clean);
     agent.activity = agent.activity.as_deref().map(&clean);
     agent
-}
-
-fn described(command: &SlashCommandEntry) -> CommandDoc {
-    CommandDoc::new(command.name(), command.summary())
-        .with_usage(command.usage())
-        .with_kind(command.kind().map(ToOwned::to_owned))
-        .with_details(command.details())
-        .with_aliases(
-            command
-                .aliases()
-                .into_iter()
-                .map(ToOwned::to_owned)
-                .collect(),
-        )
-        .with_subcommands(command.subcommands())
 }
 
 /// The branch the working tree that holds `dir` is on, or `None` outside one and with

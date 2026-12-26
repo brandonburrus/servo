@@ -181,7 +181,7 @@ fn a_key_with_extra_modifiers_is_the_nearest_key_it_holds() {
         "a character keeps its Ctrl and loses what is extra"
     );
     assert_eq!(focus(KeyCode::Char('c'), alt), None, "Alt+C is not Ctrl+C");
-    assert_eq!(focus(KeyCode::Char('g'), ctrl), None, "Ctrl+G is not G");
+    assert_eq!(focus(KeyCode::Char('q'), ctrl), None, "Ctrl+Q is not Q");
 }
 
 #[test]
@@ -547,6 +547,25 @@ fn only_a_key_that_reads_back_as_itself_can_be_bound() {
         )
         .bindable()
     );
+}
+
+#[test]
+fn a_letter_held_with_ctrl_is_another_key_in_the_list_of_sessions() {
+    assert!(Context::Sessions.binds_characters());
+    let keys = Keymap::standard();
+    let none = KeyModifiers::NONE;
+    let ctrl = KeyModifiers::CONTROL;
+    for (letter, held, action) in [
+        ('k', none, Some(KeyAction::SessionsPrevious)),
+        ('k', ctrl, Some(KeyAction::SessionsMore)),
+        ('j', ctrl, None),
+        ('/', none, Some(KeyAction::SessionsSearch)),
+        ('/', KeyModifiers::SHIFT, Some(KeyAction::SessionsSearch)),
+        ('x', none, None),
+    ] {
+        let key = press(KeyCode::Char(letter), held);
+        assert_eq!(keys.sessions(&key), action, "{letter} {held:?}");
+    }
 }
 
 #[test]

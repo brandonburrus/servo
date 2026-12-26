@@ -6,7 +6,8 @@
 //! everything here can be tested without either.
 
 use crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::display_safe;
@@ -37,12 +38,14 @@ use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
-use crate::mention;
+use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
-use crate::view::WEDGE;
+use crate::view::{Docked, WEDGE};
 use servo_agent_sdk::palette::{Palette, Role};
+use tokio::sync::oneshot;
 
+use attaching::Reads;
 pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
@@ -112,15 +115,19 @@ pub(crate) struct Attachment {
     pub(crate) kind: AttachmentKind,
     /// What the log called it, usually the file name. An image may have none.
     pub(crate) name: Option<String>,
+    /// Where an image is, for a terminal that shows it.
+    pub(crate) kept: Option<PathBuf>,
 }
 
 impl Attachment {
-    /// The attachment a part of a message is, when it is one.
-    fn of(part: &ContentPart) -> Option<Self> {
+    /// The attachment a part of a message is, when it is one. `folder` is that of the
+    /// session it is in.
+    fn of(part: &ContentPart, folder: Option<&Path>) -> Option<Self> {
         match part {
-            ContentPart::Image { name, .. } => Some(Self {
+            ContentPart::Image { name, blob, .. } => Some(Self {
                 kind: AttachmentKind::Image,
                 name: name.clone(),
+                kept: folder.and_then(|folder| crate::pictures::kept(folder, blob)),
             }),
             ContentPart::Document {
                 media_type, name, ..
@@ -130,10 +137,12 @@ impl Attachment {
                     _ => AttachmentKind::Document,
                 },
                 name: Some(name.clone()),
+                kept: None,
             }),
             ContentPart::Audio { name, .. } => Some(Self {
                 kind: AttachmentKind::Audio,
                 name: Some(name.clone()),
+                kept: None,
             }),
             _ => None,
         }
@@ -921,6 +930,10 @@ pub(crate) enum Action {
     ForceStop,
     /// Do what the `/agents` screen asks of an agent.
     Agents(crate::agents::Ask),
+    /// Open the `/sessions` screen.
+    ShowSessions,
+    /// Do what the `/sessions` screen asks of a session.
+    Sessions(crate::sessions::Ask),
     /// Do what was decided about messages that wait.
     Queue(editing::Ask),
     /// Copy an answer that is not in the conversation.
@@ -946,11 +959,13 @@ pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 pub(crate) enum Front {
     Startup,
     Modal,
+    Diff,
     Approval,
     Leaving,
     Permission,
     Question,
     Agents,
+    Sessions,
     ForceStop,
     Aside,
     Prompt,
@@ -1023,6 +1038,9 @@ fn named(line: &str) -> String {
 
 /// Why a line stays in the field that would run a command and has a file on it.
 const NO_FILE: &str = "A command line cannot carry a file";
+
+/// What to do about it.
+const REMOVE_FILE: &str = "remove the file, or send the line as a message";
 
 /// Why lines were not sent when what went wrong is printed right above the notice.
 pub(crate) const ERROR_ABOVE: &str = "of the error above";
@@ -1447,6 +1465,8 @@ pub(crate) struct App {
     pub(crate) front: bool,
     /// The message that waits and is open in the prompt, while one is.
     editing: Option<Editing>,
+    /// What is being read for the prompt.
+    reads: Reads,
     /// Whether the person has sent a line with this on screen. One that was sent while the
     /// session was opening goes to it all the same, and says nothing of what they have read.
     seen: bool,
@@ -1493,6 +1513,9 @@ pub(crate) struct App {
     /// can come up under a line being typed, and an `Enter` meant for that line must
     /// find nothing to take.
     pub(crate) startup_pick: Option<usize>,
+    /// Who waits for the answer to that question, when it came up over a session. At a
+    /// start the loop there waits for it.
+    startup_reply: Option<oneshot::Sender<bool>>,
     /// Since when a key can mark or take a startup choice.
     pub(crate) startup_standing: Standing,
     /// Whether the surface is done.
@@ -1510,6 +1533,12 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/diff` screen, while it is over the surface.
+    pub(crate) diff: Option<crate::diff::Screen>,
+    /// Whether `/diff` fills changed lines with a color.
+    pub(crate) diff_tint: bool,
+    /// The `/sessions` screen, while it is over the surface.
+    pub(crate) sessions: Option<crate::sessions::Screen>,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1525,6 +1554,9 @@ pub(crate) struct App {
     force_stop_standing: Standing,
     /// Where the box that took the field's place started on the last draw.
     answer_top: Option<u16>,
+    /// Whether what the session asks stays behind the message that is being written, as it
+    /// does in the preview of a session.
+    pub(crate) held_back: bool,
 }
 
 /// The transcript's words for what activated the harness.
@@ -1637,6 +1669,7 @@ impl App {
             notice: None,
             unsent: None,
             sending: None,
+            reads: Reads::default(),
             front: false,
             editing: None,
             seen: false,
@@ -1652,6 +1685,7 @@ impl App {
             asking: None,
             startup: None,
             startup_pick: None,
+            startup_reply: None,
             startup_standing: Standing::default(),
             quit: false,
             parting: Parting::default(),
@@ -1659,6 +1693,9 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            diff: None,
+            diff_tint: true,
+            sessions: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             ticks: 0,
@@ -1666,6 +1703,7 @@ impl App {
             force_stop: false,
             force_stop_standing: Standing::default(),
             answer_top: None,
+            held_back: false,
         }
     }
 
@@ -1786,6 +1824,7 @@ impl App {
         self.edit_with(hands);
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
+        self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
         self.closed = from.closed;
         // Whoever is asked whether to leave is asked still.
@@ -1817,6 +1856,35 @@ impl App {
         self.startup_standing = Standing::default();
     }
 
+    /// Put `question` in the prompt slot over the session on screen, and give `reply` what
+    /// is answered. With nobody there to answer, `reply` is dropped.
+    pub(crate) fn asking_here(&mut self, question: StartupQuestion, reply: oneshot::Sender<bool>) {
+        if !self.unattended {
+            self.asking(question);
+            self.startup_reply = Some(reply);
+        }
+    }
+
+    /// Take that question down with no answer.
+    pub(crate) fn drop_question(&mut self) {
+        if self.startup_reply.take().is_some() {
+            self.startup = None;
+            self.startup_pick = None;
+        }
+    }
+
+    /// Answer the question that came up over a session.
+    fn answer_here(&mut self, key: &KeyEvent) {
+        if let Some(answer) = self.startup_key(key)
+            && let Some(reply) = self.startup_reply.take()
+        {
+            self.startup = None;
+            self.startup_pick = None;
+            // Whoever asked may have gone.
+            let _ = reply.send(answer);
+        }
+    }
+
     /// Mark the startup choice below, or the one above, wrapping at either end: with none
     /// marked, the first going down and the last going up.
     fn mark_startup(&mut self, down: bool) {
@@ -1844,7 +1912,7 @@ impl App {
         let answer = match event {
             crossterm::event::Event::Key(key) => self.startup_key(key),
             crossterm::event::Event::Paste(text) => {
-                self.input.paste(text);
+                self.paste_into_prompt(text);
                 None
             }
             _ => None,
@@ -1979,6 +2047,12 @@ impl App {
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }
+        if let Some(screen) = &mut self.diff {
+            changed |= screen.spin(crate::agents::now_ms());
+        }
+        if let Some(screen) = &mut self.sessions {
+            changed |= screen.spin(crate::agents::now_ms());
+        }
         if !self.status.busy() {
             // A plugin's live status, or the surface's own wait, spins on an idle
             // surface too, and so does the wait for permission a job asks for.
@@ -2011,7 +2085,12 @@ impl App {
     /// them are built again, and the frozen rows a reader scrolled back to are
     /// dropped with them, since they are lines in the old styles too.
     pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
-        self.palette = Palette::for_terminal(theme);
+        self.set_palette(Palette::for_terminal(theme));
+    }
+
+    /// Draw with `palette` from now on, as [`App::set_theme`] does with a theme.
+    pub(crate) fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
         self.mark(0);
         self.refresh_frozen();
     }
@@ -2039,6 +2118,9 @@ impl App {
         if let Some(screen) = &mut self.agents {
             screen.settle();
         }
+        if let Some(screen) = &mut self.sessions {
+            screen.settle();
+        }
         // A box that this frame did not show stands anew once one does.
         let front = self.front();
         let shown = front != Front::ForceStop || settled.force_stop_shown;
@@ -2056,13 +2138,17 @@ impl App {
     /// What has the keyboard, which is what the view draws in front.
     pub(crate) fn front(&self) -> Front {
         match () {
+            () if self.held_back => Front::Prompt,
             () if self.startup.is_some() => Front::Startup,
             () if self.modal.is_some() => Front::Modal,
+            // It holds every key, so nothing typed at it answers a question that comes up.
+            () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
             () if self.question.is_some() => Front::Question,
             () if self.agents.is_some() => Front::Agents,
+            () if self.sessions.is_some() => Front::Sessions,
             () if self.force_stop => Front::ForceStop,
             () if self.aside.is_some() => Front::Aside,
             () => Front::Prompt,
@@ -2115,7 +2201,11 @@ impl App {
     /// Whether an owner question took the keyboard from the prompt, so that what was typed
     /// before it was there is the line's.
     fn covers_the_prompt(&self) -> bool {
-        self.agents.is_none() && !self.force_stop && self.aside.is_none()
+        self.agents.is_none()
+            && self.sessions.is_none()
+            && self.diff.is_none()
+            && !self.force_stop
+            && self.aside.is_none()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -2123,7 +2213,30 @@ impl App {
     pub(crate) fn caught_up(&mut self) {
         if let Some(standing) = self.standing() {
             standing.caught_up();
+        } else if self.front() == Front::Sessions
+            && let Some(screen) = &mut self.sessions
+        {
+            screen.caught_up();
         }
+    }
+
+    /// Whether the session asks something, its agents included.
+    pub(crate) fn asks(&self) -> bool {
+        self.approval.is_some()
+            || !self.permissions.is_empty()
+            || !self.agent_asks.is_empty()
+            || self.question.is_some()
+    }
+
+    /// As if what is in front had been read.
+    #[cfg(test)]
+    pub(crate) fn stands(&mut self) {
+        self.standing().expect("something waits to be read").stand();
+    }
+
+    /// Whether what is in front has stood long enough to be answered.
+    pub(crate) fn takes_an_answer(&mut self) -> bool {
+        self.standing().is_some_and(|standing| standing.settled())
     }
 
     /// Follow the newest row again, dropping the frozen transcript and the count
@@ -2174,6 +2287,10 @@ impl App {
     /// on. Says whether anything moved, so a notch that changed nothing draws no
     /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if event.kind == MouseEventKind::Down(MouseButton::Left) && self.modal_seen() == Some(true)
+        {
+            return self.modal_click(event);
+        }
         let Some(down) = notch(event) else {
             return false;
         };
@@ -2183,13 +2300,22 @@ impl App {
         if let Some(moved) = self.modal_wheel(event) {
             return moved;
         }
-        // A question goes over the `/agents` screen and gives the place back.
-        let asked = self.modal.is_some()
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            return screen.wheel(event);
+        }
+        // A question goes over a screen and gives the place back.
+        let asked = self.startup.is_some()
+            || self.modal.is_some()
             || self.approval.is_some()
             || self.leaving.is_some()
             || !self.permissions.is_empty()
             || self.question.is_some();
         if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
+            return screen.wheel(event);
+        }
+        if let Some(screen) = self.sessions.as_mut().filter(|_| !asked) {
             return screen.wheel(event);
         }
         if self.modal.is_none()
@@ -2331,11 +2457,20 @@ impl App {
     /// answer alone is modal in the same way as approval, and a paste is no more a key it
     /// answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
+        if self.startup.is_some() {
+            return self.input.paste(text);
+        }
         match self.modal_seen() {
             Some(true) => return self.modal_paste(text),
             Some(false) if self.modal_follows() => return,
             Some(false) => return self.beneath_modal(|app| app.paste(text)),
             None => {}
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            screen.paste(text);
+            return;
         }
         if self.approval.is_some() || self.leaving.is_some() {
             return;
@@ -2345,7 +2480,7 @@ impl App {
         } else if let Some(question) = &mut self.question {
             if !question.standing.seen() {
                 if self.covers_the_prompt() {
-                    self.input.paste(text);
+                    self.paste_into_prompt(text);
                 }
             } else if question.is_choice() {
                 if question.context_focused {
@@ -2357,9 +2492,11 @@ impl App {
             }
         } else if let Some(screen) = &mut self.agents {
             screen.paste(text);
+        } else if let Some(screen) = &mut self.sessions {
+            screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
             self.stop_dictation();
-            self.input.paste(text);
+            self.paste_into_prompt(text);
         }
     }
 
@@ -2385,7 +2522,7 @@ impl App {
         let files = std::mem::take(&mut self.input.files);
         self.input.clear();
         // A command takes none, so they stay for the words that are sent after it.
-        match line.is_command() {
+        match self.takes_no_files(&line) {
             true => self.input.files = files,
             false => line.draft.files = files,
         }
@@ -2416,12 +2553,17 @@ impl App {
         Action::None
     }
 
-    /// Say that `line` is a command that a file is on, which only a message carries. It stays
-    /// in the field.
+    /// Whether `line` is a command, or loads a skill as one does. Only a message carries files.
+    fn takes_no_files(&self, line: &Line) -> bool {
+        let names = || mention::names(&line.draft, &self.candidates);
+        line.is_command() || !skill_names(&line.draft.words(), &names()).is_empty()
+    }
+
+    /// Say that `line` has a file on it that it cannot carry. It stays in the field.
     fn keeps_its_files(&mut self, line: &Line) -> bool {
-        let keeps = line.is_command() && !line.draft.placed.is_empty();
+        let keeps = !line.draft.placed.is_empty() && self.takes_no_files(line);
         if keeps {
-            self.warning(NO_FILE, "remove the file, or send the line as a message");
+            self.warning(NO_FILE, REMOVE_FILE);
         }
         keeps
     }
@@ -2487,6 +2629,14 @@ impl App {
         // and what the docks show.
         self.expand = mention::names(&draft, &self.candidates);
         let names_skills = !skill_names(&draft.words(), &self.expand).is_empty();
+        // Sent before it was known which words are skills.
+        if names_skills && !draft.attached().is_empty() {
+            self.warning(NO_FILE, REMOVE_FILE);
+            self.sending = None;
+            self.expand.clear();
+            self.input.restore_ahead(draft);
+            return Action::None;
+        }
         let line = draft.text;
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
@@ -2512,20 +2662,24 @@ impl App {
             .insert(&line.replace("\r\n", "\n").replace('\r', "\n"));
         let draft = self.input.take_draft();
         self.waiting.push(Line {
-            draft,
+            draft: draft.not_typed_here(),
             alternate: false,
         });
     }
 
     /// What goes to the session for `line`, the line the surface just handed to
     /// the frontend: the line, where it names files and skills, and the files it came with.
+    /// With it are the files among those names, which may be ones to attach.
     ///
     /// Every way of sending a line goes through here, or what it names is lost.
-    pub(crate) fn wire(&mut self, line: &str) -> servo_agent_sdk::Input {
+    pub(crate) fn wire(&mut self, line: &str) -> (servo_agent_sdk::Input, Vec<Mention>) {
         let draft = self.typed(line).draft;
-        servo_agent_sdk::Input::new(draft.words())
-            .with_expand(std::mem::take(&mut self.expand))
-            .with_attachments(draft.attachments())
+        let expand = std::mem::take(&mut self.expand);
+        let mentions = mention::mentions(&draft, &expand);
+        let input = servo_agent_sdk::Input::new(draft.words())
+            .with_expand(expand)
+            .with_attachments(draft.attachments());
+        (input, mentions)
     }
 
     /// The line read last goes to the session as `input`. The ticket is for its answer.
@@ -2562,6 +2716,14 @@ impl App {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
+    }
+
+    /// The line that is sent once the session is where it belongs, for the dock.
+    pub(crate) fn line_placed(&self) -> Option<Docked<'_>> {
+        let placing = self.placing.as_deref()?;
+        let read = self.sending.as_ref().map(|line| &line.draft);
+        let typed = read.filter(|draft| draft.words() == placing);
+        Some(typed.map_or_else(|| Docked::from(placing), Docked::from))
     }
 
     /// The line read last, if it is `line` or those are the words of it, as it was typed.
@@ -2829,6 +2991,8 @@ impl App {
             || !self.permissions.is_empty()
             || self.question.is_some()
             || self.agents.is_some()
+            || self.diff.is_some()
+            || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
         let listed = self.list().is_some_and(|menu| !menu.rows.is_empty());
@@ -3086,6 +3250,10 @@ impl App {
             self.dictation_key_up(&key);
             return Action::None;
         }
+        if self.startup.is_some() {
+            self.answer_here(&key);
+            return Action::None;
+        }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
         match self.modal_seen() {
@@ -3097,6 +3265,14 @@ impl App {
             // It was typed at what was there before.
             Some(false) => return self.beneath_modal(|app| app.handle(key)),
             None => {}
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            if screen.key(&keymap, &key) == crate::diff::Outcome::Close {
+                self.diff = None;
+            }
+            return Action::None;
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
@@ -3152,6 +3328,16 @@ impl App {
                 crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
             };
         }
+        if let Some(screen) = &mut self.sessions {
+            return match screen.key(&keymap, &key) {
+                crate::sessions::Outcome::Stay => Action::None,
+                crate::sessions::Outcome::Close => {
+                    self.sessions = None;
+                    Action::None
+                }
+                crate::sessions::Outcome::Ask(ask) => Action::Sessions(ask),
+            };
+        }
         if self.force_stop {
             let action = keymap.force_stop(&key);
             return match action {
@@ -3180,7 +3366,7 @@ impl App {
                 AsideOutcome::Insert(text) => {
                     self.put_aside_away();
                     self.input.accept_dictation();
-                    self.input.append(&crate::clipboard::plain(&text).0);
+                    self.input.append_answer(&crate::clipboard::plain(&text).0);
                     self.aside_note =
                         Some("The answer is in your prompt. Nothing was sent".to_owned());
                 }
@@ -3515,6 +3701,7 @@ impl App {
         }
         let (picked, first) = match self.walk {
             Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                menu.marked = true;
                 (picked, first)
             }
             _ => (0, 0),
@@ -3542,7 +3729,10 @@ impl App {
             picked: menu.picked,
             first: menu.first,
         };
-        window.step(menu.rows.len(), menu.height(), down);
+        // With no row marked yet, the first one down is the first there is.
+        if menu.marked || !down {
+            window.step(menu.rows.len(), menu.height(), down);
+        }
         self.walk = Some((
             self.input.edits(),
             menu.range.start,
@@ -3606,13 +3796,10 @@ impl App {
                 _ => {}
             }
         }
-        // The answer to an ask is written in the same field, and is no message.
-        let editing = self.editing.is_some() && self.modal.is_none();
         match keymap.focus(key) {
-            Some(KeyAction::Submit) if editing => self.submit_edit(false),
-            Some(KeyAction::SubmitAlternate) if editing => self.submit_edit(true),
-            Some(KeyAction::Interrupt | KeyAction::Cancel) if editing => self.leave_edit(),
-            Some(action) => self.perform(action),
+            // What the line is to carry is not known yet, so the key waits.
+            Some(action) if self.waits_for_a_file(action) => Action::None,
+            Some(action) => self.press(action),
             None => {
                 self.type_key(key);
                 Action::None
@@ -3620,15 +3807,24 @@ impl App {
         }
     }
 
+    /// Do what a key of the prompt is bound to, for the message that is open in it when one
+    /// is.
+    fn press(&mut self, action: KeyAction) -> Action {
+        // The answer to an ask is written in the same field, and is no message.
+        let editing = self.editing.is_some() && self.modal.is_none();
+        match action {
+            KeyAction::Submit if editing => self.submit_edit(false),
+            KeyAction::SubmitAlternate if editing => self.submit_edit(true),
+            KeyAction::Interrupt | KeyAction::Cancel if editing => self.leave_edit(),
+            action => self.perform(action),
+        }
+    }
+
     /// Type a key no binding claims, unless Ctrl is held: a control character is never
     /// text, and `Ctrl+J` reaching no action is how a mistyped key cannot hand a
     /// half-written line to the model.
     fn type_key(&mut self, key: &KeyEvent) {
-        if let KeyCode::Char(ch) = key.code
-            && !key.modifiers.contains(KeyModifiers::CONTROL)
-        {
-            self.input.insert(&ch.to_string());
-        }
+        self.input.type_key(key);
     }
 
     /// Do what a key of the field or the transcript is bound to.
@@ -3738,8 +3934,10 @@ impl App {
             // The editor is the key `End` is not: the end of a line has `End`, and
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
+            KeyAction::AttachClipboard => self.attach_clipboard(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::Dictate => return Action::Dictate,
+            KeyAction::Sessions => return Action::ShowSessions,
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -3819,7 +4017,28 @@ impl App {
             | KeyAction::AgentsNext
             | KeyAction::AgentsOpen
             | KeyAction::AgentsStop
-            | KeyAction::AgentsClose => {}
+            | KeyAction::AgentsClose
+            | KeyAction::DiffPrevious
+            | KeyAction::DiffNext
+            | KeyAction::DiffOpen
+            | KeyAction::DiffNextView
+            | KeyAction::DiffPreviousView
+            | KeyAction::DiffPreviousFile
+            | KeyAction::DiffNextFile
+            | KeyAction::DiffPreviousChange
+            | KeyAction::DiffNextChange
+            | KeyAction::DiffFind
+            | KeyAction::DiffRefresh
+            | KeyAction::DiffClose
+            | KeyAction::SessionsPrevious
+            | KeyAction::SessionsNext
+            | KeyAction::SessionsOpen
+            | KeyAction::SessionsSearch
+            | KeyAction::SessionsPreview
+            | KeyAction::SessionsScope
+            | KeyAction::SessionsStop
+            | KeyAction::SessionsMore
+            | KeyAction::SessionsClose => {}
         }
         Action::None
     }
@@ -3996,7 +4215,7 @@ fn cwd() -> String {
 
 /// A path as the title row shows it, with the home directory as `~`. A name in it may
 /// come from a repository, so nothing in it can reorder the row or drive the terminal.
-fn shorten(path: &Path) -> String {
+pub(crate) fn shorten(path: &Path) -> String {
     let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
     let shown = match rest {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
@@ -4206,6 +4425,7 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod agent_steps;
+pub(crate) mod attaching;
 mod blocks;
 mod conversation;
 pub(crate) mod editing;

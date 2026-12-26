@@ -494,7 +494,7 @@ impl ListFilter {
 /// A resumed session runs where it was stored, so its surface reads the
 /// presentation settings of that workspace rather than those of the directory the
 /// resume was typed in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Presentation {
@@ -506,10 +506,31 @@ pub struct Presentation {
     pub submit_while_running: SubmitWhileRunning,
     /// How keys edit the line in the prompt field.
     pub editing_mode: EditingMode,
+    /// Whether changed lines are filled with a color where they are shown.
+    #[serde(default = "tinted")]
+    pub diff_tint: bool,
     /// What the person is told while they look elsewhere, and how. A host from before it
     /// had this says nothing of it.
     #[serde(default)]
     pub notifications: Notifications,
+}
+
+/// What a peer that does not know the setting draws.
+fn tinted() -> bool {
+    true
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            commands: CommandLevel::default(),
+            transcript: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            notifications: Notifications::default(),
+        }
+    }
 }
 
 impl Presentation {
@@ -518,6 +539,7 @@ impl Presentation {
         with_transcript => transcript: TranscriptVerbosity,
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
         with_editing_mode => editing_mode: EditingMode,
+        with_diff_tint => diff_tint: bool,
         with_notifications => notifications: Notifications,
     );
 }
@@ -789,6 +811,20 @@ pub trait SessionControl: Send + Sync + 'static {
     /// whatever the decision changes.
     async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
         Ok(StartupAnswer::proceed())
+    }
+    /// What has to be asked before a session that works in `dir` is opened, which can be
+    /// another project than the one the frontend was started in.
+    ///
+    /// Ask it before every session that the person chose from a list, however often that is.
+    /// A question is answered with [`SessionControl::answer_startup`], and only the last one
+    /// that was asked can be. When the answer says not to go on, open nothing and stay where
+    /// you are: it is about that session and not about the frontend. The answer brings no
+    /// commands or presentation, because those come with the session.
+    ///
+    /// The default has nothing to ask.
+    async fn startup_in(&self, dir: &Path) -> Result<StartupStep> {
+        let _ = dir;
+        Ok(StartupStep::Ready(StartupAnswer::proceed()))
     }
     /// Where a session this manager created belongs, asked before its first
     /// prompt is sent.

@@ -232,10 +232,10 @@ fn a_message_that_a_command_sent_is_shown_as_the_line_that_ran_it() {
 fn a_message_is_shown_with_nothing_in_it_that_a_terminal_acts_on() {
     let there = listing(vec![waits("queue_1", "t2", "clear \u{1b}[2J this")]);
     let queued = there.queued();
-    assert!(!queued[0].contains('\u{1b}'), "{queued:?}");
+    assert!(!queued[0].text().contains('\u{1b}'), "{queued:?}");
     let files = vec!["a.png".to_owned(), "b.png".to_owned()];
     let there = listing(vec![waits("queue_1", "t2", " ").with_attachments(files)]);
-    assert_eq!(there.queued(), ["a.png, b.png"]);
+    assert_eq!(there.queued(), ["[File: a.png] [File: b.png]"]);
 }
 
 #[test]
@@ -324,8 +324,11 @@ fn what_was_not_sent_is_listed_by_itself_and_is_not_owed_a_turn() {
         ),
     ]);
     let unsent = here.unsent(None);
-    assert_eq!((unsent[0], unsent[2]), ("left over", "/fix 12"));
-    assert!(!unsent[1].contains('\u{1b}'));
+    assert_eq!(
+        (unsent[0].text(), unsent[2].text()),
+        ("left over", "/fix 12")
+    );
+    assert!(!unsent[1].text().contains('\u{1b}'));
     assert!(here.queued().is_empty());
     assert!(!here.owes());
 
@@ -336,6 +339,10 @@ fn what_was_not_sent_is_listed_by_itself_and_is_not_owed_a_turn() {
     assert_eq!(here.unsent(None), ["later"]);
     here.withdrawn(&QueueId::new("queue_3"), Withdrawal::Dropped);
     assert!(here.unsent(None).is_empty());
+}
+
+fn texts<'a>(lines: &[&'a super::Labelled]) -> Vec<&'a str> {
+    lines.iter().map(|line| line.text()).collect()
 }
 
 /// It is queued from the frame of the `Enter`, and is what it was when the session does not
@@ -350,12 +357,12 @@ fn an_unsent_message_that_is_sent_is_shown_once() {
     };
     let ticket = send(&mut here);
     assert_eq!(
-        (here.unsent(None), here.queued()),
+        (texts(&here.unsent(None)), texts(&here.queued())),
         (vec![], vec!["left over"])
     );
     here.taken_back(ticket);
     assert_eq!(
-        (here.unsent(None), here.queued()),
+        (texts(&here.unsent(None)), texts(&here.queued())),
         (vec!["left over"], vec![])
     );
 
@@ -363,13 +370,13 @@ fn an_unsent_message_that_is_sent_is_shown_once() {
     let ticket = send(&mut here);
     here.answered(ticket, &Delivery::Queued(turn("t2")), false);
     assert_eq!(
-        (here.unsent(None), here.queued()),
+        (texts(&here.unsent(None)), texts(&here.queued())),
         (vec![], vec!["left over"])
     );
     here.listed(vec![waits("queue_1", "t2", "left over")]);
     here.left_unsent(Vec::new());
     assert_eq!(
-        (here.unsent(None), here.queued()),
+        (texts(&here.unsent(None)), texts(&here.queued())),
         (vec![], vec!["left over"])
     );
 }

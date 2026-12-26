@@ -78,6 +78,7 @@ impl Conversation {
         let mut before = Self::new(self.model.clone());
         before.transcript = self.transcript;
         before.replaying = true;
+        before.folder = self.folder.clone();
         before.older = first(&page).filter(|_| page.more);
         let unplaced = std::mem::take(&mut self.unplaced);
         for event in page.events.into_iter().chain(unplaced) {

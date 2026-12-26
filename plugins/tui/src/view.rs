@@ -40,14 +40,17 @@ use crate::app::{
     group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
+use crate::browser::Browser;
+use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
-use crate::queue::End;
+use crate::pictures;
+use crate::queue::{End, Labelled};
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
@@ -137,13 +140,13 @@ pub(crate) struct View<'a> {
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first, and the lines after them that
     /// could not be sent yet.
-    pub(crate) queued: Vec<&'a str>,
+    pub(crate) queued: Vec<Docked<'a>>,
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
-    pub(crate) steering: Vec<&'a str>,
+    pub(crate) steering: Vec<Docked<'a>>,
     /// Lines that were still waiting when the session was last open, and that nothing
     /// sends until the person does.
-    pub(crate) unsent: Vec<&'a str>,
+    pub(crate) unsent: Vec<Docked<'a>>,
     /// How many files go with what is in the prompt.
     pub(crate) files: usize,
     /// The message that waits and is open in the prompt, when one is.
@@ -157,18 +160,28 @@ pub(crate) struct View<'a> {
     /// (`Option+Enter` on a Mac), which every terminal sends as its own key, and the
     /// send control draws no word, because it could not follow the key.
     pub(crate) enhanced_keys: bool,
+    /// The size of a cell, in a terminal that shows pictures.
+    pub(crate) pictures: Option<pictures::Cell>,
     /// Whether Ctrl or Alt is held, which makes `Enter` the alternate submit.
     pub(crate) alternate_held: bool,
     /// The keys the status row and a picker's edge teach.
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/help` screen, when it is over the surface.
+    pub(crate) help: Option<&'a crate::help::Screen>,
     /// The `/model` screen, when it is over the surface.
     pub(crate) models: Option<&'a crate::models::Models>,
     /// A step a command leads the person through, which takes the same band.
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/diff` screen, when it is over the surface.
+    pub(crate) diff: Option<&'a crate::diff::Screen>,
+    /// What waits for an answer behind that screen.
+    pub(crate) behind: Option<String>,
+    /// The `/sessions` screen, while it is what has the keyboard.
+    pub(crate) sessions: Option<&'a crate::sessions::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -298,7 +311,10 @@ impl View<'_> {
     /// Whether a screen a command opened has the band between the title and the status
     /// row, and the caret with it.
     fn on_a_screen(&self) -> bool {
-        self.keybinds.is_some() || self.models.is_some() || self.form.is_some()
+        self.keybinds.is_some()
+            || self.help.is_some()
+            || self.models.is_some()
+            || self.form.is_some()
     }
 }
 
@@ -358,20 +374,26 @@ impl<'a> From<&'a App> for View<'a> {
                 .queue
                 .queued()
                 .into_iter()
-                .chain(app.placing.as_deref())
-                .chain(app.waiting.texts())
+                .map(Docked::from)
+                .chain(app.line_placed())
+                .chain(app.waiting.drafts().map(Docked::from))
                 .collect(),
-            steering: app.queue.steering(),
-            unsent: app.queue.unsent(app.open_unsent()),
+            steering: docked(app.queue.steering()),
+            unsent: docked(app.queue.unsent(app.open_unsent())),
             files: app.input.files.len(),
             open: app.open_message(),
             opens: app.queue.opens(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
+            pictures: pictures::cell(),
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
             keybinds: match up {
                 Some(Shown::Keybinds { editor, .. }) => Some(editor),
+                _ => None,
+            },
+            help: match up {
+                Some(Shown::Help { screen, .. }) => Some(screen),
                 _ => None,
             },
             models: match up {
@@ -384,6 +406,9 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            diff: app.diff.as_ref().filter(|_| front == Front::Diff),
+            behind: app.diff.as_ref().and_then(|_| app.asks_behind()),
+            sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
@@ -580,6 +605,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none_or(|open| open.typing)
                 && !view.on_a_screen()
                 && view.agents.is_none()
+                && view.diff.is_none()
+                && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -605,6 +632,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     {
         frame.set_cursor_position(caret);
     }
+    if let Some(screen) = view.help
+        && let Some(caret) = crate::help::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
     if let Some(screen) = view.models
         && let Some(caret) = crate::models::draw(frame, band, screen, view.palette)
     {
@@ -617,6 +649,18 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
+    }
+    if let Some(screen) = view.diff {
+        let around = crate::diff::Around {
+            running: view.status.busy(),
+            asks: view.behind.as_deref(),
+        };
+        crate::diff::draw(frame, band, screen, &around, view.palette);
+    }
+    if let Some(screen) = view.sessions
+        && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
+    {
+        frame.set_cursor_position(caret);
     }
     if let Some(open) = view.aside {
         // Down to the field, over the rows between it and the transcript.
@@ -904,6 +948,17 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if let Some((sign, role)) = view.dictation {
         left.push(vec![Span::styled(sign, palette.style(role))]);
     }
+    // What the row says of the session behind the list would be read as said of the one
+    // under the cursor.
+    if let Some(screen) = view.sessions {
+        left.push(vec![Span::styled(
+            screen.folder(),
+            palette.style(Role::Dim),
+        )]);
+        let hints = control_hints(view);
+        let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
+        return draw_row(frame, area, GAP, left, keys);
+    }
     left.push(vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
@@ -948,11 +1003,25 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
+    if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
+        left.push(vec![Span::styled(
+            told.to_owned(),
+            palette.style(Role::Prose),
+        )]);
+    }
     let keys = control_hints(view)
         .iter()
-        .map(|hint| hint_piece(palette, hint))
+        .map(|hint| {
+            let piece = hint_piece(palette, hint);
+            let sheds = view.page.and_then(Pager::browser).is_some()
+                && !hint.keys.iter().any(|key| Browser::keeps(key));
+            match sheds {
+                true => RightPiece::sheds_first(piece),
+                false => RightPiece::durable(piece),
+            }
+        })
         .collect();
-    draw_row(frame, area, GAP, left, keys);
+    draw_row_inner(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
@@ -968,6 +1037,15 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
     piece.push(Span::raw(" "));
     piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
     piece
+}
+
+/// A key's caps as one word, an arrow key as its arrow.
+fn arrow(key: &crate::keymap::Key) -> String {
+    match key.caps().join("+").as_str() {
+        "Left" => "←".to_owned(),
+        "Right" => "→".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 /// One control the status row teaches: the keys that do it, and what it does.
@@ -1003,17 +1081,55 @@ struct Hint {
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let keys = view.keys;
-    // The screen that lists the keys has its own, which are not bindings.
-    if let Some(editor) = view.keybinds {
-        let piece = |keys: &[&str], verb: &'static str| Hint {
-            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+    // These two screens have keys of their own, which are not bindings.
+    let piece = |keys: &[&str], verb: &'static str| Hint {
+        keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+        verb,
+    };
+    if let Some(screen) = view.help {
+        use crate::help::Mode;
+        let opens = |reads| match reads {
+            true => "Open",
+            false => "Write in prompt",
         };
+        let moves = || Some(piece(&["\u{2191}/\u{2193}"], "Move"));
+        let search = || Some(piece(&["/"], "Search"));
+        return match screen.mode() {
+            Mode::Topics { opens } => [
+                moves(),
+                opens.then(|| piece(&["Enter"], "Open")),
+                search(),
+                Some(piece(&["Esc"], "Close")),
+            ],
+            Mode::Items { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                search(),
+                Some(piece(&["Esc"], "All topics")),
+            ],
+            Mode::Search { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                Some(piece(&["Esc"], "Clear")),
+                None,
+            ],
+            Mode::Reading => [
+                Some(piece(&["Enter"], opens(false))),
+                search(),
+                Some(piece(&["Esc"], "Back")),
+                None,
+            ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(editor) = view.keybinds {
         return match editor.mode() {
             crate::keybinds::Mode::Browse => vec![
                 piece(&["Enter"], "Rebind"),
                 piece(&["Ctrl", "R"], "Reset"),
-                piece(&["Esc"], "Close"),
+                piece(&["Esc"], if editor.searching() { "Back" } else { "Close" }),
             ],
             crate::keybinds::Mode::Capture(_) => vec![piece(&["Esc"], "Cancel")],
             crate::keybinds::Mode::Confirm { .. } => {
@@ -1141,6 +1257,45 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(screen) = view.diff {
+        use crate::diff::Mode;
+        let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
+            let (one, other) = (keys.first(one)?, keys.first(other)?);
+            // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
+            Some(Hint {
+                keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
+                verb,
+            })
+        };
+        let typed = |cap: &str, verb: &'static str| {
+            Some(Hint {
+                keys: vec![cap.to_owned()],
+                verb,
+            })
+        };
+        return match screen.mode() {
+            Mode::Finding => vec![typed("Enter", "Keep"), typed("Esc", "Clear")],
+            Mode::List { on, tabs, leave } => vec![
+                on.and_then(|verb| hint(KeyAction::DiffOpen, verb)),
+                hint(KeyAction::DiffNextView, "View").filter(|_| tabs),
+                hint(KeyAction::DiffFind, "Find").filter(|_| on.is_some()),
+                hint(KeyAction::DiffClose, leave),
+            ],
+            Mode::Open { changes } => vec![
+                both(
+                    KeyAction::DiffPreviousChange,
+                    KeyAction::DiffNextChange,
+                    "Change",
+                )
+                .filter(|_| changes),
+                both(KeyAction::DiffPreviousFile, KeyAction::DiffNextFile, "File"),
+                hint(KeyAction::DiffClose, "Back to files"),
+            ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
     if let Some(screen) = view.agents {
         use crate::agents::Mode;
         return match screen.mode() {
@@ -1160,6 +1315,35 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::Submit, "Send"),
                 hint(KeyAction::Cancel, "Back"),
             ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.sessions {
+        use crate::sessions::Mode;
+        return match screen.mode() {
+            Mode::List { any } => vec![
+                hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsMore, "More"),
+            ],
+            Mode::Search { any } => vec![
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Confirm => vec![
+                hint(KeyAction::SessionsOpen, "Stop"),
+                hint(KeyAction::SessionsClose, "Keep"),
+            ],
+            Mode::Preview(foot) => preview_hints(keys, screen, foot),
+            // The box says which keys it answers to.
+            Mode::More => Vec::new(),
+            Mode::Rename => vec![
+                hint(KeyAction::SessionsOpen, "Save"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
         }
         .into_iter()
         .flatten()
@@ -1195,6 +1379,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 },
                 esc,
             ],
+            Mode::Browse => page
+                .browser()
+                .map(Browser::hints)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(key, verb)| Hint {
+                    keys: vec![key.to_owned()],
+                    verb,
+                })
+                .collect(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
@@ -1338,6 +1532,39 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
     hints
+}
+
+/// The keys of a preview. A question is answered as in its session, but for the key that
+/// refuses it there, which goes back here.
+fn preview_hints(
+    keys: &Keymap,
+    screen: &crate::sessions::Screen,
+    foot: crate::sessions::Foot,
+) -> Vec<Option<Hint>> {
+    use crate::sessions::Foot;
+    let hint = |action: KeyAction, verb: &'static str| {
+        keys.first(action).map(|key| Hint {
+            keys: key.caps(),
+            verb,
+        })
+    };
+    let back = hint(KeyAction::SessionsClose, "Back");
+    match foot {
+        Foot::Message { empty, held } => vec![
+            hint(KeyAction::AnswerAgent, "Question").filter(|_| held),
+            hint(KeyAction::Submit, if empty { "Open" } else { "Send" }),
+            back,
+        ],
+        Foot::TooLong => vec![hint(KeyAction::ApprovalChoose, "Open"), back],
+        Foot::Files | Foot::Question => {
+            let own = screen.preview().map(View::from);
+            let own = own.iter().flat_map(control_hints);
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb))
+                .map(Some)
+                .chain([back])
+                .collect()
+        }
+    }
 }
 
 /// The hint for moving a pick up and down, from the keys that do it.
@@ -1628,7 +1855,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     };
     let mut rendered = cache.borrow_mut();
-    let ink = Ink::new(view.palette);
+    let mut ink = Ink::new(view.palette);
+    ink.pictures = view
+        .pictures
+        .and_then(|cell| pictures::Room::new(cell, frame.area().height));
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
     let layout = units(view.blocks, view.transcript);
     let busy = view.status.busy();
@@ -1960,7 +2190,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.on_a_screen() || view.agents.is_some();
+    let screen = view.on_a_screen()
+        || view.agents.is_some()
+        || view.sessions.is_some()
+        || view.diff.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -2119,6 +2352,8 @@ struct Ink {
     /// The page painted under the frame, which a command's own colours also
     /// answer to.
     page: Option<Rgb>,
+    /// What the pictures of a message may take, in a terminal that shows them.
+    pictures: Option<pictures::Room>,
 }
 
 impl Ink {
@@ -2139,6 +2374,7 @@ impl Ink {
                 Paint::Background(Tone::Rgb(r, g, b)) => Some((r, g, b)),
                 _ => None,
             },
+            pictures: None,
         }
     }
 }
@@ -2262,8 +2498,81 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 /// beginning of a thought the reader has already gone past is not worth the wrap.
 const THOUGHT_ROWS: usize = 8;
 
+/// A line that the dock shows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Docked<'a> {
+    text: &'a str,
+    /// Where the labels of its files are, in order.
+    labels: Vec<Range<usize>>,
+}
+
+impl<'a> From<&'a str> for Docked<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            text,
+            labels: Vec::new(),
+        }
+    }
+}
+
+impl<'a> From<&'a Labelled> for Docked<'a> {
+    fn from(shown: &'a Labelled) -> Self {
+        Self {
+            text: shown.text(),
+            labels: shown.labels().to_vec(),
+        }
+    }
+}
+
+impl<'a> From<&'a Draft> for Docked<'a> {
+    fn from(draft: &'a Draft) -> Self {
+        let labels = draft.placed.iter().map(|placed| placed.range.clone());
+        Self {
+            text: &draft.text,
+            labels: labels.collect(),
+        }
+    }
+}
+
+impl Docked<'_> {
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> &str {
+        self.text
+    }
+
+    /// As much of it as fits in `room` cells, its labels in the tone they have in the field.
+    fn spans(&self, room: usize, palette: &Palette) -> Vec<Span<'static>> {
+        let words = clip(self.text, room);
+        // What an ellipsis ends is shorter than the line, and the ellipsis is of no label.
+        let kept = match words == self.text {
+            true => words.len(),
+            false => words.len() - words.chars().next_back().map_or(0, char::len_utf8),
+        };
+        let mut spans = Vec::new();
+        let mut at = 0;
+        for label in &self.labels {
+            let label = label.start.min(kept)..label.end.min(kept);
+            if label.is_empty() {
+                continue;
+            }
+            spans.push(Span::raw(words[at..label.start].to_owned()));
+            at = label.end;
+            spans.push(Span::styled(
+                words[label].to_owned(),
+                palette.style(Role::Paste),
+            ));
+        }
+        spans.push(Span::raw(words[at..].to_owned()));
+        spans
+    }
+}
+
+fn docked(shown: Vec<&Labelled>) -> Vec<Docked<'_>> {
+    shown.into_iter().map(Docked::from).collect()
+}
+
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows<S: AsRef<str>>(steering: &[S], unsent: &[S], queued: &[S]) -> u16 {
+fn dock_rows<S>(steering: &[S], unsent: &[S], queued: &[S]) -> u16 {
     // Each unsent line says what it is, so there is no heading over them.
     let unsent = section_rows(unsent).saturating_sub(1);
     section_rows(steering) + unsent + section_rows(queued)
@@ -2311,10 +2620,10 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 }
 
 /// One section of the dock, or nothing when it has no line to show.
-fn dock_section<S: AsRef<str>>(
+fn dock_section(
     heading: &str,
     role: Role,
-    lines: &[S],
+    lines: &[Docked<'_>],
     width: usize,
     palette: &Palette,
 ) -> Vec<Line<'static>> {
@@ -2332,9 +2641,7 @@ fn dock_section<S: AsRef<str>>(
     for text in lines.iter().take(DOCK_SHOWN) {
         drawn.push(turned(
             Some("◆"),
-            vec![Span::raw(
-                clip(text.as_ref(), width.saturating_sub(2)).to_string(),
-            )],
+            text.spans(width.saturating_sub(2), palette),
             width,
             Ink::new(palette),
             palette.style(role),
@@ -2349,12 +2656,12 @@ const UNSENT: &str = "Not sent · ";
 
 /// The lines that were left unsent. They are not next in anything, so each one says so
 /// itself, where the words of a narrow row are still read.
-fn dock_unsent<S: AsRef<str>>(lines: &[S], width: usize, palette: &Palette) -> Vec<Line<'static>> {
+fn dock_unsent(lines: &[Docked<'_>], width: usize, palette: &Palette) -> Vec<Line<'static>> {
     let warn = palette.style(Role::Warn);
     let drawn = lines.iter().take(DOCK_SHOWN).map(|text| {
         let room = width.saturating_sub(2 + cells(UNSENT));
-        let words = clip(text.as_ref(), room).to_string();
-        let words = vec![Span::styled(UNSENT, warn), Span::raw(words)];
+        let mut words = vec![Span::styled(UNSENT, warn)];
+        words.extend(text.spans(room, palette));
         turned(Some("◆"), words, width, Ink::new(palette), warn)
     });
     drawn
@@ -2438,6 +2745,167 @@ pub(crate) fn draw_agent(
         }
     }
     settled
+}
+
+/// How a preview was drawn.
+pub(crate) struct Previewed {
+    pub(crate) settled: Settled,
+    /// Whether all of what it asks is on screen.
+    pub(crate) fits: bool,
+}
+
+/// Draw the conversation of another session in `app` over `area`, in a box whose foot is the
+/// field that sends to it, or what it asks.
+///
+/// `said` takes the activity row's place when there is something to say. A question that would
+/// have a part out of view is not drawn, and says so instead.
+pub(crate) fn draw_preview(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    top: Line<'static>,
+    said: Option<Line<'static>>,
+) -> Previewed {
+    let mut view = View::from(app);
+    view.shell = false;
+    // Only a file is named here: what else a list offers is for the open session.
+    view.menu.take_if(|menu| menu.source != Source::Files);
+    let (width, height) = (area.width as usize, area.height as usize);
+    let asking = view.startup.is_some();
+    let modal = asking || view.permission.is_some() || view.question.is_some();
+    let mut dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let mut menu = match modal {
+        true => 0,
+        false => view.menu.as_ref().map_or(0, |menu| menu.height() + 1),
+    };
+    // The top edge, the line above the field, and the field's own edges.
+    let frame_rows = 4;
+    let room = |taken: usize| height.saturating_sub(frame_rows + taken);
+    // The question is what has to be read, and then the text that is written.
+    if modal || room(dock + menu) < 3 {
+        dock = 0;
+    }
+    if room(menu) < 3 {
+        menu = 0;
+        view.menu = None;
+    }
+    let most = match modal {
+        true => room(0),
+        false => room(dock + menu + PREVIEW_FLOOR),
+    }
+    .max(1);
+    let fits = if asking {
+        let layout = startup_layout(&view, width, most);
+        let choices = view.startup.map_or(0, |question| question.choices.len());
+        let whole = |geometry: &ApprovalGeometry| geometry.max_scroll == 0;
+        layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
+    } else {
+        let whole = |ask| permission::fits(&view, ask, width, most);
+        view.permission.is_none_or(whole)
+    };
+    let rows = if !fits {
+        2.min(most)
+    } else if asking {
+        startup_rows(&view, width, most)
+    } else if let Some(ask) = view.permission {
+        permission::rows(&view, ask, width, most)
+    } else if modal {
+        question_rows(&view, width, most)
+    } else {
+        prompt_rows(view.prompt, width, send(&view).word.is_some(), most)
+    };
+    let layout = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(dock as u16),
+        Constraint::Length(1),
+        Constraint::Length(menu as u16),
+        Constraint::Length((rows + 2) as u16),
+    ])
+    .split(area);
+    let inside = |area: Rect| Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(top), layout[0]);
+    let mut settled = draw_transcript(frame, inside(layout[1]), &view);
+    settled.answer_top = modal.then_some(layout[5].y);
+    if dock > 0 {
+        draw_dock(frame, inside(layout[2]), &view);
+    }
+    match said {
+        Some(said) => {
+            let mut row = inside(layout[3]);
+            row.x += 1;
+            row.width = row.width.saturating_sub(1);
+            frame.render_widget(Paragraph::new(said), row);
+        }
+        None => draw_activity(frame, inside(layout[3]), &view),
+    }
+    if let Some(open) = &view.menu {
+        crate::menu::draw(frame, layout[4], open, view.palette);
+    }
+    let foot = layout[5];
+    if !fits {
+        draw_too_long(frame, foot, &view);
+    } else if asking {
+        draw_startup(frame, foot, &view, rows);
+    } else if let Some(ask) = view.permission {
+        permission::draw(frame, foot, &view, ask, rows, true);
+    } else if modal {
+        draw_question(frame, foot, &view, rows, true);
+    } else {
+        draw_prompt(frame, foot, &view, rows, true);
+    }
+    // Every part is a box of its own, and here they are the parts of one.
+    let dim = view.palette.style(Role::Dim);
+    let buffer = frame.buffer_mut();
+    let (left, right) = (area.x, area.right().saturating_sub(1));
+    for y in layout[1].y..layout[4].y {
+        for x in [left, right] {
+            buffer[(x, y)].set_symbol("│").set_style(dim);
+        }
+    }
+    for part in [layout[4], foot] {
+        if part.height > 0 {
+            buffer[(left, part.y)].set_symbol("├").set_style(dim);
+            buffer[(right, part.y)].set_symbol("┤").set_style(dim);
+        }
+    }
+    Previewed { settled, fits }
+}
+
+/// The rows of conversation that a preview keeps from the field.
+const PREVIEW_FLOOR: usize = 2;
+
+/// Draw that there is a question which does not fit.
+fn draw_too_long(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let width = area.width as usize;
+    let border = view.palette.style(Role::Dim);
+    let said = [
+        (
+            "It asks to run a command that does not fit here",
+            Role::Prose,
+        ),
+        ("Open the session to read all of it and answer", Role::Dim),
+    ];
+    let mut lines = vec![field_edge('╭', '╮', width, border)];
+    for (text, role) in said.into_iter().take(area.height.saturating_sub(2).into()) {
+        let text = Span::styled(
+            list::fit(text, width.saturating_sub(4)),
+            view.palette.style(role),
+        );
+        lines.push(list::row(
+            width,
+            vec![text],
+            Vec::new(),
+            false,
+            view.palette,
+        ));
+    }
+    lines.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.
@@ -4156,6 +4624,11 @@ fn user_lines(
     // the line carried rather than something its author wrote.
     for attachment in attachments {
         out.push(attached(attachment, width, ink));
+        if let (Some(path), Some(room)) = (&attachment.kept, ink.pictures) {
+            for row in pictures::rows(path, width.saturating_sub(MARK), room) {
+                out.push(Line::from(vec![Span::raw(" ".repeat(MARK)), row]));
+            }
+        }
     }
     // The files the line named with `@` went to the model beside it as text,
     // and the reader gets a row each rather than their text, in the same
@@ -5072,7 +5545,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 /// `cells` as rows of at most `width` cells each, keeping what each character is
 /// drawn in and breaking at a space when one can end a row. Every cell stays in
 /// order, so the rows join back to the input.
-fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
+pub(crate) fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
     wrap_cells_guarded(cells, width, 0)
 }
 
