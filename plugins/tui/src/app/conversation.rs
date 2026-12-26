@@ -951,7 +951,12 @@ impl Conversation {
                 call_id,
                 plugin,
                 reason,
-            } if !self.held_back(&call_id, &plugin) => {
+            } => {
+                self.drop_composing();
+                self.finish_reply();
+                if self.refused_by_reviewer(&call_id, &plugin) {
+                    return true;
+                }
                 // The session already says what was refused and which entry, mode, or
                 // person refused it.
                 self.push_block(if plugin == PERMISSIONS_ID {
@@ -967,9 +972,6 @@ impl Conversation {
                         ),
                     }
                 });
-                let _ = call_id;
-                self.drop_composing();
-                self.finish_reply();
                 true
             }
             // A fault is reported as a warning rather than a failure block: a

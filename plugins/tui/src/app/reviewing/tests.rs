@@ -38,19 +38,19 @@ fn in_auto() -> App {
 }
 
 #[test]
-fn a_flagged_command_is_shown_as_held_back() {
+fn a_flagged_command_adds_nothing_to_the_transcript() {
     let mut app = in_auto();
-    let line = "git push\n  --force";
     app.apply(event(reviewed(
-        line,
+        "git push --force",
         ReviewResult::Flag,
         Some("it rewrites history"),
     )));
     app.apply(event(vetoed()));
-    let [Block::Warning { message, .. }] = &app.blocks[..] else {
-        panic!("one warning and nothing else");
-    };
-    assert_eq!(message, "Held back `git push --force`: it rewrites history");
+    assert!(app.blocks.is_empty(), "a first flag is not shown");
+
+    // The next refusal is not the reviewer's, so it is shown.
+    app.apply(event(vetoed()));
+    assert!(matches!(&app.blocks[..], [Block::Failure { .. }]));
 }
 
 /// The person said no to that one, and the session says so in its own words.

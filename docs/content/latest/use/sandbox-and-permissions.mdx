@@ -225,8 +225,8 @@ project. Asking for the exact action in your message is enough to let it through
 
 Say you asked for a cleanup, and the model runs `git push --force`:
 
-1. The reviewer flags it. Nothing runs, the transcript shows `Held back` with the
-   reason, and the model is told to find a safer way.
+1. The reviewer flags it. Nothing runs, and the model is told why and to find a safer
+   way. The transcript does not show this, but `/permissions` lists it.
 2. If the model runs the same line again, Servo asks you. The question names the
    reviewer and its reason.
 3. If you say no, that line stays refused until your next message. Other `git push`

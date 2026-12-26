@@ -302,8 +302,8 @@ cause, its reason, and the earlier flags.
   owner would have been asked, not at a first flag. A detached session (planned, `F136`) waits,
   unless [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
 
-The transcript shows a flagged command with `Held back` and the reason, so the owner sees it
-even when the model finds another way.
+The terminal's transcript adds nothing for a command refused by a first flag, because the model
+usually finds another way. `/permissions` lists the review and its reason.
 
 ## Failures
 

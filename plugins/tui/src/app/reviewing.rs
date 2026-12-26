@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{CallId, EventPayload, PERMISSIONS_ID, ReviewResult};
 
-use super::{Conversation, PATH_CELLS, cut};
+use super::Conversation;
 
 /// How long a call waits before the status row says what for.
 const WAITS: Duration = Duration::from_secs(1);
@@ -20,8 +20,8 @@ pub(crate) struct Reviews {
     waiting: Option<Instant>,
     /// How many failed since the last one that did not.
     failures: u32,
-    /// The flagged line a call was not run for: its call, the line, and why.
-    held: Option<(CallId, String, String)>,
+    /// The call whose line was flagged last, until the owner is asked about it.
+    flagged: Option<CallId>,
 }
 
 impl Reviews {
@@ -39,31 +39,23 @@ impl Reviews {
             | EventPayload::ModelRequest { .. }
             | EventPayload::TurnFinished { .. } => self.waiting = None,
             EventPayload::PermissionReviewed {
-                call_id,
-                line,
-                result,
-                reason,
-                ..
+                call_id, result, ..
             } => {
                 self.waiting = None;
                 self.failures = match result {
                     ReviewResult::Failed => self.failures.saturating_add(1),
                     _ => 0,
                 };
-                self.held = match (result, call_id) {
-                    (ReviewResult::Flag, Some(call_id)) => Some((
-                        call_id.clone(),
-                        line.clone(),
-                        reason.clone().unwrap_or_default(),
-                    )),
+                self.flagged = match result {
+                    ReviewResult::Flag => call_id.clone(),
                     _ => None,
                 };
             }
             _ => {}
         }
-        // The owner answers for that line, so it is not the reviewer that holds it.
+        // The owner answers for that line, so it is not the reviewer that refuses it.
         if matches!(payload, EventPayload::PermissionRequested { .. }) {
-            self.held = None;
+            self.flagged = None;
         }
     }
 
@@ -80,22 +72,11 @@ impl Reviews {
 }
 
 impl Conversation {
-    /// Show a call that was refused because its line was flagged. `false` when that is
-    /// not why it was refused.
-    pub(super) fn held_back(&mut self, call_id: &CallId, plugin: &str) -> bool {
-        let held = self.reviews.held.take();
-        let Some((_, line, reason)) =
-            held.filter(|(held, ..)| held == call_id && plugin == PERMISSIONS_ID)
-        else {
-            return false;
-        };
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.warning(
-            format!("Held back `{}`: {reason}", cut(line, PATH_CELLS)),
-            "the agent was told why and can try another way; /permissions shows the latest \
-             reviews",
-        );
-        true
+    /// Whether a call was refused because its line was flagged. The transcript leaves
+    /// that out: the model is told and looks for another way, and `/permissions` lists it.
+    pub(super) fn refused_by_reviewer(&mut self, call_id: &CallId, plugin: &str) -> bool {
+        let flagged = self.reviews.flagged.take();
+        plugin == PERMISSIONS_ID && flagged.as_ref() == Some(call_id)
     }
 }
 

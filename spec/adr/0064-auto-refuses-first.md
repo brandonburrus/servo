@@ -80,7 +80,7 @@ answers a sandbox question.
 
 - **Easier**: unattended work continues past a risky command, and any model can review.
 - **Harder**: a second kind of model to configure, list, and price.
-- **A wrong flag costs the model a detour** that the owner may only see in the transcript.
+- **A wrong flag costs the model a detour** that the owner sees only in `/permissions`.
 - **The cutoffs ship as estimates**, marked as such, until the evals exist.
 - One published crate joins the set, for the reviewer. `systemone` is built into core
   ([ADR-0089](0089-provider-apis-are-built-into-core.md)).

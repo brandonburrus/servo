@@ -87,11 +87,11 @@ impl World {
     }
 }
 
-/// A flagged command is shown as held back, and asked about when it comes again. A no
-/// stands for that line until the owner writes, and is shown to the next review; a yes
-/// for once is not.
+/// A flagged command is refused without a word in the transcript, and asked about when it
+/// comes again. A no stands for that line until the owner writes, and is shown to the next
+/// review; a yes for once is not.
 #[test]
-fn a_flagged_command_is_held_back_then_asked_about_and_the_answer_stands() {
+fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
     let world = World::new(
         &json!({}),
         vec![
@@ -110,10 +110,12 @@ fn a_flagged_command_is_held_back_then_asked_about_and_the_answer_stands() {
     );
     let mut surface = world.open();
     surface.type_at("one\r");
-    surface.wait_for("Held back");
-    surface.wait_for("publishes or deploys something");
     surface.wait_for(ASKED);
     surface.wait_for("Command: touch released");
+    surface.wait_for("publishes or deploys something");
+    let screen = surface.screen.text();
+    assert!(!screen.contains("Warning:"), "{screen}");
+    assert!(!screen.contains("Not run."), "{screen}");
     surface.type_at(ESC);
     surface.wait_for("first done");
     surface.wait_until_idle();
