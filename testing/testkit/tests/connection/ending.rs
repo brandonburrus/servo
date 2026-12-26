@@ -292,3 +292,55 @@ async fn a_warning_from_before_the_end_is_not_what_was_wrong_with_it() {
         assert_eq!(left.is_ok(), ended_well, "{left:?}");
     }
 }
+
+/// A client that is gone: nothing can be written to it, which `tried` is told.
+struct Gone {
+    tried: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl tokio::io::AsyncWrite for Gone {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.tried.take().map(|tried| tried.send(()));
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.poll_write(cx, &[]).map_ok(drop)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// A host that hung finds out that its client is gone and what that client last asked for
+/// at the same time.
+#[tokio::test]
+async fn what_a_client_asked_for_before_it_went_still_holds() {
+    let host = Host::start();
+    let (tried, failed) = tokio::sync::oneshot::channel();
+    let (mut near, far) = tokio::io::duplex(1024);
+    let gone = tokio::io::join(far, Gone { tried: Some(tried) });
+    let server = host.server.clone();
+    let left = tokio::spawn(async move { server.attach(gone).await });
+    soon("it writes to the client", failed).await.expect("told");
+    near.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"stop\",\"params\":{}}\n")
+        .await
+        .expect("it is read");
+    drop(near);
+    assert_eq!(
+        soon("it is let go", left).await.expect("it ran"),
+        Left::Lost
+    );
+    eventually("the session ends", || host.session.activity().ended).await;
+}
