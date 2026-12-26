@@ -65,6 +65,8 @@ fn ran(line: &str) -> Vec<Vec<String>> {
         .env("PATH", bench().folder.path().join("bin"))
         .env("RECORD", &record)
         .env("HOME", "/home/me")
+        // A function that is made here can call itself, and would do so for good.
+        .env("FUNCNEST", "32")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -368,6 +370,13 @@ proptest! {
     fn everything_bash_runs_of_a_line_was_found_in_it(line in list()) {
         hold(&line);
     }
+}
+
+#[test]
+fn a_function_that_calls_itself_ends_and_is_read_like_any_other() {
+    hold(
+        "fn() { aa x1 $(\\aa esac\n) || fn() { 'f'f x '*' </dev/null\n}; fn\n} >out; ff\nfn & bb %",
+    );
 }
 
 proptest! {
