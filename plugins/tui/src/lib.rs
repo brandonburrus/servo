@@ -27,6 +27,7 @@ mod files;
 mod form;
 mod frontend;
 mod held;
+mod help;
 mod highlight;
 mod history;
 mod input;

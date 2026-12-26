@@ -25,7 +25,13 @@ fn the_manifest_names_the_plugin_and_asks_for_a_longer_hook_timeout() {
 #[test]
 fn only_the_owner_says_how_much_history_is_kept() {
     let manifest = plugin().manifest();
-    assert_eq!(*manifest.narrow, [NarrowRule::user_only("max_history")]);
+    assert_eq!(
+        *manifest.narrow,
+        [
+            NarrowRule::user_only("max_history"),
+            NarrowRule::user_only("max_file_size")
+        ]
+    );
 }
 
 #[test]

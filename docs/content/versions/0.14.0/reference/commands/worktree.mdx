@@ -1,0 +1,76 @@
+---
+title: servo worktree
+description: "List this repository's worktrees and remove one Servo created, without starting a session."
+order: 44
+---
+
+`servo worktree` shows the [worktrees](/docs/use/worktrees/) of the repository you
+are in, and removes one that Servo created. Use it to clean up without opening a
+session.
+
+## Synopsis
+
+```text
+servo worktree [ls] [--json]
+servo worktree rm <name|path> [--yes]
+```
+
+Without a subcommand it lists. `list` is an alias of `ls`, and `remove` and
+`delete` are aliases of `rm`. Outside a Git repository both exit `2`, as they do
+when the `worktree` plugin is off.
+
+## `servo worktree ls [--json]`
+
+The same rows as [`/worktree ls`](/reference/slash-commands/worktree/):
+
+```text
+PATH                                  BRANCH       SERVO  SESSION  DIRTY  UNMERGED
+~/code/shop (main)                    main         no     -        0      -
+~/.servo/worktrees/shop/agents/login  agents/login yes    -        2      1
+```
+
+| Column | Meaning |
+|---|---|
+| `SERVO` | Whether Servo created it, so `rm` may remove it. |
+| `SESSION` | The session open in it, with its process id. |
+| `DIRTY` | Changes that are not committed. A `+` means at least that many. |
+| `UNMERGED` | Commits on its branch that the main checkout does not have. |
+
+`--json` prints one array with `path`, `branch`, `main`, `created_by_servo`,
+`session`, `pid`, `dirty`, `dirty_is_lower_bound`, and `unmerged`. A value there
+is none of is `null`.
+
+## `servo worktree rm <name|path> [--yes]`
+
+Takes the end of a worktree's path, such as `login` or `agents/login`, or a path
+to it. It shows what removing it would lose, then asks:
+
+```text
+Remove worktree agents/login? [y/N]
+```
+
+Only `y` or `yes` removes it. Anything else keeps it, with exit code `0`. The
+branch is deleted only when Git has merged it, and an unmerged one is kept.
+
+`--yes` removes without asking, but only when nothing uncommitted and no commits
+would be lost. Otherwise it exits `2` and says what would go. Without a terminal
+and without `--yes` it exits `2` too.
+
+Some worktrees are never removed. Each of these exits `1`:
+
+- the repository's main checkout;
+- a worktree Servo did not create;
+- a locked worktree;
+- one that a session is open in, which can be a session that runs without a terminal. End it with
+  [`servo session stop`](/reference/commands/session/#servo-session-stop-id);
+- one whose files changed after you answered.
+
+While a `worktree_remove` [hook](/reference/built-in-plugins/hooks/) is
+configured, `rm` exits `1`, because only a session runs hooks. Use
+`/worktree rm` in a session instead. Run `rm` from outside the worktree you are
+removing; from inside it, it exits `2`.
+
+## Agent access
+
+A command the model runs through its `bash` tool may use `servo worktree ls`.
+`rm` is refused there and left out of its help.

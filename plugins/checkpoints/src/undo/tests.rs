@@ -408,7 +408,7 @@ async fn restore_points_that_were_removed_to_free_space_are_said_to_be_gone() {
     // Only a closed session is trimmed, so the next look opens the history again.
     project.reload(crate::settings::Settings {
         max_history: 7,
-        exclude: Vec::new(),
+        ..Default::default()
     });
     let surface = Surface::choosing(Some(0));
     run(&project, &surface, "").await;
