@@ -10,11 +10,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Terminal attachments
 
 **Status**: Approved by the owner on 2026-12-24 and built. Not checked yet: `Ctrl+V` against a real clipboard, on a Mac and on Linux · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S229`) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S229`, `S841`) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 A session stores and sends files (`F14`), and `--attach` on `servo` or `servo run` gives it some at the start.
 These are the three ways to attach one while writing a prompt, and the placeholder in the field that shows
-what the next message carries.
+what the next message carries. In a terminal that can, a sent image is also drawn in the transcript.
 
 The owner approved the key, the path rule, the placeholders, and the SDK and connection additions below.
 A change to one goes back to the owner before it is built.
@@ -131,6 +131,35 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
   [preview](sessions-screen.md#preview) of a session sends the files that its line already has. It attaches no
   new ones: a pasted path stays text, an `@path` is read as text, and `Ctrl+V` says to open the session.
 
+## An image in the transcript
+
+An image a message carried is drawn under its row in a terminal that shows images: kitty and
+Ghostty, by the kitty graphics protocol. Everywhere else the row stands alone and nothing says that
+an image could be shown (`S841`). The field and the queue keep the label.
+
+- **It is text to the rest of the surface.** The protocol's Unicode placeholders put a character in
+  each cell the image takes, with marks for the row and the column and the image's number as the
+  colour. So an image scrolls, is cut off at the edge, and is covered by a list as any row is. Terminals
+  that show images only at a cursor position (WezTerm, iTerm2, and those with Sixel) are not
+  supported, because each scroll and box would have to move or erase the image.
+- **The terminal is told by its name, never asked**, as for
+  [notifications](visibility.md#notifications), because an answer would be read as typed keys. It
+  must also have answered how it reports keys, which both do and a program in between, such as mosh,
+  does not. tmux, screen, and Zellij show none, and neither does `NO_COLOR`, which takes the colour that
+  names the image. Over SSH it works when `TERM` arrives, since the image goes through the
+  connection and never as a path.
+- **At most 60 columns and 16 rows, and half the window's rows**, in its own proportions and never larger than
+  it is. A window with less than 8 columns for it shows the row alone.
+- **The first bytes of the file give its size**, when its message is laid out, so no row moves when
+  the image comes. The whole file is read, turned as its Exif says, and scaled on a thread of its own, one
+  image at a time. Its rows are blank until the terminal has it. Of a GIF the first frame is shown.
+- **A frame sends at most 256 KiB of an image**, so a slow connection does not hold up keys. The
+  terminal holds 32 images; the one seen the longest ago is deleted for the next. All are sent again after a new window
+  size or the editor, which clear the screen, and are deleted when Servo ends.
+- **The image is read from the session's stored blobs**, so a resumed session, an older page, and the
+  preview in `/sessions` show theirs. A blob that is gone, is damaged at its start, or has over 64
+  million pixels leaves the row alone. One that fails later leaves its rows blank.
+
 ## Sending
 
 - **Files go first.** The message holds the placeholder files in the order they stand in the line,
@@ -212,10 +241,15 @@ is read, and a place that is undone or taken over by another session while the c
 | Placeholder | The cursor crosses it; `Backspace` removes it; `Ctrl+E` keeps, moves, and deletes a label; two files of one name and two whose cut names are the same, with either label deleted and with both swapped; history recall; the queue dock; a `/`, a `!`, and a skill line; a conversation with an agent; the cursor moved, `Enter`, and a session switch while the clipboard is read |
 | Sending | Files before text in the log; files alone; steer; queue; the same bytes twice; a model declared without `image`; the refused line returns with its files; resume shows the rows; a client in another process uploads, sends, and reuses the ids after a refusal |
 
+| Image in the transcript | Each kind; an Exif turn; too large, too narrow, and missing; a file that ends early; a chunked image finished after it left the screen; a cleared screen; more than are held; sent and freed in a terminal like kitty, also after a resume; nothing sent in another terminal or in Zellij. A real kitty was tried by hand, Ghostty not yet |
+
 ## Decisions
 
 | Decision | Why |
 |---|---|
+| Unicode placeholders only, so kitty and Ghostty | They follow the text, and the frame needs no second way to draw, scroll, and cover an image |
+| No setting for images | A terminal that shows them does so without a question or a delay. A setting can follow if someone wants the rows back |
+| Images are decoded and scaled here | The terminals take only PNG and raw pixels, and a screenshot of 5 MiB is a few hundred KiB at the size it is shown |
 | A key reads the clipboard, not the paste | A terminal sends nothing for a pasted image, and an empty paste is not sent by all of them |
 | The operating system's tools, no clipboard library | `/copy` already works this way, and a library would not link into the static Linux build |
 | Refused over SSH | The tools would read the wrong machine, and few terminals let a program read an image from them |
@@ -227,6 +261,7 @@ is read, and a place that is undone or taken over by another session while the c
 
 ## Out of scope
 
-- **Images in the terminal.** The field and the transcript name a file and never draw it.
+- **Images in the prompt field and in a reply.** Only what a message carried is drawn.
+- **Images through tmux.** It passes them on only when `allow-passthrough` is on, which it is not by default.
 - **Files on a line that loads a skill, and in a message to an agent.**
 - **A client on another computer** (`F137`). Its denied list has to come from its own machine.

@@ -205,6 +205,14 @@ syntect = { version = "5", default-features = false, features = [
   "default-themes",
   "regex-fancy",
 ] }
+# An attached image is drawn in the terminals that can. The decoders are the four kinds
+# that can be attached, all of them pure Rust.
+image = { version = "0.25.10", default-features = false, features = [
+  "gif",
+  "jpeg",
+  "png",
+  "webp",
+] }
 # `bat`'s extra grammars on top of syntect's defaults, for the languages a reply
 # actually uses that the default bundle lacks — TypeScript, TSX, and TOML. The
 # `fancy` feature keeps the same pure-Rust regex engine as syntect.

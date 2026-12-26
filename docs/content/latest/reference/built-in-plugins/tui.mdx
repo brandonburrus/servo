@@ -19,7 +19,8 @@ can be turned off with `tui.disabled`.
   is clickable in a terminal that supports OSC 8 links, with its address shown
   beside it. A turn that carried files shows one dim row per file
   under its words, naming the kind and the file name (`Image · shot.png`,
-  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
+  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`. Ghostty and
+  kitty also [show the image](#images-in-the-conversation).
 - Paste handling: a large paste is held behind one `[Pasted N lines]`
   placeholder and sent whole, and pasted text is never a command, a shell line,
   or a mention.
@@ -230,6 +231,15 @@ sandbox is on.
 - The input history keeps the text of a message and not its files.
 - A `/` or `!` command, a line that loads a skill, and a message to an agent cannot carry a
   file.
+
+### Images in the conversation
+
+Ghostty and kitty draw a sent image under its file name, up to 60 columns wide and 16 rows
+high, and never more than half the window's rows. A resumed session shows its images too. An
+animated GIF shows its first frame.
+
+Only the file name is shown in any other terminal, inside tmux, screen, or Zellij, when
+`NO_COLOR` is set, and for an image of more than 64 million pixels.
 
 ## Lines that wait
 

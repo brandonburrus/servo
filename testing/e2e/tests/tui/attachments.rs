@@ -978,6 +978,89 @@ fn a_resumed_session_shows_what_was_attached_in_it() {
     leave(surface);
 }
 
+/// A black image of 80 by 40 pixels.
+const SHOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoAQAAAABBG0CsAAAADklEQVR42mNgGAVDEQAAAbgAAdYa3E4AAAAASUVORK5CYII=";
+
+/// Send an image in a terminal that answers as kitty does and has `env`, resume the session
+/// in another one, and give what each was sent.
+fn sent_an_image(env: &[(&str, &str)]) -> (Desk, [String; 2]) {
+    let desk = Desk::new(replies(1));
+    desk.writes("elsewhere/shot.png", &STANDARD.decode(SHOT).expect("a PNG"));
+    let (work, home) = (desk.at("work"), desk.at("home"));
+    let open = |args: &[&str]| {
+        let set = |command: &mut CommandBuilder| {
+            for (name, value) in env {
+                command.env(name, value);
+            }
+        };
+        let mut surface = Surface::launch(
+            "servo",
+            &work,
+            &home,
+            args,
+            &desk.mock,
+            set,
+            Terminal::Kitty,
+        );
+        // One whose cells are 10 by 20 pixels.
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 800,
+            pixel_height: 480,
+        };
+        surface.master.resize(size).expect("the window has a size");
+        surface.wait_until_ready();
+        surface
+    };
+    let closes = |mut surface: Surface| {
+        surface.wait_until_idle();
+        surface.settle(Duration::from_millis(500));
+        surface.type_at("/quit\r");
+        assert_eq!(surface.wait_for_exit(), 0);
+        surface.settle(Duration::from_millis(200));
+        surface.raw.clone()
+    };
+
+    let mut surface = open(&[]);
+    paste(&mut surface, &desk.path("elsewhere/shot.png"));
+    surface.wait_for("[Image: shot.png]");
+    surface.type_at("what is this?");
+    send(&mut surface, &said(0));
+    let first = closes(surface);
+    let id = only_session(&home);
+    let mut surface = open(&["session", "resume", &id]);
+    surface.wait_for("Image \u{b7} shot.png");
+    let second = closes(surface);
+    (desk, [first, second])
+}
+
+#[test]
+fn an_image_is_drawn_in_a_terminal_that_shows_them() {
+    let (_desk, sent) = sent_an_image(&[("TERM", "xterm-kitty")]);
+    for sent in sent {
+        // 80 by 40 pixels in cells of 10 by 20.
+        assert!(sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=1,c=8,r=2,m=0;"));
+        assert!(sent.contains("\u{10eeee}\u{305}\u{305}"), "its first cell");
+        assert!(sent.contains("\u{10eeee}\u{30d}\u{33f}"), "its last cell");
+        let freed = sent.rfind("\u{1b}_Gq=2,a=d,d=I,i=1\u{1b}\\");
+        let left = sent.rfind("\u{1b}[?1049l");
+        assert!(freed.is_some() && freed < left, "it is freed at the end");
+    }
+}
+
+#[test]
+fn a_terminal_that_shows_no_images_is_sent_none() {
+    let others: [&[(&str, &str)]; 2] = [&[], &[("TERM", "xterm-kitty"), ("ZELLIJ", "0")]];
+    for env in others {
+        let (_desk, sent) = sent_an_image(env);
+        for sent in sent {
+            assert!(!sent.contains("\u{1b}_G"), "{env:?}");
+            assert!(!sent.contains('\u{10eeee}'), "{env:?}");
+        }
+    }
+}
+
 /// The specification asks for 50 ms at the 95th percentile for an image of 5 MiB from the
 /// clipboard, and for 150 ms for a pasted path of 32 MiB. A debug build beside the other tests
 /// takes longer, so the bounds here only catch what is slow in kind.
