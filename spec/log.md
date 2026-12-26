@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+- `/mcp` opens a page of servers, what each offers, and what each needs, and adds one in steps. Prompts are slash commands and
+  resources go in a message with `@` ([MCP](tech/mcp.md#prompts-and-resources), `S831` to `S834`). The owner approved the
+  mock, the SDK shapes, and three choices: a change made on the page keeps a project trusted, what servers offer is kept
+  between sessions without its contents, and a resource is sent as a `<resource>` block. `ReferenceSource` is built in a
+  general shape, for `#` references later ([plugin system](tech/plugin-system.md#other-contribution-traits)).
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
 - The owner chooses the permission reviewer with `r` on Auto in `/permissions`, or with `servo provider add --reviewer`, and
   is told who receives the commands first (`F179`, [auto permissions](tech/auto-permissions.md#choosing-the-reviewer)). They approved
   the mock with Jev 1.16 as the one offered, and the SDK's `ProviderAdmin::reviewers`.

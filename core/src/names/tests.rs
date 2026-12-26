@@ -35,7 +35,7 @@ fn sent(root: &Path, protected: &[PathBuf], text: &str, names: &[&str]) -> (Stri
         root: root.to_owned(),
         protected: protected.to_vec(),
     };
-    let read = read(text, &[], &expand, &folder);
+    let read = read(text, &[], &expand, Vec::new(), &folder);
     let said = read
         .warning
         .map(|warning| format!("{}\n{}", warning.message, warning.hint));
@@ -377,4 +377,131 @@ fn a_name_that_could_break_the_block_is_refused() {
     std::fs::write(root.path().join("fine.txt"), "x").expect("a file");
     let (_, said) = sent(root.path(), &[], "@fine.txt", &["@fine.txt"]);
     assert_eq!(said, "");
+}
+
+/// A plugin's names begin with `docs:`. It has one guide, one that is too large, and
+/// fails for the rest.
+struct Docs;
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::ReferenceSource for Docs {
+    fn id(&self) -> &str {
+        "docs"
+    }
+
+    fn claims(&self, name: &str) -> bool {
+        assert_ne!(name, "falls-over", "a source of names that falls over");
+        name.starts_with("docs:")
+    }
+
+    async fn complete(&self, typed: &str) -> Completions {
+        match typed {
+            "slow" => std::future::pending().await,
+            _ => Completions::new(vec![servo_agent_sdk::Completion::new(
+                "docs:guide",
+                "The guide",
+            )]),
+        }
+    }
+
+    async fn resolve(&self, name: &str) -> Result<Reference> {
+        let guide = Reference::new("resource").with_attribute("uri", name);
+        match name {
+            "docs:guide" => Ok(guide.with_body(Some("Read this.".to_owned()))),
+            "docs:big" => Ok(guide.with_body(Some("x".repeat(references::LIMIT + 1)))),
+            "docs:half" => Ok(guide.with_body(Some("x".repeat(references::LIMIT)))),
+            "docs:panics" => panic!("it fell over"),
+            _ => Err(Error::Invalid("there is no such page".to_owned())),
+        }
+    }
+}
+
+fn referring() -> References {
+    let references = References::default();
+    references.replace(vec![Arc::new(Docs)]);
+    references
+}
+
+async fn referred(root: &Path, text: &str, names: &[&str]) -> (String, String) {
+    let (text, expand) = typed(text, names);
+    let folder = Folder {
+        root: root.to_owned(),
+        protected: Vec::new(),
+    };
+    let found = referring().read(&text, &expand).await;
+    let read = read(text, &[], &expand, found, &folder);
+    let said = read.warning.map(|warning| warning.message);
+    (read.text, said.unwrap_or_default())
+}
+
+/// What a plugin claims is read by it and goes among the files, in the order it was named
+/// and once. What it does not claim is a file, also one that is spelled around it.
+#[tokio::test]
+async fn a_name_that_a_plugin_claims_is_read_by_it() {
+    let root = workspace();
+    std::fs::write(root.path().join("docs:guide"), "a file").expect("a file");
+    let (text, said) = referred(
+        root.path(),
+        "see @docs:guide, @notes.txt, @docs:guide and @./docs:guide",
+        &[
+            "@docs:guide,",
+            "@notes.txt,",
+            "@docs:guide",
+            "@./docs:guide",
+        ],
+    )
+    .await;
+    assert_eq!(
+        text,
+        "see @docs:guide, @notes.txt, @docs:guide and @./docs:guide\
+         \n\n<resource uri=\"docs:guide\">\nRead this.\n</resource>\
+         \n\n<file path=\"notes.txt\">\none\ntwo\n</file>\
+         \n\n<file path=\"docs:guide\">\na file\n</file>"
+    );
+    assert_eq!(said, "");
+}
+
+/// One that cannot be read does not stop the message, and says why.
+#[tokio::test]
+async fn a_name_that_a_plugin_cannot_read_is_sent_as_typed() {
+    let root = workspace();
+    for (name, why) in [
+        ("@docs:gone", "there is no such page"),
+        (
+            "@docs:big",
+            "it is 257 KiB and a mention reads at most 256 KiB",
+        ),
+        ("@docs:panics", "the docs plugin failed to read it"),
+    ] {
+        let (text, said) = referred(root.path(), name, &[name]).await;
+        assert_eq!(text, name);
+        assert_eq!(said, format!("{name} was sent as typed: {why}"));
+    }
+    std::fs::write(root.path().join("a"), "x".repeat(256 * 1024)).expect("a file");
+    for more in ["b", "c", "d"] {
+        std::fs::copy(root.path().join("a"), root.path().join(more)).expect("a file");
+    }
+    let names = ["@a", "@b", "@c", "@d", "@docs:half"];
+    let (_, said) = referred(root.path(), &names.join(" "), &names).await;
+    assert_eq!(
+        said,
+        "@docs:half was sent as typed: the files this line names are already over 1024 KiB"
+    );
+}
+
+/// The list has what matches from a plugin before the files, the files first before
+/// anything is typed, and no files for a name that is the plugin's.
+#[tokio::test(start_paused = true)]
+async fn a_plugin_offers_names_beside_the_files() {
+    let rows = async |typed: &str| {
+        let files = Completions::new(vec![servo_agent_sdk::Completion::new("a.txt", "")]);
+        let offered = referring().complete(typed, files).await;
+        let names = offered.rows.into_iter().map(|row| row.value);
+        (names.collect::<Vec<_>>(), offered.reading)
+    };
+    assert_eq!(rows("").await.0, ["a.txt", "docs:guide"]);
+    assert_eq!(rows("gui").await.0, ["docs:guide", "a.txt"]);
+    assert_eq!(rows("docs:").await.0, ["docs:guide"]);
+    assert_eq!(rows("slow").await, (vec!["a.txt".to_owned()], true));
+    assert_eq!(rows("falls-over").await.0, ["docs:guide", "a.txt"]);
 }

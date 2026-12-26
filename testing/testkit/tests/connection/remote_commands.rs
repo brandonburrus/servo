@@ -84,6 +84,11 @@ impl FrontendServices for Person {
         Ok(())
     }
 
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        self.sees(format!("fill: {text}"));
+        Ok(())
+    }
+
     async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
         self.sees(format!("aside: {title}"));
         self.asides.lock().unwrap().push(reply);
@@ -407,6 +412,29 @@ async fn what_a_command_says_is_said_by_the_surface_it_was_typed_at() {
         ]
     );
     ended.expect("it does");
+}
+
+#[tokio::test]
+async fn a_line_that_a_command_begins_is_in_the_field_it_was_typed_in() {
+    let begins = |fails: bool| {
+        Doing::new(move |services, _| {
+            Box::pin(async move {
+                services.fill_prompt("@docs:guide://money ")?;
+                match fails {
+                    true => Err(Error::Invalid("no such thing".to_owned())),
+                    false => Ok(()),
+                }
+            })
+        })
+    };
+    let (saw, ended) = alike(&Host::doing(begins(false)), &[]).await;
+    assert_eq!(saw, ["fill: @docs:guide://money "]);
+    ended.expect("it does");
+
+    let host = Host::doing(begins(true));
+    let person = Person::default();
+    invalid(run(&at(&host).await, &person).await, "no such thing");
+    assert!(person.saw().is_empty(), "{:?}", person.saw());
 }
 
 #[tokio::test]
@@ -987,6 +1015,8 @@ async fn a_surface_takes_no_more_from_a_host_than_it_can_use() {
         "Not One",
         &long,
         "a\u{1b}[2J",
+        "docs:a\u{1b}[2J",
+        "docs:review",
         "ok-2",
     ])])
     .await;
@@ -996,7 +1026,7 @@ async fn a_surface_takes_no_more_from_a_host_than_it_can_use() {
         .iter()
         .map(|command| command.name().to_owned())
         .collect();
-    assert_eq!(names, ["ok", "ok-2"]);
+    assert_eq!(names, ["ok", "docs:review", "ok-2"]);
 
     let many: Vec<_> = (0..5000)
         .map(|at| {

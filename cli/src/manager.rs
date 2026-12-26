@@ -1832,7 +1832,7 @@ impl SessionSurfaces for Manager {
         let installed = installed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        Some(installed.slash_commands.clone())
+        Some(installed.slash_commands())
     }
 
     fn prompt_adornments(
@@ -1930,6 +1930,9 @@ impl PluginAdmin for Manager {
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
         let edit = edit.clone();
+        if edit.keep_trust {
+            for_a_person("a project's trust is not renewed")?;
+        }
         self.on_blocking_pool("the setting edit", move |manager| {
             let sources = app::sources_at(
                 manager.surface_dir().as_deref(),
@@ -1941,6 +1944,39 @@ impl PluginAdmin for Manager {
                 .map_err(|error| failed(app::fail_from(error)))
         })
         .await
+    }
+
+    async fn approve_entry(
+        &self,
+        plugin: &str,
+        name: &str,
+        definition: &servo_agent_sdk::Sha256Hex,
+    ) -> Result<()> {
+        for_a_person("nothing is approved")?;
+        let (plugin, name) = (plugin.to_owned(), name.to_owned());
+        let definition = definition.clone();
+        self.on_blocking_pool("the approval", move |manager| {
+            let sources = app::sources_at(
+                manager.surface_dir().as_deref(),
+                manager.policy(),
+                &manager.inner.overrides,
+            )
+            .map_err(failed)?;
+            servo_agent_core::approve_plugin_entry(&sources, &plugin, &name, &definition)
+                .map(drop)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+}
+
+/// Refuse what only a person may do when a command that the model ran started this process.
+fn for_a_person(what: &str) -> Result<()> {
+    match Access::from_env() {
+        Access::Human => Ok(()),
+        Access::AgentBash => Err(Error::Invalid(format!(
+            "{what} from a command that the model ran"
+        ))),
     }
 }
 
