@@ -3041,6 +3041,8 @@ fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
         surface.screen.text()
     );
 
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

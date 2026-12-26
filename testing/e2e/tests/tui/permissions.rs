@@ -593,7 +593,7 @@ fn what_is_changed_on_the_page_holds_from_the_next_command() {
         "{\"sandbox\": {\"mode\": \"none\"}}",
         vec![
             runs("touch refused"),
-            after("denies touch refused", "first done"),
+            after("refused by the entry", "first done"),
             runs("touch made"),
             after("^exit=0", "second done"),
         ],
