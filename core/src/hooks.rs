@@ -420,6 +420,12 @@ impl HookChain {
         self.inner.state.set_session_dir(dir);
     }
 
+    /// Have the processes plugins start run as the session's commands do.
+    pub(crate) fn set_confinement(&self, shell: &crate::Shell) {
+        let (executor, env) = shell.confinement();
+        self.inner.state.set_confinement(executor, env);
+    }
+
     /// Install the session's elicitation handler.
     pub(crate) fn set_elicitation(&self, handler: Arc<dyn ElicitationHandler>) {
         *self

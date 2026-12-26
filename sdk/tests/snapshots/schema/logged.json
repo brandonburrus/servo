@@ -3408,6 +3408,11 @@
       "description": "Which files a fork started with.",
       "oneOf": [
         {
+          "description": "A copy of its source's as the turn it was forked at left them.",
+          "type": "string",
+          "const": "turn"
+        },
+        {
           "description": "A copy of its source's as they were when the fork was made.",
           "type": "string",
           "const": "now"

@@ -19,6 +19,13 @@ fn default_prefix() -> String {
     DEFAULT_PREFIX.to_owned()
 }
 
+/// How many turns of a session the files are kept of when `snapshots` is unset.
+const DEFAULT_SNAPSHOTS: usize = 100;
+
+fn default_snapshots() -> usize {
+    DEFAULT_SNAPSHOTS
+}
+
 /// The `worktree` block of the config, less the keys the host owns.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -34,6 +41,10 @@ pub struct Settings {
     /// drawn, as `<prefix>/<name>`. Empty turns the prefix off.
     #[serde(default = "default_prefix")]
     pub default_prefix: String,
+    /// For how many of its latest turns a session keeps the files as they were then, so
+    /// that a fork can start with them. `0` keeps none.
+    #[serde(default = "default_snapshots")]
+    pub snapshots: usize,
 }
 
 impl Default for Settings {
@@ -42,6 +53,7 @@ impl Default for Settings {
             root: None,
             auto: false,
             default_prefix: default_prefix(),
+            snapshots: default_snapshots(),
         }
     }
 }

@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub(crate) mod compared;
+pub mod turns;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -486,6 +487,8 @@ struct With<'a> {
     env: &'a [(&'a str, &'a str)],
     /// How many bytes of standard output to keep.
     stdout_limit: Option<usize>,
+    /// What it reads.
+    stdin: &'a [u8],
 }
 
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
@@ -518,7 +521,7 @@ fn run_git_with(
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(with.env.iter().copied());
-    finished(&mut command, args, with.stdout_limit, b"")
+    finished(&mut command, args, with.stdout_limit, with.stdin)
 }
 
 /// Run `command`, a git with `args` that reads `stdin`: see [`run_git_with`].

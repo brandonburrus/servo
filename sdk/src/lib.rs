@@ -229,10 +229,10 @@ pub use inspection::{
 pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
 #[cfg(feature = "plugin")]
 pub use manager::{
-    ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
-    PluginAdmin, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
-    StartupAnswer, StartupQuestion, StartupStep, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    ConfigAdmin, CreateOpts, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter, Listing,
+    OpenOptions, Opened, Placed, PluginAdmin, Presentation, ResumeOpts, ResumeTarget,
+    SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion, StartupStep,
+    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{

@@ -18,12 +18,12 @@ use servo_agent_core::{
     TuiConfig,
 };
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
-    HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode, PermissionModeSource,
-    Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort,
-    ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
-    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, ForkStart, Forked, HookOutcome,
+    HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
+    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
+    StatusContribution, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -1657,7 +1657,24 @@ impl Sessions for Manager {
             let source = store
                 .resolve(&opts.source)
                 .map_err(|error| failed(sessions::fail(error)))?;
-            forks::fork(&store, &source, opts.turn, opts.here, manager.given()).map_err(failed)
+            forks::Asked::of(&store, &source, &opts, manager.given())
+                .fork()
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
+        let opts = opts.clone();
+        // It compares files, as many as the checkout has.
+        self.on_blocking_pool("the comparison", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            let source = store
+                .resolve(&opts.source)
+                .map_err(|error| failed(sessions::fail(error)))?;
+            forks::Asked::of(&store, &source, &opts, manager.given())
+                .start()
+                .map_err(failed)
         })
         .await
     }

@@ -4,24 +4,49 @@ description: "Copy the current session up to a finished turn into a new session 
 order: 12
 ---
 
-`/fork [turn] [--here]` copies the session you are in up to the end of a finished
+`/fork [turn] [--here] [--files turn|now]` copies the session you are in up to the end of a finished
 turn, gives the copy a git worktree and branch of its own, and switches to it.
 
 | Argument | Meaning |
 |---|---|
 | `turn` | The turn the copy ends on, counted from 1 in the order the turns ran: `/fork 2` keeps the first two. Without it, the latest turn that finished. |
 | `--here` | Work in the same folder as this session, with no worktree. |
+| `--files turn` | Start with the files as that turn left them. |
+| `--files now` | Start with the files as they are now. |
 
 ## Where the copy works
 
-The new worktree has the files as they are now, whichever turn you name, with your
-uncommitted changes as one commit on its branch. Files that git ignores are not
+The new worktree has the files as they are now, with your uncommitted changes as one
+commit on its branch. Files that git ignores are not
 copied, so its dependencies may need installing again. Outside a git checkout, the copy works in this
 session's folder and says why. [Where a fork works](/reference/commands/session/#where-a-fork-works)
 has every case.
 
 To look at or remove the worktree later, use
 [`/worktree`](/reference/slash-commands/worktree/).
+
+## Choose the files of an earlier turn
+
+When you fork at an earlier turn and files have changed since, `/fork` asks which ones
+the copy starts with:
+
+```text
+Fork from turn 4: 4 files have changed since then
+  Files as of turn 4
+    What the conversation remembers
+  Files as they are now
+    M core/src/session.rs, M core/src/actor.rs, A core/src/queue.rs, D notes.md
+  Cancel
+```
+
+Take the files as of the turn to try that point again: the copy's branch starts at the
+commit that was checked out then. Take the files as they are now to keep the later work.
+`--files` answers the question on the line, as in `/fork 4 --files turn`.
+
+`/fork` also asks while this session is running a turn that has changed files. When it has
+no record of the turn's files, it offers only the files as they are now and says why.
+[Which files a fork starts with](/reference/commands/session/#which-files-a-fork-starts-with)
+lists the reasons.
 
 ## What the copy keeps
 

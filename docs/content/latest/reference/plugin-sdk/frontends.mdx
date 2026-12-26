@@ -316,6 +316,7 @@ pub trait Sessions: Send + Sync + 'static {
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
     async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
@@ -350,6 +351,11 @@ pub trait SessionSurfaces: Send + Sync + 'static {
 and returns its id; it does not open it, so a frontend that wants to show the fork
 resumes it by that id. The source is read without its lock, so the session a
 frontend is showing can be forked.
+
+Ask `fork_start` first. When its `ForkStart::is_choice()` is true, the files have changed
+since the turn: show the person `changed`, and set `ForkOpts::files` to `ForkFiles::Turn`
+or `ForkFiles::Now`. With `unknown` set, only `Now` works, and `unknown` says why. `fork`
+refuses a choice that was not made. The default has nothing to choose.
 
 The new session gets a git worktree of its own, unless `ForkOpts::here` is set or none can
 be made. `Forked::from` holds a `ForkWorkspace` in its `workspace`, with the folder, the

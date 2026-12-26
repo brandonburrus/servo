@@ -959,7 +959,11 @@ pub(crate) const VERBS: &[Verb] = &[
         plugin: None,
         takes: takes(
             &[Value::Session],
-            &[always(&["--at"], Value::Text), switch(&["--here"])],
+            &[
+                always(&["--at"], Value::Text),
+                switch(&["--here"]),
+                always(&["--files"], Value::OneOf(&["turn", "now"])),
+            ],
         ),
     },
     Verb {

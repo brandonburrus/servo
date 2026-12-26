@@ -18,7 +18,9 @@ use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::protocol::OnAsk;
-use servo_agent_sdk::{CommandGlob, CommandLevel, ReasoningEffort, SpendLimits};
+use servo_agent_sdk::{
+    CommandGlob, CommandLevel, ForkFiles, ForkOpts, ReasoningEffort, SpendLimits,
+};
 
 use crate::answer::SchemaSource;
 use crate::completions::Shell;
@@ -399,12 +401,7 @@ pub(crate) enum SessionArgs {
     /// Wait until a session is finished.
     Wait(WaitArgs),
     /// Copy a session up to a finished turn into a new one.
-    Fork {
-        id: String,
-        at: Option<u32>,
-        /// Work in the source's own folder.
-        here: bool,
-    },
+    Fork(ForkOpts),
     /// Give a stored session a name.
     Rename {
         id: String,
@@ -2457,16 +2454,26 @@ pub(crate) fn session_wait(line: &mut Line<'_>) -> Result<Command, Fail> {
     })))
 }
 
-/// `servo session fork <id> [--at <turn>] [--here]`.
+/// `servo session fork <id> [--at <turn>] [--here] [--files turn|now]`.
 pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
     let mut at = None;
     let mut here = false;
+    let mut files = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionFork)),
             Long("here") => here = true,
+            Long("files") => {
+                let value = parser.value()?;
+                files = Some(value.to_str().and_then(ForkFiles::parse).ok_or_else(|| {
+                    Fail::new(
+                        format!("--files {} is not known", value.to_string_lossy()),
+                        "use turn for the files as the turn left them, or now",
+                    )
+                })?);
+            }
             Long("at") => {
                 let value = parser.value()?;
                 let turn = value
@@ -2501,7 +2508,17 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
             "the id is what servo session ls prints",
         )
     })?;
-    Ok(Command::Session(SessionArgs::Fork { id, at, here }))
+    if here && files == Some(ForkFiles::Turn) {
+        return Err(Fail::new(
+            "--files turn does not go with --here",
+            "the fork would rewrite files that its source is using, so leave one of them out",
+        ));
+    }
+    let opts = ForkOpts::new(id).with_here(here).with_files(files);
+    Ok(Command::Session(SessionArgs::Fork(match at {
+        Some(turn) => opts.at(turn),
+        None => opts,
+    })))
 }
 
 /// `servo session move <id> <dir>`.
@@ -3792,7 +3809,7 @@ Sub-commands:
   send <id> <message|->
                      Send a session a message, and go on without it
   wait <id>          Wait until a session is finished, and print its last answer
-  fork <id> [--at <turn>] [--here]
+  fork <id> [--at <turn>] [--here] [--files turn|now]
                      Copy a session up to a finished turn into a new one
   rename <id> <name>
                      Give a session a name
@@ -3925,7 +3942,7 @@ for.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\
-Usage: servo session fork <id> [--at <turn>] [--here]
+Usage: servo session fork <id> [--at <turn>] [--here] [--files turn|now]
 
 Copy a session up to the end of a finished turn into a new session. The session is
 left as it was, and may be running.
@@ -3934,6 +3951,9 @@ The copy gets a git worktree on a branch of its own, with the files as they are 
 uncommitted ones too. Files that git ignores are not copied. Outside a git checkout, it
 works in the same directory and says why.
 
+If the session went on after the turn and files changed since, --files has to say which
+ones the copy gets.
+
 Arguments:
   <id>         A session id, or enough of one to name it, as `servo session ls`
                prints it
@@ -3941,6 +3961,8 @@ Arguments:
 Options:
   --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
   --here       Work in the session's own directory, and make no worktree
+  --files turn|now
+               Start with the files as the turn left them, or as they are now
 
 Prints the new session's id, its worktree and branch, and how to resume it.
 ";

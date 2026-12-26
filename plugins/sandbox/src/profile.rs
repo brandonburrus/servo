@@ -36,8 +36,11 @@ pub(crate) fn quote(value: &str) -> String {
 
 /// Every folder above `paths`, once each, since each rule adds to what a spawn
 /// costs. The root is left out: it can be neither moved nor cloned.
-fn folders_above<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> BTreeSet<&'a Path> {
+fn folders_above<'a, P: AsRef<Path> + ?Sized + 'a>(
+    paths: impl Iterator<Item = &'a P>,
+) -> BTreeSet<&'a Path> {
     paths
+        .map(AsRef::as_ref)
         .flat_map(|path| path.ancestors().skip(1))
         .filter(|folder| folder.parent().is_some())
         .collect()
@@ -45,12 +48,14 @@ fn folders_above<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> BTreeSet<&'a P
 
 impl Profile {
     /// The profile of one spawn: every refusal is logged with `tag`, and
-    /// `grant` adds to what the policy allows without lifting a protection.
+    /// `grant` adds to what the policy allows without lifting a protection. `own_state` is
+    /// the folder of a plugin's state that this spawn may write.
     pub(crate) fn render(
         &self,
         socket: Option<&str>,
         tag: &str,
         grant: Option<&Capabilities>,
+        own_state: Option<&Path>,
     ) -> String {
         let tagged = format!("(with message {})", quote(tag));
         let open = matches!(
@@ -112,6 +117,19 @@ impl Profile {
         {
             out.push_str(&format!("(allow file-read* (subpath {}))\n", quote(text)));
         }
+        // Git and `mkdir -p` look up each folder above the one they are given, and stop at one
+        // they may not. That such a folder is there says nothing of what it holds.
+        for folder in folders_above(own_state.into_iter()) {
+            let hidden = |path: &PathBuf| folder.starts_with(path);
+            if self.layout.protected.iter().any(hidden)
+                && let Some(text) = folder.to_str()
+            {
+                out.push_str(&format!(
+                    "(allow file-read-metadata (literal {}))\n",
+                    quote(text)
+                ));
+            }
+        }
         for path in &self.layout.write_denied {
             if let Some(text) = path.to_str() {
                 let mut filter = format!("(subpath {})", quote(text));
@@ -135,12 +153,25 @@ impl Profile {
                 ));
             }
         }
-        // The session's private scratch is carved out of the whole-home and
-        // coarse parent protections.
-        for path in &self.layout.scratch {
+        // The session's private scratch, and what a plugin's own process may write of its
+        // state, are carved out of the whole-home and coarse parent protections.
+        for path in self
+            .layout
+            .scratch
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(own_state)
+        {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
             }
+        }
+        // Not to be moved, or swapped for a link that the plugin would then follow.
+        if let Some(text) = own_state.and_then(Path::to_str) {
+            out.push_str(&format!(
+                "(deny file-write* (literal {}) {tagged})\n",
+                quote(text)
+            ));
         }
         for pattern in &self.layout.write_denied_patterns {
             out.push_str(&format!(

@@ -1062,7 +1062,7 @@ impl Session {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
         Self {
-            hooks: chain_for(&settings, emitter.clone()),
+            hooks: chain_for(&settings, &shell, emitter.clone()),
             approvals: Arc::default(),
             permissions: Arc::default(),
             past: Vec::new(),
@@ -2472,6 +2472,7 @@ impl Session {
             dispatcher.set_redaction(redaction.clone());
         }
         self.shell.withhold(redaction.withheld());
+        self.hooks.set_confinement(&self.shell);
         self.hooks.set_redaction(&redaction);
         self.redaction = redaction;
         self.redact_job_logs();
@@ -2662,6 +2663,7 @@ impl Session {
             refresh.shell.set_room(room);
         }
         self.shell = refresh.shell;
+        self.hooks.set_confinement(&self.shell);
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
@@ -5413,7 +5415,7 @@ fn named_well(args: &BashArgs) -> std::result::Result<(), String> {
 ///
 /// The chain is built once, before the first hook can run, so a point that is never
 /// reached costs nothing and the per-plugin state a hook keeps is the session's own.
-fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
+fn chain_for(settings: &SessionSettings, shell: &Shell, emitter: Emitter) -> HookChain {
     let chain = HookChain::new(
         &settings.hooks,
         &settings.hook_timeouts,
@@ -5432,6 +5434,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
             .with_depth(settings.depth),
     );
     chain.set_session_dir(settings.session_dir.clone());
+    chain.set_confinement(shell);
     chain
 }
 

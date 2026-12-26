@@ -35,19 +35,30 @@ fn it_adds_the_two_slash_commands_and_nothing_the_model_can_run() {
         .collect();
     assert_eq!(statuses, ["activity"]);
     assert!(contributions.commands().is_empty());
-    // What `/diff` compares, and the hook that takes its files away with the session.
+    // What `/diff` compares, the hook that takes its files away with the session, and those
+    // that keep the files of each turn.
     let sources: Vec<&str> = contributions
         .change_sources()
         .iter()
         .map(|registered| registered.item().id())
         .collect();
     assert_eq!(sources, ["commits"]);
-    let points: Vec<_> = contributions
-        .hooks()
-        .iter()
-        .map(|hook| hook.point())
-        .collect();
-    assert_eq!(points, [HookPoint::SessionEnd]);
+    let points = |contributions: &Contributions| -> Vec<HookPoint> {
+        let hooks = contributions.hooks().iter();
+        hooks.map(|hook| hook.point()).collect()
+    };
+    assert_eq!(
+        points(&contributions),
+        [
+            HookPoint::SessionEnd,
+            HookPoint::TurnEnd,
+            HookPoint::TurnStart,
+            HookPoint::ToolBefore,
+            HookPoint::ToolAfter
+        ]
+    );
+    let none = registered(serde_json::json!({"snapshots": 0})).unwrap();
+    assert_eq!(points(&none), [HookPoint::SessionEnd]);
 }
 
 #[test]

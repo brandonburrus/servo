@@ -149,7 +149,7 @@ Hooks can also reach these:
 | `storage()` | What the plugin may do about the [files it stores](#storing-files) for this session. |
 | `session_ending()` | In `SessionEnd`, whether the session is closing for good rather than a reload removing the plugin. |
 
-The remaining helpers are `plugin()`, `plugin_dir()`, `redact(text)`, and
+The remaining helpers are `plugin()`, `plugin_dir()`, `spawn(spec)`, `redact(text)`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type.
 
@@ -169,6 +169,14 @@ session directory, which holds the log and the host's own files.
 `SessionHandle::dir` and `plugin_dir` name the same paths for a
 [command or slash command](/reference/plugin-sdk/frontends/#session-lifecycle-and-handles)
 . `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
+
+`spawn(spec)` starts a process where the session's commands run, confined as they are and
+with their environment. `SpawnSpec::own_state` names one folder inside `plugin_dir()` that
+this process may write to, which no command of the model can ask for. The folder has to
+exist and be given by its real path. The caller ends the process, and nothing it prints is
+recorded. It is an error when the host has no executor to give. `is_sandboxed()` says
+whether those commands are confined at all: when they are not, start nothing that the
+project could have named.
 
 ### Storing files
 

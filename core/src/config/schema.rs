@@ -1029,9 +1029,9 @@ const SESSION: Node = Node::Object(&[
                 doc(
                     Json(r#""1GiB""#),
                     "The most that one session and its agents may take of what `trim` can \
-                     name, also while the session is open, or `none`. Over it, the oldest \
-                     checkpoints go first, then the saved output and job logs of agents that \
-                     have ended.",
+                     name, also while the session is open, or `none`. Over it, the files \
+                     of the oldest turns go first, then the oldest checkpoints, then the \
+                     saved output and job logs of agents that have ended.",
                 ),
                 Node::String,
             ),
@@ -1052,9 +1052,10 @@ const SESSION: Node = Node::Object(&[
                 UserOnly,
                 Restart,
                 doc(
-                    Json(r#"["checkpoints", "outputs", "jobs"]"#),
+                    Json(r#"["checkpoints", "snapshots", "outputs", "jobs"]"#),
                     "What may be removed from a stored session, in this order. `checkpoints` is \
-                     what `/undo` goes back to, `outputs` is command output that was too long to \
+                     what `/undo` goes back to, `snapshots` is the files of each turn for a fork \
+                     that starts there, `outputs` is command output that was too long to \
                      show the model, and `jobs` is the logs of background jobs. What is not \
                      listed is never removed by itself.",
                 ),

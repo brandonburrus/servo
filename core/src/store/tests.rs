@@ -5113,15 +5113,16 @@ fn a_fork_is_put_where_its_caller_says() {
     let own = ForkWorkspace::own("/work", "/trees/otter", "otter", "abc", ForkedFiles::Now);
     let mut given = None;
     let forked = store
-        .fork_placed::<StoreError>(&id, Some(1), |fork, cwd| {
-            given = Some((fork.clone(), cwd.to_owned()));
+        .fork_placed::<StoreError>(&id, Some(1), |fork, point| {
+            given = Some((fork.clone(), point.clone()));
             Ok(Some(ForkPlace {
                 cwd: "/trees/otter/sub".to_owned(),
                 workspace: own.clone(),
             }))
         })
         .expect("a fork");
-    assert_eq!(given, Some((forked.id.clone(), "/work".to_owned())));
+    let point = store.fork_point(&id, Some(1)).expect("a point");
+    assert_eq!(given, Some((forked.id.clone(), point)));
     assert_eq!(forked.from.workspace.as_ref(), Some(&own));
     let open = store.open(&forked.id).expect("open the fork");
     assert_eq!(open.meta().cwd, "/trees/otter/sub");
@@ -5137,15 +5138,46 @@ fn a_fork_is_put_where_its_caller_says() {
     assert_eq!(moves(&forked.id), [Some(own)]);
 
     let here = store
-        .fork_placed::<StoreError>(&id, None, |_, cwd| {
+        .fork_placed::<StoreError>(&id, None, |_, point| {
             Ok(Some(ForkPlace {
-                cwd: cwd.to_owned(),
-                workspace: ForkWorkspace::here(cwd),
+                cwd: point.cwd.clone(),
+                workspace: ForkWorkspace::here(point.cwd.as_str()),
             }))
         })
         .expect("a fork");
     assert_eq!(here.from.workspace, Some(ForkWorkspace::here("/work")));
     assert!(moves(&here.id).is_empty());
+}
+
+/// The point says which turns come along and whether the session went on after them, also
+/// with a turn that is not finished.
+#[test]
+fn a_fork_point_says_what_the_session_did_since() {
+    let (_home, store) = store();
+    let (id, dir) = forkable(&store);
+    let (first, second) = (TurnId::from("turn_2"), TurnId::new("turn_4"));
+    let point = |turn, turns: &[&TurnId], went_on| ForkPoint {
+        cwd: "/work".to_owned(),
+        turn,
+        turns: turns.iter().copied().cloned().collect(),
+        went_on,
+    };
+    let early = store.fork_point(&id, Some(1)).expect("a point");
+    assert_eq!(early, point(1, &[&first], true));
+    let latest = store.fork_point(&id, None).expect("a point");
+    assert_eq!(latest, point(2, &[&first, &second], false));
+
+    let running = Event::committed(
+        11,
+        "2026-12-18T10:01:00.000Z".to_owned(),
+        CommittedPayload::TurnStarted {
+            turn_id: TurnId::from("turn_10"),
+        },
+    );
+    append(&dir, &jsonl(&[running]));
+    let latest = store.fork_point(&id, None).expect("a point");
+    assert_eq!(latest, point(2, &[&first, &second], true));
+    assert!(store.fork_point(&id, Some(3)).is_err());
 }
 
 /// Nothing of the session stays when there is no place for it, and no place is asked for

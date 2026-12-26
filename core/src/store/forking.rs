@@ -1,4 +1,5 @@
 use servo_agent_sdk::STORAGE_FILE;
+use servo_agent_sdk::TurnId;
 use servo_agent_sdk::protocol::ForkWorkspace;
 
 use super::*;
@@ -19,6 +20,40 @@ struct Copied {
     dir: PathBuf,
     read: codec::Read,
     cut: Cut,
+}
+
+impl Copied {
+    fn point(&self) -> ForkPoint {
+        let started = |events: &[Event]| -> Vec<TurnId> {
+            events
+                .iter()
+                .filter_map(|event| match &event.payload {
+                    EventPayload::TurnStarted { turn_id } => Some(turn_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (kept, left) = self.read.events.split_at(self.cut.end);
+        ForkPoint {
+            cwd: folder_of(&self.read.events).unwrap_or_default(),
+            turn: self.cut.turn,
+            turns: started(kept),
+            went_on: !started(left).is_empty(),
+        }
+    }
+}
+
+/// Where in a session a fork of it is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkPoint {
+    /// The folder the session works in now.
+    pub cwd: String,
+    /// The turn the fork ends on, counted from 1.
+    pub turn: u32,
+    /// The turns it keeps, in order.
+    pub turns: Vec<TurnId>,
+    /// Whether the session started another turn since.
+    pub went_on: bool,
 }
 
 /// Where a fork is put, and what is recorded about that.
@@ -64,16 +99,26 @@ impl SessionStore {
     /// [`fork`](Self::fork), with the new session put where `place` says. `None` leaves it
     /// in its source's folder and records nothing about that.
     ///
-    /// `place` is given the id of the fork and the folder its source has now. It runs once
+    /// `place` is given the id of the fork and where in its source it is made. It runs once
     /// nothing about the source can refuse the fork any more, and before the fork's log is
     /// written. Whatever it made is the caller's to take back when this fails after it.
     pub fn fork_placed<E: From<StoreError>>(
         &self,
         source: &SessionId,
         turn: Option<u32>,
-        place: impl FnOnce(&SessionId, &str) -> Result<Option<ForkPlace>, E>,
+        place: impl FnOnce(&SessionId, &ForkPoint) -> Result<Option<ForkPlace>, E>,
     ) -> Result<Forked, E> {
         self.copy(source, &self.cut_of(source, turn)?, None, place)
+    }
+
+    /// Where a fork of `source` at the end of `turn` would be made, or of its latest finished
+    /// turn. It is refused as [`fork`](Self::fork) is, and nothing is written.
+    pub fn fork_point(
+        &self,
+        source: &SessionId,
+        turn: Option<u32>,
+    ) -> Result<ForkPoint, StoreError> {
+        self.cut_of(source, turn).map(|copied| copied.point())
     }
 
     /// The log of `source` and where a fork at `turn` ends in it.
@@ -151,18 +196,20 @@ impl SessionStore {
     fn copy<E: From<StoreError>>(
         &self,
         source: &SessionId,
-        Copied {
+        copied: &Copied,
+        child: Option<Below>,
+        place: impl FnOnce(&SessionId, &ForkPoint) -> Result<Option<ForkPlace>, E>,
+    ) -> Result<Forked, E> {
+        let Copied {
             dir: from_dir,
             read,
             cut,
-        }: &Copied,
-        child: Option<Below>,
-        place: impl FnOnce(&SessionId, &str) -> Result<Option<ForkPlace>, E>,
-    ) -> Result<Forked, E> {
+        } = copied;
         let refuse = |refusal| StoreError::Fork {
             source: source.clone(),
             refusal,
         };
+        let point = copied.point();
         let kept = &read.events[..cut.end];
         let raw_lines = &read.lines[..cut.end];
 
@@ -266,8 +313,8 @@ impl SessionStore {
             }
         }
 
-        let now = folder_of(&read.events);
-        let place = place(&id, now.as_deref().unwrap_or_default())?;
+        let now = Some(point.cwd.clone()).filter(|cwd| !cwd.is_empty());
+        let place = place(&id, &point)?;
         let from = ForkedFrom::new(
             source.clone(),
             cut.turn,

@@ -129,7 +129,7 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
     assert_eq!(
         read,
         [
-            ("fork", "", "[turn] [--here]"),
+            ("fork", "", "[turn] [--here] [--files turn|now]"),
             ("rename", "", "<name>"),
             ("model", "", "[provider/model]"),
             ("system-prompt", "", ""),

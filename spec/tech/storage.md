@@ -32,11 +32,11 @@ The defaults, all optional:
     "limit": "16GiB",            // all stored sessions, or "none"
     "session_limit": "1GiB",     // the extras of one session, or "none"
     "over_limit": "trim",        // "trim" or "warn". PLANNED: "delete"
-    "trim": ["checkpoints", "outputs", "jobs"],  // PLANNED: "snapshots" after checkpoints, "runs" last
+    "trim": ["checkpoints", "snapshots", "outputs", "jobs"],  // PLANNED: "runs" last
     "trim_after_days": 30        // 0 turns this off
   }
 },
-"worktree": { "snapshots": 100 },   // PLANNED. 0 turns them off
+"worktree": { "snapshots": 100 },   // 0 turns them off
 "checkpoints": {
   "max_history": 50,
   "max_file_size": "50MiB"
@@ -67,7 +67,7 @@ back `/undo` reaches.
 | Name | What is removed | What is lost |
 |---|---|---|
 | `checkpoints` | The `checkpoints` plugin's repository | `/undo`, and the turn and session views of `/diff`, for that session's past |
-| `snapshots` (planned) | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
+| `snapshots` | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
 | `outputs` | `outputs/bash-<n>.txt`: full command output that was too long to show the model | The part that was cut. The head and tail stay in the conversation |
 | `jobs` | `jobs/<id>.log` | The log. The result stays |
 | `runs` (planned) | The files that finished [workflow](workflows.md) runs handed from step to step | Those files. The steps and results stay. Files of a run that has not finished are never removed |
@@ -80,8 +80,8 @@ them again.
 anything else a resume needs.
 
 **A trimmed session still works.** It resumes, and it can be forked: a fork accepts that an output its
-log cites was trimmed, and carries that fact with it. `/undo` says why older points are gone. Planned:
-`/fork` says it for snapshots, and a resumed session's model is told that saved outputs were removed.
+log cites was trimmed, and carries that fact with it. `/undo` says why older points are gone, and
+`/fork` says it for snapshots. Planned: a resumed session's model is told that saved outputs were removed.
 
 **The last file stays as a note.** Outputs and jobs are numbered after the highest file there is, and
 the conversation names the numbers it used. So the file with the highest number is replaced by the line
@@ -103,7 +103,7 @@ plugin has to work when they are gone, and say so where the owner looks for them
 
 ### While a session is open
 
-When it passes `session_limit`, the session drops its own oldest snapshots (planned, with the snapshots),
+When it passes `session_limit`, the session drops its own oldest snapshots,
 then its oldest checkpoints, then saved output and job logs of its agents that have ended, and frees their space at once. It drops only the kinds that `trim`
 lists. It never drops the restore point from the owner's latest message, which
 [auto permissions](auto-permissions.md#plain-project-edits) rely on, or the snapshots that `/diff`
@@ -123,6 +123,8 @@ This runs whatever `over_limit` says, because an open session is what grows fast
 **The plugin drops its own files**, since only it knows which are the oldest and which one it is
 writing. Before each snapshot it asks core through [`SessionCtx::storage()`](plugin-system.md), which
 answers `Free`, `Trim(bytes)`, or `Stop(reason)`. After `Trim` it drops what it can and asks again.
+The `worktree` plugin also asks right before the `checkpoints` plugin does, whenever it has something to
+drop. So snapshots go first, and they never take the room that `/undo` needs.
 When that no longer helps, core trims the agents that have ended, and answers `Stop` if the session is
 still over. Trimming aims at 90% of the limit. The size is measured on disk, at most about 5% of the
 time. Core also looks after each command, so that agents' output is limited when no plugin asks. The
@@ -331,8 +333,8 @@ settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, t
 doctor`, the emptying of temporary folders, the size of the logs, `session_limit`, `max_file_size`, and the stop
 on a nearly full disk.
 
-Next are storing only the changes of a request, packing, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
-[turn snapshots](fork-worktrees.md#turn-snapshots) and [workflows](workflows.md).
+Next are storing only the changes of a request, packing, then `delete`, then memory. `runs` can be trimmed once there are
+[workflows](workflows.md).
 
 ## Decisions
 

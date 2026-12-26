@@ -40,6 +40,7 @@ Next trim: 38 sessions unused for 30 days, about 700 MiB
 | Row | What it holds |
 |---|---|
 | `checkpoints` | The restore points that [`/undo`](/reference/slash-commands/undo/) goes back to. |
+| `snapshots` | The files at the end of each turn, for [a fork that starts there](/reference/commands/session/#which-files-a-fork-starts-with). |
 | `outputs` | Command output that was too long to show the model whole. |
 | `jobs` | Logs of [background jobs](/docs/use/background-jobs/). |
 | `conversations` | Everything you and the model said, with the output shown to the model. It is never trimmed. |

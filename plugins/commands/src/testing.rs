@@ -526,6 +526,8 @@ pub(crate) struct Manager {
     pub(crate) fork_fails: Option<String>,
     /// Where a fork says it works, and what else it says.
     pub(crate) fork_place: Option<(servo_agent_sdk::protocol::ForkWorkspace, Vec<String>)>,
+    /// What there is to choose before a fork that names no files.
+    pub(crate) fork_start: servo_agent_sdk::ForkStart,
 }
 
 /// What a manager's next call hands back.
@@ -569,6 +571,7 @@ impl Manager {
             forked: Mutex::new(Vec::new()),
             fork_fails: None,
             fork_place: None,
+            fork_start: servo_agent_sdk::ForkStart::default(),
         }
     }
 
@@ -624,6 +627,13 @@ impl Sessions for Manager {
 
     fn models(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<servo_agent_sdk::ForkStart> {
+        Ok(match opts.files.is_some() || opts.here {
+            true => servo_agent_sdk::ForkStart::default(),
+            false => self.fork_start.clone(),
+        })
     }
 
     async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -687,6 +697,8 @@ pub(crate) struct Said {
     /// The row the person takes of a list, and what the lists were called.
     pub(crate) takes: Option<usize>,
     pub(crate) offered: Mutex<Vec<String>>,
+    /// The rows of those, each its label and its second line.
+    pub(crate) rows: Mutex<Vec<(String, Option<String>)>>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
 }
@@ -716,6 +728,7 @@ impl Said {
             set_up: None,
             takes: None,
             offered: Mutex::new(Vec::new()),
+            rows: Mutex::default(),
             done: AtomicUsize::new(0),
         }
     }
@@ -846,7 +859,12 @@ impl FrontendServices for Said {
         Ok(String::new())
     }
 
-    async fn pick(&self, title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        let rows = items.into_iter().map(|item| (item.label, item.detail));
+        self.rows
+            .lock()
+            .expect("the record is not poisoned")
+            .extend(rows);
         self.offered
             .lock()
             .expect("the record is not poisoned")
