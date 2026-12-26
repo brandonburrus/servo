@@ -37,7 +37,7 @@ impl SlashCommand for Config {
          - `Enter` changes the selected one, and `u` goes back to its default\n\
          - `/` searches all of them\n\
          - Writes `~/.servo/config.json`, or `$SERVO_CONFIG`, and never a project's `.servo.json`\n\
-         - `ls` lists every key the file sets\n\
+         - `ls` or `list` lists every key the file sets\n\
          - `get <key>` prints one, and `unset <key>` removes it\n\
          - `set <key> <value...>` takes the rest of the line, as JSON when it parses and as text otherwise\n\
          - A write is validated first and refused without touching the file\n\

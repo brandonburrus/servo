@@ -3126,7 +3126,7 @@ fn list_is_ls_on_the_slash_commands_that_list() {
 }
 
 /// `/reload` rebuilds the session's prompt and slash commands, and `/plugin`
-/// lists contributions, writes the user config, and points at `/reload`.
+/// lists contributions, writes the user config, and has the session use it at once.
 #[test]
 fn reload_and_plugin_work_from_the_surface() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -3148,23 +3148,21 @@ fn reload_and_plugin_work_from_the_surface() {
 
     // Each step waits for text no earlier step printed, so a step cannot pass on
     // what is already on the screen. Slash commands run one at a time, so the one
-    // typed after `/reload` sees the reloaded table.
+    // typed after a change sees the commands it left.
     surface.type_at("/plugin disable hello\r");
-    surface.wait_for("— disabled");
+    surface.wait_for("hello is off");
     surface.wait_for(SETTLED);
     assert!(written().contains("\"disabled\""), "{}", written());
 
-    surface.type_at("/reload\r");
     surface.type_at("/fixture-thing gone\r");
     surface.wait_for("there is no /fixture-thing");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin enable hello\r");
-    surface.wait_for("— enabled");
+    surface.wait_for("hello is on");
     surface.wait_for(SETTLED);
     assert!(!written().contains("\"disabled\""), "{}", written());
 
-    surface.type_at("/reload\r");
     surface.type_at("/fixture-thing back\r");
     surface.wait_for("the fixture slash command ran: back");
     surface.wait_for(SETTLED);
@@ -3435,7 +3433,7 @@ fn config_reads_and_writes_the_user_file_from_the_surface() {
 
     // Each step waits for text no earlier step printed.
     surface.type_at("/config set tui.transcript_verbosity full\r");
-    surface.wait_for("Applies: next session");
+    surface.wait_for("Saved tui.transcript_verbosity, for your next session");
     surface.wait_for(SETTLED);
     assert!(
         written().contains("\"transcript_verbosity\": \"full\""),
@@ -3449,7 +3447,7 @@ fn config_reads_and_writes_the_user_file_from_the_surface() {
     );
 
     surface.type_at("/config set bash.default_timeout_s 45\r");
-    surface.wait_for("Applies: after /reload");
+    surface.wait_for("Saved bash.default_timeout_s");
     surface.wait_for(SETTLED);
 
     surface.type_at("/config get bash.default_timeout_s\r");
@@ -3462,13 +3460,93 @@ fn config_reads_and_writes_the_user_file_from_the_surface() {
     assert!(!written().contains("soon"), "{}", written());
 
     surface.type_at("/config unset tui.transcript_verbosity\r");
-    surface.wait_for("Removed tui.transcript_verbosity");
+    surface.wait_for("tui.transcript_verbosity is back to its default");
     surface.wait_for(SETTLED);
     assert!(!written().contains("transcript_verbosity"), "{}", written());
 
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "config is a surface command");
+}
+
+/// The two pages: a plugin is found by its command, turned off after a question, and its
+/// settings open on top and are changed there. All of it reaches the file and the session.
+#[test]
+fn the_plugin_and_config_pages_change_the_session_they_are_open_in() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    std::fs::write(&config, "{\n  // the person's own note\n}\n").expect("a config");
+    let written = || std::fs::read_to_string(&config).expect("the user config");
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_until_ready();
+
+    // `Enter` on a page this narrow shows the details first.
+    surface.type_at("/plugin\r");
+    surface.wait_for("Lets the model start other agents");
+    surface.type_at("/fixture-thing\r");
+    surface.wait_for("1 of 1");
+    surface.type_at("\r");
+    surface.wait_for("Servo, built in");
+    surface.type_at("\r");
+    surface.wait_for("Turn off hello?");
+    surface.type_at("\u{1b}[B\r");
+    surface.wait_for("hello is off");
+    assert!(written().contains("\"disabled\": true"), "{}", written());
+    surface.type_at("\r");
+    surface.wait_for("hello is on");
+    assert!(!written().contains("\"disabled\": true"), "{}", written());
+
+    surface.press_until_gone("\u{1b}", "Plugins");
+    surface.type_at("/plugin\r");
+    surface.wait_for("Lets the model start other agents");
+    surface.type_at("/worktree\r");
+    surface.wait_for("1 of 1");
+    surface.type_at("s");
+    surface.wait_for("Settings of worktree");
+    surface.wait_for("worktree.auto");
+    surface.type_at("\r");
+    surface.wait_for("Applies");
+    surface.type_at("\r");
+    surface.wait_for("default");
+    surface.type_at("\u{1b}[A\r");
+    surface.wait_for("Saved worktree.auto");
+    assert!(written().contains("\"auto\": true"), "{}", written());
+    assert!(
+        written().contains("// the person's own note"),
+        "{}",
+        written()
+    );
+    surface.type_at("u");
+    surface.wait_for("worktree.auto is back to its default");
+    assert!(!written().contains("\"auto\""), "{}", written());
+    surface.press_until_gone("\u{1b}", "Settings of worktree");
+    surface.wait_for("Plugins");
+    surface.press_until_gone("\u{1b}", "Plugins");
+
+    surface.type_at("/config\r");
+    surface.wait_for("All settings");
+    surface.type_at("/max_timeout_s\r");
+    surface.wait_for("1 of 1");
+    surface.type_at("\r");
+    surface.wait_for("3600, the default");
+    surface.type_at("\r");
+    surface.wait_for("Enter Save");
+    surface.type_at("x\r");
+    surface.wait_for("This has to be a number");
+    surface.type_at("\u{7f}\u{7f}\r");
+    surface.wait_for("Saved bash.max_timeout_s");
+    assert!(
+        written().contains("\"max_timeout_s\": 360"),
+        "{}",
+        written()
+    );
+
+    surface.press_until_gone("\u{1b}", "Settings");
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "neither page asks a model");
 }
 
 /// `/plugin` refuses the same disable the CLI does: the session's provider key is
@@ -5160,7 +5238,7 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
     let mut surface = Surface::start_fixture(scratch.path(), &mock);
     surface.wait_until_ready();
     surface.type_at("/plugin disable secrets\r");
-    surface.wait_for("— disabled");
+    surface.wait_for("secrets is off");
     surface.wait_for(SETTLED);
     surface.type_at("/reload\r");
     surface.wait_for("Reloaded");
@@ -5880,7 +5958,7 @@ fn a_plugin_toggle_is_checked_against_the_sessions_own_workspace() {
     surface.wait_for("done");
     surface.wait_for(SETTLED);
     surface.type_at("/plugin disable secrets\r");
-    surface.wait_for("— disabled");
+    surface.wait_for("secrets is off");
     surface.wait_for(SETTLED);
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -5915,7 +5993,7 @@ fn a_provider_the_session_runs_on_is_held_until_a_reload_moves_off_it() {
     surface.wait_for("Reloaded");
     surface.wait_for(SETTLED);
     surface.type_at("/plugin disable hello\r");
-    surface.wait_for("— disabled");
+    surface.wait_for("hello is off");
     surface.wait_for(SETTLED);
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -5961,7 +6039,7 @@ fn a_secret_store_the_session_read_its_key_from_is_held_until_a_reload() {
     surface.wait_for("Reloaded");
     surface.wait_for(SETTLED);
     surface.type_at("/plugin disable secrets\r");
-    surface.wait_for("— disabled");
+    surface.wait_for("secrets is off");
     surface.wait_for(SETTLED);
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -5977,7 +6055,7 @@ fn a_switched_session_offers_the_commands_of_the_plugins_it_loaded() {
     surface.wait_until_ready();
 
     surface.type_at("/plugin disable hello\r");
-    surface.wait_for("— disabled");
+    surface.wait_for("hello is off");
     surface.wait_for(SETTLED);
     surface.type_at("/new\r");
     surface.type_at("/fixture-thing gone\r");
@@ -5985,7 +6063,7 @@ fn a_switched_session_offers_the_commands_of_the_plugins_it_loaded() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin enable hello\r");
-    surface.wait_for("— enabled");
+    surface.wait_for("hello is on");
     surface.wait_for(SETTLED);
     surface.type_at("/new\r");
     surface.type_at("/fixture-thing back\r");
@@ -7592,7 +7670,7 @@ fn the_worktree_servo_was_started_in_can_be_removed() {
     surface.press_until_gone("\r", "Remove worktree");
     surface.wait_for("deleted branch");
     assert!(!worktree.exists());
-    surface.type_at("/config\r");
+    surface.type_at("/config ls\r");
     surface.wait_for("The user config sets nothing");
     // The surface writes this one itself.
     surface.type_at("/theme light\r");

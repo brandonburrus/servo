@@ -29,6 +29,18 @@ impl Plugins {
         Self { plugins, keys }
     }
 
+    /// The same list, where a plugin that `before` had on and that is off now still says
+    /// what it adds. A plugin that is off adds nothing that could be asked for, and one
+    /// that was found by its command would otherwise be lost to that search.
+    pub(crate) fn since(mut self, before: &Self) -> Self {
+        for plugin in self.plugins.iter_mut().filter(|plugin| !plugin.enabled) {
+            if let Some(before) = before.called(&plugin.id) {
+                plugin.contributions = before.contributions.clone();
+            }
+        }
+        self
+    }
+
     /// The plugin of the row called `id`.
     pub(crate) fn called(&self, id: &str) -> Option<&PluginListing> {
         self.plugins.iter().find(|plugin| plugin.id == id)
@@ -138,8 +150,8 @@ impl BrowserSource for Plugins {
             PagePart::field("State", if plugin.enabled { "on" } else { "off" }),
             PagePart::field("From", "Servo, built in"),
         ];
-        // One that is off says nothing of what it would add.
-        if plugin.enabled {
+        // What one that is off would add is only known when it was on before.
+        if plugin.enabled || plugin.contributions != PluginContributionsListing::default() {
             parts.push(match typed(plugin) {
                 typed if typed.is_empty() => PagePart::Field {
                     name: "For you".to_owned(),
