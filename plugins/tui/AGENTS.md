@@ -215,6 +215,9 @@ one:
   tool), `app/attaching.rs` (the places held in the prompt) and `frontend/attaching.rs`
   (reading beside the loop, and an `@path` on its way out). The contract is
   `spec/tech/terminal-attachments.md`.
+- `pictures.rs`: the images of sent messages, in kitty and Ghostty. A picture is cells of text
+  until the frame is written, so whatever clears the screen calls `pictures::cleared`, or its
+  cells stay empty.
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - `queue.rs`: what waits in the session, as the dock shows it. `queue/taken.rs`: the lines
   that it took and no turn has read yet. `queue/fake.rs`: the queue of a fake session.

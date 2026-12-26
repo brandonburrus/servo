@@ -50,6 +50,7 @@ mod opening;
 mod pager;
 mod palette_style;
 mod picker;
+mod pictures;
 mod plugin;
 mod queue;
 mod seen;

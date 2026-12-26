@@ -5,6 +5,8 @@
 - The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
   `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
   `jev-1.13`. Choosing a reviewer waits for the owner's word on its mock.
+- kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
+  their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
   path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
   uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.

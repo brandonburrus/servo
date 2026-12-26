@@ -99,7 +99,7 @@ async fn an_image_is_read_the_way_each_tool_gives_it() {
     ];
     for (tool, script) in cases {
         let image = reads(tool, script).await.expect("an image");
-        assert_eq!(image.name(), "Pasted image 1.png", "{tool:?}");
+        assert_eq!(image.name(), "pasted-1.png", "{tool:?}");
         assert_eq!(image.bytes(), PNG, "{tool:?}");
     }
 }

@@ -130,7 +130,7 @@ impl Tool {
             Some(AttachmentKind::Webp) => "webp",
             _ => return Err(no_image()),
         };
-        let image = Attachment::new(&format!("Pasted image {number}.{extension}"), bytes);
+        let image = Attachment::new(&format!("pasted-{number}.{extension}"), bytes);
         match image.kind() {
             Ok(_) => Ok(image),
             Err(error @ AttachmentError::TooLarge { .. }) => {
