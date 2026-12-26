@@ -633,13 +633,14 @@ impl SessionStore {
         let give_up = Instant::now() + TRIMMED_WITHIN;
         loop {
             match self.try_lock(id, dir) {
-                Err(StoreError::SessionLocked { .. })
-                    if Instant::now() < give_up && crate::storage::trimming(self, id) =>
-                {
-                    thread::sleep(Duration::from_millis(20));
-                }
+                Err(StoreError::SessionLocked { .. }) if Instant::now() < give_up => {}
                 answer => return answer,
             }
+            if !crate::storage::trimming(self, id) {
+                // The trim may have let go of it since the try above.
+                return self.try_lock(id, dir);
+            }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 

@@ -9858,14 +9858,15 @@ async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warni
     else {
         panic!("the last request cites the list it sent: {requests:?}");
     };
-    let stored: Vec<Message> =
-        serde_json::from_slice(&captures.bytes(blob)).expect("the list is stored");
+    let sent = Message::User {
+        content: vec![text_part(note), text_part("what is this?")],
+        name: None,
+    };
+    let stored: serde_json::Value =
+        serde_json::from_slice(&captures.bytes(blob)).expect("the change is stored");
     assert_eq!(
-        stored[0],
-        Message::User {
-            content: vec![text_part(note), text_part("what is this?")],
-            name: None
-        }
+        stored,
+        serde_json::json!({ "changes": [{ "at": 0, "removed": 1, "messages": [sent] }] })
     );
 }
 
@@ -14765,7 +14766,7 @@ async fn an_attachment_is_stored_and_read_back_off_the_runtime() {
 async fn the_list_a_request_cites_is_stored_off_the_runtime() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    // A view the log cannot reproduce is stored whole.
+    // A view the log cannot be trusted to reproduce always cites a blob.
     let mut session = session_with(&cwd, &keeps, Arc::new(Answers::default()))
         .with_context_policy(Arc::new(OwnView));
     session.settings.blobs = Some(Arc::new(AsksTheRuntime {

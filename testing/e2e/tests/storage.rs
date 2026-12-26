@@ -319,6 +319,71 @@ fn an_open_session_drops_its_oldest_restore_points_at_its_limit() {
     assert!(!restore_points(&dir).is_empty());
 }
 
+/// In each request a message differs from the log, because the secret in it was not known
+/// when it was written.
+#[test]
+fn a_long_session_that_learns_a_secret_late_stays_small() {
+    const SECRET: &str = "wren-harbor-51-kestrel";
+    let work = Workspace::repo();
+    let source: String = (0..4_000)
+        .map(|n| format!("line {n} of a source file\n"))
+        .collect();
+    work.write("source.txt", &source);
+    let mut replies = vec![says("noted")];
+    replies.extend((0..39).map(|n| match n % 4 {
+        0 => runs(&format!("echo change {n} >> source.txt")),
+        _ => runs(&format!("seq {n}000 {n}400")),
+    }));
+    replies.push(says("all done"));
+    let mock = Mock::start(replies);
+    let opening = format!("the token is {SECRET}");
+    worked(servo(&work, &mock, false, &["run", &opening]));
+    let id = work.session_of(&opening);
+    let mut later = work.command(&mock);
+    later.env("MOCK_API_KEY", SECRET);
+    worked(
+        later
+            .args(["run", "--resume", &id, "go on"])
+            .output()
+            .expect("servo runs"),
+    );
+
+    let dir = work.home.join("sessions").join(&id);
+    let log = text(&dir.join("events.jsonl"));
+    let requests: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("an event"))
+        .filter(|event: &Value| event["type"] == "model.request")
+        .collect();
+    assert_eq!(requests.len(), 41);
+    let cited = &requests[1]["messages_blob"];
+    assert!(cited.is_string(), "{:?}", requests[1]);
+    let all_cite = requests[1..].iter().all(|it| it["messages_blob"] == *cited);
+    assert!(all_cite, "each stored the change again");
+    let last = requests[40]["seq"].to_string();
+    let inspected = worked(servo(
+        &work,
+        &mock,
+        false,
+        &["session", "inspect", "request", &id, &last],
+    ));
+    assert!(out(&inspected).contains("the replayed bytes match the record"));
+
+    assert_eq!(restore_points(&dir).len(), 10);
+    let size = |path: &Path| {
+        let sizes = std::process::Command::new("du")
+            .arg("-sk")
+            .arg(path)
+            .output();
+        let sizes = out(&sizes.expect("du runs"));
+        let kib = sizes.split_whitespace().next().expect("a size");
+        kib.parse::<u64>().expect("a number") * 1024
+    };
+    assert!(size(&dir) < 2_000_000, "{} in all", size(&dir));
+    let repo = dir.join("plugins/checkpoints/repo");
+    assert!(size(&repo) < 1_000_000, "{} of restore points", size(&repo));
+}
+
 /// Over the limit, what an agent that has ended saved goes too, and the conversation of
 /// both stays.
 #[test]
