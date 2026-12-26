@@ -289,7 +289,7 @@
     },
     "checkpoints": {
       "additionalProperties": false,
-      "description": "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
+      "description": "Records the files before each change, so you can go back.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1912,7 +1912,7 @@
     },
     "worktree": {
       "additionalProperties": false,
-      "description": "Git worktrees: /worktree, /branch, and what is not committed for /diff",
+      "description": "Works with git worktrees.",
       "properties": {
         "auto": {
           "default": false,
