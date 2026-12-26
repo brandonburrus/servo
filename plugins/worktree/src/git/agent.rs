@@ -35,6 +35,9 @@ pub(super) const STARTS: &str = "refs/servo/agents";
 /// only copy of what its source had not committed.
 pub(super) const FORKS: &str = "refs/servo/forks";
 
+/// Where those of one fork keep what was taken from it.
+pub(super) const TAKEN: &str = "taken/";
+
 /// What the first line of a branch's reflog says when Servo made the branch.
 const MADE: &str = "servo: made for an agent";
 const MADE_FOR_FORK: &str = "servo: made for a fork";
@@ -668,8 +671,9 @@ const MOST_KEPT: usize = 500;
 /// repository `source` is in, and say which refs are left. `refs` can write to the
 /// repository's refs.
 ///
-/// A commit that a branch, a tag or a remote's branch has is not lost with the ref. Any
-/// other holds changes the owner had not committed, and may be the last copy of them.
+/// A commit that a branch, a tag or a remote's branch has is not lost with the ref, and
+/// what was taken from a fork is in the files of its source. Any other holds changes the
+/// owner had not committed, and may be the last copy of them.
 ///
 /// A command the model ran can have written these refs. One that is a link to another ref
 /// goes without what it leads to.
@@ -702,6 +706,9 @@ pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec
             else {
                 continue;
             };
+            let was_taken = reference
+                .strip_prefix(folder.as_str())
+                .is_some_and(|name| name.starts_with(TAKEN));
             let elsewhere = repo.git(&[
                 "for-each-ref",
                 "--count=1",
@@ -710,7 +717,7 @@ pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec
                 "refs/tags",
                 "refs/remotes",
             ])?;
-            let only_copy = link.is_empty() && elsewhere.is_empty();
+            let only_copy = !was_taken && link.is_empty() && elsewhere.is_empty();
             if only_copy
                 || repo
                     .write(&["update-ref", "--no-deref", "-d", reference, commit], refs)

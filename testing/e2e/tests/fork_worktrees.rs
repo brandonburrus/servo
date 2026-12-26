@@ -662,3 +662,154 @@ fn a_turn_whose_files_are_not_known_says_why() {
         fork(&work, &mock, &[&[source.as_str()], &now[..]].concat());
     }
 }
+
+/// What `servo session take <args>` said, which has to work.
+fn take(work: &Workspace, mock: &Mock, args: &[&str]) -> String {
+    let line = [&["session", "take"][..], args].concat();
+    String::from_utf8_lossy(&work.succeeds(mock, &line).stdout).into_owned()
+}
+
+/// What the fork did, committed or not, comes into the files of the source and nowhere else,
+/// and the source's model is told once. It can be put back, and taken again.
+#[test]
+fn what_a_fork_did_can_be_taken_into_its_source_and_put_back() {
+    let work = Workspace::repo();
+    work.write("app/main", "code\n");
+    work.write("app/old", "old\n");
+    work.git(&["add", "."]);
+    work.git(&["commit", "--quiet", "-m", "app"]);
+    let mock = Mock::start(vec![
+        to("start", says("done")),
+        to(
+            "another way",
+            runs(
+                "echo better > main && git add main && git -c user.name=x -c user.email=x@example.invalid commit -qm better && \
+                 rm old && echo top > ../new",
+            ),
+        ),
+        to("another way", says("tried")),
+        to("look", runs("cat main ../new")),
+        to("look", says("seen")),
+        to("and now", says("gone")),
+    ]);
+    // Both work in a subfolder, and what is above it is taken too.
+    let mut started = work.command(&mock);
+    started.current_dir(work.project.join("app"));
+    let started = started.args(["run", "start"]).output().expect("servo runs");
+    assert!(started.status.success(), "{started:?}");
+    let source = work.session_of("start");
+    let forked = fork(&work, &mock, &[&source]);
+    work.succeeds(
+        &mock,
+        &["run", &format!("-r={}", forked.id()), "another way"],
+    );
+    let commits = work.git(&["log", "--format=%H"]);
+    assert_eq!(status(&work.project), "");
+
+    let asked = work.servo(&mock, &["session", "take", forked.id()]);
+    assert_ne!(asked.status.code(), Some(0));
+    assert!(stderr(&asked).contains("--yes"), "{asked:?}");
+    let said = take(&work, &mock, &[forked.id(), "--yes"]);
+
+    assert!(said.contains("Took 3 files from"), "{said}");
+    assert!(said.contains(forked.branch()), "{said}");
+    let taken = " M app/main\n D app/old\n?? new\n";
+    assert_eq!(status(&work.project), taken);
+    assert_eq!(work.git(&["log", "--format=%H"]), commits);
+    let of_fork = |kind: &str| {
+        let logs = work.logs();
+        let log = logs.iter().find(|log| log[0]["session_id"] == forked.id());
+        let log = log.expect("a session");
+        let record = log.iter().rfind(|record| record["type"] == kind);
+        record.expect("a record").clone()
+    };
+    let record = of_fork("fork.taken");
+    assert_eq!(record["to"], json!(work.project));
+    assert_eq!(record["files"], json!(["app/main", "app/old", "new"]));
+
+    let resume = format!("-r={source}");
+    work.succeeds(&mock, &["run", &resume, "look"]);
+    let result = printed(&mock, "look");
+    assert!(result.contains("better\ntop\n"), "{result}");
+    let told = mock.requests_to("look")[0].to_string();
+    assert!(
+        told.contains("The owner took changes from a fork"),
+        "{told}"
+    );
+    assert!(told.contains("app/main"), "{told}");
+
+    let said = take(&work, &mock, &[forked.id(), "--undo"]);
+    assert!(said.contains("Put back 3 files"), "{said}");
+    assert_eq!(status(&work.project), "");
+    assert_eq!(of_fork("fork.untaken")["snapshot"], record["snapshot"]);
+    work.succeeds(&mock, &["run", &resume, "and now"]);
+    let told = mock.requests_to("and now")[0].to_string();
+    assert_eq!(told.matches("The owner took changes").count(), 1, "{told}");
+    assert!(told.contains("The owner put back changes"), "{told}");
+
+    take(&work, &mock, &[forked.id(), "--yes"]);
+    assert_eq!(status(&work.project), taken);
+    let deleted = work.git(&["for-each-ref", "refs/servo/forks"]);
+    assert!(deleted.contains("/taken/"), "{deleted}");
+}
+
+/// Neither side is touched while the source runs a turn or the fork is open, in whichever
+/// process, nor when the fork took in commits of its source.
+#[test]
+fn a_take_is_refused_while_either_session_works_and_after_a_merge() {
+    let mock = Mock::start(vec![
+        to("start", says("done")),
+        to("another way", runs("echo x > new")),
+        to("another way", says("tried")),
+        to("keep on", never()),
+        to("go on", never()),
+        to("take it", runs("servo session take x --yes; echo code $?")),
+        to("take it", says("refused")),
+    ]);
+    let work = Workspace::repo();
+    work.succeeds(&mock, &["run", "start"]);
+    let source = work.session_of("start");
+    let forked = fork(&work, &mock, &[&source]);
+    let of_fork = format!("-r={}", forked.id());
+    work.succeeds(&mock, &["run", &of_fork, "another way"]);
+    let refused = || {
+        let output = work.servo(&mock, &["session", "take", forked.id(), "--yes"]);
+        assert_ne!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(status(&work.project), "");
+        stderr(&output)
+    };
+
+    let open = work.spawn(&mock, &["run", &of_fork, "keep on"]);
+    wait_until("the fork works", || !mock.requests_to("keep on").is_empty());
+    let said = refused();
+    assert!(said.contains("servo session stop"), "{said}");
+    open.kill();
+
+    let running = work.spawn(&mock, &["run", &format!("-r={source}"), "go on"]);
+    wait_until("the source works", || !mock.requests_to("go on").is_empty());
+    let said = refused();
+    assert!(
+        said.contains(&format!("{source} is running a turn")),
+        "{said}"
+    );
+    running.kill();
+
+    work.succeeds(&mock, &["run", "take it"]);
+    let result = printed(&mock, "take it");
+    assert!(
+        result.contains("not available from a bash tool call"),
+        "{result}"
+    );
+
+    work.write("later", "x\n");
+    work.git(&["add", "."]);
+    work.git(&["commit", "--quiet", "-m", "later"]);
+    let main = work.git(&["branch", "--show-current"]);
+    git(&forked.worktree(), &["merge", "--quiet", main.trim()]);
+    let said = refused();
+    assert!(said.contains("merged or rebased"), "{said}");
+    assert!(
+        said.contains(&format!("git merge {}", forked.branch())),
+        "{said}"
+    );
+}

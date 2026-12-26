@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [`servo session take <id>`](tech/fork-worktrees.md#bringing-work-back) brings a closed fork's changes into its source's
+  checkout, uncommitted, and `--undo` reverses it (first part of `S564`). `fork.taken` and `fork.untaken` record it, a
+  session holds `turn.lock` while a turn runs, and the source's model is told with the owner's next message.
 - [A fork can start from the files of an earlier turn](tech/fork-worktrees.md#which-files-it-starts-with) (`S563`):
   `/fork` asks when they changed, and `--files turn|now` answers. The `worktree` plugin records each turn's files in the
   session's folder, `worktree.snapshots` of them, and `snapshots` can be [trimmed](tech/storage.md). `SessionCtx::spawn`

@@ -6,6 +6,8 @@
 //!
 //! [ADR-0059]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0059-forks-get-a-worktree.md
 
+pub(crate) mod take;
+
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{ForkPlace, ForkPoint, SessionStore, StoreError};

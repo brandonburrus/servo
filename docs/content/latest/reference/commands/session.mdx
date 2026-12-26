@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, resume, stop, message, wait for, fork, move, rename, keep, and inspect sessions with servo session."
+description: "List, resume, stop, message, wait for, fork, take from, move, rename, keep, and inspect sessions with servo session."
 order: 11
 ---
 
@@ -16,7 +16,7 @@ its own and goes on without the terminal.
 ## Synopsis
 
 ```text
-servo session [ls|resume|stop|send|wait|fork|move|rename|keep|inspect]
+servo session [ls|resume|stop|send|wait|fork|take|move|rename|keep|inspect]
 ```
 
 Without a subcommand it opens the
@@ -24,8 +24,8 @@ Without a subcommand it opens the
 script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
-A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`, and
-`move`.
+A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`,
+`fork`, `take`, `move`, and `keep`.
 
 ## `servo session ls [--all] [--running] [--limit N] [--json]`
 
@@ -483,6 +483,47 @@ cites (unless Servo [removed it to free disk space](/reference/commands/storage/
 which can be resumed but not forked.
 
 A command the model runs cannot fork a session.
+
+## `servo session take <id> [--yes | --undo]`
+
+Brings what is new in a fork into the checkout it was forked from. `<id>` names the fork.
+
+```text
+$ servo session take 01K3TA
+New in agents/brave-otter-7d2:
+  M src/cart.js +1 -1
+  A src/currency.js +3
+Bring 2 files into /home/ada/shop? [y/N] y
+Took 2 files from agents/brave-otter-7d2 into /home/ada/shop, uncommitted.
+```
+
+| Option | Effect |
+|---|---|
+| `--yes` | Do not ask. Needed where there is no terminal to ask on. |
+| `--undo` | Reverse the last take that still stands. Its changes can be taken again. |
+
+- It takes what the fork committed and what it did not, from its whole checkout, also when
+  the sessions work in a subfolder.
+- The changes stay uncommitted, and nothing is staged. Your own changes to other lines stay.
+- All files are written or none. When some do not fit, it names them and the `git merge` that
+  combines them, and exits 2.
+- The next take brings what is new since the last one.
+- The model of the original session is told which files changed, with your next message there.
+- Submodules and `.servo.json` files are not taken. They are named, so you can change them yourself.
+
+Git applies the changes in the sandbox of the original's folder, and under its
+[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs) entries.
+
+### When a take is refused
+
+It exits 2 and changes nothing when:
+
+- the fork is open. Close it, or end it with `servo session stop`;
+- the original session is running a turn. A turn that starts during a take waits for it. A
+  running job or agent of that session does not stop a take, but Servo mentions it;
+- the fork was made with `--here`, so it has no changes of its own;
+- the fork's worktree or the original checkout is gone;
+- the fork's branch was merged with the original's, or rebased. Use `git merge` from then on.
 
 ## `servo session move <id> <dir>`
 

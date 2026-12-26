@@ -5,7 +5,8 @@ use std::path::{Component, Path, PathBuf};
 use servo_agent_sdk::{
     CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR,
     PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS,
-    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links, lock_beside,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE, WORKTREES_DIR,
+    follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -504,14 +505,17 @@ impl Layout {
         writable.dedup();
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
-        let own_lock = own_session.as_ref().map(|session| session.join(LOCK_FILE));
+        let own_locks: Vec<PathBuf> = own_session
+            .iter()
+            .flat_map(|session| [LOCK_FILE, TURN_LOCK_FILE].map(|lock| session.join(lock)))
+            .collect();
         let locks = lock_folders
             .iter()
             .filter_map(|folder| lock_pattern(folder))
             .chain(
                 config_locks
                     .iter()
-                    .chain(&own_lock)
+                    .chain(&own_locks)
                     .filter_map(|lock| Some(format!("^{}$", regex_escape(lock.to_str()?)))),
             )
             .collect();

@@ -105,7 +105,7 @@ pub(super) fn settle_tree(store: &SessionStore, session: &SessionId) -> Result<b
 }
 
 /// Stop what a killed process left running of a session, and say whether all of it is.
-fn settle(locked: &LockedDir) -> bool {
+pub(crate) fn settle(locked: &LockedDir) -> bool {
     let (_, _, unsettled, recovery) = crate::run::reconcile(locked);
     for warning in recovery {
         style::say(style::stderr(format_args!("warning: {}", warning.message)));
@@ -159,7 +159,7 @@ fn locked_tree(store: &SessionStore, session: &SessionId) -> Result<Vec<LockedDi
 }
 
 /// The log of a locked session, read.
-fn opened(locked: LockedDir) -> Result<OpenSession, Fail> {
+pub(crate) fn opened(locked: LockedDir) -> Result<OpenSession, Fail> {
     let (open, torn) = assemble::scan(locked).map_err(assemble::OpenError::into_fail)?;
     if let Some(warning) = torn {
         style::say(style::stderr(format_args!("warning: {}", warning.message)));

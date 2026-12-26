@@ -2142,7 +2142,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, stop, send, wait, fork, move, keep, rename, and inspect"
+        "the sub-commands are ls, resume, stop, send, wait, fork, take, move, keep, rename, and inspect"
     );
 }
 
@@ -2173,6 +2173,39 @@ fn fork_takes_an_id_and_an_optional_turn() {
     assert_eq!(
         parse_args(&["help", "session", "fork"]).unwrap(),
         Command::Help(HelpTopic::SessionFork)
+    );
+}
+
+#[test]
+fn take_asks_unless_it_is_told_not_to() {
+    let take = |how| {
+        let id = "01ABC".to_owned();
+        Command::Session(SessionArgs::Take { id, how })
+    };
+    for (args, how) in [
+        (&["session", "take", "01ABC"][..], TakeHow::Ask),
+        (&["session", "take", "--yes", "01ABC"][..], TakeHow::Yes),
+        (&["session", "take", "01ABC", "--undo"][..], TakeHow::Undo),
+    ] {
+        assert_eq!(parse_args(args).unwrap(), take(how), "{args:?}");
+    }
+    for (args, problem) in [
+        (&["take"][..], "session take needs the fork to take from"),
+        (
+            &["take", "01ABC", "01DEF"][..],
+            "session take takes one session id",
+        ),
+        (
+            &["take", "01ABC", "--yes", "--undo"][..],
+            "--yes and --undo cannot be combined",
+        ),
+    ] {
+        let line = [&["session"][..], args].concat();
+        assert_eq!(parse_args(&line).unwrap_err().problem, problem);
+    }
+    assert_eq!(
+        parse_args(&["session", "take", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionTake)
     );
 }
 
