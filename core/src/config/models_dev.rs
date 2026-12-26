@@ -185,6 +185,8 @@ pub struct ModelCatalog {
     fetched_at: u64,
     /// When a refresh was last tried, which a failed one still records.
     attempted_at: u64,
+    /// The [`FACTS_VERSION`] of the build that last tried, or 0 when the file names none.
+    attempted_version: u64,
     /// Shared by clones, as the prices are: every config holds the catalog.
     windows: Arc<BTreeMap<String, BTreeMap<String, u64>>>,
     /// Every listed model, windowed or not, so a listing that says nothing about a
@@ -279,6 +281,7 @@ impl ModelCatalog {
         Ok(Self {
             fetched_at,
             attempted_at: fetched_at,
+            attempted_version: FACTS_VERSION,
             windows: Arc::new(windows),
             facts: Arc::new(facts),
             facts_version: FACTS_VERSION,
@@ -302,6 +305,7 @@ impl ModelCatalog {
         Self {
             fetched_at: cache.fetched_at.0.unwrap_or(0),
             attempted_at: cache.attempted_at.0.unwrap_or(0),
+            attempted_version: cache.attempted_version.0.unwrap_or(0),
             windows: Arc::new(windows),
             facts_version: match &facts {
                 Some(_) => cache.facts_version.0.unwrap_or(1),
@@ -321,6 +325,10 @@ impl ModelCatalog {
         let mut cache = Map::new();
         cache.insert("fetched_at".to_owned(), Value::from(self.fetched_at));
         cache.insert("attempted_at".to_owned(), Value::from(self.attempted_at));
+        cache.insert(
+            "attempted_version".to_owned(),
+            Value::from(self.attempted_version),
+        );
         cache.insert(
             "windows".to_owned(),
             serde_json::to_value(self.windows.as_ref()).unwrap_or_default(),
@@ -397,14 +405,16 @@ impl ModelCatalog {
     /// Whether a session should try to fetch a fresh catalog now: the cache is
     /// [stale](Self::is_stale) and no attempt, successful or not, was made within
     /// `max_age`. A catalog that cannot be reached is therefore tried once a day and
-    /// not by every session.
+    /// not by every session. An attempt of a build that reads fewer facts does not
+    /// count, so an update of Servo has them from its first session on.
     #[must_use]
     pub fn refresh_due(&self, now: SystemTime, max_age: Duration) -> bool {
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let tried_recently =
-            self.attempted_at <= now && now - self.attempted_at <= max_age.as_secs();
+        let tried_recently = self.attempted_version >= FACTS_VERSION
+            && self.attempted_at <= now
+            && now - self.attempted_at <= max_age.as_secs();
         self.is_stale(UNIX_EPOCH + Duration::from_secs(now), max_age) && !tried_recently
     }
 
@@ -1055,6 +1065,7 @@ fn cost_from_catalog(cost: &RawCost) -> Option<Pricing> {
 struct RawCache {
     fetched_at: LenientU64,
     attempted_at: LenientU64,
+    attempted_version: LenientU64,
     windows: Value,
     facts: Option<Value>,
     facts_version: LenientU64,
@@ -1078,6 +1089,9 @@ impl<'de> Deserialize<'de> for RawCache {
                     match key.as_str() {
                         "fetched_at" => cache.fetched_at = map.next_value()?,
                         "attempted_at" => cache.attempted_at = map.next_value()?,
+                        "attempted_version" => {
+                            cache.attempted_version = map.next_value()?;
+                        }
                         "facts_version" => cache.facts_version = map.next_value()?,
                         "windows" => cache.windows = map.next_value()?,
                         "facts" => cache.facts = Some(map.next_value()?),
@@ -1442,6 +1456,7 @@ async fn refresh_bounded(
     tokio::task::spawn_blocking(move || {
         let mut held = ModelCatalog::load(&cache_path);
         held.attempted_at = now_secs;
+        held.attempted_version = FACTS_VERSION;
         let _ = held.save(&cache_path);
     })
     .await

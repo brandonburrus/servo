@@ -761,6 +761,12 @@ fn recording_an_attempt_does_not_pass_an_old_cache_off_as_having_facts() {
     let mut held = ModelCatalog::load(&path);
     held.attempted_at = 10_000_000;
     held.save(&path).expect("saved");
+    assert!(
+        ModelCatalog::load(&path).refresh_due(now, MAX_AGE),
+        "an older build's attempt could not bring the facts it does not read"
+    );
+    held.attempted_version = FACTS_VERSION;
+    held.save(&path).expect("saved");
 
     let reloaded = ModelCatalog::load(&path);
     assert!(reloaded.is_stale(now, MAX_AGE), "still no facts");

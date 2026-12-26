@@ -659,8 +659,7 @@ Some runs do wait for the catalog before they start: one with
 known to support it, and one with `--max-cost` whose model has no known price.
 
 A cache that an older Servo wrote can lack prices or some capability facts, so it
-counts as stale and the next refresh, within the same once-a-day bound, replaces
-it. Offline, the last cache is used, and a model the cache does not list has an
+counts as stale, and the first session after an update replaces it. Offline, the last cache is used, and a model the cache does not list has an
 unknown window and no known price. Set `SERVO_MODELS_DEV_URL` to another catalog
 URL, or empty to turn the fetch off.
 
