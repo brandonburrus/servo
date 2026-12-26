@@ -46,11 +46,7 @@ struct Worktree;
 #[async_trait::async_trait]
 impl Plugin for Worktree {
     fn manifest(&self) -> Manifest {
-        Manifest::new(
-            ID,
-            env!("CARGO_PKG_VERSION"),
-            "Git worktrees: /worktree, /branch, and what is not committed for /diff",
-        )
+        Manifest::new(ID, env!("CARGO_PKG_VERSION"), "Works with git worktrees.")
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
         .with_narrow(NARROW_RULES)
         // What it knows of the turns besides says that their files are gone.

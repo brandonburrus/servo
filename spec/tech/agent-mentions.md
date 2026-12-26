@@ -127,8 +127,8 @@ proposed to the owner before they are built:
 
 - A way for the `agents` plugin to give the session its names and the note's words, so core knows nothing
   of definitions.
-  [GitHub references](github.md#what-the-sdk-needs) (`F95`) plan a `ReferenceSource` for `#123`, so one contribution
-  should serve both.
+  The [`ReferenceSource`](plugin-system.md#other-contribution-traits) that `mcp` uses for
+  `@<server>:<address>` should serve this too.
 - Agents in `SessionOps::complete`, marked apart from files.
 - A message to an agent only if it is still at work. `/agents send` continues one that has ended.
 - A record in the main session's log of a direct line.

@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
@@ -15,12 +17,14 @@ use servo_agent_sdk::{
     CommittedPayload, ContentPart, Delivery, Error, Event, EventStream, FileDiff, HistoryPage,
     ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId, PermissionMode, PermissionReport,
     QuestionId, QuestionReply, QueueId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, Standing, StoppedBy, StreamItem, TransientPayload, TurnId,
-    TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
+    SessionSnapshot, Spawned, SpendingReport, Standing, StoppedBy, StreamItem, TransientPayload,
+    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
+use crate::app::App;
 use crate::queue::fake::FakeQueue;
+use crate::view::{self, Settled, View};
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().expect("the record is not poisoned")
@@ -45,6 +49,24 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
             queue_id: None,
         },
     )
+}
+
+/// The whole surface as it is drawn.
+pub(crate) fn frame(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+    let mut settled = Settled::default();
+    terminal
+        .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
+        .expect("the frame renders");
+    app.settle(settled);
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+            row.trim_end().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// An agent in `state`, `depth` below the session.
@@ -192,6 +214,8 @@ pub(crate) struct FakeTree {
     /// What it says changed: each view there is, with its files and how each differs, or
     /// why it cannot be given.
     pub(crate) changes: Mutex<Vec<(ChangeView, Compared)>>,
+    /// What it says was spent, or why it cannot say.
+    pub(crate) spent: Mutex<std::result::Result<Option<SpendingReport>, String>>,
     /// How a turn that is over ended.
     pub(crate) ends: Mutex<TurnReason>,
     /// Why it cannot say how a turn ended, when it cannot.
@@ -272,6 +296,7 @@ impl FakeTree {
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
             changes: Mutex::default(),
+            spent: Mutex::new(Ok(None)),
             ends: Mutex::new(TurnReason::Completed),
             unsaid: Mutex::default(),
             exits: Mutex::new(Some(ExecOutcome::new(1, "").with_exit_code(Some(0)))),
@@ -601,6 +626,10 @@ impl SessionDriver for FakeTree {
                 diffs.get(at).cloned()
             })
             .ok_or_else(|| Error::Other(format!("{path} cannot be read any more")))
+    }
+
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        lock(&self.spent).clone().map_err(Error::Other)
     }
 
     async fn ask(&self, _task: &str) -> Result<String> {

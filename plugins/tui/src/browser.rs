@@ -232,11 +232,11 @@ impl Browser {
             title,
             trail: Vec::new(),
             within: page.rows.get(at).and_then(|row| row.within),
+            view: page.view.min(page.views.len() - 1),
             page,
             empty,
             holds,
             sheets,
-            view: 0,
             at,
             came: Vec::new(),
             sort: None,
@@ -574,9 +574,25 @@ impl Browser {
         self.held().map(|held| &held.read)
     }
 
+    /// Have `width` columns, which decides what `Enter` does and is taught to do. Says
+    /// whether the rows have all of them.
+    pub(crate) fn at_width(&self, width: u16) -> bool {
+        let narrow = usize::from(width) < BESIDE;
+        self.shape.set(Shape {
+            narrow,
+            ..self.shape.get()
+        });
+        narrow
+    }
+
+    /// The row the person is on.
+    pub(crate) fn on(&self) -> Option<&BrowserRow> {
+        self.row(self.at).filter(|_| !self.stops().is_empty())
+    }
+
     /// What can be done now, those of the row first.
     pub(crate) fn actions(&self) -> Vec<&PageAction> {
-        let row = self.row(self.at).filter(|_| !self.stops().is_empty());
+        let row = self.on();
         let mut actions: Vec<&PageAction> = row.iter().flat_map(|row| &row.actions).collect();
         for action in &self.page.actions {
             let taken = |other: &&PageAction| action.key.is_some() && other.key == action.key;
@@ -628,18 +644,21 @@ impl Browser {
         let rows = self.stops();
         if !rows.contains(&self.at) {
             let item = |row: &&usize| self.page.rows[**row].kind == BrowserRowKind::Item;
-            // From the end of the list that the page opened at.
-            let near = match self.page.start {
-                0 => rows.iter().find(item).or(rows.first()),
-                _ => rows.iter().rev().find(item).or(rows.last()),
-            };
-            if let Some(row) = near {
+            // What it is within, then what comes after it, then what came before.
+            let above = self.above(self.at);
+            let holder = above.iter().rev().find(|row| rows.contains(row));
+            let next = rows.iter().filter(|row| **row > self.at).find(item);
+            let near = holder.or(next);
+            if let Some(row) = near.or(rows.iter().rev().find(item)).or(rows.last()) {
                 self.at = *row;
                 self.turned();
             }
         }
         if self.sent.is_some_and(|sent| !self.has(sent.sheet())) {
             self.sent = None;
+            self.raw = Raw::No;
+        }
+        if self.sent.is_none() && !self.has(Sheet::Records) {
             self.raw = Raw::No;
         }
         self.laid.borrow_mut().take();
@@ -1027,10 +1046,14 @@ impl Browser {
                 None => drop(self.act(PageKey::Enter)),
             }
         } else if self.goes_in() {
-            let first = self
-                .rows()
-                .find(|(_, row)| row.within == Some(self.at) && row.kind != BrowserRowKind::Label);
-            if let Some((first, _)) = first {
+            let within = |head: bool| {
+                self.rows().find(|(_, row)| {
+                    row.within == Some(self.at)
+                        && row.kind != BrowserRowKind::Label
+                        && (row.kind == BrowserRowKind::Head) == head
+                })
+            };
+            if let Some((first, _)) = within(false).or_else(|| within(true)) {
                 self.go_in(Some(self.at), first);
             }
         } else if self.opens() {

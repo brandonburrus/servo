@@ -842,6 +842,8 @@ pub enum PagePart {
     },
     /// Words about what is being read, drawn dimmed so they are not taken for it.
     Note { text: String },
+    /// Markdown, drawn as a reply is.
+    Markdown { text: String },
     /// A line across the page.
     Rule,
     /// What the parts after it are about.
@@ -951,6 +953,11 @@ impl PagePart {
     #[must_use]
     pub fn note(text: impl Into<String>) -> Self {
         Self::Note { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn markdown(text: impl Into<String>) -> Self {
+        Self::Markdown { text: text.into() }
     }
 
     /// A heading that says nothing by its tone. A surface draws it apart from the text under
@@ -1149,7 +1156,7 @@ impl Completion {
 pub struct Completions {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Completion>,
-    /// Whether the files are still being read, so that asking again can find more.
+    /// Whether the files or a server are still being read, so that asking again can find more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading: bool,
 }
@@ -1274,6 +1281,24 @@ pub trait SlashCommand: Send + Sync + 'static {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()>;
+}
+
+/// Slash commands that a plugin learns of while a session runs, such as the prompts an MCP
+/// server offers.
+///
+/// Register one with
+/// [`Registry::slash_command_source`](crate::Registry::slash_command_source).
+pub trait SlashCommandSource: Send + Sync + 'static {
+    /// The commands there are now, in the order a list shows them.
+    ///
+    /// Each name is a spelling as other commands have, a colon, and up to 128 letters,
+    /// digits, and any of `_`, `-`, `.` and `/`, such as `github:review_pull_request`. One
+    /// that is not, or that is there twice, is left out.
+    ///
+    /// Asked several times a second, so it only hands out what it holds, and an entry that
+    /// did not change is the same [`Arc`] each time: that is how a surface sees that it has
+    /// nothing to do.
+    fn commands(&self) -> Vec<Arc<SlashCommandEntry>>;
 }
 
 /// What a command is for, which is what `/help` groups it by.
@@ -1649,13 +1674,25 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
+    /// Put `text` in the field the person types in once the command has returned, for them
+    /// to go on with, with the cursor at its end.
+    ///
+    /// It is as if they had typed it, so a name in it is read when they send it. Refused
+    /// when something is in the field already, and by default, for a surface that has none.
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        let _ = text;
+        Err(crate::Error::Invalid(
+            "this surface has no prompt to fill".to_owned(),
+        ))
+    }
+
     /// Show what `reply` resolves to apart from the conversation, until the person
     /// closes it.
     ///
     /// For an answer that is not part of the conversation: nothing is added to it
     /// or to the log, and nothing is left behind once it is closed. A surface that
     /// can float it returns at once and owns `reply`, so the conversation goes on
-    /// drawing while the answer is out; closing it before the answer lands drops
+    /// drawing while the answer is out; giving it up before the answer lands drops
     /// `reply`, which is how a command's work is cancelled. The default waits for
     /// the answer and prints it with `title`, for a surface with nowhere to float
     /// one.

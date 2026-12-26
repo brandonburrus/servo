@@ -590,6 +590,10 @@
       ],
       "type": "object"
     },
+    "Apply": {
+      "description": "Have a config that was just changed apply, when the work that is running ends at the\nlatest.",
+      "type": "object"
+    },
     "ApprovalBy": {
       "description": "Who decided: the person asked, or the standing headless policy.",
       "enum": [
@@ -906,8 +910,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "view": {
+          "default": 0,
+          "description": "The view the page opens on, by its place in `views`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "views": {
-          "description": "The ways to look at the rows. The person goes from one to the next, and starts on\nthe first.",
+          "description": "The ways to look at the rows. The person goes from one to the next, and starts on\n`view`.",
           "items": {
             "$ref": "#/$defs/BrowserView"
           },
@@ -1257,6 +1268,13 @@
           },
           "type": "array"
         },
+        "root": {
+          "description": "The folder that the paths of the files start from, where the newer side of each can\nbe opened. Absent when there is none, as for an agent whose worktree is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "view": {
           "$ref": "#/$defs/ChangeView"
         }
@@ -1468,6 +1486,18 @@
         "status",
         "sizes",
         "content"
+      ],
+      "type": "object"
+    },
+    "CheckPermissions": {
+      "description": "Ask what would happen to a line if the model ran it now. Nothing of it is run.",
+      "properties": {
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
       ],
       "type": "object"
     },
@@ -1869,7 +1899,7 @@
       "description": "The ways to finish what a person types, best first.",
       "properties": {
         "reading": {
-          "description": "Whether the files are still being read, so that asking again can find more.",
+          "description": "Whether the files or a server are still being read, so that asking again can find more.",
           "type": "boolean"
         },
         "rows": {
@@ -1880,6 +1910,38 @@
         }
       },
       "type": "object"
+    },
+    "ConfigApplied": {
+      "description": "When a changed config applies, for [`SessionDriver::apply_config`].",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ReloadReport",
+          "description": "It applies already.",
+          "properties": {
+            "when": {
+              "const": "now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "when"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It applies when the work that is running ends.",
+          "properties": {
+            "when": {
+              "const": "after_turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "when"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ContentPart": {
       "description": "A piece of user content.\n\nAn attachment never carries its bytes: `blob` names a payload in the\nsession's blob store, so the log stays small and a fork or a replay finds the\nsame bytes by hash. A request carries the bytes beside its messages, in\n[`ModelRequest::media`].\n\nNon-exhaustive so a provider plugin's wildcard arm is where it reports a\npart its dialect cannot send, and a later kind of part does not break it.",
@@ -2390,12 +2452,38 @@
               "description": "The encoder implementation serving `provider`. A switch may cross\nencoders, and the transcript is servo's own, so it re-encodes.",
               "type": "string"
             },
+            "error_kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ErrorKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a backup, how that model failed."
+            },
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelRef"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a backup, the model that could not be reached."
+            },
             "model": {
               "type": "string"
             },
             "provider": {
               "description": "The configured endpoint name, not the encoder.",
               "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/ModelChangeReason",
+              "description": "Who or what chose it. Absent means the owner did."
             },
             "type": {
               "const": "model.changed",
@@ -2407,6 +2495,31 @@
             "provider",
             "model",
             "api"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why, as the owner is told.",
+              "type": "string"
+            },
+            "type": {
+              "const": "model.backup_skipped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "provider",
+            "model",
+            "reason"
           ],
           "type": "object"
         },
@@ -2953,7 +3066,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list."
+              "description": "What differs between the messages sent and the ones the log gives, as\n`{\"changes\":[{\"at\":N,\"removed\":N,\"messages\":[...]}]}`. Each change\nputs its messages where the log's view has `removed` messages from\nindex `at` on.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit. Absent means the transcript and `context_policy` fully determine\nthe message list. Older logs cite the JSON array of every message\nsent instead."
             },
             "model": {
               "type": "string"
@@ -4883,6 +4996,18 @@
         }
       ]
     },
+    "FillPrompt": {
+      "description": "Put `text` in the field the person types in, as if they had typed it, unless something is\nin it. It comes once the command has succeeded.",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "FindInPage": {
       "description": "Look for text in everything behind the rows of a browser.",
       "properties": {
@@ -5716,6 +5841,21 @@
         }
       ]
     },
+    "ModelChangeReason": {
+      "description": "Why a session asks another model than before.",
+      "oneOf": [
+        {
+          "const": "owner",
+          "description": "The owner chose it. The last such model is the session's main one, which a\nresume starts on.",
+          "type": "string"
+        },
+        {
+          "const": "backup",
+          "description": "The model in use could not be reached.",
+          "type": "string"
+        }
+      ]
+    },
     "ModelOffers": {
       "description": "The models of every provider the config names, as one session sees them.",
       "properties": {
@@ -5741,12 +5881,77 @@
             "$ref": "#/$defs/ProviderOffers"
           },
           "type": "array"
+        },
+        "role": {
+          "description": "What the model is chosen for, such as `Reviewer`, when it is not to hold the\nconversation. It is then only chosen: no effort, and no default to save.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "current",
         "conversation_tokens",
         "providers"
+      ],
+      "type": "object"
+    },
+    "ModelPick": {
+      "description": "The model a person chose.",
+      "properties": {
+        "effort": {
+          "description": "The effort level, or `None` for the model's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "save_default": {
+          "description": "Whether new sessions start on it too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "ModelPicked": {
+      "description": "The model the person chose, or none when they backed out.",
+      "properties": {
+        "pick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ModelRef": {
+      "description": "The provider and model a session is asking, as the config names them.\n\nThe pair is what a price table is keyed by, so a plugin that prices a request\nlooks the table up with exactly these two strings.",
+      "properties": {
+        "model": {
+          "description": "The model id the provider is asked for.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider id, as `providers.<id>` in the config.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
       ],
       "type": "object"
     },
@@ -6485,6 +6690,23 @@
           "type": "object"
         },
         {
+          "description": "Markdown, drawn as a reply is.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "markdown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A line across the page.",
           "properties": {
             "type": {
@@ -7046,6 +7268,75 @@
         }
       ]
     },
+    "PermissionCheck": {
+      "description": "What a session would make of a line, which it is told without running it.",
+      "properties": {
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/PermissionCheckPart"
+          },
+          "type": "array"
+        },
+        "reviewed": {
+          "description": "The mode is `auto`, and the reviewer would decide.",
+          "type": "boolean"
+        },
+        "unreadable": {
+          "description": "Why the line cannot be read, when it would be asked about for that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict",
+          "description": "The strictest of its parts."
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "PermissionCheckPart": {
+      "description": "One command of a line, or one file it names.",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How a file is used. Absent for a command."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What decided it. An entry with no source is something the owner allowed for the\nsession. Absent for a command that runs because it only reads, or only touches\nthe session."
+        },
+        "text": {
+          "description": "The command's words, with `...` for one known only when it runs. For a file, its\nabsolute path.",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "text",
+        "verdict"
+      ],
+      "type": "object"
+    },
     "PermissionDecision": {
       "description": "How a permission question was answered.",
       "oneOf": [
@@ -7371,6 +7662,18 @@
       },
       "required": [
         "label"
+      ],
+      "type": "object"
+    },
+    "PickModel": {
+      "description": "Show the models a slash command offers, and answer with the one the person chose.",
+      "properties": {
+        "offers": {
+          "$ref": "#/$defs/ModelOffers"
+        }
+      },
+      "required": [
+        "offers"
       ],
       "type": "object"
     },
@@ -8128,6 +8431,10 @@
       },
       "type": "object"
     },
+    "ReadSpending": {
+      "description": "Read what the session and everything below it spent.",
+      "type": "object"
+    },
     "ReapOutcome": {
       "description": "What opening a session did with a process group a dead process left behind.",
       "oneOf": [
@@ -8424,6 +8731,15 @@
           },
           "type": "array"
         },
+        "at_unix_ms": {
+          "description": "When it was made, in milliseconds since 1970. Absent when that is not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "line": {
           "type": "string"
         },
@@ -8436,6 +8752,13 @@
         },
         "result": {
           "$ref": "#/$defs/ReviewResult"
+        },
+        "suggested": {
+          "description": "The glob an entry for its command would have. Absent for a line of several\ncommands, and for one that no glob names.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -9297,6 +9620,281 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "SpendingCost": {
+      "description": "What requests cost, by what it went on.\n\nEvery amount is in trillionths of a US dollar ([`COST_UNITS_PER_USD`]), which add up\nexactly.\n\n[`COST_UNITS_PER_USD`]: crate::COST_UNITS_PER_USD",
+      "properties": {
+        "cache_reads": {
+          "description": "The input that the provider read from its cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_writes": {
+          "description": "The input that the provider wrote into its cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "description": "The input that no cache had part in.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "saved": {
+          "description": "What the cached input would have cost at the plain input price, less what it did.\nBelow zero where writing to the cache cost more than reading it saved.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input",
+        "cache_reads",
+        "cache_writes",
+        "output",
+        "saved"
+      ],
+      "type": "object"
+    },
+    "SpendingEntry": {
+      "description": "What one session used of one model, for one message and one purpose.",
+      "properties": {
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpendingCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when the model has no known price. A price of zero is a known one."
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MsgId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The message of the person that the work was for, in the session the report is\nabout. For an agent it is the one that the agent was working for. Absent for a\nrequest made before the first one."
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What a request beside the conversation was for, such as `review` or `compaction`.\nAbsent for the conversation itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "How many were sent. The retries of one are not counted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session that asked."
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage",
+          "description": "What they used together."
+        }
+      },
+      "required": [
+        "session",
+        "model",
+        "requests",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "SpendingLimit": {
+      "description": "One limit, and how much of it is used.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SpendingLimitKind"
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session it is on."
+        },
+        "used": {
+          "description": "In the unit of `kind`, as `limit` is. Absent when it is not known, as the cost is\nwith a model that has no known price.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "kind",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "SpendingLimitKind": {
+      "description": "What a limit counts.",
+      "oneOf": [
+        {
+          "enum": [
+            "requests"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cost",
+          "description": "Trillionths of a US dollar.",
+          "type": "string"
+        },
+        {
+          "const": "tokens",
+          "description": "Input and output tokens together.",
+          "type": "string"
+        },
+        {
+          "const": "turns",
+          "description": "The turns of the session alone. Every other kind counts what is below it too.",
+          "type": "string"
+        }
+      ]
+    },
+    "SpendingMessage": {
+      "description": "A message of the person's that the session worked for.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "text": {
+          "description": "What they typed, or the beginning of it when it is long.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SpendingReport": {
+      "description": "What a session and everything below it spent so far.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/SpendingEntry"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "items": {
+            "$ref": "#/$defs/SpendingLimit"
+          },
+          "type": "array"
+        },
+        "messages": {
+          "description": "The messages that the entries name, in the order they were sent.",
+          "items": {
+            "$ref": "#/$defs/SpendingMessage"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "description": "The session the report is about, then each one below it after the one that started\nit.",
+          "items": {
+            "$ref": "#/$defs/SpendingSession"
+          },
+          "type": "array"
+        },
+        "unpriced_models": {
+          "description": "The models without a known price, as `provider/model`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unreadable": {
+          "description": "The sessions whose logs could not be read, so what they used is not in here.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries",
+        "limits",
+        "sessions",
+        "messages"
+      ],
+      "type": "object"
+    },
+    "SpendingSession": {
+      "description": "A session that the report counts.",
+      "properties": {
+        "above": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that started it. Absent for the one the report is about."
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "label": {
+          "description": "What listings call it. Empty for one that a plugin started without a name, and for\nthe one the report is about.",
+          "type": "string"
+        },
+        "task": {
+          "description": "What it was first told to do. Empty for the one the report is about.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Spent": {
+      "description": "What the session and everything below it spent.",
+      "properties": {
+        "report": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpendingReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no plugin keeps count."
         }
       },
       "type": "object"
@@ -10267,6 +10865,14 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "apply": {
+      "params": {
+        "$ref": "#/$defs/Apply"
+      },
+      "reply": {
+        "$ref": "#/$defs/ConfigApplied"
+      }
+    },
     "aside.close": {
       "params": {
         "$ref": "#/$defs/CloseAside"
@@ -10437,6 +11043,14 @@
         "$ref": "#/$defs/DetailText"
       }
     },
+    "permissions.check": {
+      "params": {
+        "$ref": "#/$defs/CheckPermissions"
+      },
+      "reply": {
+        "$ref": "#/$defs/PermissionCheck"
+      }
+    },
     "piece": {
       "params": {
         "$ref": "#/$defs/Piece"
@@ -10538,6 +11152,14 @@
         "$ref": "#/$defs/SlashEnded"
       }
     },
+    "spending": {
+      "params": {
+        "$ref": "#/$defs/ReadSpending"
+      },
+      "reply": {
+        "$ref": "#/$defs/Spent"
+      }
+    },
     "state": {
       "params": {
         "$ref": "#/$defs/State"
@@ -10578,6 +11200,19 @@
       },
       "reply": {
         "$ref": "#/$defs/AskResult"
+      }
+    },
+    "ui.fill": {
+      "params": {
+        "$ref": "#/$defs/FillPrompt"
+      }
+    },
+    "ui.model": {
+      "params": {
+        "$ref": "#/$defs/PickModel"
+      },
+      "reply": {
+        "$ref": "#/$defs/ModelPicked"
       }
     },
     "ui.page": {

@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+use ratatui::style::Style;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use servo_agent_sdk::palette::Role;
@@ -12,6 +13,7 @@ use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PagePart, Sheet};
 
 use crate::changed::Body;
 use crate::list::{cells, fit, mid};
+use crate::markdown::{self, Chrome};
 use crate::pager::{UNKNOWN, one_line, spell, wrap};
 
 /// The least a name has beside what it names, so that a short list of them does not
@@ -32,14 +34,23 @@ pub(super) const HEADED: Role = Role::Steer;
 pub(super) struct Ink {
     pub(super) role: Role,
     pub(super) bold: bool,
+    /// How Markdown has it, which takes the place of both.
+    pub(super) drawn: Option<Style>,
 }
 
-const fn ink(role: Role) -> Ink {
-    Ink { role, bold: false }
+pub(super) const fn ink(role: Role) -> Ink {
+    Ink {
+        role,
+        bold: false,
+        drawn: None,
+    }
 }
 
 pub(super) const fn bold(role: Role) -> Ink {
-    Ink { role, bold: true }
+    Ink {
+        bold: true,
+        ..ink(role)
+    }
 }
 
 /// The rule that takes a heading of `said` cells to the edge.
@@ -167,6 +178,8 @@ pub(super) struct Way<'a> {
     pub(super) turned: &'a HashSet<Vec<usize>>,
     /// Whether a record is its line rather than laid out.
     pub(super) lines: bool,
+    /// What Markdown is drawn in.
+    pub(super) chrome: Chrome,
     /// What was made of the files among the parts.
     pub(super) read: &'a Read,
 }
@@ -222,6 +235,7 @@ impl Layout {
                     self.prose(text, width, ink(Role::Prose));
                 }
                 PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
+                PagePart::Markdown { text } => self.markdown(text, width, way.chrome),
                 PagePart::Rule => self.push(vec![("─".repeat(width), ink(Role::Faint))]),
                 PagePart::Heading {
                     text,
@@ -367,6 +381,20 @@ impl Layout {
     fn prose(&mut self, text: &str, width: usize, ink: Ink) {
         for line in wrap(text, width) {
             self.push(vec![(line, ink)]);
+        }
+    }
+
+    fn markdown(&mut self, text: &str, width: usize, chrome: Chrome) {
+        for line in markdown::render(text, width, chrome) {
+            let strip = line.spans.into_iter().map(|span| {
+                let drawn = Some(chrome.prose.patch(line.style).patch(span.style));
+                let ink = Ink {
+                    drawn,
+                    ..ink(Role::Prose)
+                };
+                (span.content.into_owned(), ink)
+            });
+            self.push(strip.collect());
         }
     }
 
@@ -686,6 +714,7 @@ fn spelled(part: PagePart) -> PagePart {
             marker: marker.map(|marker| one_line(&marker)),
         },
         PagePart::Note { text } => PagePart::Note { text: spell(&text) },
+        PagePart::Markdown { text } => PagePart::Markdown { text: spell(&text) },
         PagePart::Heading {
             text,
             note,

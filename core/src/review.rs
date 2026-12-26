@@ -14,8 +14,9 @@ use servo_agent_sdk::{
     Reviewer, ReviewerReport, Said, SessionId, Speaker,
 };
 
+use crate::backup::NO_PRICE;
 use crate::config::{AutoConfig, Cutoff, ResolvedModel, ReviewPolicy, ReviewerModel};
-use crate::decision::Judge;
+use crate::decision::{Judges, Standby};
 use crate::permissions::{Flag, Who};
 use crate::provider::ConfiguredProviders;
 
@@ -46,7 +47,7 @@ impl fmt::Debug for ReviewSource {
 
 /// A reviewer that can be asked.
 pub(crate) struct Reviewing {
-    pub(crate) judge: Judge,
+    pub(crate) judges: Judges,
     pub(crate) reviewer: Arc<dyn Reviewer>,
     pub(crate) undo_checks: Arc<[RegisteredUndoCheck]>,
     /// The setting that chose the model.
@@ -57,7 +58,7 @@ pub(crate) struct Reviewing {
 impl fmt::Debug for Reviewing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Reviewing")
-            .field("judge", &self.judge)
+            .field("judges", &self.judges)
             .field("chosen_by", &self.chosen_by)
             .finish_non_exhaustive()
     }
@@ -117,12 +118,7 @@ impl ReviewSource {
         };
         let role = &model.chosen_by;
         let named = format!("{}/{}", model.model.provider, model.model.id);
-        if self.limits_cost
-            && config
-                .price_table()
-                .get(&model.model.provider, &model.model.id)
-                .is_none()
-        {
+        if !self.counts_cost(&model.model) {
             return Err(Error::Invalid(format!(
                 "a cost limit is set, and {named}, which {role} chose to review commands, has no \
                  known price; set providers.{}.models.\"{}\".pricing, or remove the limit",
@@ -139,12 +135,44 @@ impl ReviewSource {
             ))
         })?;
         Ok(Reviewing {
-            judge,
+            judges: Judges::new(judge, self.standbys(&model)),
             reviewer,
             undo_checks: Arc::clone(&self.undo_checks),
             chosen_by: model.chosen_by,
             auto,
         })
+    }
+
+    /// The backups of `model`, each made ready when it is needed.
+    fn standbys(&self, model: &ReviewerModel) -> Vec<Standby> {
+        let config = self.providers.config();
+        let main = &model.model;
+        let backups = config.backups.of(&main.provider, &main.id).iter();
+        backups
+            .map(|backup| {
+                let source = self.clone();
+                let named = format!("{}/{}", backup.provider, backup.id);
+                let backup = ReviewerModel {
+                    model: backup.clone(),
+                    chosen_by: model.chosen_by.clone(),
+                };
+                Standby {
+                    name: named,
+                    judge: Arc::new(move || {
+                        if !source.counts_cost(&backup.model) {
+                            return Err(Error::Invalid(NO_PRICE.to_owned()));
+                        }
+                        source.providers.judge(&backup, None)
+                    }),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether what `model` costs can be counted, or need not be.
+    fn counts_cost(&self, model: &ResolvedModel) -> bool {
+        let prices = self.providers.config().price_table();
+        !self.limits_cost || prices.get(&model.provider, &model.id).is_some()
     }
 
     /// The reviewer as the owner is shown it, found without asking for a key.

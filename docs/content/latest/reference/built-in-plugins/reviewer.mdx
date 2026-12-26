@@ -54,6 +54,8 @@ A command is flagged when either holds:
 A decision model answers with probabilities. Harm and `auto.flag` count as a yes from
 `flag_above`. The two answers that excuse a command, "asked for" and `auto.allow`,
 count only from one minus `flag_above`, so with `0.22` they need `0.78`.
+It gives no reason of its own, so the one shown names the `auto.flag` entry or the
+kind of harm with the highest probability.
 
 A `flag` entry from a project file cannot excuse a command, whatever it says. An
 ordinary model gets those entries in a separate request that can only flag.

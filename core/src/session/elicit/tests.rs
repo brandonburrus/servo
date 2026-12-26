@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::json;
+use servo_agent_sdk::QuestionId;
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome, OnAsk,
     RegisteredHook, Result as PluginResult, RunTerms, SessionCtx, SessionId,
