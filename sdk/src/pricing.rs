@@ -309,20 +309,47 @@ impl Pricing {
     /// `u128` apart, and only their sum could overflow it.
     #[must_use]
     pub fn cost_of(&self, usage: Usage) -> u128 {
+        self.parts_of(usage)
+            .into_iter()
+            .fold(0, u128::saturating_add)
+    }
+
+    /// What `usage` costs, by what it went on. An amount too large for its field is the
+    /// largest one that fits.
+    #[cfg(feature = "plugin")]
+    #[must_use]
+    pub fn spending_of(&self, usage: Usage) -> crate::SpendingCost {
+        let parts = self.parts_of(usage);
+        let [_, reads, writes, _] = parts;
+        let rate = self.rates_for(usage.input_tokens).input_micros_per_mtok;
+        let (cached, written) = cached_and_written(usage);
+        let plain = (u128::from(cached) + u128::from(written)) * u128::from(rate);
+        let signed = |units: u128| i128::try_from(units).unwrap_or(i128::MAX);
+        let saved = signed(plain).saturating_sub(signed(reads.saturating_add(writes)));
+        let saved = i64::try_from(saved).unwrap_or(match saved < 0 {
+            true => i64::MIN,
+            false => i64::MAX,
+        });
+        let [input, reads, writes, output] =
+            parts.map(|units| u64::try_from(units).unwrap_or(u64::MAX));
+        crate::SpendingCost::new(input, reads, writes, output, saved)
+    }
+
+    /// The cost of the plain input, of what was read from the cache, of what was written
+    /// into it, and of the output.
+    fn parts_of(&self, usage: Usage) -> [u128; 4] {
         let rates = self.rates_for(usage.input_tokens);
-        // The cache counts are parts of `input_tokens`, so a count past what is left of
-        // it is a provider's bad number and is taken as all that is left.
-        let cached = usage.cached_tokens.unwrap_or(0).min(usage.input_tokens);
-        let written = usage
-            .cache_write_tokens
-            .unwrap_or(0)
-            .min(usage.input_tokens - cached);
-        let fresh = usage.input_tokens - cached - written;
+        let (cached, written) = cached_and_written(usage);
         let at = |tokens: u64, rate: u64| u128::from(tokens) * u128::from(rate);
-        at(fresh, rates.input_micros_per_mtok)
-            .saturating_add(at(cached, rates.cache_read_micros()))
-            .saturating_add(at(written, rates.cache_write_micros()))
-            .saturating_add(at(usage.output_tokens, rates.output_micros_per_mtok))
+        [
+            at(
+                usage.input_tokens - cached - written,
+                rates.input_micros_per_mtok,
+            ),
+            at(cached, rates.cache_read_micros()),
+            at(written, rates.cache_write_micros()),
+            at(usage.output_tokens, rates.output_micros_per_mtok),
+        ]
     }
 
     /// What `input_tokens` in and `output_tokens` out cost, in USD, every input
@@ -336,6 +363,19 @@ impl Pricing {
         let output = u128::from(output_tokens) * u128::from(rates.output_micros_per_mtok);
         (input as f64 + output as f64) / COST_DIVISOR
     }
+}
+
+/// The input that was read from the cache and that was written into it.
+///
+/// They are parts of `input_tokens`, so a count past what is left of it is a provider's
+/// bad number and is taken as all that is left.
+fn cached_and_written(usage: Usage) -> (u64, u64) {
+    let cached = usage.cached_tokens.unwrap_or(0).min(usage.input_tokens);
+    let written = usage
+        .cache_write_tokens
+        .unwrap_or(0)
+        .min(usage.input_tokens - cached);
+    (cached, written)
 }
 
 fn usd(micros: u64) -> f64 {

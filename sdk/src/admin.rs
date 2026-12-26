@@ -121,6 +121,8 @@ pub struct PluginContributionsListing {
     pub dictations: Vec<String>,
     /// Ids of the sources of what changed in the files.
     pub change_sources: Vec<String>,
+    /// Ids of the sources of what was spent.
+    pub spending_sources: Vec<String>,
     /// Secret-store ids.
     pub secret_stores: Vec<String>,
     /// Redactor ids.
@@ -146,6 +148,7 @@ impl PluginContributionsListing {
         with_statuses => statuses: Vec<PluginStatusListing>,
         with_dictations => dictations: Vec<String>,
         with_change_sources => change_sources: Vec<String>,
+        with_spending_sources => spending_sources: Vec<String>,
         with_secret_stores => secret_stores: Vec<String>,
         with_redactors => redactors: Vec<String>,
         with_executors => executors: Vec<String>,

@@ -144,6 +144,7 @@ async fn attended<'a>(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        cost: crate::cost::Watch::default(),
         diff: crate::diff::Watch::default(),
         upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),

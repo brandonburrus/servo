@@ -337,6 +337,33 @@ impl Shared {
     /// end-to-end editors never read stdin, so no test covers that: open the line
     /// with `EDITOR=vi` by hand after changing this path.
     pub(crate) async fn edit(&self, draft: &str) -> std::result::Result<Edited, (String, String)> {
+        self.with_editor(
+            async |editor| editor::run(editor, draft).await,
+            "check $VISUAL/$EDITOR names an editor that can start and save the draft file, then try again",
+        )
+        .await
+    }
+
+    /// Open `file` at `line` in the person's editor, as [`Shared::edit`] opens a draft.
+    pub(crate) async fn edit_file(
+        &self,
+        file: &Path,
+        line: Option<u64>,
+    ) -> std::result::Result<Edited, (String, String)> {
+        self.with_editor(
+            async |editor| editor::open(editor, file, line).await,
+            "check $VISUAL/$EDITOR names an editor that can start",
+        )
+        .await
+    }
+
+    /// Run `work` with the person's editor and with the terminal given to it. `hint` is
+    /// what to do when it could not be run.
+    async fn with_editor(
+        &self,
+        work: impl AsyncFnOnce(&str) -> std::result::Result<Edited, String>,
+        hint: &str,
+    ) -> std::result::Result<Edited, (String, String)> {
         let Some(editor) = editor::resolve(|name| std::env::var(name).ok()) else {
             return Err((
                 "neither $VISUAL nor $EDITOR names an editor".to_owned(),
@@ -347,7 +374,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .suspend();
-        let edited = editor::run(&editor, draft).await;
+        let edited = work(&editor).await;
         let resumed = self
             .screen
             .lock()
@@ -373,12 +400,7 @@ impl Shared {
                 "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
             )
         })?;
-        edited.map_err(|problem| {
-            (
-                problem,
-                "check $VISUAL/$EDITOR names an editor that can start and save the draft file, then try again".to_owned(),
-            )
-        })
+        edited.map_err(|problem| (problem, hint.to_owned()))
     }
 
     /// A surface that draws into nothing and owns no terminal, for a test that
@@ -1125,7 +1147,16 @@ impl FrontendServices for Shared {
                 self.app()
                     .by_command(|app| app.compacted(Compactor::Command, message));
             }
-            NoticeKind::Feedback => self.app().by_command(|app| app.feedback(message)),
+            NoticeKind::Feedback => {
+                let mut app = self.app();
+                if let Some(screen) = &mut app.diff {
+                    screen.told(message, false);
+                }
+                if let Some(screen) = &mut app.cost {
+                    screen.told(message, false);
+                }
+                app.by_command(|app| app.feedback(message));
+            }
             _ => return,
         }
         self.ask_for_frame();

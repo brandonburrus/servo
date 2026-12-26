@@ -58,6 +58,8 @@ pub(crate) enum Context {
     Agents,
     /// The changed files `/diff` opens.
     Diff,
+    /// What was spent, which `/cost` opens.
+    Cost,
     /// The list of sessions `/sessions` opens, with a line to search in.
     Sessions,
 }
@@ -76,6 +78,7 @@ impl Context {
             Self::ForceStop => "force_stop",
             Self::Agents => "agents",
             Self::Diff => "diff",
+            Self::Cost => "cost",
             Self::Sessions => "sessions",
         }
     }
@@ -93,6 +96,7 @@ impl Context {
             Self::ForceStop => "Force-stop question",
             Self::Agents => "Agents",
             Self::Diff => "Diff",
+            Self::Cost => "Cost",
             Self::Sessions => "Sessions",
         }
     }
@@ -109,6 +113,7 @@ impl Context {
             Self::ForceStop,
             Self::Agents,
             Self::Diff,
+            Self::Cost,
             Self::Sessions,
         ]
         .into_iter()
@@ -141,6 +146,7 @@ impl Context {
                 | Self::ForceStop
                 | Self::Agents
                 | Self::Diff
+                | Self::Cost
                 | Self::Sessions
         )
     }
@@ -261,8 +267,20 @@ actions! {
     DiffPreviousChange, Diff, "previous_change", "Previous change", ["["], false;
     DiffNextChange, Diff, "next_change", "Next change", ["]"], false;
     DiffFind, Diff, "find", "Find", ["/"], false;
+    DiffSelect, Diff, "select", "Start or end a selection of lines", ["space"], false;
+    DiffComment, Diff, "comment", "Comment on the line or selection", ["c"], false;
+    DiffSend, Diff, "send", "Put the comments in the prompt", ["s"], false;
+    DiffEdit, Diff, "edit", "Open the file in your editor", ["e"], false;
+    DiffInspect, Diff, "inspect", "Show the command that changed the file", ["i"], false;
     DiffRefresh, Diff, "refresh", "Show the files as they are now", ["ctrl+r"], false;
     DiffClose, Diff, "close", "Close", ["esc", "ctrl+c"], true;
+
+    CostPrevious, Cost, "previous", "Previous row", ["up", "k"], false;
+    CostNext, Cost, "next", "Next row", ["down", "j"], false;
+    CostOpen, Cost, "open", "Show details, then the steps in /inspect", ["enter"], true;
+    CostNextView, Cost, "next_view", "Next view", ["tab"], false;
+    CostPreviousView, Cost, "previous_view", "Previous view", ["shift+tab"], false;
+    CostClose, Cost, "close", "Close", ["esc", "ctrl+c"], true;
     SessionsPrevious, Sessions, "previous", "Previous session", ["up", "k"], false;
     SessionsNext, Sessions, "next", "Next session", ["down", "j"], false;
     SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
@@ -823,6 +841,11 @@ impl Keymap {
     /// what is looked for, and that is read before this.
     pub(crate) fn diff(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Diff], Key::of(event), false)
+    }
+
+    /// What a key does to what was spent, which has nothing to type into.
+    pub(crate) fn cost(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Cost], Key::of(event), false)
     }
 
     /// What a key does to the list of sessions: exactly the key, since what is held

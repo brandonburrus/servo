@@ -285,6 +285,7 @@ async fn attend(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        cost: crate::cost::Watch::default(),
         diff: crate::diff::Watch::default(),
         upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
@@ -343,6 +344,8 @@ struct Attended<'a> {
     reply: Reply,
     /// What the open `/agents` screen is waiting on.
     agents: crate::agents::Watch,
+    /// What the open `/cost` screen is waiting on.
+    cost: crate::cost::Watch,
     /// What the open `/diff` screen is waiting on.
     diff: crate::diff::Watch,
     /// What the screen shows of the session that no event says.
@@ -431,6 +434,7 @@ impl Attended<'_> {
                 self.session,
                 self.caps.surfaces.as_ref(),
             );
+            self.cost.follow(&self.shared.app(), self.session);
             let library = self.shared.library();
             self.arrived |= self
                 .choosing
@@ -536,6 +540,9 @@ impl Attended<'_> {
                 }
                 news = self.upkeep.next() => {
                     self.arrived |= self.upkeep.heard(&mut self.shared.app(), news);
+                }
+                news = self.cost.next() => {
+                    self.arrived |= crate::cost::heard(&mut self.shared.app(), news);
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
@@ -993,7 +1000,12 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::Shell(command) => self.send_placed(Outgoing::Shell(command)),
+            Action::Open(at) => {
+                open_file(&self.shared, &at).await;
+                self.dirty = true;
+            }
             Action::Slash(line) => self.run_slash(line),
+            Action::Inspect(call) => self.run_inspect(&call),
             Action::InlineSkills { line, steer } => {
                 let (input, mentions) = self.shared.app().wire(&line);
                 self.send_with(Outgoing::Skills { input, steer }, mentions);
@@ -1706,6 +1718,21 @@ pub(crate) async fn edit_line(shared: &Shared) {
             "check $VISUAL/$EDITOR exits 0 and can save the draft, then try again",
         ),
         Err((problem, hint)) => shared.app().report(problem, hint),
+    }
+}
+
+/// Open a changed file in the editor, and say on the `/diff` screen when that fails.
+async fn open_file(shared: &Shared, at: &crate::diff::At) {
+    let opened = match at.file.is_file() {
+        true => match shared.edit_file(&at.file, at.line).await {
+            Ok(Edited::Saved(_)) => Ok(()),
+            Ok(Edited::Failed(why)) => Err(why),
+            Err((problem, hint)) => Err(format!("{problem}: {hint}")),
+        },
+        false => Err("There is no such file any more".to_owned()),
+    };
+    if let Some(screen) = &mut shared.app().diff {
+        screen.edited(opened);
     }
 }
 

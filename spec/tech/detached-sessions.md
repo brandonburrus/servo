@@ -390,8 +390,9 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | What a slash command shows | Client draws | `ui.print`, `ui.progress`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened, and a search through what is behind the rows | Host | `page.detail`, `page.find` |
 | Closing an aside, which ends its work | Host | `aside.close` |
-| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/cost` and `/storage` |
+| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/storage` |
 | What changed in the files, for `/diff` | Host | `changes.views`, `changes`, and `changes.file` |
+| What the session and those below it spent, for `/cost` | Host | `spending` |
 | Leaving and ending | Host | `leave`, `stop` |
 | Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
 | Opening and listing sessions, and the trust question | Client | Nothing, or `ui.switch` |

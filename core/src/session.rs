@@ -69,6 +69,7 @@ pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
+use crate::accounts::SpendingSources;
 use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
@@ -926,6 +927,8 @@ pub struct Session {
     context_share: Option<SharedContext>,
     /// Who can say what changed in the files. Empty without a plugin that does.
     change_sources: ChangeSources,
+    /// Who can say what was spent. Empty without a plugin that keeps count.
+    spending_sources: SpendingSources,
     /// The usage the last reply that counted its input reported: the size of the
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
@@ -1100,6 +1103,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             change_sources: ChangeSources::default(),
+            spending_sources: SpendingSources::default(),
             last_usage: None,
             measured_edits: 0,
             rejected_for_length: false,
@@ -1959,6 +1963,16 @@ impl Session {
     /// The sources this session was handed.
     pub(crate) fn change_sources(&self) -> ChangeSources {
         self.change_sources.clone()
+    }
+
+    /// Hand the session the sources that its handle asks what was spent.
+    pub fn share_spending_sources(&mut self, sources: &SpendingSources) {
+        self.spending_sources = sources.clone();
+    }
+
+    /// The sources of what was spent that this session was handed.
+    pub(crate) fn spending_sources(&self) -> SpendingSources {
+        self.spending_sources.clone()
     }
 
     /// Publish the prompt the next request carries and what it costs, for a surface

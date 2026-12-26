@@ -294,6 +294,7 @@ impl Registry {
     pub fn status(&mut self, status: Arc<dyn StatusContribution>);
     pub fn dictation(&mut self, source: Arc<dyn Dictation>);
     pub fn change_source(&mut self, source: Arc<dyn ChangeSource>);
+    pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
@@ -321,6 +322,8 @@ priority wins. See [Live statuses](/reference/plugin-sdk/statuses/).
 `dictation` adds a source of spoken text for the prompt field, described in
 [Dictation](/reference/plugin-sdk/dictation/). `change_source` adds a source of
 changed files, described in [Changed files](/reference/plugin-sdk/changes/).
+`spending_source` adds a count of what sessions spend, described in
+[Spending](/reference/plugin-sdk/spending/).
 
 `Plugin::register` is called again on an explicit `/reload`, so it must be safe
 to repeat and must not rely on being called once per process.

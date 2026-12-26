@@ -22,7 +22,7 @@ use crate::theme::Role;
 #[non_exhaustive]
 pub struct Browser {
     /// The ways to look at the rows. The person goes from one to the next, and starts on
-    /// the first.
+    /// `view`.
     pub views: Vec<BrowserView>,
     /// What the cells of a row are, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -31,6 +31,9 @@ pub struct Browser {
     /// The row the page opens on.
     #[serde(default)]
     pub start: usize,
+    /// The view the page opens on, by its place in `views`.
+    #[serde(default)]
+    pub view: usize,
 }
 
 impl Browser {
@@ -45,10 +48,14 @@ impl Browser {
             columns,
             rows,
             start: 0,
+            view: 0,
         }
     }
 
-    with_fields!(with_start => start: usize);
+    with_fields!(
+        with_start => start: usize,
+        with_view => view: usize,
+    );
 }
 
 /// One way to look at the rows.

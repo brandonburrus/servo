@@ -374,6 +374,12 @@ impl PluginSet {
         self.contributions.change_sources()
     }
 
+    /// The sources of what was spent, in registration order.
+    #[must_use]
+    pub fn spending_sources(&self) -> &[servo_agent_sdk::RegisteredSpendingSource] {
+        self.contributions.spending_sources()
+    }
+
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
     /// session to any.
     #[must_use]

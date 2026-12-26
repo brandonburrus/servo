@@ -6,10 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::SessionId;
 
+use crate::diff::Comments;
 use crate::input::{Draft, Input};
 
 #[derive(Clone, Default)]
-pub(crate) struct Drafts(Arc<Mutex<HashMap<SessionId, Input>>>);
+pub(crate) struct Drafts(Arc<Mutex<HashMap<SessionId, Input>>>, Kept);
+
+/// The comments of `/diff`.
+type Kept = Arc<Mutex<HashMap<SessionId, Comments>>>;
 
 impl Drafts {
     /// Keep what `input` holds as what was written in the session `id`.
@@ -31,6 +35,21 @@ impl Drafts {
         let mut input = self.take(id).unwrap_or_default();
         input.restore_ahead(draft);
         self.keep(id, input);
+    }
+
+    /// Keep the comments that were written in the session `id` and not sent.
+    pub(crate) fn keep_comments(&self, id: &SessionId, comments: Comments) {
+        if !comments.is_empty() {
+            self.comments().insert(id.clone(), comments);
+        }
+    }
+
+    pub(crate) fn take_comments(&self, id: &SessionId) -> Comments {
+        self.comments().remove(id).unwrap_or_default()
+    }
+
+    fn comments(&self) -> MutexGuard<'_, HashMap<SessionId, Comments>> {
+        self.1.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn kept(&self) -> MutexGuard<'_, HashMap<SessionId, Input>> {
