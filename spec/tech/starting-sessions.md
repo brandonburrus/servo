@@ -125,7 +125,7 @@ A session whose folder no longer exists cannot be continued, and no request is s
 - **`/undo` starts over in the new folder**, or it could write the old folder's files over the new ones. The `checkpoints` plugin records which
   checkout its history is of, and in any other one the first snapshot is a new baseline, with no restore point. A history that names none is of
   the folder in `session.created`.
-- **A fork works in the present folder of its source**, also one made at a turn from before the move, and its model is told as well.
+- **A fork starts from the present folder of its source**, also one made at a turn from before the move, and its model is told as well.
 - **A move is not activity**, as a rename is not, so it does not make an old session the latest one.
 - **Refused from a `bash` call**, and left out of the agent's help.
 
@@ -248,8 +248,8 @@ servo run --trust --deny "git push" "fix the flaky test"
 
 - With `-r` only, on `servo` and `servo run`. It is [`servo session fork`](fork-worktrees.md) at the latest finished
   turn and then a resume of the copy, so the original does not change.
-- It follows what a fork does about files. Once forks have a worktree of their own, so does this one, and it is
-  refused from a `bash` call. Where a fork would ask which files to start with, `servo run` exits `2` and names
+- It follows what a fork does about files, so the copy gets a [worktree of its own](fork-worktrees.md), which is
+  removed with the copy when the start fails. It is refused from a `bash` call. Where a fork will ask which files to start with (planned), `servo run` exits `2` and names
   `servo session fork --files`.
 - **A running session can be forked**, so `servo run -r --fork` is not refused where `servo run -r` is.
 

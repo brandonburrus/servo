@@ -337,6 +337,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             "--worktree is not available from a bash tool call",
             "drop the flag; the run works in this directory",
         )),
+        // It makes a worktree too.
+        RunArgs { fork: true, .. } => Some(Fail::new(
+            "--fork is not available from a bash tool call",
+            "drop the flag; -r alone goes on in the session itself",
+        )),
         // It would leave the limits and the permissions of the session behind.
         RunArgs { detach: true, .. } => Some(Fail::new(
             "--detach is not available from a bash tool call",
@@ -397,6 +402,8 @@ pub(crate) enum SessionArgs {
     Fork {
         id: String,
         at: Option<u32>,
+        /// Work in the source's own folder.
+        here: bool,
     },
     /// Give a stored session a name.
     Rename {
@@ -2446,14 +2453,16 @@ pub(crate) fn session_wait(line: &mut Line<'_>) -> Result<Command, Fail> {
     })))
 }
 
-/// `servo session fork <id> [--at <turn>]`.
+/// `servo session fork <id> [--at <turn>] [--here]`.
 pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
     let mut at = None;
+    let mut here = false;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionFork)),
+            Long("here") => here = true,
             Long("at") => {
                 let value = parser.value()?;
                 let turn = value
@@ -2488,7 +2497,7 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
             "the id is what servo session ls prints",
         )
     })?;
-    Ok(Command::Session(SessionArgs::Fork { id, at }))
+    Ok(Command::Session(SessionArgs::Fork { id, at, here }))
 }
 
 /// `servo session move <id> <dir>`.
@@ -3435,11 +3444,12 @@ const ROOT_FOR_A_PERSON: [&str; 17] = [
 ];
 
 /// The options of `servo run` that only a person can use.
-const RUN_FOR_A_PERSON: [&str; 8] = [
+const RUN_FOR_A_PERSON: [&str; 9] = [
     "--cwd",
     "--worktree",
     "--no-worktree",
     "--base",
+    "--fork",
     "--simple",
     "--trust",
     "--allow",
@@ -3531,7 +3541,7 @@ Options:
                          commit, which git has to know here already, in place of
                          HEAD
       --fork             With -r: go on in a copy of the session, up to its last
-                         finished turn, and leave the original as it is
+                         finished turn, in a git worktree of its own
       --agent <name>     With no command: work as an agent definition, as `run`
                          does
       --attach <path>    With no command: put a file in the prompt field, to send
@@ -3720,7 +3730,7 @@ Options:
       --name <name>     Call the session this in place of a generated title. With
                         --resume it renames the session
       --fork            With -r: go on in a copy of the session, up to its last
-                        finished turn, and leave the original as it is
+                        finished turn, in a git worktree of its own
       --no-session      Delete the session and those of its agents when the run
                         ends, so that it is never listed or resumed
       --worktree[=<name>]
@@ -3777,7 +3787,7 @@ Sub-commands:
   send <id> <message|->
                      Send a session a message, and go on without it
   wait <id>          Wait until a session is finished, and print its last answer
-  fork <id> [--at <turn>]
+  fork <id> [--at <turn>] [--here]
                      Copy a session up to a finished turn into a new one
   rename <id> <name>
                      Give a session a name
@@ -3823,7 +3833,7 @@ Options:
                           `manual`
   -p, --prompt <text>     Send this once the session is open, as if typed there
       --fork              Go on in a copy of the session, up to its last finished
-                          turn, and leave the original as it is
+                          turn, in a git worktree of its own
       --agent <name>      Continue as an agent definition
       --attach <path>     Put a file in the prompt field; repeatable
       --read-only         Let no command write to the project from now on
@@ -3910,10 +3920,14 @@ for.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\
-Usage: servo session fork <id> [--at <turn>]
+Usage: servo session fork <id> [--at <turn>] [--here]
 
-Copy a session up to the end of a finished turn into a new session in the same
-directory. The session is left as it was, and may be running.
+Copy a session up to the end of a finished turn into a new session. The session is
+left as it was, and may be running.
+
+The copy gets a git worktree on a branch of its own, with the files as they are now,
+uncommitted ones too. Files that git ignores are not copied. Outside a git checkout, it
+works in the same directory and says why.
 
 Arguments:
   <id>         A session id, or enough of one to name it, as `servo session ls`
@@ -3921,8 +3935,9 @@ Arguments:
 
 Options:
   --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
+  --here       Work in the session's own directory, and make no worktree
 
-Prints the new session's id and how to resume it.
+Prints the new session's id, its worktree and branch, and how to resume it.
 ";
 
 pub(crate) const SESSION_RENAME_HELP: &str = "\

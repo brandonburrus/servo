@@ -710,6 +710,7 @@ fn a_move_drops_the_answers_given_before_it_and_keeps_the_mode() {
         CommittedPayload::SessionMoved {
             from: "/a".to_owned(),
             to: "/b".to_owned(),
+            fork: None,
         },
         remembered("npm install"),
     ]);

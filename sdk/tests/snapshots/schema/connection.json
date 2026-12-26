@@ -2372,6 +2372,17 @@
         },
         {
           "properties": {
+            "fork": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ForkWorkspace"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where a fork went when it was made. Absent when the owner moved the session."
+            },
             "from": {
               "description": "The folder it had, absolute.",
               "type": "string"
@@ -4948,6 +4959,60 @@
       ],
       "type": "object"
     },
+    "ForkWorkspace": {
+      "description": "Where a fork works, and what its files started as.",
+      "properties": {
+        "branch": {
+          "description": "The branch of that worktree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "$ref": "#/$defs/ForkedFiles",
+          "description": "Which files it started with."
+        },
+        "source": {
+          "description": "The folder its source worked in, absolute.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The commit that branch started at.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "description": "The root of the git worktree that was made for it, absolute. The session itself\ncan work in a folder below it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ForkedFiles": {
+      "description": "Which files a fork started with.",
+      "oneOf": [
+        {
+          "const": "now",
+          "description": "A copy of its source's as they were when the fork was made.",
+          "type": "string"
+        },
+        {
+          "const": "here",
+          "description": "None of its own: it works in its source's folder.",
+          "type": "string"
+        }
+      ]
+    },
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "properties": {
@@ -4966,6 +5031,17 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the fork works and what its files started as. Absent for a fork made\nbefore Servo recorded it, and for an agent that began as a copy of its parent."
         }
       },
       "required": [

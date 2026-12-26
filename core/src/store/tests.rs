@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
+use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
 use servo_agent_sdk::{CallId, ContentPart, MsgId, TransientPayload};
 
 use super::*;
@@ -5097,6 +5098,71 @@ fn a_fork_works_in_the_folder_its_source_has_now() {
         "/elsewhere"
     );
     assert_eq!(store.open(&unmoved.id).expect("open").meta().cwd, "/work");
+}
+
+/// What is recorded about where a fork was put is what it is told by, and its model hears
+/// of the folder only when that is another.
+#[test]
+fn a_fork_is_put_where_its_caller_says() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let own = ForkWorkspace::own("/work", "/trees/otter", "otter", "abc", ForkedFiles::Now);
+    let mut given = None;
+    let forked = store
+        .fork_placed::<StoreError>(&id, Some(1), |fork, cwd| {
+            given = Some((fork.clone(), cwd.to_owned()));
+            Ok(Some(ForkPlace {
+                cwd: "/trees/otter/sub".to_owned(),
+                workspace: own.clone(),
+            }))
+        })
+        .expect("a fork");
+    assert_eq!(given, Some((forked.id.clone(), "/work".to_owned())));
+    assert_eq!(forked.from.workspace.as_ref(), Some(&own));
+    let open = store.open(&forked.id).expect("open the fork");
+    assert_eq!(open.meta().cwd, "/trees/otter/sub");
+    assert_eq!(open.meta().forked_from.as_ref(), Some(&forked.from));
+    let moves = |id: &SessionId| {
+        let events = store.committed(id).expect("a log");
+        let moves = events.into_iter().filter_map(|event| match event.payload {
+            EventPayload::SessionMoved { fork, .. } => Some(fork),
+            _ => None,
+        });
+        moves.collect::<Vec<_>>()
+    };
+    assert_eq!(moves(&forked.id), [Some(own)]);
+
+    let here = store
+        .fork_placed::<StoreError>(&id, None, |_, cwd| {
+            Ok(Some(ForkPlace {
+                cwd: cwd.to_owned(),
+                workspace: ForkWorkspace::here(cwd),
+            }))
+        })
+        .expect("a fork");
+    assert_eq!(here.from.workspace, Some(ForkWorkspace::here("/work")));
+    assert!(moves(&here.id).is_empty());
+}
+
+/// Nothing of the session stays when there is no place for it, and no place is asked for
+/// when the source cannot be forked.
+#[test]
+fn a_fork_with_no_place_is_not_made() {
+    let (home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let count = || {
+        fs::read_dir(home.path().join("sessions"))
+            .expect("sessions")
+            .count()
+    };
+    let before = count();
+    store
+        .fork_placed::<StoreError>(&id, None, |_, _| Err(StoreError::NotFound(id.clone())))
+        .expect_err("no place");
+    assert_eq!(count(), before);
+    store
+        .fork_placed::<StoreError>(&id, Some(99), |_, _| panic!("asked for a place"))
+        .expect_err("no such turn");
 }
 
 /// The message is the session's wherever it is. A fork from before the move takes the

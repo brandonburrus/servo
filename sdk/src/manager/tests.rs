@@ -51,7 +51,8 @@ fn a_fork_asks_for_the_latest_finished_turn_unless_told_otherwise() {
         ForkOpts::new("01ABC"),
         ForkOpts {
             source: "01ABC".to_owned(),
-            turn: None
+            turn: None,
+            here: false,
         }
     );
     assert_eq!(ForkOpts::new("01ABC").at(3).turn, Some(3));

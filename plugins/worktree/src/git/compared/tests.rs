@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use servo_agent_sdk::{ChangeStatus, LineSide};
 
-use super::super::agent::{Sandboxes, Scratch, start};
+use super::super::agent::{Owner, Sandboxes, Scratch, start};
 use super::super::testing::{commit, repository, run};
 use super::*;
 
@@ -354,9 +354,16 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
         dir: scratch.path(),
         unread: &|_| false,
     };
-    let held = start(&world.repo, &root, Some("csv"), "ses_1", scratch, run_in)
-        .expect("starts")
-        .worktree;
+    let held = start(
+        &world.repo,
+        &root,
+        Owner::Agent(Some("csv")),
+        "ses_1",
+        scratch,
+        run_in,
+    )
+    .expect("starts")
+    .worktree;
     let tree = Tree::find(&held, Some(&root)).unwrap().unwrap();
     let path = tree.attach(&sandboxed).expect("attached");
     tree.fill(&path, &sandboxed).expect("filled");

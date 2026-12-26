@@ -1,6 +1,6 @@
 use super::*;
 use crate::NoticeKind;
-use crate::protocol::{TurnId, TurnReason};
+use crate::protocol::{ForkedFiles, TurnId, TurnReason};
 
 #[test]
 fn a_folded_tool_result_carries_the_annotations_of_its_record() {
@@ -231,4 +231,63 @@ fn a_result_of_a_named_shell_says_so_on_its_first_line() {
         first.contains("exit=1"),
         "a folder keeps to the line: {result}"
     );
+}
+
+/// A fork with its own worktree hears whose files it has, on its first message and never
+/// again, and still when it is moved before that.
+#[test]
+fn a_fork_is_told_where_it_works_and_what_its_files_are() {
+    let fork = ForkWorkspace::own(
+        "/a/sub",
+        "/w/otter",
+        "agents/otter",
+        "abc",
+        ForkedFiles::Now,
+    );
+    let put = EventPayload::SessionMoved {
+        from: "/a/sub".to_owned(),
+        to: "/w/otter/sub".to_owned(),
+        fork: Some(fork),
+    };
+    let mut transcript = Transcript::new();
+    transcript.apply(&put);
+    transcript.apply(&said("another way"));
+    transcript.apply(&moved("/w/otter/sub", "/x"));
+    transcript.apply(&said("later"));
+    let told = notes(&transcript);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        told[0].starts_with(&format!(
+            "{FOLDER_MOVED_NOTE} from /a/sub to /w/otter/sub. This session is a fork"
+        )),
+        "{told:?}"
+    );
+    assert!(told[0].contains("goes on in /a/sub."), "{told:?}");
+    assert!(told[0].contains("on branch agents/otter"), "{told:?}");
+    assert!(told[0].contains("ignores were not copied"), "{told:?}");
+    assert!(!told[1].contains("fork"), "{told:?}");
+
+    let mut moved_on = Transcript::new();
+    moved_on.apply(&put);
+    moved_on.apply(&moved("/w/otter/sub", "/x"));
+    moved_on.apply(&said("another way"));
+    let told = notes(&moved_on);
+    assert!(
+        told[0].contains("from /a/sub to /x. This session is a fork"),
+        "{told:?}"
+    );
+}
+
+/// Names that hold control characters are the project's, and are shown harmless.
+#[test]
+fn what_a_fork_is_told_has_no_control_characters() {
+    let fork = ForkWorkspace::own("/a\u{1b}[31m", "/w", "b\u{1b}[2J", "abc", ForkedFiles::Now);
+    let mut transcript = Transcript::new();
+    transcript.apply(&EventPayload::SessionMoved {
+        from: "/a".to_owned(),
+        to: "/w".to_owned(),
+        fork: Some(fork),
+    });
+    transcript.apply(&said("another way"));
+    assert!(!notes(&transcript)[0].contains('\u{1b}'));
 }

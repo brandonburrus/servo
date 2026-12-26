@@ -1,0 +1,145 @@
+//! Forks over a real git and a home of the test's own. What a fork's session does in its
+//! worktree is in the end-to-end tests.
+
+use std::path::Path;
+
+use servo_agent_sdk::{ForkOpts, Sessions as _};
+
+use super::*;
+use crate::manager::Manager;
+use crate::tests::{in_throwaway_home, store_session};
+use crate::worktree::testing::{git_in, repository};
+
+const SOURCE: &str = "20261218-100000-abcd";
+
+/// A home with a stored session, and the repository it works in.
+struct World {
+    home: PathBuf,
+    project: PathBuf,
+}
+
+impl World {
+    /// The session works in `folder` of the project.
+    fn at(root: &Path, folder: &str) -> Self {
+        let home = root.join("home/.servo");
+        let project = root.join("project").canonicalize().expect("a folder");
+        repository(&project, false);
+        let cwd = project.join(folder);
+        std::fs::create_dir_all(&cwd).expect("a folder");
+        store_session(root, SOURCE, cwd.to_str().expect("utf8"));
+        Self { home, project }
+    }
+
+    fn fork(&self, here: bool) -> servo_agent_sdk::Result<Forked> {
+        let sessions = Manager::with_policy(servo_agent_core::ProjectConfigPolicy::RequireTrust);
+        let asked = sessions.fork(ForkOpts::new(SOURCE).with_here(here));
+        crate::driving_runtime().expect("a runtime").block_on(asked)
+    }
+
+    fn refs(&self) -> String {
+        git_in(&self.project, &["for-each-ref", "refs/servo"])
+    }
+
+    fn worktrees(&self) -> usize {
+        let listed = git_in(&self.project, &["worktree", "list", "--porcelain"]);
+        listed.matches("worktree ").count() - 1
+    }
+
+    fn stored(&self) -> usize {
+        let sessions = std::fs::read_dir(self.home.join("sessions"));
+        sessions.expect("a store").count()
+    }
+}
+
+/// Run `body` over a session that works in `folder`.
+fn forking(test: &str, folder: &str, body: impl FnOnce(World)) {
+    let test = format!("forks::tests::{test}");
+    in_throwaway_home(&test, &[], |root| body(World::at(root, folder)));
+}
+
+/// A folder that holds nothing git knows is made in the worktree, and dropping the fork
+/// takes back everything that was made for it.
+#[test]
+fn a_fork_has_a_worktree_until_it_is_dropped() {
+    forking(
+        "a_fork_has_a_worktree_until_it_is_dropped",
+        "scratch",
+        |world| {
+            std::fs::write(world.project.join("README"), "changed\n").expect("write");
+            let forked = world.fork(false).expect("a fork");
+
+            let place = forked.from.workspace.clone().expect("where it works");
+            let root = PathBuf::from(place.worktree.expect("a worktree"));
+            assert_eq!(place.files, ForkedFiles::Now);
+            assert!(root.join("scratch").is_dir());
+            let read = std::fs::read_to_string(root.join("README"));
+            assert_eq!(read.expect("a file"), "changed\n");
+            let facts = facts(&forked);
+            assert_eq!(facts[0], ("Worktree", root.display().to_string()));
+            assert_eq!(facts[1], ("Branch", place.branch.expect("a branch")));
+            assert_eq!(world.worktrees(), 1);
+            assert!(!world.refs().is_empty());
+
+            sessions::drop_fork(&forked.id, &Given::default());
+            assert_eq!(world.worktrees(), 0);
+            assert!(!root.exists());
+            assert_eq!(world.refs(), "");
+            assert_eq!(git_in(&world.project, &["branch"]).lines().count(), 1);
+            assert_eq!(world.stored(), 1);
+        },
+    );
+}
+
+/// Asked for, it is not explained. Dropping one that shares a folder leaves the folder.
+#[test]
+fn a_fork_in_place_is_explained_only_when_nobody_asked_for_it() {
+    forking(
+        "a_fork_in_place_is_explained_only_when_nobody_asked_for_it",
+        "",
+        |world| {
+            let asked = world.fork(true).expect("a fork");
+            assert!(asked.notes.is_empty(), "{:?}", asked.notes);
+            assert!(facts(&asked).is_empty());
+
+            let off = r#"{"worktree": {"disabled": true}}"#;
+            std::fs::write(world.home.join("config.json"), off).expect("write");
+            let forked = world.fork(false).expect("a fork");
+            assert_eq!(
+                forked.notes,
+                ["It works in the same folder as its source, because the worktree plugin is off."]
+            );
+            assert_eq!(world.worktrees(), 0);
+            sessions::drop_fork(&forked.id, &Given::default());
+            assert!(world.project.join("README").exists());
+        },
+    );
+}
+
+/// A log that cannot be written takes the worktree that was made for it back.
+#[test]
+fn a_fork_that_is_not_stored_leaves_no_worktree() {
+    forking(
+        "a_fork_that_is_not_stored_leaves_no_worktree",
+        "",
+        |world| {
+            let store = SessionStore::new(&world.home);
+            let source = SessionId::from(SOURCE);
+            let mut made = None;
+            let mut notes = Vec::new();
+            let id = SessionId::from("20261218-100000-ffff");
+            let cwd = world.project.to_str().expect("utf8");
+            let place = placed(&id, cwd, &Given::default(), &mut made, &mut notes);
+            assert!(place.expect("no failure").is_ok());
+            assert_eq!(world.worktrees(), 1);
+            let (id, Made { ground, held }) = made.expect("it was made");
+            ground.unfork(&held, &id);
+            assert_eq!(world.worktrees(), 0);
+
+            let error =
+                fork(&store, &source, Some(9), false, &Given::default()).expect_err("no such turn");
+            assert!(error.message().contains("turn 9"), "{}", error.message());
+            assert_eq!(world.worktrees(), 0);
+            assert_eq!(world.refs(), "");
+        },
+    );
+}

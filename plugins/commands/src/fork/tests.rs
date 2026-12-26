@@ -1,3 +1,4 @@
+use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
 use servo_agent_sdk::{PriceTable, ResumeTarget};
 
 use super::*;
@@ -82,15 +83,18 @@ async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
 async fn a_fork_that_cannot_be_made_here_says_why() {
     let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
-    let usage = "/fork takes a turn counted from 1, or nothing for the latest finished turn";
+    let usage = USAGE;
     let first_turn = Arc::into_inner(Fake::mid_turn()).expect("nobody else has it");
     let first_turn = Arc::new(Fake {
         surfaces: Some(1),
         ..first_turn
     });
-    let cases: [(&str, Arc<Fake>, &str); 5] = [
+    let cases: [(&str, Arc<Fake>, &str); 8] = [
         ("two", Fake::worked(), usage),
         ("0", Fake::worked(), usage),
+        ("1 2", Fake::worked(), usage),
+        ("--here --here", Fake::worked(), usage),
+        ("--there", Fake::worked(), usage),
         (
             "",
             Fake::in_a_later_turn(false),
@@ -198,5 +202,42 @@ async fn a_fork_that_was_not_made_is_not_work_done() {
             surface.said()
         );
         assert!(surface.switched().is_empty(), "/fork {args}");
+    }
+}
+
+/// Where the copy works is said with it, and so is why it has no folder of its own.
+#[tokio::test]
+async fn a_fork_says_where_it_works() {
+    let commands = builtins(PriceTable::default());
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+    let own = ForkWorkspace::own("/work", "/trees/otter", "otter", "abc", ForkedFiles::Now);
+    let cases = [
+        (
+            "1",
+            own,
+            vec!["Its worktree is not trusted.".to_owned()],
+            "Forked fake at turn 1 (interrupted) into forked, in /trees/otter on branch otter; \
+             /resume fake goes back to the source\nIts worktree is not trusted.",
+        ),
+        (
+            "--here 1",
+            ForkWorkspace::here("/work"),
+            Vec::new(),
+            "Forked fake at turn 1 (interrupted) into forked; /resume fake goes back to the source",
+        ),
+    ];
+    for (args, place, notes, said) in cases {
+        let manager = Arc::new(Manager {
+            fork_place: Some((place, notes)),
+            ..Manager::opening(&[])
+        });
+        let surface = Said::over(manager.clone());
+        command
+            .run(args, &surface, Fake::worked())
+            .await
+            .expect("a fork is not an error");
+        assert_eq!(surface.said(), vec![said.to_owned()], "{args}");
+        let asked = ForkOpts::new("fake").at(1).with_here(args.contains("here"));
+        assert_eq!(manager.forked(), vec![asked]);
     }
 }

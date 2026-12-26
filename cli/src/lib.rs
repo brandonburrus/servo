@@ -18,6 +18,7 @@ mod config;
 mod docs;
 mod doctor;
 mod driver;
+mod forks;
 mod hint;
 mod host;
 mod inspect;
@@ -216,10 +217,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             needs,
             overrides,
         ),
-        Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Session(SessionArgs::Fork { id, at, here }) => {
+            match sessions::fork(&id, at, here, &Given::from(overrides)) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Move { id, dir }) => match sessions::moving::run(&id, &dir) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -376,11 +379,12 @@ fn run_task(
     };
     let given = run_settings(&args, overrides);
     let mut left = run::Left::default();
+    let forked_with = given.clone();
     let ran = runtime.block_on(run::run(args, access, verb, given, &mut left));
     // Whatever still held the session goes with the tasks of the runtime.
     see_out(FINISHING, || drop(runtime));
     if let Some(copy) = &left.fork {
-        sessions::drop_fork(copy);
+        sessions::drop_fork(copy, &forked_with);
     }
     if let Some((top, given)) = left.unsaved {
         // Deleting can wait for git. The next start finishes one that is cut short.
@@ -443,7 +447,7 @@ fn needed(worktree: &WorktreeChoice, agent: bool) -> Vec<&'static str> {
 ///
 /// Words that name a session are looked up here, before anything is drawn: that reads
 /// the session store and nothing of the project, and a refusal prints like any other.
-fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
+fn started(terminal: &TerminalArgs, given: &Given) -> Result<FrontendStart, Fail> {
     // Read first: a file that cannot be sent leaves no copy of a session behind.
     let attachments = run::read_attachments(&terminal.attach)?;
     fits_one_line(&attachments)?;
@@ -454,7 +458,7 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
                 Reopen::Latest => None,
                 Reopen::Named(words) => Some(sessions::find(words)?.to_string()),
             };
-            let copy = sessions::fork_to_resume(named.as_deref())?;
+            let copy = sessions::fork_to_resume(named.as_deref(), given)?;
             Some(ResumeTarget::Id(copy.to_string()))
         }
         Some(Reopen::Latest) => Some(sessions::resuming::unnamed()?),
@@ -645,7 +649,8 @@ fn surface(
         ));
     }
     overrides.extend(terminal.model.as_deref().map(ConfigOverride::model_flag));
-    let mut start = match started(&terminal) {
+    let given = Given::from(overrides.clone());
+    let mut start = match started(&terminal, &given) {
         Ok(start) => start,
         Err(fail) => {
             unsaved::sweep();
@@ -679,7 +684,7 @@ fn surface(
                 manager::settle_leftovers(target);
             }
             if let Some(copy) = &copy {
-                sessions::drop_fork(copy);
+                sessions::drop_fork(copy, &given);
             }
             return usage(fail);
         }
@@ -721,7 +726,7 @@ fn surface(
     let ran = attend(runtime, &manager, frontend, own, start);
     daily.say(false);
     if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
-        sessions::drop_fork(&copy);
+        sessions::drop_fork(&copy, &given);
     }
     match ran {
         Ok(code) => ExitCode::from(code),

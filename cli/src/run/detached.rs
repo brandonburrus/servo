@@ -32,7 +32,7 @@ pub(super) async fn run(
     // Before standard input is read, which can take as long as whatever writes to it.
     let mut skipped = Vec::new();
     let resume = match args.resume {
-        Some(target) if args.fork => Some(forked(&target, left)?),
+        Some(target) if args.fork => Some(forked(&target, left, &given)?),
         resume => resume,
     };
     let resumed = resume.as_ref();

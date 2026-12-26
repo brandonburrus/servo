@@ -250,6 +250,7 @@ impl SessionStore {
             CommittedPayload::SessionMoved {
                 from: from.clone(),
                 to: to.to_owned(),
+                fork: None,
             },
         );
         open.append_only()

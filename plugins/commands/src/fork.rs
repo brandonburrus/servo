@@ -19,17 +19,20 @@ impl SlashCommand for Fork {
     }
 
     fn summary(&self) -> &str {
-        "Copy this session up to a finished turn into a new one and switch to it"
+        "Try another direction in a copy of this session, in a worktree of its own"
     }
 
     fn usage(&self) -> &str {
-        "[turn]"
+        "[turn] [--here]"
     }
 
     fn details(&self) -> &str {
         "Copies this session up to a finished turn and switches to the copy.\n\n\
          - With no argument, the copy ends on the latest finished turn\n\
          - With a number, on that turn, counting from 1\n\
+         - The copy gets a Git worktree on a branch of its own, with the files as they are now, uncommitted ones too\n\
+         - With `--here`, it works in the same folder as this session instead\n\
+         - Where no worktree can be made, such as outside a Git repository, it works in the same folder and says why\n\
          - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
          - This session is unchanged, and `/resume` with its id returns to it\n\
          - Refused while a turn is running that the switch would end"
@@ -41,17 +44,9 @@ impl SlashCommand for Fork {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let turn = match args.trim() {
-            "" => None,
-            text => match text.parse::<u32>() {
-                Ok(turn) if turn > 0 => Some(turn),
-                _ => {
-                    services.notice(NoticeKind::Feedback,
-                        "/fork takes a turn counted from 1, or nothing for the latest finished turn",
-                    );
-                    return Ok(());
-                }
-            },
+        let Some(asked) = Asked::read(args) else {
+            services.notice(NoticeKind::Feedback, USAGE);
+            return Ok(());
         };
         // Switching to the fork closes a session that cannot go on by itself, and closing it
         // mid-turn would interrupt the turn; the person decides that with Esc.
@@ -85,25 +80,36 @@ impl SlashCommand for Fork {
         // nothing said about it.
         here()?;
         let source = session.id();
-        let opts = ForkOpts::new(source.to_string());
-        let opts = match turn {
+        let opts = ForkOpts::new(source.to_string()).with_here(asked.here);
+        let opts = match asked.turn {
             Some(turn) => opts.at(turn),
             None => opts,
         };
         let manager = services.sessions();
         let forked = manager.fork(opts).await?;
-        let said = format!(
+        let mut said = format!(
             "Forked {source} at turn {}{} into {}",
             forked.from.turn,
             ended(forked.reason),
             forked.id
         );
+        let place = forked.from.workspace.as_ref();
+        if let Some((worktree, branch)) =
+            place.and_then(|place| place.worktree.as_ref().zip(place.branch.as_ref()))
+        {
+            said.push_str(&format!(", in {worktree} on branch {branch}"));
+        }
+        let notes: String = forked
+            .notes
+            .iter()
+            .map(|note| format!("\n{note}"))
+            .collect();
         let to = SwitchTo::Stored(StoredSession::new(forked.id.to_string()));
         match services.switch_to(to).await {
             Ok(_) => {
                 services.notice(
                     NoticeKind::Feedback,
-                    &format!("{said}; /resume {source} goes back to the source"),
+                    &format!("{said}; /resume {source} goes back to the source{notes}"),
                 );
                 Ok(())
             }
@@ -112,11 +118,39 @@ impl SlashCommand for Fork {
             Err(error) => {
                 services.notice(
                     NoticeKind::Feedback,
-                    &format!("{said}, but it could not be opened: {error}"),
+                    &format!("{said}, but it could not be opened: {error}{notes}"),
                 );
                 Ok(())
             }
         }
+    }
+}
+
+/// What `/fork` says to a line it cannot read.
+const USAGE: &str = "/fork takes a turn counted from 1, or nothing for the latest finished turn, \
+                     and --here to work in this folder";
+
+/// What a `/fork` line asks for.
+#[derive(Default)]
+struct Asked {
+    turn: Option<u32>,
+    here: bool,
+}
+
+impl Asked {
+    /// Read `args`, or `None` for a line that is not one of `/fork`.
+    fn read(args: &str) -> Option<Self> {
+        let mut asked = Self::default();
+        for word in args.split_whitespace() {
+            match word {
+                "--here" if !asked.here => asked.here = true,
+                turn if asked.turn.is_none() => {
+                    asked.turn = Some(turn.parse().ok().filter(|turn| *turn > 0)?);
+                }
+                _ => return None,
+            }
+        }
+        Some(asked)
     }
 }
 

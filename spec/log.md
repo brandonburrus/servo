@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
+  model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
+  `session.moved` has an optional `fork`, so a resume tells the model the same words.
 - [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
   changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.

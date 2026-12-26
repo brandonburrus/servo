@@ -116,6 +116,10 @@ pub struct ForkedFrom {
     pub turn: u32,
     /// The `seq` of the last record copied from the source.
     pub seq: u64,
+    /// Where the fork works and what its files started as. Absent for a fork made
+    /// before Servo recorded it, and for an agent that began as a copy of its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<ForkWorkspace>,
 }
 
 impl ForkedFrom {
@@ -125,6 +129,75 @@ impl ForkedFrom {
             session_id,
             turn,
             seq,
+            workspace: None,
+        }
+    }
+
+    with_fields!(with_workspace => workspace: Option<ForkWorkspace>);
+}
+
+/// Which files a fork started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ForkedFiles {
+    /// A copy of its source's as they were when the fork was made.
+    Now,
+    /// None of its own: it works in its source's folder.
+    Here,
+}
+
+/// Where a fork works, and what its files started as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ForkWorkspace {
+    /// The folder its source worked in, absolute.
+    pub source: String,
+    /// The root of the git worktree that was made for it, absolute. The session itself
+    /// can work in a folder below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    /// The branch of that worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit that branch started at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// Which files it started with.
+    pub files: ForkedFiles,
+}
+
+impl ForkWorkspace {
+    /// A fork that works in `source`, the folder of the session it was copied from.
+    #[must_use]
+    pub fn here(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            worktree: None,
+            branch: None,
+            start: None,
+            files: ForkedFiles::Here,
+        }
+    }
+
+    /// A fork with a worktree of its own, on `branch`, which starts at the commit
+    /// `start` with `files`.
+    #[must_use]
+    pub fn own(
+        source: impl Into<String>,
+        worktree: impl Into<String>,
+        branch: impl Into<String>,
+        start: impl Into<String>,
+        files: ForkedFiles,
+    ) -> Self {
+        Self {
+            source: source.into(),
+            worktree: Some(worktree.into()),
+            branch: Some(branch.into()),
+            start: Some(start.into()),
+            files,
         }
     }
 }
