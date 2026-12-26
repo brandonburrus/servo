@@ -65,12 +65,15 @@ The first two put a placeholder in the prompt. `Backspace` over it removes the
 file:
 
 ```text
-Why does the header overlap here? [Image: Pasted image 1.png]
+Why does the header overlap here? [Image: pasted-1.png]
 ```
 
 Nothing is sent until you press `Enter`. The model then reads the files ahead of
 your words. A path in the middle of a pasted sentence stays text, and so does the
 path of a source file.
+
+In Ghostty and kitty, an image you sent also shows in the conversation, under your
+message. Other terminals show its file name.
 
 Servo accepts PNG, JPEG, GIF, and WebP images, PDFs, and WAV and MP3 recordings,
 each up to 32 MiB. It never attaches a protected file, such as one in `~/.ssh`. It

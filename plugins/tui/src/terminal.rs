@@ -177,7 +177,9 @@ impl Screen {
             // may also be let go there, which nobody reports.
             EnableFocusChange,
             Print("\x1b[?1000h\x1b[?1006h"),
-            Hide
+            Hide,
+            // The screen that was just cleared had them.
+            Print(crate::pictures::cleared())
         )?;
         self.push_keyboard_flags();
         Ok(())
@@ -291,6 +293,7 @@ impl Screen {
         }
         pop_keyboard_flags();
         give_caret_back();
+        give_pictures_back();
         let _ = disable_raw_mode();
         if taken == Taken::Screen {
             let _ = execute!(
@@ -391,6 +394,7 @@ fn install_hook() {
     std::panic::set_hook(Box::new(move |info| {
         pop_keyboard_flags();
         give_caret_back();
+        give_pictures_back();
         let _ = disable_raw_mode();
         let _ = execute!(
             stdout(),
@@ -413,6 +417,14 @@ fn install_hook() {
 fn give_caret_back() {
     if SHAPED.swap(false, Ordering::Relaxed) {
         let _ = execute!(stdout(), SetCursorStyle::DefaultUserShape);
+    }
+}
+
+/// Have the terminal free the pictures it was sent, while the screen they are on is up.
+fn give_pictures_back() {
+    let sequence = crate::pictures::given_back();
+    if !sequence.is_empty() {
+        let _ = execute!(stdout(), Print(sequence));
     }
 }
 

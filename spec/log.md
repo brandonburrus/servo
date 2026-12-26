@@ -15,6 +15,8 @@
 - [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
   model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
   `session.moved` has an optional `fork`, so a resume tells the model the same words.
+- kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
+  their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
   path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
   uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
