@@ -958,10 +958,13 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         )]);
     }
     if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
-        left.push(vec![Span::styled(
-            told.to_owned(),
-            palette.style(Role::Prose),
-        )]);
+        let told = vec![Span::styled(told.to_owned(), palette.style(Role::Prose))];
+        let around = pieces_width(&left, GAP) + GAP;
+        // It is gone with the next key, so what always stands here makes way for it.
+        if around + pieces_width(std::slice::from_ref(&told), GAP) > usize::from(area.width) {
+            left.clear();
+        }
+        left.push(told);
     }
     let keys = control_hints(view)
         .iter()
@@ -1422,7 +1425,7 @@ fn preview_hints(
         Foot::Files | Foot::Question => {
             let own = screen.preview().map(View::from);
             let own = own.iter().flat_map(control_hints);
-            own.filter(|hint| !["No", "Deny", "Decline"].contains(&&*hint.verb))
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb.as_ref()))
                 .map(Some)
                 .chain([back])
                 .collect()
