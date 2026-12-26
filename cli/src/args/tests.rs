@@ -2146,8 +2146,49 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, stop, send, wait, fork, move, keep, rename, and inspect"
+        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, keep, rename, and inspect"
     );
+}
+
+#[test]
+fn search_takes_words_and_its_options() {
+    let search = |args: &[&str]| match parse_args(&[&["session", "search"], args].concat()) {
+        Ok(Command::Session(SessionArgs::Search(args))) => Ok(args),
+        Ok(other) => panic!("{other:?}"),
+        Err(fail) => Err(fail.problem),
+    };
+    let plain = search(&["token", "bucket"]).expect("a search");
+    assert_eq!(plain.text, "token bucket");
+    assert!(!plain.here && !plain.json && plain.since.is_none() && plain.limit.is_none());
+    let all = search(&[
+        "--here",
+        "--since",
+        "2026-12-18",
+        "--limit",
+        "3",
+        "--json",
+        "x",
+    ]);
+    let all = all.expect("a search");
+    assert!(all.here && all.json);
+    assert_eq!(all.since.expect("a day").as_str(), "2026-12-18");
+    assert_eq!(all.limit, Some(3));
+
+    for (args, problem) in [
+        (&[][..], "session search needs the words to look for"),
+        (&["  "], "session search needs the words to look for"),
+        (&["x", "--since", "May"], "--since May is not a date"),
+        (
+            &["x", "--since", "2026-12-18", "--since", "2026-12-19"],
+            "--since was given twice",
+        ),
+        (
+            &["x", "--limit", "0"],
+            "--limit 0 is not a whole number of at least 1",
+        ),
+    ] {
+        assert_eq!(search(args).unwrap_err(), problem);
+    }
 }
 
 #[test]

@@ -37,7 +37,7 @@ fn requested<'a>(flag: Option<&'a str>, inside: Option<&'a str>) -> Option<&'a s
 
 /// The sessions of one project: those of a folder's repository with all of its
 /// worktrees, or of the folder alone outside Git.
-struct Project {
+pub(crate) struct Project {
     /// The main checkout, or the folder itself.
     root: PathBuf,
     /// Every checkout of the repository; empty outside one.
@@ -45,7 +45,7 @@ struct Project {
 }
 
 impl Project {
-    fn of(cwd: &Path) -> Self {
+    pub(crate) fn of(cwd: &Path) -> Self {
         let checkouts = resume::checkouts(cwd);
         // The main checkout is the one whose `.git` is the repository itself. A
         // submodule and a bare repository have none, and answer with their own.
@@ -58,7 +58,7 @@ impl Project {
         Self { root, checkouts }
     }
 
-    fn holds(&self, dir: &Path) -> bool {
+    pub(crate) fn holds(&self, dir: &Path) -> bool {
         if self.checkouts.is_empty() {
             return dir.canonicalize().is_ok_and(|dir| dir == self.root);
         }

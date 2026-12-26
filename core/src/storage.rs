@@ -334,7 +334,7 @@ fn survey_with(
 
 /// The session at the top of the one `id` is in. An agent whose parent is gone is a
 /// unit of its own.
-fn top_of(
+pub(crate) fn top_of(
     id: &SessionId,
     parents: &HashMap<SessionId, SessionId>,
     stored: &HashSet<SessionId>,

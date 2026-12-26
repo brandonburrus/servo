@@ -242,6 +242,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::Session(SessionArgs::Search(args)) => match sessions::searching::run(&args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Keep { id, off }) => match storage::keep(&id, !off) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

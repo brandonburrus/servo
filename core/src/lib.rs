@@ -53,6 +53,7 @@ mod replay;
 mod response;
 mod retry;
 mod review;
+pub mod search;
 mod session;
 mod shell;
 mod side_request;

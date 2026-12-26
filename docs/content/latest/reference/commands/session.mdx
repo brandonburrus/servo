@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, resume, stop, message, wait for, fork, move, rename, keep, and inspect sessions with servo session."
+description: "List, search, resume, stop, message, wait for, fork, move, rename, keep, and inspect sessions with servo session."
 order: 11
 ---
 
@@ -16,7 +16,7 @@ its own and goes on without the terminal.
 ## Synopsis
 
 ```text
-servo session [ls|resume|stop|send|wait|fork|move|rename|keep|inspect]
+servo session [ls|search|resume|stop|send|wait|fork|move|rename|keep|inspect]
 ```
 
 Without a subcommand it opens the
@@ -24,7 +24,7 @@ Without a subcommand it opens the
 script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
-A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`, and
+A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`, and
 `move`.
 
 ## `servo session ls [--all] [--running] [--limit N] [--json]`
@@ -116,6 +116,63 @@ git checkout you are in: sessions started in its root or in any folder below it.
 - Outside a git repository, only sessions started in exactly this directory count.
 - A session whose directory no longer exists is in no checkout.
   `servo session ls --all` still lists it.
+
+## `servo session search <text> [options]`
+
+Finds sessions by what was said in them, in every project:
+
+```text
+$ servo session search token bucket
+Rate limiter for the API  2026-12-26 07:44  /home/ada/api  working  01K3TA...
+  I used a token bucket for each key, so short bursts still get through.
+
+Billing spike  2026-11-03 16:20  /home/ada/billing  01K1QM...
+  $ rg "token bucket" src/
+```
+
+Under each session are the newest three lines that match. A `>` marks what you typed, and a `$`
+marks a command. What the model replied has no mark.
+
+| Searched | Not searched |
+|---|---|
+| Titles | The output of commands |
+| What you typed | Thinking |
+| What the model replied | Files and skills that came with a message |
+| Commands and their descriptions | |
+
+- Every word has to be in the same message, in any order and in any case. A word also matches
+  inside a longer one.
+- Quotes keep words together. Your shell removes one pair, so write
+  `servo session search '"token bucket" refill'`. To look for a quote mark, write `\"`.
+- Sessions of this repository and its worktrees come first, then the last used.
+- What an agent said is found in the session that started it.
+- A fork does not repeat the messages it copied, unless its source is gone or is not searched.
+- Secrets that Servo knows are removed from what is shown.
+
+| Option | Meaning |
+|---|---|
+| `--here` | Search only this repository and its worktrees, or this directory outside git. |
+| `--since <date>` | Search only what was said on this UTC day or later, written `YYYY-MM-DD`. |
+| `--limit N` | Find at most `N` sessions. The default is 50. |
+| `--json` | Print one JSON object for each matching line, not only the newest three. |
+
+It exits `0` when nothing matches. A session whose log cannot be read is named on stderr, and the
+others are still searched.
+
+`--json` prints:
+
+```json
+{"session_id":"01K3TA...","title":"Rate limiter for the API","cwd":"/home/ada/api","state":"working","kind":"reply","seq":214,"at":"2026-12-26T07:44:00.000Z","line":"I used a token bucket for each key, so short bursts still get through."}
+```
+
+| Field | Notes |
+|---|---|
+| `session_id`, `title`, `cwd` | The session. `title` is absent when it has none. |
+| `agent_id` | The session of the agent that said it. Absent when it was the session itself. |
+| `state` | `working`, `needs_you`, or `idle` while it runs, else `saved`, `interrupted`, or `error`. |
+| `kind` | `title`, `prompt`, `reply`, or `command`. |
+| `seq`, `at` | The number and the time of the event. A title has no `seq`, and its time is when the session was last used. |
+| `line` | The words around the match, at most about 160 characters. |
 
 ## `servo session resume [<session>]`
 
