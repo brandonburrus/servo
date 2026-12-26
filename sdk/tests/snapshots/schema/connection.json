@@ -6094,6 +6094,23 @@
           "type": "object"
         },
         {
+          "description": "Markdown, drawn as a reply is.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "markdown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A line across the page.",
           "properties": {
             "type": {

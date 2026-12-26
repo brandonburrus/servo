@@ -1153,7 +1153,7 @@ impl SlashCommand for Keybinds {
     }
 }
 
-/// `/changelog`: the release notes this build shipped with.
+/// `/changelog`: the notes of every release up to this build.
 struct Changelog {
     build_info: Option<BuildInfo>,
 }
@@ -1175,13 +1175,14 @@ impl SlashCommand for Changelog {
     }
 
     fn summary(&self) -> &str {
-        "Show the changelog for the running version"
+        "See what changed in this version and every earlier one"
     }
 
     fn details(&self) -> &str {
-        "Prints the release notes built into this version.\n\n\
-         - Headed with the running version\n\
-         - A build without a changelog or build information says so"
+        "Opens a page with every release up to this version, a line for each change.\n\n\
+         - `Enter` opens a release, and then a change to read in full\n\
+         - `/` searches every release\n\
+         - The notes are part of Servo, so it works offline"
     }
 
     async fn run(
@@ -1198,31 +1199,30 @@ impl SlashCommand for Changelog {
             .as_ref()
             .and_then(BuildInfo::version_line)
             .filter(|version| !version.trim().is_empty());
-        let changelog = self
-            .build_info
-            .as_ref()
-            .and_then(BuildInfo::changelog)
-            .filter(|changelog| !changelog.trim().is_empty());
-        match (version, changelog) {
-            (Some(version), Some(changelog)) => {
-                services.print(&format!(
-                    "# Changelog for Servo {version}\n\n{}",
-                    changelog.trim_end()
-                ));
-            }
-            (Some(version), None) => services.warn(&servo_agent_sdk::Warning::new(
-                format!(
-                    "No changelog is installed for Servo {version}; this build has no \
-                     embedded changelog snapshot."
-                ),
-                "install a build with its changelog embedded, or read the changelog online",
-            )),
-            (None, _) => services.warn(&servo_agent_sdk::Warning::new(
+        let changelog = self.build_info.as_ref().and_then(BuildInfo::changelog);
+        let Some(version) = version else {
+            services.warn(&servo_agent_sdk::Warning::new(
                 "No changelog is installed: this host did not provide build information.",
                 "run /changelog from the servo binary that embeds the build information",
-            )),
+            ));
+            return Ok(());
+        };
+        // The line goes on with what the build is for.
+        let running = version.split_whitespace().next().unwrap_or_default();
+        let page = changelog.and_then(|changelog| crate::changelog::page(changelog, running));
+        match page {
+            Some(page) => services.page(page).await,
+            None => {
+                services.warn(&servo_agent_sdk::Warning::new(
+                    format!(
+                        "No changelog is installed for Servo {version}; this build has no \
+                         embedded changelog."
+                    ),
+                    "install a build with its changelog embedded, or read the changelog online",
+                ));
+                Ok(())
+            }
         }
-        Ok(())
     }
 }
 

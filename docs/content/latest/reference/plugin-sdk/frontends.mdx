@@ -149,7 +149,7 @@ process starts, so it is the same in every workspace the surface opens
 #### A page to look through
 
 `Page::browser` takes a `Browser`, which describes the rows, and a `BrowserSource`, which
-reads what is behind one when a person looks. `/inspect` is built with it.
+reads what is behind one when a person looks. `/inspect` and `/changelog` are built with it.
 
 ```rust
 struct Jobs(Vec<Job>);
@@ -172,7 +172,8 @@ let page = Page::browser("Jobs", Browser::new(views, Vec::new(), rows), Jobs(job
 services.page(page).await
 ```
 
-- A `BrowserView` names the columns it shows. `with_headings` gives them a heading line, and
+- A `BrowserView` names the columns it shows. A page with one view can leave its name empty,
+  and the terminal then shows no line of views. `with_headings` gives them a heading line, and
   `with_within` also lists the rows that are within other rows.
 - A `BrowserRow` lists the views it is in. `with_under` puts it under a `Head` row, and
   `with_within` puts it inside a row that a person has to open to see it.
@@ -193,6 +194,7 @@ What `read` returns are `PagePart` values. These are the ones a browser adds:
 | `Heading { text, note, tone }` | What the parts after it are about, with a dimmed note beside it. |
 | `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
 | `Command { text }`, `Output { text }` | A command line, and what it printed. |
+| `Markdown { text }` | Markdown, drawn as a reply is. |
 | `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
 | `Link { text, row, sheet }` | Leads to a row, a sheet, or both. |
 | `Record { seq, kind, clock, json }` | A log record, which the frontend lays out or shows as it is stored. |

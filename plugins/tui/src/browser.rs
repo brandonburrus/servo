@@ -247,6 +247,12 @@ impl Browser {
         &self.page.views[self.view.min(self.page.views.len() - 1)]
     }
 
+    /// Whether the line of the views has something to say. One view with no name has not,
+    /// until something is looked for.
+    fn names_views(&self) -> bool {
+        self.typing || self.finding() || self.page.views.iter().any(|view| !view.name.is_empty())
+    }
+
     /// Whether the rows are the ones that say something.
     fn finding(&self) -> bool {
         !self.find.is_empty()
@@ -381,13 +387,21 @@ impl Browser {
         let rows = self.visible();
         if !rows.contains(&self.at) {
             let item = |row: &&usize| self.page.rows[**row].kind == BrowserRowKind::Item;
-            if let Some(row) = rows.iter().rev().find(item).or(rows.last()) {
+            // What it is within, then what comes after it, then what came before.
+            let above = self.above(self.at);
+            let holder = above.iter().rev().find(|row| rows.contains(row));
+            let next = rows.iter().filter(|row| **row > self.at).find(item);
+            let near = holder.or(next);
+            if let Some(row) = near.or(rows.iter().rev().find(item)).or(rows.last()) {
                 self.at = *row;
                 self.turned();
             }
         }
         if self.sent.is_some_and(|sent| !self.has(sent.sheet())) {
             self.sent = None;
+            self.raw = Raw::No;
+        }
+        if self.sent.is_none() && !self.has(Sheet::Records) {
             self.raw = Raw::No;
         }
         self.laid.borrow_mut().take();
@@ -541,7 +555,7 @@ impl Browser {
                 self.focus = None;
                 self.laid.borrow_mut().take();
             }
-            'r' => {
+            'r' if self.sent.is_some() || self.has(Sheet::Records) => {
                 self.raw = match (self.sent, self.raw) {
                     (_, Raw::No) => Raw::Records,
                     (None, Raw::Records) => Raw::Lines,
@@ -736,8 +750,12 @@ impl Browser {
                 self.follow(target);
             }
         } else if self.holds.get(self.at).copied().unwrap_or(false) {
-            let first = self.rows().find(|(_, row)| row.within == Some(self.at));
-            if let Some((first, _)) = first {
+            let within = |head: bool| {
+                self.rows().find(|(_, row)| {
+                    row.within == Some(self.at) && (row.kind == BrowserRowKind::Head) == head
+                })
+            };
+            if let Some((first, _)) = within(false).or_else(|| within(true)) {
                 self.go_in(Some(self.at), first);
             }
         } else if self.row(self.at).is_some() {
@@ -998,7 +1016,9 @@ impl Browser {
                 Some(true) => ("Enter", "Go in"),
                 _ => ("Enter", "Open"),
             });
-            hints.push(("Tab", "View"));
+            if self.page.views.len() > 1 {
+                hints.push(("Tab", "View"));
+            }
             hints.push(("/", "Find"));
         }
         if self.raw != Raw::No {
@@ -1017,7 +1037,9 @@ impl Browser {
                 (true, Sent::Reviewer) => ("e", "Fold"),
             });
         }
-        hints.push(("r", raw));
+        if self.sent.is_some() || self.has(Sheet::Records) {
+            hints.push(("r", raw));
+        }
         if self.sorts() && !self.open {
             hints.push(("o", "Sort"));
         }
