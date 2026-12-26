@@ -24,7 +24,8 @@ fn a_request_and_its_reply_make_one_record_with_the_usage_the_reply_reported() {
         [RequestRecord {
             turn_id: Some(TurnId::from("turn_1")),
             req_id: ReqId::from("req_1"),
-            counted: true,
+            purpose: None,
+            at: Some("2026-12-18T10:00:00.000Z".to_owned()),
             provider: "openai".to_owned(),
             model: "gpt-5".to_owned(),
             day: "2026-12-18".to_owned(),

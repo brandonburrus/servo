@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{
     AgentState, Browser, BrowserRowKind, BrowserSource, Event, InspectedAgent, InspectedMessage,
     InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing, PromptReport,
-    PromptSection, SentRequest, SentRequests, SentReview, Sheet, StepKind, StoredRecord,
+    PromptSection, SentRequest, SentRequests, SentReview, SessionId, Sheet, StepKind, StoredRecord,
     ToolDefinition,
 };
 
@@ -1117,6 +1117,74 @@ async fn inspect_opens_a_page_to_look_through() {
     assert_eq!(browser, book().browser());
     assert_eq!(sheets.find("staging"), [6]);
     assert!(said.said().is_empty(), "the conversation is left alone");
+}
+
+/// After it comes the id of a call, and the page is on the command that it ran.
+#[tokio::test]
+async fn inspect_opens_on_the_command_that_is_named() {
+    let said = Said::new();
+    let steps = vec![
+        command(1, "First", "ls", vec![(3, started("one", "ls"))]),
+        command(4, "Second", "pwd", vec![(6, started("two", "pwd"))]),
+        reply(7, "large", "Done"),
+    ];
+    let mut session = inspection();
+    session.steps = steps;
+    session.agents.clear();
+    let run = async |args| {
+        Inspect { prices: prices() }
+            .run(args, &said, Fake::inspecting(session.clone()))
+            .await
+            .expect("the session is inspected");
+    };
+    run(" two ").await;
+    run("three").await;
+    let [shown] = said.pages().try_into().expect("one page");
+    let PageContent::Browser { browser, .. } = shown.content else {
+        panic!("it is a page to look through");
+    };
+    assert_eq!(browser.start, 1);
+    assert_eq!(said.said(), ["This session has no command with that id"]);
+}
+
+/// `cost` opens on what everything cost, or what one message or one agent did.
+#[tokio::test]
+async fn inspect_opens_on_what_something_cost() {
+    let mut session = agents();
+    session.agents[0].session = Some(SessionId::new("read"));
+    session.agents[1].session = Some(SessionId::new("lost"));
+    let said = Said::new();
+    for args in ["cost", "cost m", "cost read", "cost lost", "cost else"] {
+        Inspect { prices: prices() }
+            .run(args, &said, Fake::inspecting(session.clone()))
+            .await
+            .expect("the session is inspected");
+    }
+    let shown: Vec<Browser> = said
+        .pages()
+        .into_iter()
+        .map(|page| match page.content {
+            PageContent::Browser { browser, .. } => browser,
+            _ => panic!("it is a page to look through"),
+        })
+        .collect();
+    let all = Book::new(session.clone(), &prices(), None).browser();
+    let first = |text: &str| row_of(&all, text);
+    let starts: Vec<usize> = shown.iter().map(|browser| browser.start).collect();
+    let expected = [
+        all.start,
+        first("Fix the build"),
+        first("Read it all") - 1,
+        first("Agent lost"),
+    ];
+    assert_eq!(starts, expected);
+    for browser in &shown {
+        assert_eq!(browser.views[browser.view].name, "Cost & time");
+    }
+    assert_eq!(
+        said.said(),
+        ["This session has no message or agent with that id"]
+    );
 }
 
 /// A session with nothing committed has nothing to look through: the person is told

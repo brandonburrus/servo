@@ -27,6 +27,7 @@ use crate::protocol::{
     QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
     StoppedBy, TurnId, TurnReason, UnsentInput,
 };
+use crate::spending::SpendingReport;
 use async_trait::async_trait;
 
 use crate::warning::Warning;
@@ -852,6 +853,12 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Other(
             "this session handle cannot compare files".to_owned(),
         ))
+    }
+
+    /// What the session and everything below it spent so far. It answers while a turn runs.
+    /// `None` when no plugin keeps count.
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        Ok(None)
     }
 
     /// How the file at index `file` of `set` differs, as it was when the set was made.

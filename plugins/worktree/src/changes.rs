@@ -79,7 +79,7 @@ impl ChangeSource for Commits {
         let compared = compared(session)
             .ok_or_else(|| Error::Invalid("this folder is not in a git checkout".to_owned()))?;
         let mut agent = String::new();
-        let Difference { files, from } = match view {
+        let Difference { files, from, root } = match view {
             ChangeView::Uncommitted => blocking(move || compared.uncommitted()).await?,
             ChangeView::Branch => {
                 blocking(move || {
@@ -103,12 +103,12 @@ impl ChangeSource for Commits {
                     ))
                 })?;
                 agent = info.label;
-                let root = self.root.clone();
-                blocking(move || compared.agent(&branch, root.as_deref())).await?
+                let own = self.root.clone();
+                blocking(move || compared.agent(&branch, own.as_deref())).await?
             }
             _ => return Err(Error::Invalid("worktree has no such view".to_owned())),
         };
-        Ok(ChangeSet::new(view.clone(), about(&from, &agent), files))
+        Ok(ChangeSet::new(view.clone(), about(&from, &agent), files).with_root(root))
     }
 
     async fn hunks(

@@ -39,12 +39,14 @@ impl SlashCommand for Inspect {
          - `/` searches all of it, the output of commands included\n\
          - `Enter` opens a step on the whole page, or goes into an agent\n\
          - `m` shows what was sent to the model for a step, and `r` shows its records in the log\n\
-         - Read-only, with no arguments, and a running turn carries on"
+         - `/inspect cost` opens on cost and time, and with the id of a message or of an agent's session on that one, as `/cost` does\n\
+         - `/inspect <call id>` opens on the command with that id, as `/diff` does for the command that changed a file\n\
+         - Read-only, and a running turn carries on"
     }
 
     async fn run(
         &self,
-        _args: &str,
+        args: &str,
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
@@ -58,7 +60,33 @@ impl SlashCommand for Inspect {
         // text of it.
         let prompt = session.system_prompt().await.ok();
         let book = Book::new(inspection, &self.prices, prompt);
-        let browser = book.browser();
+        let mut browser = book.browser();
+        let id = args.trim();
+        let cost = match id.split_once(' ') {
+            Some(("cost", of)) => Some(of.trim()),
+            _ => (id == "cost").then_some(""),
+        };
+        if let Some(of) = cost {
+            let Some(costs) = book.opened_on_cost(of) else {
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    "This session has no message or agent with that id",
+                );
+                return Ok(());
+            };
+            browser = costs;
+        } else if !id.is_empty() {
+            let Some(row) = book.command_of(id) else {
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    "This session has no command with that id",
+                );
+                return Ok(());
+            };
+            browser = browser.with_start(row);
+        }
         services.page(Page::browser("Inspect", browser, book)).await
     }
 }

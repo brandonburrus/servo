@@ -907,6 +907,10 @@ pub(crate) enum Action {
     Shell(String),
     /// Write the line in the person's own editor.
     Edit,
+    /// Open a changed file in the person's own editor.
+    Open(crate::diff::At),
+    /// Show the command with this call id in `/inspect`.
+    Inspect(String),
     /// Start a recording into the field, or stop the one that is on.
     Dictate,
     /// Stop the turn that is running.
@@ -957,6 +961,7 @@ pub(crate) enum Front {
     Startup,
     Modal,
     Diff,
+    Cost,
     Approval,
     Leaving,
     Permission,
@@ -1521,8 +1526,12 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/cost` screen, while it is over the surface.
+    pub(crate) cost: Option<crate::cost::Screen>,
     /// The `/diff` screen, while it is over the surface.
     pub(crate) diff: Option<crate::diff::Screen>,
+    /// The comments on changed files that were not sent. The screen has them while it is up.
+    pub(crate) comments: crate::diff::Comments,
     /// Whether `/diff` fills changed lines with a color.
     pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
@@ -1677,7 +1686,9 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            cost: None,
             diff: None,
+            comments: crate::diff::Comments::default(),
             diff_tint: true,
             sessions: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
@@ -2074,6 +2085,7 @@ impl App {
             () if self.modal.is_some() => Front::Modal,
             // It holds every key, so nothing typed at it answers a question that comes up.
             () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
+            () if self.cost.is_some() && self.leaving.is_none() => Front::Cost,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -2135,6 +2147,7 @@ impl App {
         self.agents.is_none()
             && self.sessions.is_none()
             && self.diff.is_none()
+            && self.cost.is_none()
             && !self.force_stop
             && self.aside.is_none()
     }
@@ -2233,6 +2246,11 @@ impl App {
         }
         if self.front() == Front::Diff
             && let Some(screen) = &mut self.diff
+        {
+            return screen.wheel(event);
+        }
+        if self.front() == Front::Cost
+            && let Some(screen) = &mut self.cost
         {
             return screen.wheel(event);
         }
@@ -2349,28 +2367,39 @@ impl App {
     /// The editor shares the surface's process group, so a turn that is running
     /// would be sent the Ctrl+C the person types into it.
     fn edit(&mut self) -> Action {
-        if self.placing.is_some() {
-            self.warning(
-                "The session is being prepared",
-                "wait until the message is sent and its turn ends, then open the editor",
-            );
-            return Action::None;
-        }
-        if self.running {
-            self.warning(
-                "A command is running",
-                "wait for the command to end, then open the editor",
-            );
-            return Action::None;
-        }
-        if self.status.busy() {
-            self.warning(
-                "A turn is running",
-                "wait for the turn to end, then open the editor between turns",
-            );
+        if let Some((why, hint)) = self.keeps_the_editor() {
+            self.warning(why, hint);
             return Action::None;
         }
         Action::Edit
+    }
+
+    /// What an editor has to wait for, and what the person can do about it.
+    fn keeps_the_editor(&self) -> Option<(&'static str, &'static str)> {
+        if self.placing.is_some() {
+            return Some((
+                "The session is being prepared",
+                "wait until the message is sent and its turn ends, then open the editor",
+            ));
+        }
+        if self.running {
+            return Some((
+                "A command is running",
+                "wait for the command to end, then open the editor",
+            ));
+        }
+        self.status.busy().then_some((
+            "A turn is running",
+            "wait for the turn to end, then open the editor between turns",
+        ))
+    }
+
+    /// Say on the `/diff` screen why it does not do what a key asked for.
+    fn refuse_diff(&mut self, why: &str) -> Action {
+        if let Some(screen) = &mut self.diff {
+            screen.told(why, false);
+        }
+        Action::None
     }
 
     /// What the editor left in the line: the draft, from where it was.
@@ -2401,6 +2430,9 @@ impl App {
             && let Some(screen) = &mut self.diff
         {
             screen.paste(text);
+            return;
+        }
+        if self.front() == Front::Cost {
             return;
         }
         if self.approval.is_some() || self.leaving.is_some() {
@@ -2739,6 +2771,13 @@ impl App {
     pub(crate) fn command_failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
         let line = self.own.line.or_else(|| self.last_line());
         self.unmark(line);
+        let problem = problem.into();
+        if let Some(screen) = &mut self.diff {
+            screen.told(&problem, true);
+        }
+        if let Some(screen) = &mut self.cost {
+            screen.told(&problem, true);
+        }
         self.by_command(|app| app.report(problem, hint));
     }
 
@@ -2923,6 +2962,7 @@ impl App {
             || self.question.is_some()
             || self.agents.is_some()
             || self.diff.is_some()
+            || self.cost.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
@@ -3197,10 +3237,39 @@ impl App {
         if self.front() == Front::Diff
             && let Some(screen) = &mut self.diff
         {
-            if screen.key(&keymap, &key) == crate::diff::Outcome::Close {
-                self.diff = None;
-            }
-            return Action::None;
+            use crate::diff::Outcome;
+            return match screen.key(&keymap, &key) {
+                Outcome::Stay => Action::None,
+                Outcome::Close => {
+                    self.close_diff();
+                    Action::None
+                }
+                Outcome::Edit(at) => match self.keeps_the_editor() {
+                    Some((why, _)) => self.refuse_diff(&format!("{why}, so the editor waits")),
+                    None => Action::Open(at),
+                },
+                Outcome::Inspect(_) if self.running || self.placing.is_some() => {
+                    self.refuse_diff("A command is running, so wait for it to end first")
+                }
+                Outcome::Inspect(call) => Action::Inspect(call),
+            };
+        }
+        if self.front() == Front::Cost
+            && let Some(screen) = &mut self.cost
+        {
+            use crate::cost::Outcome;
+            return match screen.key(&keymap, &key) {
+                Outcome::Stay => Action::None,
+                Outcome::Close => {
+                    self.cost = None;
+                    Action::None
+                }
+                Outcome::Inspect(_) if self.running || self.placing.is_some() => {
+                    screen.told("A command is running, so wait for it to end first", true);
+                    Action::None
+                }
+                Outcome::Inspect(what) => Action::Inspect(what),
+            };
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
@@ -3929,8 +3998,19 @@ impl App {
             | KeyAction::DiffPreviousChange
             | KeyAction::DiffNextChange
             | KeyAction::DiffFind
+            | KeyAction::DiffSelect
+            | KeyAction::DiffComment
+            | KeyAction::DiffSend
+            | KeyAction::DiffEdit
+            | KeyAction::DiffInspect
             | KeyAction::DiffRefresh
             | KeyAction::DiffClose
+            | KeyAction::CostPrevious
+            | KeyAction::CostNext
+            | KeyAction::CostOpen
+            | KeyAction::CostNextView
+            | KeyAction::CostPreviousView
+            | KeyAction::CostClose
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen

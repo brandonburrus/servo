@@ -49,7 +49,7 @@ change a file of the checkout or run a program that the checkout configures.
 | Type | Carries |
 |---|---|
 | `ChangeView` | `Turn`, `Session`, `Uncommitted`, `Branch`, or `Agent { id }`, the worktree of an agent |
-| `ChangeSet` | `view`, `about` (what is compared, in one or two sentences), `files`, and `notes` for the person |
+| `ChangeSet` | `view`, `about` (what is compared, in one or two sentences), `root` (the folder the paths of the files start from, or `None` when the files are nowhere on disk), `files`, and `notes` for the person |
 | `ChangedFile` | `path`, `renamed_from`, `status`, `counts`, `sizes` before and after, `content` before and after, `filtered`, and `causes` |
 | `ChangeStatus` | `Added`, `Modified`, `Deleted`, or `Renamed` |
 | `LineCounts` | `added` and `removed`. A binary or filtered file has none. |

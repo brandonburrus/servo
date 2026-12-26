@@ -226,6 +226,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "model",
             "effort",
             "diff",
+            "cost",
             "plugin",
             "permissions",
             "sandbox",

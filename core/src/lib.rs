@@ -10,6 +10,7 @@
 //! local executor and shell manager, the `chat_completions`, `messages`, `responses`,
 //! `generate_content`, and `interactions` encoders, and the retry wrapper so far.
 
+mod accounts;
 mod actor;
 pub mod admin;
 mod agents;
@@ -72,6 +73,7 @@ mod trust;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
 
+pub use accounts::SpendingSources;
 pub use actor::{Closer, Held, LastTurn, Started, start};
 pub use agents::{AgentTable, AgentWork};
 pub use attached_env::AttachedEnv;

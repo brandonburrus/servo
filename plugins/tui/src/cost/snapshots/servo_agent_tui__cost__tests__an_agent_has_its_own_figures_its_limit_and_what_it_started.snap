@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/cost/tests.rs
+expression: surface.wide()
+---
+~/src/shop
+╭ Cost · $1.00 of $5.00 ───────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Cost › By agent › Agent money types                                                                                  │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ By agent  By message  By model                                                                                       │
+│                                                                                                                      │
+│ ≡ Whole session                         $1.00 │ money types                                                  $0.1200 │
+│                                               │ Find every place that rounds money                                   │
+│ ● This session only                   $0.7200 │ $0.1800 with the agent it started                                    │
+│   ◇ money types                       $0.1200 │                                                                      │
+│     ◇ rounding                        $0.0600 │ Its own limits                                                       │
+│   ◇ Write tests for the invoice t…    $0.1000 │ Cost          ██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░       36%     │
+│                                               │               $0.1800 of $0.5000                                     │
+│                                               │                                                                      │
+│                                               │ What it went on                                                      │
+│                                               │ Output        ████████████████████████████████████████   $0.0480     │
+│                                               │ Cache reads   ████████████████████                       $0.0240     │
+│                                               │ Cache writes  ██████████████████████████████             $0.0360     │
+│                                               │ New input     ██████████                                 $0.0120     │
+│                                               │                                                                      │
+│                                               │ Tokens                                                               │
+│                                               │ In            40.0k, 75% from cache                                  │
+│                                               │ Out           1.2k                                                   │
+│                                               │ Cache saved   $0.0600                                                │
+│                                               │                                                                      │
+│                                               │ Models                                                               │
+│                                               │ $0.1200    anthropic/claude-haiku-5  3 requests                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                                                     Enter Steps in /inspect  Tab View  Esc Close

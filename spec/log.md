@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+- [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
+  with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
+  Added while building it: a report names its sessions and messages and splits each cost by part,
+  `/inspect cost [id]` opens on `Cost & time`, and `servo plugin list` has the spending sources.
+- [`/diff`](tech/visibility.md#comments) takes comments on lines and puts them in the prompt, opens a file at a line in the
+  editor, and shows the command that changed a file in `/inspect` (`S551`). `ChangeSet` has the folder its files are in, and
+  `/inspect` takes the id of a call.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted

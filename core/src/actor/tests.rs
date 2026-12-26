@@ -18,6 +18,7 @@ use super::{
     Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, enqueue_next,
     reached_itself, serve_while_running,
 };
+use crate::accounts::SpendingSources;
 use crate::aside::AsideSeed;
 use crate::attention::Watch;
 use crate::changes::ChangeSources;
@@ -56,6 +57,7 @@ async fn a_driven_session_says_what_the_owner_allowed_by_name() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -83,6 +85,7 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -283,6 +286,7 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -315,6 +319,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
@@ -699,6 +704,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         hosted: crate::child::CurrentSession::handle(
             crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work")
@@ -737,6 +743,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = |hosting: crate::child::Hosting| Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         hosted: crate::child::CurrentSession::handle(
             hosting,
@@ -792,6 +799,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -851,6 +859,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -906,6 +915,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
     idle.begin();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -966,6 +976,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
     idle.begin();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -1005,6 +1016,7 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -1037,6 +1049,7 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -1069,6 +1082,7 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -1101,6 +1115,7 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
@@ -2943,6 +2958,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
         changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),

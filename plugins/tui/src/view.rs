@@ -176,6 +176,8 @@ pub(crate) struct View<'a> {
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/cost` screen, when it is over the surface.
+    pub(crate) cost: Option<&'a crate::cost::Screen>,
     /// The `/diff` screen, when it is over the surface.
     pub(crate) diff: Option<&'a crate::diff::Screen>,
     /// What waits for an answer behind that screen.
@@ -404,8 +406,11 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            cost: app.cost.as_ref().filter(|_| front == Front::Cost),
             diff: app.diff.as_ref().filter(|_| front == Front::Diff),
-            behind: app.diff.as_ref().and_then(|_| app.asks_behind()),
+            behind: (app.diff.is_some() || app.cost.is_some())
+                .then(|| app.asks_behind())
+                .flatten(),
             sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
@@ -531,6 +536,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     frame
         .buffer_mut()
         .set_style(area, view.palette.page_style());
+    if let Some(screen) = view.cost {
+        screen.sized(area.width);
+    }
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     let questioning = !asking && view.question.is_some();
@@ -603,6 +611,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && !view.on_a_screen()
                 && view.agents.is_none()
                 && view.diff.is_none()
+                && view.cost.is_none()
                 && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
@@ -648,12 +657,15 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
     }
+    let around = crate::panes::Around {
+        running: view.status.busy(),
+        asks: view.behind.as_deref(),
+    };
     if let Some(screen) = view.diff {
-        let around = crate::diff::Around {
-            running: view.status.busy(),
-            asks: view.behind.as_deref(),
-        };
         crate::diff::draw(frame, band, screen, &around, view.palette);
+    }
+    if let Some(screen) = view.cost {
+        crate::cost::draw(frame, band, screen, &around, view.palette);
     }
     if let Some(screen) = view.sessions
         && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
@@ -1023,7 +1035,7 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
         piece.push(Span::styled(key.clone(), palette.style(Role::Prose)));
     }
     piece.push(Span::raw(" "));
-    piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
+    piece.push(Span::styled(hint.verb.clone(), palette.style(Role::Dim)));
     piece
 }
 
@@ -1041,7 +1053,7 @@ struct Hint {
     /// Each cap of the chord, joined with `+` when it is drawn.
     keys: Vec<String>,
     /// What it does, one word, in the dim tone behind the caps.
-    verb: &'static str,
+    verb: Cow<'static, str>,
 }
 
 /// The keys worth teaching right now, at most four, chosen by what has the
@@ -1072,7 +1084,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     // These two screens have keys of their own, which are not bindings.
     let piece = |keys: &[&str], verb: &'static str| Hint {
         keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-        verb,
+        verb: verb.into(),
     };
     if let Some(screen) = view.help {
         use crate::help::Mode;
@@ -1129,14 +1141,14 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(hints) = screen.or_else(|| view.form.map(crate::form::Form::hints)) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+            verb: verb.into(),
         });
         return hints.collect();
     }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
-            verb,
+            verb: verb.into(),
         })
     };
     if view.startup.is_some() {
@@ -1171,7 +1183,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         // What grants something can come up under a line being typed, where `j` and `k`
         // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, view.leaving).map(|hint| Hint { verb: mark, ..hint }),
+            moving(keys, previous, next, view.leaving).map(|hint| Hint {
+                verb: mark.into(),
+                ..hint
+            }),
             // With no choice marked there is nothing for the key to take.
             hint(choose, take).filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
@@ -1193,7 +1208,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                     hint(KeyAction::QuestionNewline, "Newline"),
                     Some(Hint {
                         keys: vec!["Tab".to_owned()],
-                        verb: "Choices",
+                        verb: "Choices".into(),
                     }),
                     hint(KeyAction::QuestionSubmit, "Submit"),
                     decline,
@@ -1204,16 +1219,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
             let move_hint = Some(Hint {
                 keys: vec!["j".to_owned(), "k".to_owned()],
-                verb: "Move",
+                verb: "Move".into(),
             });
             let context = Some(Hint {
                 keys: vec!["Tab".to_owned()],
-                verb: "Context",
+                verb: "Context".into(),
             });
             if question.multiple {
                 let toggle = Hint {
                     keys: vec!["Space".to_owned()],
-                    verb: "Toggle",
+                    verb: "Toggle".into(),
                 };
                 return [
                     move_hint,
@@ -1252,24 +1267,43 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
             Some(Hint {
                 keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
-                verb,
+                verb: verb.into(),
             })
         };
         let typed = |cap: &str, verb: &'static str| {
             Some(Hint {
                 keys: vec![cap.to_owned()],
-                verb,
+                verb: verb.into(),
             })
         };
+        let unsent = screen.unsent();
+        let send = hint(KeyAction::DiffSend, "")
+            .filter(|_| unsent > 0)
+            .map(|hint| Hint {
+                verb: format!("Send {unsent}").into(),
+                ..hint
+            });
         return match screen.mode() {
             Mode::Finding => vec![typed("Enter", "Keep"), typed("Esc", "Clear")],
-            Mode::List { on, tabs, leave } => vec![
+            Mode::Writing => vec![typed("Enter", "Save"), typed("Esc", "Cancel")],
+            Mode::List {
+                on,
+                tabs,
+                caused,
+                leave,
+            } => vec![
                 on.and_then(|verb| hint(KeyAction::DiffOpen, verb)),
                 hint(KeyAction::DiffNextView, "View").filter(|_| tabs),
                 hint(KeyAction::DiffFind, "Find").filter(|_| on.is_some()),
+                hint(KeyAction::DiffInspect, "Why it changed").filter(|_| caused),
+                send,
                 hint(KeyAction::DiffClose, leave),
             ],
-            Mode::Open { changes } => vec![
+            Mode::Open {
+                changes,
+                selecting,
+                commented,
+            } => vec![
                 both(
                     KeyAction::DiffPreviousChange,
                     KeyAction::DiffNextChange,
@@ -1277,9 +1311,39 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 )
                 .filter(|_| changes),
                 both(KeyAction::DiffPreviousFile, KeyAction::DiffNextFile, "File"),
-                hint(KeyAction::DiffClose, "Back to files"),
+                hint(KeyAction::DiffEdit, "Editor"),
+                hint(
+                    KeyAction::DiffSelect,
+                    match selecting {
+                        true => "End selection",
+                        false => "Select",
+                    },
+                )
+                .filter(|_| changes),
+                hint(
+                    KeyAction::DiffComment,
+                    match commented {
+                        true => "Edit comment",
+                        false => "Comment",
+                    },
+                )
+                .filter(|_| changes),
+                send,
+                hint(KeyAction::DiffClose, "Back to files").filter(|_| !selecting),
             ],
         }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.cost {
+        let mode = screen.mode();
+        let leave = if mode.open { "Back to list" } else { "Close" };
+        return [
+            mode.on.and_then(|verb| hint(KeyAction::CostOpen, verb)),
+            hint(KeyAction::CostNextView, "View").filter(|_| !mode.open),
+            hint(KeyAction::CostClose, leave),
+        ]
         .into_iter()
         .flatten()
         .collect();
@@ -1350,20 +1414,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         let esc = Hint {
             keys: vec!["Esc".to_owned()],
             verb: if page.mode() == Mode::Detail {
-                "Back"
+                "Back".into()
             } else {
-                "Close"
+                "Close".into()
             },
         };
         return match page.mode() {
             Mode::List => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
-                    verb: "Move",
+                    verb: "Move".into(),
                 },
                 Hint {
                     keys: vec!["Enter".to_owned()],
-                    verb: "Open",
+                    verb: "Open".into(),
                 },
                 esc,
             ],
@@ -1374,17 +1438,17 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 .into_iter()
                 .map(|(key, verb)| Hint {
                     keys: vec![key.to_owned()],
-                    verb,
+                    verb: verb.into(),
                 })
                 .collect(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
-                    verb: "Scroll",
+                    verb: "Scroll".into(),
                 },
                 Hint {
                     keys: vec!["PgUp/PgDn".to_owned()],
-                    verb: "Page",
+                    verb: "Page".into(),
                 },
                 esc,
             ],
@@ -1408,7 +1472,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             .closing()
             .map(|key| Hint {
                 keys: key.caps(),
-                verb: "Close",
+                verb: "Close".into(),
             })
             .into_iter()
             .collect();
@@ -1501,7 +1565,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 SubmitWhileRunning::Steer => "Steer",
                 SubmitWhileRunning::Queue => "Queue",
                 _ => "Submit",
-            },
+            }
+            .into(),
         });
     }
     hints.extend(opens);
@@ -1522,7 +1587,7 @@ fn preview_hints(
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
-            verb,
+            verb: verb.into(),
         })
     };
     let back = hint(KeyAction::SessionsClose, "Back");
@@ -1536,7 +1601,7 @@ fn preview_hints(
         Foot::Files | Foot::Question => {
             let own = screen.preview().map(View::from);
             let own = own.iter().flat_map(control_hints);
-            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb))
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&&*hint.verb))
                 .map(Some)
                 .chain([back])
                 .collect()
@@ -1583,7 +1648,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
     };
     Some(Hint {
         keys: caps,
-        verb: "Move",
+        verb: "Move".into(),
     })
 }
 
@@ -2170,7 +2235,8 @@ fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'
     let screen = view.on_a_screen()
         || view.agents.is_some()
         || view.sessions.is_some()
-        || view.diff.is_some();
+        || view.diff.is_some()
+        || view.cost.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -3846,7 +3912,7 @@ fn thought_line(wait: Duration, reasoning_tokens: Option<u64>, hide_timers: bool
 }
 
 /// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
-fn count(tokens: u64) -> String {
+pub(crate) fn count(tokens: u64) -> String {
     if tokens < 1_000 {
         return tokens.to_string();
     }

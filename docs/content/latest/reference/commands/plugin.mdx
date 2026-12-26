@@ -36,7 +36,7 @@ the `STATUSES` column as `<id>@<priority>`.
 `--json` prints one JSON object per line:
 
 ```json
-{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":["ask-user"],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"prompt_adornments":[],"statuses":[],"dictations":[],"change_sources":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions","messages","responses","generate_content","interactions"],"context_policies":["identity"],"external_commands":[]}
+{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":["ask-user"],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"prompt_adornments":[],"statuses":[],"dictations":[],"change_sources":[],"spending_sources":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions","messages","responses","generate_content","interactions"],"context_policies":["identity"],"external_commands":[]}
 ```
 
 | Field | Notes |
@@ -52,6 +52,7 @@ the `STATUSES` column as `<id>@<priority>`.
 | `statuses` | One entry per live status: `id` and `priority`. |
 | `dictations` | Ids of [sources of spoken text](/reference/plugin-sdk/dictation/). |
 | `change_sources` | Ids of [sources of changed files](/reference/plugin-sdk/changes/). |
+| `spending_sources` | Ids of [sources of what sessions spent](/reference/plugin-sdk/spending/). |
 | `frontends` | Frontend ids. |
 | `secret_stores`, `redactors` | Secret-store and redactor ids. |
 | `executors` | Executor ids (`sandbox.mode` values). |

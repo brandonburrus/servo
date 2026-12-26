@@ -170,8 +170,19 @@ impl Running {
 impl Attended<'_> {
     /// Run the command a `/name` line names.
     pub(super) fn run_slash(&mut self, line: String) {
-        self.dirty = true;
         echo(&self.shared, &line);
+        self.run_named(line);
+    }
+
+    /// Show `what` in `/inspect`, over the screen that asked for it. The person typed no
+    /// line for that, so none is shown or kept to recall.
+    pub(super) fn run_inspect(&mut self, what: &str) {
+        self.shared.app().begin_command(None);
+        self.run_named(format!("/inspect {what}"));
+    }
+
+    fn run_named(&mut self, line: String) {
+        self.dirty = true;
         let (name, args) = route(&line);
         // The agents of a session are its own, with or without the plugin that starts
         // them, so the screen that shows them does not wait on its command.
@@ -184,8 +195,14 @@ impl Attended<'_> {
         if name == commands::DIFF
             && let Some(view) = crate::diff::view_named(args)
         {
+            let app = &mut *self.shared.app();
+            app.diff = Some(crate::diff::Screen::new(app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
+        if name == commands::COST && args.is_empty() {
             let mut app = self.shared.app();
-            app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.cost = Some(crate::cost::Screen::new());
             app.ended(Work::Command, Ending::Done);
             return;
         }

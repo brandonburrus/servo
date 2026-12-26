@@ -133,6 +133,12 @@ An endpoint that reports no token usage counts zero tokens, so `tokens` and
 Servo warns once. Set a `requests` limit as well, because it counts without the
 provider's help.
 
+## See what is used
+
+[`/cost`](/reference/slash-commands/cost/) shows how much of each limit the session has
+used, and what the money went on: which agents, which of your messages, and which
+models. It keeps up while the session works.
+
 ## Stop before a request
 
 With `budgeting.predictive_stopping` on, which is the default, Servo estimates
@@ -213,8 +219,8 @@ A budget stops a model doing its job. It cannot stop one working around it.
 ## Turn it off
 
 Remove the limits, set `budgeting.disabled: true`, or run
-`servo plugin disable budgeting`. With the plugin off, nothing is capped and
-`servo usage` says to enable it.
+`servo plugin disable budgeting`. With the plugin off, nothing is capped, and
+`servo usage` and `/cost` say to enable it.
 
 ## Recap
 
@@ -231,3 +237,4 @@ Remove the limits, set `budgeting.disabled: true`, or run
 - [Context and Compaction](/docs/use/context-management/)
 - [Budgeting plugin reference](/reference/built-in-plugins/budgeting/)
 - [`servo usage`](/reference/commands/usage/)
+- [`/cost`](/reference/slash-commands/cost/)

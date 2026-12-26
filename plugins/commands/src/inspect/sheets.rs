@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 };
 
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
-use super::book::{AGENT, Book, Log, leads};
+use super::book::{AGENT, Book, Log, leads, ran as made_by};
 use super::compaction::{self, Unsent};
 use super::figures::{Figures, Span, Spent, covered, many, money, share, time, tokens};
 use super::message;
@@ -949,15 +949,11 @@ impl Book {
                 ..
             } => {
                 contents(&mut parts, content);
-                let ran = log.steps.iter().find(|step| {
-                    step.kind == StepKind::Command
-                        && step.events.iter().any(|event| match &event.payload {
-                            EventPayload::ToolStarted { call_id, .. }
-                            | EventPayload::ToolVetoed { call_id, .. } => call_id == tool_call_id,
-                            _ => false,
-                        })
-                });
-                match ran {
+                let made = log
+                    .steps
+                    .iter()
+                    .find(|step| made_by(step, tool_call_id.as_str()));
+                match made {
                     Some(step) => format!("Result of: {}", first(&step.text)),
                     None => "Result of a command".to_owned(),
                 }

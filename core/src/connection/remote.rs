@@ -19,8 +19,8 @@ use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
     Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges, ReadData,
-    ReadFileChanges, ReadModels, Reload, RunShell, SendInput, SendUnsent, Set, Settled, State,
-    SteerInput, Stop, TakeQueued,
+    ReadFileChanges, ReadModels, ReadSpending, Reload, RunShell, SendInput, SendUnsent, Set,
+    Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
@@ -29,7 +29,7 @@ use servo_agent_sdk::{
     HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
     QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing,
+    SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport, Standing,
     StatusContribution, StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId,
     TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
 };
@@ -1009,6 +1009,10 @@ impl SessionDriver for RemoteSession {
 
     async fn changes(&self, view: &ChangeView) -> Result<ChangeSet> {
         self.call(ReadChanges::new(view.clone())).await
+    }
+
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        Ok(self.call(ReadSpending::default()).await?.report)
     }
 
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {

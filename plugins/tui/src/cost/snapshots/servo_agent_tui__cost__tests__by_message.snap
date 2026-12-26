@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/cost/tests.rs
+expression: surface.wide()
+---
+~/src/shop
+╭ Cost · $1.00 of $5.00 ───────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Cost › By message › Make every amount on the invoice cents                                                           │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ By agent  By message  By model                                                                                       │
+│                                                                                                                      │
+│ ≡ Whole session                         $1.00 │ Make every amount on the invoice cents                       $0.6000 │
+│                                               │                                                                      │
+│ ◆ Make every amount on the invoic…    $0.6000 │ What it went on                                                      │
+│ ◆ Now add tests                       $0.4000 │ Output        ████████████████████████████████████████   $0.2400     │
+│                                               │ Cache reads   ████████████████████                       $0.1200     │
+│                                               │ Cache writes  ██████████████████████████████             $0.1800     │
+│                                               │ New input     ██████████                                 $0.0600     │
+│                                               │                                                                      │
+│                                               │ Tokens                                                               │
+│                                               │ In            160k, 75% from cache                                   │
+│                                               │ Out           4.8k                                                   │
+│                                               │ Cache saved   $0.3000                                                │
+│                                               │                                                                      │
+│                                               │ Who worked on it                                                     │
+│                                               │ $0.4200    This session only  3 requests, 3 reviews                  │
+│                                               │ $0.1200    money types  3 requests                                   │
+│                                               │ $0.0600    rounding  3 requests                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                                                     Enter Steps in /inspect  Tab View  Esc Close

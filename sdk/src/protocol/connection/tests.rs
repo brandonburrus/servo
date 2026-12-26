@@ -581,7 +581,9 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
         BrowserColumn::new("Time").with_sorted(Some("Slowest".into())),
         BrowserColumn::new("Result"),
     ];
-    let browser = Browser::new(views, columns, rows).with_start(1);
+    let browser = Browser::new(views, columns, rows)
+        .with_start(1)
+        .with_view(1);
     called(
         &ShowPage::new(4, &Page::browser("Inspect", browser, Source)),
         "ui.page",
@@ -605,7 +607,7 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
                     "sheets": ["details", "request_body"],
                 },
             ],
-            "start": 1,
+            "start": 1, "view": 1,
         }}}),
     );
     called(
