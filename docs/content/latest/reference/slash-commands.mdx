@@ -24,9 +24,9 @@ command available in your build, including commands added by plugins.
 | `/provider [add \| rm \| test]` | List the providers, or set up, remove, or test one |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
-| `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/worktree [command]` | Look through the repository's git worktrees, go to the session in one, create one and switch to it, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
-| `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
+| `/undo` | Show what going back to before a change does to your files, restore them once you confirm, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/diff [view]` | Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and how each one changed |
 | `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/voice` | Speak into the prompt field, or stop (from the [voice plugin](/reference/built-in-plugins/voice/)) |

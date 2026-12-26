@@ -221,6 +221,7 @@ one:
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
 - `diff.rs`: the `/diff` screen. `diff/watch.rs` asks the session, `diff/text.rs` makes the
   lines of a file, and `diff/draw.rs` draws.
+- `changed.rs`: changed lines as `/diff` and a page both draw them.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.
 

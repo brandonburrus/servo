@@ -1,6 +1,6 @@
 ---
 title: /worktree
-description: "Report the session's checkout, create a git worktree and switch to it, list or remove worktrees, or turn automatic worktrees on and off."
+description: "Look through a repository's git worktrees, go to one, create or remove one, or turn automatic worktrees on and off."
 order: 31
 ---
 
@@ -25,16 +25,38 @@ where `new` creates a worktree.
 
 ## `/worktree`
 
-With no argument, it reports the checkout the session works in:
+With no argument, it opens a page of the repository's worktrees in three groups:
 
-- its path;
-- whether it is the main checkout or a linked worktree, and for a linked
-  worktree, which main checkout it belongs to;
-- its branch, or the commit when HEAD is detached, and the branch's upstream;
-- every other live session working in the same checkout, which is on the same
-  branch.
+- **You are here**: the checkout this session works in.
+- **In use**: checkouts that another running session works in.
+- **Free**: checkouts that no session is in.
 
-A directory that is not a git checkout is reported as one.
+The details of a worktree show:
+
+- its path and branch, or the commit when HEAD is detached;
+- the sessions in it;
+- how many commits it has that its upstream does not, or that the main checkout
+  does not when it has no upstream;
+- whether Servo created it, and whether it is locked;
+- up to twenty files with uncommitted changes, and how many more there are.
+
+| Key | What it does |
+|---|---|
+| `Enter` | Go to the session in the worktree, or start one there when it is free. The session you leave keeps running. |
+| `n` | Create a worktree. It asks for a name, with a drawn one filled in, then does what [`/worktree new`](#worktree-new-name) does. |
+| `x` | Remove a free worktree that Servo created, after saying what is lost and asking. |
+| `a` | Turn [automatic worktrees](#worktree-auto-onoff) on or off. |
+| `/` | Find a worktree by its branch, its path, or the title of a session in it. |
+| `Esc` | Go back, or close the page. |
+
+On a terminal narrower than 110 columns, the first `Enter` opens the details and
+the second one acts.
+
+`x` follows the rules of [`/worktree rm`](#worktree-rm-name) and also starts on
+**Keep**. To remove the worktree you are in, use `/worktree rm`.
+
+In a directory that is not in a git checkout, `/worktree` says so and opens
+nothing.
 
 ## `/worktree new [name]`
 

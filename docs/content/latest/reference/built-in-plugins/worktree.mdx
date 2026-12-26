@@ -13,9 +13,9 @@ user config removes it.
 
 ## Contributions
 
-- The [`/worktree`](/reference/slash-commands/worktree/) slash command: report
-  the session's checkout, create a worktree and switch to it, list the
-  repository's worktrees, and remove one Servo created.
+- The [`/worktree`](/reference/slash-commands/worktree/) slash command: look
+  through the repository's worktrees, go to the session in one, create one and
+  switch to it, and remove one Servo created.
 - The [`/branch`](/reference/slash-commands/branch/) slash command: report the
   session's branch, or switch it in place.
 - The uncommitted and branch views of
@@ -149,8 +149,8 @@ drops any grant of its own.
   frame.
 - [`servo session ls`](/reference/commands/session/) has a `BRANCH` column with
   the branch each session's directory is on now.
-- `/worktree` names the checkout, its branch and upstream, and any other live
-  session working in it.
+- `/worktree` lists the repository's checkouts, with this session's first, and
+  the live sessions working in each.
 
 ## Disabling the plugin
 

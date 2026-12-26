@@ -72,9 +72,14 @@ changed it, which is also the label of its restore point in `/undo`.
 
 ## Undo a change
 
-Run `/undo` to list restore points, newest first. Pick one, then pick
-**Restore** when Servo asks, and the files go back to just before that
-checkpoint.
+Say the agent's last command rewrote a file you wanted to keep. To get it back:
+
+1. Run `/undo`. It lists the changes, newest first, under the message of yours
+   that led to each. Beside a change are the files that going back would change
+   back, re-create, or remove.
+2. Press `Enter` to read the lines that would come back and go away.
+3. Press `r`, then pick **Restore**. The files go back to just before that
+   change.
 
 Servo reports what it did: which files it changed back, which it re-created
 because the change deleted them, and which it removed because the change created
@@ -127,7 +132,7 @@ You can also run `servo plugin disable checkpoints`.
 
 - Servo records a checkpoint after each change and before your own edits.
 - `/diff` shows what the last turn changed.
-- `/undo` restores files to just before a chosen checkpoint.
+- `/undo` shows what going back to a checkpoint changes, then restores files to just before it.
 - Picking a checkpoint also reverts every later change.
 - Ignored files are never saved, so an ignored file deleted by the model is
   gone.
