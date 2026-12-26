@@ -169,7 +169,7 @@ impl ReviewSource {
         if self.reviewer.is_none() {
             report.problem = Some("no enabled plugin has a reviewer".to_owned());
         }
-        if self.providers.decides(&model.provider) {
+        if self.providers.decides(&model) {
             let (cutoff, set) = config.flag_above(&model);
             let handed = parent.and_then(|parent| parent.flag_above);
             report.flag_above = Some(handed.unwrap_or(cutoff.get()).to_string());

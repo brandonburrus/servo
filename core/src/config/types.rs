@@ -282,6 +282,9 @@ pub struct ReasoningProfile {
     pub caching: CacheMode,
     /// How long marked cache entries are kept, when the config says.
     pub cache_ttl: Option<CacheTtl>,
+    /// Whether a request names the conversation its prompt cache belongs to, which
+    /// some providers use to find the cache again.
+    pub cache_key: bool,
     /// The most tokens a reply may hold, for an API that requires a limit: what
     /// the catalog lists, else 8,192. A configured
     /// `request.max_completion_tokens` is in `request` and wins over it.
@@ -453,10 +456,23 @@ impl ReasoningProfile {
 /// defaults to the keychain name `provider/<name>`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
-    /// The encoder that speaks this endpoint's dialect.
+    /// The provider Servo ships defaults for that this entry takes them from: the one
+    /// `preset` names, or the one at `base_url` when the entry says no `api` either.
+    pub preset: Option<&'static Preset>,
+    /// The encoder that speaks this endpoint's dialect, for a model nothing below
+    /// says otherwise about.
     pub api: String,
+    /// Whether the entry states `api` itself, over what the preset would choose.
+    pub api_stated: bool,
+    /// The API of the models a glob matches, over `api`.
+    pub api_by_model: BTreeMap<String, String>,
+    /// The API the models.dev catalog records for a model, for a gateway that decides
+    /// it model by model.
+    pub(super) cataloged_apis: BTreeMap<String, String>,
     /// Where requests go, without the trailing path a client adds.
     pub base_url: Option<String>,
+    /// Where they go instead, by API.
+    pub base_url_by_api: BTreeMap<String, String>,
     /// The environment variable holding the key. Never the key itself: the value
     /// is read when a request is sent, so it cannot end up in a log or a `Debug`
     /// dump of the config.
@@ -490,9 +506,18 @@ pub struct ProviderConfig {
 // deliberately avoids.
 impl fmt::Debug for ProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let base_url_by_api: BTreeMap<_, _> = self
+            .base_url_by_api
+            .iter()
+            .map(|(api, url)| (api, redacted_url(url)))
+            .collect();
         f.debug_struct("ProviderConfig")
+            .field("preset", &self.preset.map(|preset| preset.name))
             .field("api", &self.api)
+            .field("api_stated", &self.api_stated)
+            .field("api_by_model", &self.api_by_model)
             .field("base_url", &self.base_url.as_deref().map(redacted_url))
+            .field("base_url_by_api", &base_url_by_api)
             .field("api_key_env", &self.api_key_env)
             .field("api_key_secret", &self.api_key_secret)
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
@@ -510,8 +535,13 @@ impl fmt::Debug for ProviderConfig {
 impl Default for ProviderConfig {
     fn default() -> Self {
         Self {
+            preset: None,
             api: DEFAULT_API.to_owned(),
+            api_stated: false,
+            api_by_model: BTreeMap::new(),
+            cataloged_apis: BTreeMap::new(),
             base_url: None,
+            base_url_by_api: BTreeMap::new(),
             api_key_env: None,
             api_key_secret: None,
             extra_body: Map::new(),
@@ -526,9 +556,157 @@ impl Default for ProviderConfig {
     }
 }
 
+impl ProviderConfig {
+    /// The API `model` is asked over: that of the most specific glob in
+    /// `api_by_model` that matches it, else the stated `api`, else what the preset
+    /// chooses for it. Two globs that tie choose nothing.
+    #[must_use]
+    pub fn api_for(&self, model: &str) -> &str {
+        if let Ok(Some(api)) = by_glob(&self.api_by_model, model) {
+            return api;
+        }
+        match self.preset {
+            Some(preset) if !self.api_stated => self
+                .cataloged_apis
+                .get(model)
+                .map_or_else(|| preset.api_for(model), String::as_str),
+            _ => &self.api,
+        }
+    }
+
+    /// Where the key of this entry, `name`, is read from. With both an `api_key_env` and
+    /// an `api_key_secret` it is the first, which loading a config refuses.
+    #[must_use]
+    pub fn key_source(&self, name: &str) -> KeySource {
+        match (&self.api_key_env, &self.api_key_secret) {
+            (Some(env), _) => KeySource::Env(env.clone()),
+            (None, Some(secret)) => KeySource::Secret(secret.clone()),
+            (None, None) if self.preset.is_some_and(Preset::is_local) => KeySource::Unneeded,
+            (None, None) => KeySource::Secret(format!("provider/{name}")),
+        }
+    }
+
+    /// `name`, the name of this entry, when its preset chose the API and not the config.
+    pub(crate) fn unchosen<'a>(&self, name: &'a str) -> Option<&'a str> {
+        (self.preset.is_some() && !self.api_stated).then_some(name)
+    }
+
+    /// Every address of the entry.
+    pub(super) fn urls(&self) -> impl Iterator<Item = &str> {
+        self.base_url
+            .iter()
+            .chain(self.base_url_by_api.values())
+            .map(String::as_str)
+    }
+
+    /// The credentials its addresses, headers, and extra body hold.
+    pub(super) fn secrets(&self) -> Vec<String> {
+        let held = EndpointSecrets::derive(
+            None,
+            None,
+            self.headers.values().map(String::as_str),
+            &self.extra_body,
+        );
+        let in_urls = self.urls().flat_map(|url| {
+            EndpointSecrets::derive(Some(url), None, std::iter::empty::<&str>(), &Map::new())
+                .values()
+                .to_vec()
+        });
+        held.values().iter().cloned().chain(in_urls).collect()
+    }
+
+    /// Every API a model of this provider can be asked over.
+    #[must_use]
+    pub fn possible_apis(&self) -> BTreeSet<&str> {
+        let chosen = self
+            .preset
+            .filter(|_| !self.api_stated)
+            .map(Preset::apis)
+            .unwrap_or_default();
+        self.stated_apis().chain(chosen).collect()
+    }
+
+    /// Every API the entry itself names, each once.
+    pub fn stated_apis(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.api.as_str()).chain(
+            self.api_by_model
+                .values()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter(|api| *api != self.api),
+        )
+    }
+
+    /// Where a request over `api` goes.
+    #[must_use]
+    pub fn url_for(&self, api: &str) -> Option<&str> {
+        self.base_url_by_api
+            .get(api)
+            .or(self.base_url.as_ref())
+            .map(String::as_str)
+    }
+
+    /// How the prompt cache of `model` is fed over `api` when nothing states a mode
+    /// for the model itself. A provider with several APIs can state `markers` for
+    /// those that have them, which says nothing about the others.
+    #[must_use]
+    pub(crate) fn cache_mode(&self, api: &str, model: &str) -> CacheMode {
+        self.caching
+            .filter(|mode| *mode != CacheMode::Markers || crate::provider::takes_cache_markers(api))
+            .unwrap_or_else(|| match self.preset {
+                Some(preset) => preset.cache_mode(api, model),
+                None => crate::provider::default_cache_mode(api),
+            })
+    }
+
+    /// Whether a request over `api` can name the conversation its prompt cache belongs to.
+    #[must_use]
+    pub(crate) fn takes_cache_key(&self, api: &str) -> bool {
+        crate::provider::takes_cache_key(api)
+            || (api == DEFAULT_API && self.preset.is_some_and(|preset| preset.chat_cache_key))
+    }
+
+    /// What the models.dev catalog calls the provider this entry, `name`, reaches.
+    #[must_use]
+    pub fn catalog_name<'a>(&self, name: &'a str) -> &'a str {
+        self.preset
+            .and_then(|preset| preset.catalog)
+            .unwrap_or(name)
+    }
+
+    /// Where the provider lists its models, for one served from `endpoint`. A gateway
+    /// has one list, whichever API each of its models is asked over.
+    pub(crate) fn list_endpoint(&self, endpoint: &Endpoint) -> Endpoint {
+        let base_url = if self.url_for(&endpoint.api) == Some(&endpoint.base_url) {
+            self.url_for(&self.api).unwrap_or(&endpoint.base_url)
+        } else {
+            &endpoint.base_url
+        };
+        Endpoint {
+            api: self.api.clone(),
+            base_url: base_url.to_owned(),
+            ..endpoint.clone()
+        }
+    }
+
+    /// Take the API of each model from `catalog`, for a gateway whose own choice it
+    /// records.
+    pub(super) fn with_cataloged_apis(mut self, catalog: &super::ModelCatalog) -> Self {
+        if let Some(preset) = self.preset.filter(|preset| preset.by_maker)
+            && let Some(name) = preset.catalog
+        {
+            self.cataloged_apis = catalog.apis(name);
+        }
+        self
+    }
+}
+
 /// Where a provider's key comes from.
 #[derive(Clone, PartialEq, Eq)]
 pub enum KeySource {
+    /// None is needed, as by a server on this machine.
+    Unneeded,
     /// An environment variable, read when a request is sent.
     Env(String),
     /// A logical secret name in the configured secret store, e.g. `provider/openai`.
@@ -541,7 +719,7 @@ impl KeySource {
     pub fn env_var(&self) -> Option<&str> {
         match self {
             Self::Env(name) => Some(name),
-            Self::Secret(_) => None,
+            Self::Secret(_) | Self::Unneeded => None,
         }
     }
 
@@ -550,7 +728,7 @@ impl KeySource {
     pub fn secret_name(&self) -> Option<&str> {
         match self {
             Self::Secret(name) => Some(name),
-            Self::Env(_) => None,
+            Self::Env(_) | Self::Unneeded => None,
         }
     }
 }
@@ -558,6 +736,7 @@ impl KeySource {
 impl fmt::Debug for KeySource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unneeded => f.write_str("Unneeded"),
             Self::Env(name) => f.debug_tuple("Env").field(name).finish(),
             Self::Secret(name) => f.debug_tuple("Secret").field(name).finish(),
         }
@@ -631,8 +810,10 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
-    /// What tells the owner about a session that no terminal shows. User-only: a
+    /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
+    pub notifications: Notifications,
+    /// What tells the owner about a session that no terminal shows. User-only too.
     pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
@@ -1255,7 +1436,7 @@ impl Config {
                 !has_fact || request_params.is_some_and(|declared| declared.contains(&knob))
             })
         });
-        let output_limit = !crate::provider::requires_output_limit(&provider.api)
+        let output_limit = !crate::provider::requires_output_limit(provider.api_for(&model.id))
             || profile.is_some_and(|profile| profile.request.max_completion_tokens.is_some());
         echo && efforts && parts && knobs && output_limit
     }
@@ -1286,7 +1467,7 @@ impl Config {
                 FactSource::Declared,
             )),
             None => self
-                .known_facts(model, self.endpoint_of(&model.provider).as_ref())
+                .known_facts(model, self.endpoint_of(model).as_ref())
                 .structured_output(),
         }
     }
@@ -1328,8 +1509,13 @@ impl Config {
             .iter()
             .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
         let model = model::resolve(spec, &providers, env_provides, source)?;
-        let endpoint =
-            extract::endpoint_for(&model.provider, &mut providers, env, true, &self.overridden)?;
+        let endpoint = extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut providers,
+            env,
+            true,
+            &self.overridden,
+        )?;
         Ok((model, endpoint))
     }
 
@@ -1354,13 +1540,33 @@ impl Config {
         let overrides = model.provider == self.model.provider;
         let mut providers = self.providers.clone();
         let endpoint = extract::endpoint_for(
-            &model.provider,
+            (&model.provider, Some(&model.id)),
             &mut providers,
             env,
             overrides,
             &self.overridden,
         )?;
         Ok((model, endpoint))
+    }
+
+    /// The endpoint `model` is served from.
+    ///
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
+    /// session's own model, as they do for a role.
+    pub fn model_endpoint(
+        &self,
+        model: &ResolvedModel,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let overrides = model.provider == self.model.provider;
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut providers,
+            env,
+            overrides,
+            &self.overridden,
+        )
     }
 
     /// The endpoint the provider named `provider` is served from, for work that is
@@ -1375,7 +1581,13 @@ impl Config {
     ) -> Result<Endpoint, ConfigError> {
         let overrides = provider == self.model.provider;
         let mut providers = self.providers.clone();
-        extract::endpoint_for(provider, &mut providers, env, overrides, &self.overridden)
+        extract::endpoint_for(
+            (provider, None),
+            &mut providers,
+            env,
+            overrides,
+            &self.overridden,
+        )
     }
 
     /// Resolve another role's provider endpoint without applying the
@@ -1386,7 +1598,13 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let mut providers = self.providers.clone();
-        extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
+        extract::endpoint_for(
+            (&role.provider, Some(&role.id)),
+            &mut providers,
+            env,
+            false,
+            &self.overridden,
+        )
     }
 
     /// The reviewer and the endpoint it is served from.
@@ -1408,7 +1626,7 @@ impl Config {
                 .unwrap_or_default();
         }
         extract::endpoint_for(
-            &reviewer.model.provider,
+            (&reviewer.model.provider, Some(&reviewer.model.id)),
             &mut providers,
             env,
             reviewer.model.provider == self.model.provider,
@@ -1430,13 +1648,35 @@ impl Config {
         )
     }
 
-    /// The endpoint a model of `provider` is served from when nothing else names one:
-    /// the session's own for its provider, else what the config states.
-    fn endpoint_of(&self, provider: &str) -> Option<Endpoint> {
-        if provider == self.model.provider {
+    /// The endpoint `model` is served from when nothing else names one: the session's
+    /// own for that model, else what the config states.
+    fn endpoint_of(&self, model: &ResolvedModel) -> Option<Endpoint> {
+        if *model == self.model {
             return Some(self.endpoint.clone());
         }
-        self.provider_endpoint(provider, &BTreeMap::new()).ok()
+        // The providers hold what the environment said about the session's own already.
+        let mut providers = self.providers.clone();
+        let mut endpoint = extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut providers,
+            &BTreeMap::new(),
+            false,
+            &self.overridden,
+        )
+        .ok()?;
+        if model.provider == self.model.provider {
+            endpoint.key = self.endpoint.key.clone();
+        }
+        Some(endpoint)
+    }
+
+    /// What the config says about `provider`, or nothing for one only the environment
+    /// supplies.
+    pub(crate) fn provider(&self, provider: &str) -> std::borrow::Cow<'_, ProviderConfig> {
+        self.providers.get(provider).map_or_else(
+            || std::borrow::Cow::Owned(ProviderConfig::default()),
+            std::borrow::Cow::Borrowed,
+        )
     }
 
     /// What the endpoint's own list and the models.dev catalog say about `model`,
@@ -1446,7 +1686,7 @@ impl Config {
         super::facts::known(
             &self.catalog,
             &self.listings,
-            &model.provider,
+            (&model.provider, &self.provider(&model.provider)),
             endpoint,
             &model.id,
         )
@@ -1455,7 +1695,7 @@ impl Config {
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
-        self.reasoning_profile_at(model, self.endpoint_of(&model.provider).as_ref())
+        self.reasoning_profile_at(model, self.endpoint_of(model).as_ref())
     }
 
     /// [`reasoning_profile`](Self::reasoning_profile) for a model served from
@@ -1468,8 +1708,8 @@ impl Config {
     ) -> ReasoningProfile {
         let facts = self.known_facts(model, endpoint);
         // An endpoint only the environment supplies has no block to declare in.
-        let undeclared = ProviderConfig::default();
-        let provider = self.providers.get(&model.provider).unwrap_or(&undeclared);
+        let provider = self.provider(&model.provider);
+        let api = endpoint.map_or_else(|| provider.api_for(&model.id), |endpoint| &endpoint.api);
         let profile = provider.models.get(&model.id);
         let model_capabilities = profile.and_then(|profile| profile.capabilities.as_ref());
         let model_reasoning =
@@ -1495,12 +1735,12 @@ impl Config {
             .or(facts.context_window);
         let caching = profile
             .and_then(|profile| profile.caching)
-            .or(provider.caching)
-            .unwrap_or_else(|| crate::provider::default_cache_mode(&provider.api));
+            .unwrap_or_else(|| provider.cache_mode(api, &model.id));
         let cache_ttl = profile
             .and_then(|profile| profile.cache_ttl)
-            .or(provider.cache_ttl);
-        let max_output_tokens = crate::provider::requires_output_limit(&provider.api).then(|| {
+            .or(provider.cache_ttl)
+            .filter(|_| api == MESSAGES_API);
+        let max_output_tokens = crate::provider::requires_output_limit(api).then(|| {
             facts
                 .max_output_tokens
                 .map_or(DEFAULT_OUTPUT_LIMIT, |(limit, _)| limit)
@@ -1543,6 +1783,7 @@ impl Config {
             context_window_source: window.map(|(_, source)| source),
             caching,
             cache_ttl,
+            cache_key: provider.takes_cache_key(api),
             max_output_tokens,
             parts,
             refused_parts,
@@ -1550,11 +1791,9 @@ impl Config {
                 .with_system_role(system_role)
                 .with_reasoning_echo(reasoning_echo)
                 .with_strict_tools(knobs.is_some_and(|knobs| knobs.strict_tools == Some(true)))
-                .with_google_response_format(provider.base_url.as_deref().is_some_and(
-                    |base_url| {
-                        crate::provider::takes_google_response_format(&provider.api, base_url)
-                    },
-                )),
+                .with_google_response_format(provider.url_for(api).is_some_and(|base_url| {
+                    crate::provider::takes_google_response_format(api, base_url)
+                })),
             request: knobs.map(RequestKnobs::params).unwrap_or_default(),
         }
     }
@@ -1613,20 +1852,14 @@ impl Config {
             push(&mut values, value);
         }
         for provider in self.providers.values() {
-            if let Some(base_url) = &provider.base_url {
-                push(&mut values, base_url);
+            for url in provider.urls() {
+                push(&mut values, url);
             }
             for value in provider.headers.values() {
                 push(&mut values, value);
             }
-            let secrets = EndpointSecrets::derive(
-                provider.base_url.as_deref(),
-                None,
-                provider.headers.values().map(String::as_str),
-                &provider.extra_body,
-            );
-            for value in secrets.values() {
-                push(&mut values, value);
+            for value in provider.secrets() {
+                push(&mut values, &value);
             }
         }
         for name in self.secret_env_names() {
@@ -1693,14 +1926,8 @@ impl Config {
             for value in provider.headers.values() {
                 push(&mut values, value);
             }
-            let secrets = EndpointSecrets::derive(
-                provider.base_url.as_deref(),
-                None,
-                provider.headers.values().map(String::as_str),
-                &provider.extra_body,
-            );
-            for value in secrets.values() {
-                push(&mut values, value);
+            for value in provider.secrets() {
+                push(&mut values, &value);
             }
         }
         if let Some(otlp) = &self.telemetry.otlp {
@@ -1920,11 +2147,15 @@ impl Sources {
     /// another process.
     #[must_use]
     pub fn walk(&self) -> ProjectWalk {
-        let review = self
-            .held
-            .as_ref()
-            .and_then(|held| held.outcome.as_deref().ok());
-        review.map(ProjectWalk::from).unwrap_or_default()
+        let Some(held) = &self.held else {
+            return ProjectWalk::default();
+        };
+        match &held.outcome {
+            Ok(review) => ProjectWalk::from(&**review),
+            // The project was walked, and it was the store that could not be read.
+            Err(error) if error.project().is_some() => ProjectWalk::default(),
+            Err(error) => ProjectWalk::refused(&held.root, error.clone()),
+        }
     }
 
     /// Trust what `trust` covers for the run these are read in.
@@ -2065,24 +2296,27 @@ impl RuntimeSelection {
     /// `model` is `None`. Returns `None` when the model does not resolve.
     #[must_use]
     pub fn provider_api(&self, model: Option<&str>) -> Option<String> {
-        let provider = self.provider_name(model)?;
+        let model = self.resolved(model)?;
         // A resolved provider that no file defines is the environment's.
-        Some(self.providers.get(&provider).map_or_else(
+        Some(self.providers.get(&model.provider).map_or_else(
             || DEFAULT_API.to_owned(),
-            |configured| configured.api.clone(),
+            |configured| configured.api_for(&model.id).to_owned(),
         ))
+    }
+
+    /// The model `model` names, or the configured default when it names none.
+    fn resolved(&self, model: Option<&str>) -> Option<ResolvedModel> {
+        match model.map(str::trim) {
+            Some(spec) if !spec.is_empty() => {
+                model::resolve(spec, &self.providers, self.env_provides, "model").ok()
+            }
+            _ => self.default_model.clone(),
+        }
     }
 
     /// The provider `model` names, or the configured default's when it names none.
     fn provider_name(&self, model: Option<&str>) -> Option<String> {
-        match model.map(str::trim) {
-            Some(spec) if !spec.is_empty() => {
-                model::resolve(spec, &self.providers, self.env_provides, "model")
-                    .ok()
-                    .map(|resolved| resolved.provider)
-            }
-            _ => self.default_provider.clone(),
-        }
+        self.resolved(model).map(|model| model.provider)
     }
 
     /// Every model the config names, as `provider/model`: the default first, then the
@@ -2108,6 +2342,18 @@ impl RuntimeSelection {
         named
     }
 
+    /// What the config says of the provider called `name`.
+    #[must_use]
+    pub fn provider_config(&self, name: &str) -> Option<&ProviderConfig> {
+        self.providers.get(name)
+    }
+
+    /// The model a session starts on, when the config or environment names one.
+    #[must_use]
+    pub fn default_model(&self) -> Option<&ResolvedModel> {
+        self.default_model.as_ref()
+    }
+
     /// Every provider the config names.
     pub fn named_providers(&self) -> impl Iterator<Item = &str> {
         self.providers.keys().map(String::as_str)
@@ -2117,13 +2363,7 @@ impl RuntimeSelection {
     /// it is `None`. Empty when the model does not resolve or declares none.
     #[must_use]
     pub fn efforts(&self, model: Option<&str>) -> Vec<ReasoningEffort> {
-        let resolved = match model.map(str::trim) {
-            Some(spec) if !spec.is_empty() => {
-                model::resolve(spec, &self.providers, self.env_provides, "model").ok()
-            }
-            _ => self.default_model.clone(),
-        };
-        let Some(resolved) = resolved else {
+        let Some(resolved) = self.resolved(model) else {
             return Vec::new();
         };
         let Some(provider) = self.providers.get(&resolved.provider) else {
@@ -2169,8 +2409,10 @@ impl RuntimeSelection {
             .filter(|role| !default_selected || Some(*role) != self.default_provider.as_ref());
         overridable.chain(roles).find_map(|name| {
             let secret = match self.providers.get(name) {
-                Some(provider) if provider.api_key_env.is_some() => return None,
-                Some(provider) => provider.api_key_secret.clone(),
+                Some(provider) => match provider.key_source(name) {
+                    KeySource::Secret(secret) => Some(secret),
+                    KeySource::Env(_) | KeySource::Unneeded => return None,
+                },
                 None if self.env_provides => None,
                 None => return None,
             };
@@ -2190,9 +2432,9 @@ impl RuntimeSelection {
     /// Every configured provider's name and api, for validating the enabled
     /// plugins without resolving a model or reading credentials.
     pub fn configured_providers(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.providers
-            .iter()
-            .map(|(name, provider)| (name.as_str(), provider.api.as_str()))
+        self.providers.iter().flat_map(|(name, provider)| {
+            provider.stated_apis().map(move |api| (name.as_str(), api))
+        })
     }
 }
 

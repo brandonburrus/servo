@@ -29,6 +29,7 @@ mod permissions_cmd;
 mod plan;
 mod plugins;
 mod provider_cmd;
+mod providers;
 mod refused;
 mod relay;
 mod run;
@@ -830,6 +831,7 @@ fn frontend_host(
         .with_plugins(plugins)
         .with_worktrees(worktrees)
         .with_storage(Arc::new(storage))
+        .with_providers(Arc::new(providers::admin::Admin::of(manager)))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

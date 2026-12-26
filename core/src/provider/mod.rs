@@ -3,6 +3,7 @@
 //! Generate Content and Interactions APIs.
 
 mod chat_completions;
+mod check;
 mod generate_content;
 #[cfg(test)]
 mod golden;
@@ -10,19 +11,19 @@ mod http;
 mod interactions;
 mod list;
 mod messages;
+mod offers;
 mod probe;
 mod responses;
 mod systemone;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use servo_agent_sdk::{
-    ContentPart, DecisionFactory, Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint,
-    ProviderFactory, Result, SecretError, SecretStore, SecretValue,
+    ContentPart, DecisionFactory, Error, ListedModel, ModelListFormat, ModelOffers, Provider,
+    ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore, SecretValue,
 };
 
 use crate::config::{
@@ -32,9 +33,12 @@ use crate::config::{
 use crate::decision::{Judge, JudgeKind};
 use crate::plugins::RedactionBoundary;
 use crate::retry::RetryPolicy;
-use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
+use crate::session::{
+    ModelChoice, OffersAsked, Providers, ResolvedProvider, ResolvedProviderWithRedaction,
+};
 
 pub use chat_completions::ChatCompletions;
+pub use check::{KeyVerdict, ProviderCheck, check_provider, keep_listing, running_locally};
 pub use list::model_list_is_public;
 pub use probe::{Probe, ProbeAnswer, ProbeOutcome, ProbeReport, ProbeSubject};
 pub use systemone::SystemOneFactory;
@@ -71,6 +75,12 @@ pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
     } else {
         CacheMode::Prefix
     }
+}
+
+/// Whether a request over `api` can mark what the endpoint should cache. A plugin's API
+/// is taken at the config's word.
+pub(crate) fn takes_cache_markers(api: &str) -> bool {
+    !matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
 }
 
 /// Whether `api` refuses a request that states no output limit.
@@ -174,6 +184,22 @@ fn same_origin_redirects() -> reqwest::redirect::Policy {
             attempt.follow()
         }
     })
+}
+
+/// The header that carries `key`, or none for a server that needs no key.
+pub(crate) fn bearer(key: &str) -> Result<reqwest::header::HeaderMap> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if !key.is_empty() {
+        let mut value =
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+                Error::Invalid(
+                    "the provider's key has a character that is not valid in a header".to_owned(),
+                )
+            })?;
+        value.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+    }
+    Ok(headers)
 }
 
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
@@ -501,6 +527,7 @@ pub fn resolve_key(
     store: Option<&dyn SecretStore>,
 ) -> Result<SecretValue> {
     match &endpoint.key {
+        KeySource::Unneeded => Ok(SecretValue::new("")),
         KeySource::Env(name) => env
             .get(name)
             .filter(|value| !value.is_empty())
@@ -587,6 +614,10 @@ pub struct ConfiguredProviders {
     factories: Arc<BTreeMap<String, Arc<dyn ProviderFactory>>>,
     decision_factories: Arc<BTreeMap<String, Arc<dyn DecisionFactory>>>,
     redaction: RedactionBoundary,
+    /// What a provider that routes by conversation is told this one is called.
+    conversation: Arc<str>,
+    /// The stored keys that were read already, so reading one again surprises nobody.
+    read: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -617,6 +648,19 @@ fn refuse_forced_call(
     messages::refuse_forced_call(model, &reasoning.request, &endpoint.extra_body)
 }
 
+/// Refuse what `api` does not take of `params`, which it would answer with an error on
+/// every request.
+fn refuse_untaken(api: &str, params: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    match api {
+        crate::config::DEFAULT_API => chat_completions::refuse_discarded_answers(params),
+        MESSAGES_API => messages::refuse_removed_params(params),
+        RESPONSES_API => responses::refuse_unsupported(params),
+        GENERATE_CONTENT_API => generate_content::refuse_stored_or_discarded(params),
+        INTERACTIONS_API => interactions::refuse_params(params),
+        _ => Ok(()),
+    }
+}
+
 impl ConfiguredProviders {
     /// Providers resolved against `config`, with `env` the environment a key and
     /// an endpoint may come from, and the secret store a keychain-backed key is
@@ -637,6 +681,8 @@ impl ConfiguredProviders {
             factories: Arc::new(BTreeMap::new()),
             decision_factories: Arc::new(BTreeMap::new()),
             redaction,
+            conversation: Arc::from("servo"),
+            read: Arc::default(),
         }
     }
 
@@ -672,6 +718,13 @@ impl ConfiguredProviders {
         self
     }
 
+    /// Name the conversation that these providers are asked for.
+    #[must_use]
+    pub fn for_session(mut self, id: &str) -> Self {
+        self.conversation = Arc::from(id);
+        self
+    }
+
     /// Replace the decision APIs with the enabled plugins' registrations.
     #[must_use]
     pub fn with_decision_factories(
@@ -691,12 +744,23 @@ impl ConfiguredProviders {
         &self.config
     }
 
-    /// Whether the models of `provider` answer questions and hold no conversation.
-    pub(crate) fn decides(&self, provider: &str) -> bool {
+    /// Whether `model` answers questions and holds no conversation.
+    pub(crate) fn decides(&self, model: &crate::config::ResolvedModel) -> bool {
         self.config
             .providers
-            .get(provider)
-            .is_some_and(|provider| self.decision_factories.contains_key(&provider.api))
+            .get(&model.provider)
+            .is_some_and(|provider| {
+                self.decision_factories
+                    .contains_key(provider.api_for(&model.id))
+            })
+    }
+
+    /// Whether every model of `provider` does.
+    fn only_decides(&self, provider: &str) -> bool {
+        self.config.providers.get(provider).is_some_and(|provider| {
+            let mut apis = provider.possible_apis().into_iter();
+            apis.all(|api| self.decision_factories.contains_key(api))
+        })
     }
 
     /// The model `reviewer` names, ready to be asked. Its key is read here, so that one
@@ -719,7 +783,10 @@ impl ConfiguredProviders {
             self.redaction.add_seeds([key.expose_secret()]);
             let (configured, set) = self.config.flag_above(model);
             JudgeKind::Decision {
-                model: factory.create(&wire_endpoint(&endpoint, &key), &model.id)?,
+                model: factory.create(
+                    &wire_endpoint(&endpoint, &key, &self.conversation),
+                    &model.id,
+                )?,
                 cutoff: cutoff.unwrap_or(configured),
                 cutoff_set: set || cutoff.is_some(),
                 window: self.config.reasoning_profile(model).context_window,
@@ -803,22 +870,35 @@ impl ConfiguredProviders {
                 model.provider, model.id
             )));
         }
-        if endpoint.api == crate::config::DEFAULT_API {
-            chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
-        }
-        if endpoint.api == MESSAGES_API {
-            messages::refuse_removed_params(&endpoint.extra_body)?;
-        }
-        if endpoint.api == RESPONSES_API {
-            responses::refuse_unsupported(&endpoint.extra_body)?;
-        }
-        if endpoint.api == GENERATE_CONTENT_API {
-            generate_content::refuse_stored_or_discarded(&endpoint.extra_body)?;
-        }
-        if endpoint.api == INTERACTIONS_API {
-            interactions::refuse_params(&endpoint.extra_body)?;
-        }
+        let request = self
+            .config
+            .reasoning_profile_at(model, Some(endpoint))
+            .request;
+        refuse_untaken(&endpoint.api, &endpoint.extra_body)
+            .and_then(|()| refuse_untaken(&endpoint.api, &request))
+            .map_err(|error| self.name_the_way_back(error, model, endpoint))?;
         self.registered(&model.provider, &endpoint.api)
+    }
+
+    /// `error`, a setting `endpoint`'s API does not take, with the API that may take it
+    /// when nobody chose the one in use.
+    fn name_the_way_back(
+        &self,
+        error: Error,
+        model: &crate::config::ResolvedModel,
+        endpoint: &Endpoint,
+    ) -> Error {
+        let entry = self.config.provider(&model.provider);
+        let unchosen = entry
+            .unchosen(&model.provider)
+            .filter(|_| endpoint.api != crate::config::DEFAULT_API);
+        match (error, unchosen) {
+            (Error::Invalid(message), Some(provider)) => Error::Invalid(format!(
+                "{message}; or set providers.{provider}.api to \"{}\", which takes more settings",
+                crate::config::DEFAULT_API,
+            )),
+            (error, _) => error,
+        }
     }
 
     fn registered(&self, provider: &str, api: &str) -> Result<Arc<dyn ProviderFactory>> {
@@ -832,19 +912,29 @@ impl ConfiguredProviders {
         })
     }
 
+    /// The key `endpoint` is asked with. Reading a stored one can open a prompt.
+    fn read_key(&self, endpoint: &Endpoint) -> Result<SecretValue> {
+        let key = resolve_key(endpoint, &self.env, self.store.as_deref())?;
+        self.redaction.add_seeds([key.expose_secret()]);
+        if let KeySource::Secret(name) = &endpoint.key {
+            self.read
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.clone());
+        }
+        Ok(key)
+    }
+
     /// `endpoint` with its key read, as a provider factory takes it.
     async fn keyed_endpoint(&self, endpoint: &Endpoint) -> Result<ProviderEndpoint> {
         let (providers, wanted) = (self.clone(), endpoint.clone());
         // A keychain can block on a prompt.
-        let key = tokio::task::spawn_blocking(move || {
-            resolve_key(&wanted, &providers.env, providers.store.as_deref())
-        })
-        .await
-        .map_err(|error| {
-            Error::Other(format!("the task reading the key did not finish: {error}"))
-        })??;
-        self.redaction.add_seeds([key.expose_secret()]);
-        Ok(wire_endpoint(endpoint, &key))
+        let key = tokio::task::spawn_blocking(move || providers.read_key(&wanted))
+            .await
+            .map_err(|error| {
+                Error::Other(format!("the task reading the key did not finish: {error}"))
+            })??;
+        Ok(wire_endpoint(endpoint, &key, &self.conversation))
     }
 
     /// Ask the provider named `provider` for its models, and keep the answer until
@@ -866,15 +956,7 @@ impl ConfiguredProviders {
             .map_err(|error| Error::Invalid(error.to_string()))?;
         let factory = self.registered(provider, &endpoint.api)?;
         let keyed = self.keyed_endpoint(&endpoint).await?;
-        let secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&keyed);
-        let models = factory
-            .list_models(&keyed, list::format_of(&endpoint.base_url))
-            .await
-            // The built-in APIs have named the address and cut the endpoint's own
-            // links already, and doing that again would cut the address too.
-            .map_err(|error| http::clean_error(error, |text| secrets.scrub(text)))?
-            .map(|models| list::kept(models, &secrets));
-        let listing = ModelListing::new(models, SystemTime::now());
+        let listing = check::ask_for_models(factory.as_ref(), &keyed).await?;
         let (listings, kept) = (self.config.listings.clone(), listing.clone());
         tokio::task::spawn_blocking(move || listings.save(&endpoint, &kept))
             .await
@@ -892,11 +974,10 @@ impl ConfiguredProviders {
     }
 
     fn build_lazy_provider(&self, target: &LazyTarget) -> Result<Arc<dyn Provider>> {
-        let key = resolve_key(&target.endpoint, &self.env, self.store.as_deref())?;
-        self.redaction.add_seeds([key.expose_secret()]);
+        let key = self.read_key(&target.endpoint)?;
         create_provider(
             target.factory.as_ref(),
-            &wire_endpoint(&target.endpoint, &key),
+            &wire_endpoint(&target.endpoint, &key, &self.conversation),
             &target.model,
         )
     }
@@ -963,12 +1044,22 @@ impl ConfiguredProviders {
 }
 
 /// `endpoint` as a provider factory takes it.
-fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue) -> ProviderEndpoint {
+///
+/// One that wants to be told which conversation a request belongs to gets
+/// `conversation`, unless the config sends something else there.
+fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue, conversation: &str) -> ProviderEndpoint {
+    let mut headers = endpoint.headers.clone();
+    let preset = crate::config::Preset::at(&endpoint.base_url);
+    if let Some(name) = preset.and_then(|preset| preset.session_header) {
+        headers
+            .entry(name.to_owned())
+            .or_insert_with(|| conversation.to_owned());
+    }
     ProviderEndpoint::new(endpoint.api.clone())
         .with_base_url(Some(endpoint.base_url.clone()))
         .with_api_key(Some(key.expose_secret().to_owned()))
         .with_extra_body(endpoint.extra_body.clone())
-        .with_headers(endpoint.headers.clone())
+        .with_headers(headers)
 }
 
 #[derive(Clone)]
@@ -1133,6 +1224,10 @@ impl Providers for ConfiguredProviders {
 
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
         self.lazy_summarizer()
+    }
+
+    fn offers(&self, asked: OffersAsked) -> BoxFuture<'_, Result<ModelOffers>> {
+        Box::pin(self.offer(asked))
     }
 
     fn summarizer_window(&self) -> Option<u64> {

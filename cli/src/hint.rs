@@ -22,6 +22,8 @@ pub(crate) struct Context {
 /// Where a provider's key comes from, as a hint names it.
 #[derive(Clone, Debug)]
 pub(crate) enum KeyHint {
+    /// None, for a server on this machine.
+    Unneeded,
     /// An environment variable.
     Env(String),
     /// A keychain secret; `default` is the implicit `provider/<name>` source.
@@ -40,6 +42,9 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
     let key = context.key();
     let hint = match (kind, status) {
         ("invalid_key", _) | ("http_status" | "invalid_request", Some(401 | 403)) => match &context.key {
+            KeyHint::Unneeded => format!(
+                "servo sends this server no key: if it wants one, name the variable that holds it in {key}api_key_env"
+            ),
             KeyHint::Env(variable) => format!(
                 "{key}api_key_env names ${variable}: check that it is set in this shell and holds a current key"
             ),
@@ -82,6 +87,7 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
         }
         ("quota", _) => {
             let source = match &context.key {
+                KeyHint::Unneeded => format!("{key}api_key_env"),
                 KeyHint::Env(variable) => format!("{key}api_key_env (${variable})"),
                 KeyHint::Secret { name, .. } => format!("{key}api_key_secret ({name})"),
             };

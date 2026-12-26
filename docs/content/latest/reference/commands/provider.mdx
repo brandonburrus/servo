@@ -1,20 +1,67 @@
 ---
 title: servo provider
-description: "Ask a model provider which models it lists, see what Servo knows about yours, and probe what a model rejects."
+description: "Add, list, show, remove, and test the model providers in your config, without a prompt."
 order: 46
 ---
 
-`servo provider test` checks that a provider answers and shows what Servo knows about the
-models you configured for it. It starts no session.
+`servo provider` adds a model provider to your config, lists and removes the ones there, and
+tests one. It starts no session and asks nothing on the terminal, so a script can use it. In a
+session, [`/provider`](/reference/slash-commands/provider/) does the same with a guided setup.
 
 ## Synopsis
 
 ```text
+servo provider add <preset|url> [--name <name>] [--api <api>] [-m <id>] [--default]
+                   [--key-env <var> | --key-stdin] [--no-check]
+servo provider ls
+servo provider show <name>
+servo provider rm <name>
 servo provider test <name> [--probe]
 ```
 
 `<name>` is a key under [`providers`](/reference/configuration/config-json/) in your
 config.
+
+## add
+
+```sh
+servo provider add anthropic --model claude-opus-5-6 --default
+```
+
+A preset is one of the [built-in providers](/reference/configuration/config-json/#built-in-providers)
+and brings its address, API, and key variable. For any other provider give its URL, with
+`--name` and `--api`.
+
+| Option | Meaning |
+|---|---|
+| `--name <name>` | What to call it. The default is the preset's name. |
+| `--api <api>` | `chat_completions`, `messages`, `responses`, `generate_content`, or `interactions`. |
+| `-m`, `--model <id>` | A model of it to set up. |
+| `--default` | Start new sessions on that model. |
+| `--key-env <var>` | Read the key from this environment variable. |
+| `--key-stdin` | Read the key from stdin and keep it in the keychain. |
+| `--no-check` | Add it without asking it anything. |
+
+Without a key option, the preset's variable is used when exactly one is set. The provider is asked for its
+models first, which costs nothing. When it cannot be reached or refuses the key, nothing is
+written. A name that is already configured is refused, and so is an API that no enabled plugin
+speaks.
+
+## ls and show
+
+`ls` prints one row for each provider. `show` prints everything known of one, including its
+address, caching, and configured models. Both say where the key comes from and whether it is
+there, and never print it.
+
+## rm
+
+Removes the provider from your user config and its stored key from the keychain. A key that
+another provider uses is kept. It is refused while a model role uses the provider.
+
+## test
+
+Checks that a provider answers and shows what Servo knows about the models you configured for
+it.
 
 ```sh
 servo provider test anthropic
@@ -87,7 +134,7 @@ probed.
 
 | Code | Meaning |
 |---|---|
-| `0` | The provider answered. A provider that has no list of models also exits `0`. |
+| `0` | It is done, or the provider answered. A provider that has no list of models also exits `0`. |
 | `1` | The provider could not be reached, refused the key, or failed. |
 | `2` | A usage or config problem, such as a name that is not configured or a key that is not set. |
 
@@ -96,7 +143,8 @@ not show that your key works. The output says so.
 
 ## Agent access
 
-It is refused from the model's `bash` tool, because it uses your key and can spend money.
+Only `ls` and `show` run from the model's `bash` tool. The others use your key or change your
+config, so they are refused.
 
 ## Related pages
 
