@@ -10,6 +10,7 @@ use tokio::time::Instant;
 
 use super::{Attended, QUIET};
 use crate::app::ERROR_ABOVE;
+use crate::mention;
 use crate::queue::{Returned, Ticket};
 
 pub(super) struct Refused {
@@ -42,16 +43,30 @@ impl Refused {
     }
 }
 
+/// What to do about a message that was refused with its files.
+const WITHOUT_THE_FILE: &str = "remove the file, or change the model with /model";
+
+/// Whether `line` was sent with a file, or may have been for a path it names.
+fn carries_files(line: &Returned) -> bool {
+    let draft = &line.line.draft;
+    line.had_files || !draft.attachments().is_empty() || !mention::ranges(draft).is_empty()
+}
+
 impl Attended<'_> {
     /// Take in that the session did not take the line of `ticket`.
     pub(super) fn refuse(&mut self, ticket: Ticket, error: &Error, fallback: &str) {
+        let line = self.shared.app().queue.taken_back(ticket);
         let refused = self.refused.get_or_insert_with(Refused::new);
         let problem = error.to_string();
         if !refused.problems.iter().any(|(said, _)| *said == problem) {
+            // The model may not take the kind, and the session may have no room for the file.
+            let fallback = match error {
+                Error::Invalid(_) if line.as_ref().is_some_and(carries_files) => WITHOUT_THE_FILE,
+                _ => fallback,
+            };
             let hint = crate::error_hint::hint(error, fallback);
             refused.problems.push((problem, hint));
         }
-        let line = self.shared.app().queue.taken_back(ticket);
         refused.lines.extend(line);
         self.follow_refused();
     }
