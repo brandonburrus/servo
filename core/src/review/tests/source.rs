@@ -316,6 +316,10 @@ fn the_report_has_the_problem_and_the_latest_reviews() {
             error: Some("no answer".to_owned()),
         });
     }
+    // Saying what decides the commands starts no reviewer, so the first review finds out.
+    let reviewer = permissions.report(false).reviewer.expect("a reviewer");
+    assert_eq!(reviewer.problem, None);
+    assert!(permissions.reviewing().is_err());
     let reviewer = permissions.report(false).reviewer.expect("a reviewer");
     assert!(reviewer.problem.expect("a problem").contains("NONE"));
     assert_eq!(reviewer.reviews.len(), 20);

@@ -108,6 +108,8 @@ struct State {
     source: Option<Arc<ReviewSource>>,
     /// The reviewer, once `auto` needed one.
     reviewing: Option<Arc<Reviewing>>,
+    /// Why it could not be had when `auto` last needed it.
+    problem: Option<String>,
 }
 
 /// What decides the commands of a session and of every session it started.
@@ -182,6 +184,7 @@ impl Permissions {
                 desk: None,
                 source: None,
                 reviewing: None,
+                problem: None,
             }),
             ends_run: AtomicBool::new(false),
             unanswered: Mutex::new(None),
@@ -410,6 +413,7 @@ impl Permissions {
         let mut state = self.state();
         state.source = Some(Arc::new(source));
         state.reviewing = None;
+        state.problem = None;
     }
 
     /// Whether a session that takes `config` and the reviewer of `source` could review
@@ -445,7 +449,7 @@ impl Permissions {
             })?;
             (source, state.parent_review().cloned())
         };
-        let reviewing = Arc::new(source.start(parent.as_ref())?);
+        let reviewing = source.start(parent.as_ref()).map(Arc::new);
         let mut state = self.state();
         // A reload can have put another in its place.
         if state
@@ -453,9 +457,10 @@ impl Permissions {
             .as_ref()
             .is_some_and(|now| Arc::ptr_eq(now, &source))
         {
-            state.reviewing = Some(Arc::clone(&reviewing));
+            state.reviewing = reviewing.as_ref().ok().cloned();
+            state.problem = reviewing.as_ref().err().map(plain_error);
         }
-        Ok(reviewing)
+        reviewing
     }
 
     /// Review with `reviewing`, which needs no config.
@@ -640,7 +645,7 @@ impl Permissions {
             report.read_only_commands = read_only::names();
         }
         report.files_enforced = files_enforced;
-        report.reviewer = self.reviewer_report(policy.mode);
+        report.reviewer = self.reviewer_report();
         report
     }
 }
@@ -669,24 +674,19 @@ fn keep_review(reviews: &Mutex<VecDeque<ReviewedLine>>, payload: &EventPayload) 
 }
 
 impl Permissions {
-    /// The reviewer as the owner is shown it. In another mode it is not started for
-    /// this, which could ask for the keychain.
-    fn reviewer_report(&self, mode: PermissionMode) -> Option<ReviewerReport> {
-        let (source, parent, started) = {
+    /// The reviewer as the owner is shown it. It is not started for this, which could
+    /// wait for the keychain.
+    fn reviewer_report(&self) -> Option<ReviewerReport> {
+        let (source, parent, problem) = {
             let state = self.state();
             (
                 state.source.clone()?,
                 state.parent_review().cloned(),
-                state.reviewing.clone(),
+                state.problem.clone(),
             )
         };
         let mut report = source.describe(parent.as_ref())?;
-        if mode == PermissionMode::Auto
-            && started.is_none()
-            && let Err(error) = self.reviewing()
-        {
-            report.problem = Some(plain_error(&error));
-        }
+        report.problem = problem.or(report.problem);
         report.reviews = self
             .reviews
             .lock()

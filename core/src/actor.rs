@@ -1001,8 +1001,9 @@ impl SessionDriver for Driven {
             .hosted
             .sandbox()
             .is_some_and(|posture| posture.sandboxed);
-        let permissions = Arc::clone(&self.permissions);
-        off_the_runtime(move || Ok(permissions.report(sandboxed))).await
+        // Whoever tells a connected surface about the session takes the answer at once or
+        // not at all, so nothing here may wait.
+        Ok(self.permissions.report(sandboxed))
     }
 
     // These three are the owner's to make, so a command the model started that
