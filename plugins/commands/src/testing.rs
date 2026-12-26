@@ -156,14 +156,6 @@ impl Fake {
         })
     }
 
-    /// A session that says its system prompt is `report`.
-    pub(crate) fn prompting(report: PromptReport) -> Arc<Self> {
-        let mut fake = Self::ready();
-        let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
-        this.prompt = Some(report);
-        fake
-    }
-
     /// A session that says it has committed what `inspection` holds.
     pub(crate) fn inspecting(inspection: Inspection) -> Arc<Self> {
         let mut fake = Self::ready();

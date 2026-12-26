@@ -14,12 +14,12 @@ mod inspect;
 mod model;
 mod permissions;
 mod plugin;
+mod prompt;
 mod provider;
 mod reload;
 mod rename;
 mod sandbox;
 mod storage;
-mod system_prompt;
 #[cfg(test)]
 mod testing;
 mod text;
@@ -83,7 +83,6 @@ fn by_topic(prices: PriceTable) -> Vec<(HelpTopic, Arc<dyn SlashCommand>)> {
         (HelpTopic::Sessions, Arc::new(fork::Fork)),
         (HelpTopic::Sessions, Arc::new(rename::Rename)),
         (HelpTopic::Model, Arc::new(model::Model)),
-        (HelpTopic::Model, Arc::new(system_prompt::SystemPrompt)),
         (
             HelpTopic::Conversation,
             Arc::new(inspect::Inspect { prices }),

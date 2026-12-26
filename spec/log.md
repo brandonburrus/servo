@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `/system-prompt` is removed, which the owner asked for. The prompt is the system prompt's step in
+  [`/inspect`](tech/surfaces.md), and `servo session inspect --system-prompt` still prints the sizes of its parts.
 - [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
   with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
   Added while building it: a report names its sessions and messages and splits each cost by part,
