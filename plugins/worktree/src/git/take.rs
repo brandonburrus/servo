@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::changes::git::{self as compare, Problem};
 use servo_agent_sdk::{ChangedFile, PROJECT_FILE};
 
-use super::agent::{FORKS, Repo, Sandbox, Sandboxes, Scratch, as_now, quoted, unfinished};
+use super::agent::{FORKS, Repo, Sandbox, Scratch, TAKEN, as_now, quoted, unfinished};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
 
 const MESSAGE: &str = "The files of a fork, taken into the checkout it was made from";
@@ -118,13 +118,19 @@ impl Changes {
                 .is_ok()
         };
         if !shared.lines().all(ours) {
-            return Err(Refusal::new(
+            return Err(Refusal::hinted(
                 "the fork and its source were merged or rebased since the fork was made, so \
                  what is new in it cannot be told apart",
+                match checkout.branch() {
+                    Some(branch) => format!(
+                        "commit in the fork, then run git merge {branch} in {}",
+                        to.root.display()
+                    ),
+                    None => "bring its commits over with git".to_owned(),
+                },
             ));
         }
-        let snapshot =
-            as_now(&repo, &checkout, &head, MESSAGE, scratch, files)?.unwrap_or_else(|| head);
+        let snapshot = as_now(&repo, &checkout, &head, MESSAGE, scratch, files)?.unwrap_or(head);
         let base = since.taken.unwrap_or(since.start).to_owned();
         Self::between(&repo, to.root, base, snapshot, Way::Into)
     }
@@ -368,18 +374,18 @@ impl Changes {
     }
 
     /// Keep the commit these changes are in for as long as the fork `session` is stored, or
-    /// let it go again once they were taken back. `run.refs` can write to the repository's
+    /// let it go again once they were taken back. `refs` can write to the repository's
     /// refs.
     ///
     /// # Errors
     ///
     /// git refused.
-    pub fn note(&self, session: &str, run: Sandboxes<'_>) -> Result<(), Refusal> {
+    pub fn note(&self, session: &str, refs: Sandbox<'_>) -> Result<(), Refusal> {
         let repo = Repo::at(&self.to)?;
-        let reference = format!("{FORKS}/{session}/taken/{}", self.snapshot);
+        let reference = format!("{FORKS}/{session}/{TAKEN}{}", self.snapshot);
         match self.way {
-            Way::Into => repo.write(&["update-ref", &reference, &self.snapshot], run.refs),
-            Way::BackOut => repo.write(&["update-ref", "-d", &reference], run.refs),
+            Way::Into => repo.write(&["update-ref", &reference, &self.snapshot], refs),
+            Way::BackOut => repo.write(&["update-ref", "-d", &reference], refs),
         }
     }
 }

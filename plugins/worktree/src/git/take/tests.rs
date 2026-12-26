@@ -320,14 +320,10 @@ fn what_was_taken_is_kept() {
     let world = World::new();
     world.work_in_fork();
     let taken = world.take(None);
-    let run_in = Sandboxes {
-        files: &sandboxed,
-        refs: &sandboxed,
-    };
-    taken.note("ses_2", run_in).expect("noted");
+    taken.note("ses_2", &sandboxed).expect("noted");
     run(&world.source, &["gc", "--quiet", "--prune=now"]);
     let back = Changes::of_take(&world.source, &world.start, None, &taken.snapshot);
     let back = back.expect("compared");
-    back.note("ses_2", run_in).expect("noted");
+    back.note("ses_2", &sandboxed).expect("noted");
     assert_eq!(run(&world.source, &["for-each-ref", "refs/servo"]), "");
 }
