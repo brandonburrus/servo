@@ -10,7 +10,7 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandLevel, EditingMode, HostPort, NetworkMode, NetworkPolicy, Pricing,
+    CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode, NetworkPolicy, Pricing,
     ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
@@ -24,10 +24,11 @@ use super::models_dev::ModelCatalog;
 use super::schema::CORE_ROOTS;
 use super::theme;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
-    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached,
-    OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part,
-    PermissionsConfig, ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint,
+    GENERATE_CONTENT_API, INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API,
+    ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
+    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESPONSES_API,
     ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat, SandboxConfig,
     SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
@@ -143,7 +144,7 @@ fn extract_providers(
             value.get("models"),
             origins,
             &field("models"),
-            name,
+            (name, &api),
             &capabilities,
         )?;
         let caching = extract_caching(
@@ -151,6 +152,14 @@ fn extract_providers(
             origins,
             &field("caching"),
             &format!("providers.{name}"),
+            &api,
+        )?;
+        let cache_ttl = extract_cache_ttl(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+            &api,
         )?;
         let cache_rates = extract_cache_rates(
             value.get("caching"),
@@ -172,6 +181,7 @@ fn extract_providers(
                 cache_rates,
                 models,
                 caching,
+                cache_ttl,
             },
         );
     }
@@ -180,12 +190,14 @@ fn extract_providers(
 
 /// Read a `caching` block: its `mode`, or nothing when the block says none, so
 /// the endpoint's setting (or the default) applies. `owner` names the provider or
-/// model the block sits under, for the message.
+/// model the block sits under, for the message. An API that has no markers to send
+/// refuses `markers`, which would otherwise read as something that is on.
 fn extract_caching(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
     owner: &str,
+    api: &str,
 ) -> Result<Option<CacheMode>, ConfigError> {
     let Some(mode) = value.and_then(|block| block.get("mode")) else {
         return Ok(None);
@@ -199,6 +211,16 @@ fn extract_caching(
             "a string",
         ));
     };
+    if matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
+        && text == CacheMode::Markers.as_str()
+    {
+        return Err(located(
+            origins,
+            &mode_path,
+            format!("{owner}.caching.mode is markers, but api {api} has no cache markers"),
+            "remove it, or use one of: prefix, none".to_owned(),
+        ));
+    }
     CacheMode::parse(text).map(Some).ok_or_else(|| {
         located(
             origins,
@@ -207,6 +229,49 @@ fn extract_caching(
             format!(
                 "use one of: {}",
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
+            ),
+        )
+    })
+}
+
+/// Read a `caching` block's `ttl`. Only an API whose cache is marked by the
+/// request takes one, so it is an error on any other: a lifetime that is never
+/// sent would read as one that is.
+fn extract_cache_ttl(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+    api: &str,
+) -> Result<Option<CacheTtl>, ConfigError> {
+    let Some(ttl) = value.and_then(|block| block.get("ttl")) else {
+        return Ok(None);
+    };
+    let ttl_path = append(path, &["ttl"]);
+    let Some(text) = ttl.as_str() else {
+        return Err(wrong_type(
+            origins,
+            &ttl_path,
+            &format!("{owner}.caching.ttl"),
+            "a string",
+        ));
+    };
+    if api != MESSAGES_API {
+        return Err(located(
+            origins,
+            &ttl_path,
+            format!("{owner}.caching.ttl is set, but api {api} has no cache lifetime"),
+            format!("remove it; only api {MESSAGES_API} takes a ttl"),
+        ));
+    }
+    CacheTtl::parse(text).map(Some).ok_or_else(|| {
+        located(
+            origins,
+            &ttl_path,
+            format!("{owner}.caching.ttl is {text}, which is not a cache lifetime"),
+            format!(
+                "use one of: {}",
+                CacheTtl::ALL.map(CacheTtl::as_str).join(", ")
             ),
         )
     })
@@ -410,7 +475,7 @@ fn extract_models(
     value: Option<&Value>,
     origins: &Origins,
     path: &KeyPath,
-    provider: &str,
+    (provider, api): (&str, &str),
     provider_capabilities: &ProviderCapabilities,
 ) -> Result<BTreeMap<String, ModelProfile>, ConfigError> {
     let Some(models) = value.and_then(Value::as_object) else {
@@ -425,6 +490,7 @@ fn extract_models(
                 origins,
                 &model_path,
                 (provider, id),
+                api,
                 provider_capabilities,
             )?;
             Ok((id.clone(), model))
@@ -437,6 +503,7 @@ fn extract_model(
     origins: &Origins,
     model_path: &KeyPath,
     (provider, id): (&str, &str),
+    api: &str,
     provider_capabilities: &ProviderCapabilities,
 ) -> Result<ModelProfile, ConfigError> {
     let owner = format!("providers.{provider}.models.{id}");
@@ -477,7 +544,8 @@ fn extract_model(
         &append(model_path, &["pricing"]),
     )?;
     let caching_path = append(model_path, &["caching"]);
-    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner)?;
+    let caching = extract_caching(profile.get("caching"), origins, &caching_path, &owner, api)?;
+    let cache_ttl = extract_cache_ttl(profile.get("caching"), origins, &caching_path, &owner, api)?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     Ok(ModelProfile {
         default_reasoning_effort,
@@ -486,6 +554,7 @@ fn extract_model(
         pricing,
         cache_rates,
         caching,
+        cache_ttl,
         request,
     })
 }
@@ -930,6 +999,9 @@ fn refuse_undeclared_knobs(
 ///
 /// A fact the catalog does not state refuses nothing, and a knob the model's
 /// `request_params` names is the person overriding the catalog, which they may.
+/// The one exception is a JSON `response_format` on `interactions`: that API takes
+/// it together with tools on only some models, so one of the two has to say so once
+/// there is a catalog to ask.
 /// The hint names `cache`, the file `catalog` was read from: the catalog is
 /// refreshed only after a config loads, so a wrong fact would otherwise refuse
 /// every load with no way to find where it came from.
@@ -957,12 +1029,37 @@ pub(super) fn check_request_against_catalog(
                 } else {
                     None
                 };
-                let Some(lacks) = lacks.filter(|_| declared.is_none_or(|set| !set.contains(&knob)))
-                else {
+                let unstated = provider.api == INTERACTIONS_API
+                    && knob == RequestParam::ResponseFormat
+                    && !matches!(profile.request.response_format, Some(ResponseFormat::Text))
+                    && facts.structured_output.is_none()
+                    && !catalog.is_empty();
+                if (lacks.is_none() && !unstated) || declared.is_some_and(|set| set.contains(&knob))
+                {
                     continue;
-                };
+                }
                 let token = knob.as_str();
                 let model = format!("providers.{provider_name}.models.{id}");
+                // Segments, not a dotted string: an id may hold a dot.
+                let path = ["providers", provider_name, "models", id, "request", token]
+                    .map(str::to_owned)
+                    .to_vec();
+                let Some(lacks) = lacks else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!(
+                            "{model}.request.{token} is set, but only some models take it beside \
+                             tools on api {INTERACTIONS_API}, and the models.dev catalog does not \
+                             say that {provider_name}/{id} does"
+                        ),
+                        format!(
+                            "if the model takes it, list {token}, with the model's other request \
+                             knobs, in {model}.capabilities.request_params; otherwise remove \
+                             {model}.request.{token}"
+                        ),
+                    ));
+                };
                 let cached = cache
                     .map(|path| {
                         format!(
@@ -974,10 +1071,7 @@ pub(super) fn check_request_against_catalog(
                     .unwrap_or_default();
                 return Err(located(
                     origins,
-                    // Segments, not a dotted string: an id may hold a dot.
-                    &["providers", provider_name, "models", id, "request", token]
-                        .map(str::to_owned)
-                        .to_vec(),
+                    &path,
                     format!(
                         "{model}.request.{token} is set, but the models.dev catalog lists \
                          {provider_name}/{id} without {lacks}"

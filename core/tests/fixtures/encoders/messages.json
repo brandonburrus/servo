@@ -1,0 +1,526 @@
+{
+  "cases": [
+    {
+      "name": "a signed tool loop with markers, effort, and an output limit",
+      "model": "claude-opus-5-6",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "look"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "hm",
+                "opaque": {
+                  "type": "thinking",
+                  "signature": "s1"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Looking."
+              },
+              {
+                "type": "tool_call",
+                "call_id": "toolu_1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "toolu_1",
+            "content": [
+              {
+                "type": "text",
+                "text": "a.txt"
+              }
+            ],
+            "is_error": false
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "",
+                "opaque": {
+                  "type": "redacted_thinking",
+                  "data": "xyz"
+                }
+              },
+              {
+                "type": "tool_call",
+                "call_id": "toolu_2",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"cat a.txt\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "toolu_2",
+            "content": [
+              {
+                "type": "text",
+                "text": "no such file"
+              }
+            ],
+            "is_error": true
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {},
+        "reasoning_effort": "high",
+        "cache_markers": true,
+        "cache_ttl": "1h",
+        "max_output_tokens": 64000,
+        "replay_thinking": [
+          1,
+          3
+        ]
+      },
+      "expected": {
+        "1": {
+          "body": "{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"max_tokens\":64000,\"messages\":[{\"content\":[{\"text\":\"look\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"signature\":\"s1\",\"thinking\":\"hm\",\"type\":\"thinking\"},{\"text\":\"Looking.\",\"type\":\"text\"},{\"id\":\"toolu_1\",\"input\":{\"command\":\"ls\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"content\":[{\"text\":\"a.txt\",\"type\":\"text\"}],\"tool_use_id\":\"toolu_1\",\"type\":\"tool_result\"}],\"role\":\"user\"},{\"content\":[{\"data\":\"xyz\",\"type\":\"redacted_thinking\"},{\"id\":\"toolu_2\",\"input\":{\"command\":\"cat a.txt\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"no such file\",\"type\":\"text\"}],\"is_error\":true,\"tool_use_id\":\"toolu_2\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-opus-5-6\",\"output_config\":{\"effort\":\"high\"},\"stream\":true,\"system\":[{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"text\":\"You are servo.\",\"type\":\"text\"}],\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Run a command.\",\"input_schema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"},\"name\":\"bash\"}]}"
+        }
+      }
+    },
+    {
+      "name": "thinking the request leaves out",
+      "model": "claude-opus-5-6",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "hm",
+                "opaque": {
+                  "type": "thinking",
+                  "signature": "s1"
+                }
+              },
+              {
+                "type": "text",
+                "text": "done"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "expected": {
+        "1": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"one\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"text\":\"done\",\"type\":\"text\"}],\"role\":\"assistant\"},{\"content\":[{\"text\":\"two\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"claude-opus-5-6\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}}"
+        }
+      }
+    },
+    {
+      "name": "params and extra_body in the words of the api",
+      "model": "claude-haiku-4-5",
+      "extra_body": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 2000
+        },
+        "output_config": {
+          "task_budget": 5
+        }
+      },
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {
+          "max_completion_tokens": 4000,
+          "tool_choice": "required",
+          "parallel_tool_calls": false,
+          "stream": false,
+          "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+              "name": "answer",
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "service_tier": "auto"
+        },
+        "dialect": {
+          "strict_tools": true
+        }
+      },
+      "expected": {
+        "1": {
+          "body": "{\"max_tokens\":4000,\"messages\":[{\"content\":[{\"text\":\"hi\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-4-5\",\"output_config\":{\"format\":{\"schema\":{\"type\":\"object\"},\"type\":\"json_schema\"},\"task_budget\":5},\"service_tier\":\"auto\",\"stream\":false,\"system\":\"You are servo.\",\"thinking\":{\"budget_tokens\":2000,\"type\":\"enabled\"},\"tool_choice\":{\"disable_parallel_tool_use\":true,\"type\":\"any\"},\"tools\":[{\"description\":\"Run a command.\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"},\"name\":\"bash\",\"strict\":true}]}"
+        }
+      }
+    },
+    {
+      "name": "a history another api wrote",
+      "model": "claude-opus-4-20250514",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "unsigned"
+              },
+              {
+                "type": "tool_call",
+                "call_id": "functions.bash:0",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"l"
+              },
+              {
+                "type": "tool_call",
+                "call_id": "functions.bash:0",
+                "name": "my tool",
+                "arguments_raw": ""
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "also this"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "functions.bash:0",
+            "content": [
+              {
+                "type": "text",
+                "text": "one"
+              }
+            ],
+            "is_error": false
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "functions.bash:0",
+            "content": [
+              {
+                "type": "text",
+                "text": ""
+              }
+            ],
+            "is_error": false
+          },
+          {
+            "role": "developer",
+            "content": "a job finished"
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "text",
+                "text": "  "
+              },
+              {
+                "type": "tool_call",
+                "call_id": "functions.bash:0",
+                "name": "bash",
+                "arguments_raw": "[1]"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "functions.bash:0",
+            "content": [
+              {
+                "type": "text",
+                "text": "three"
+              }
+            ],
+            "is_error": false
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": " "
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {},
+        "replay_thinking": [
+          1
+        ]
+      },
+      "expected": {
+        "1": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"functions_bash_0\",\"input\":{\"invalid_arguments\":\"{\\\"command\\\":\\\"l\"},\"name\":\"bash\",\"type\":\"tool_use\"},{\"id\":\"functions_bash_0_2\",\"input\":{},\"name\":\"my_tool\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"one\",\"type\":\"text\"}],\"tool_use_id\":\"functions_bash_0\",\"type\":\"tool_result\"},{\"tool_use_id\":\"functions_bash_0_2\",\"type\":\"tool_result\"},{\"text\":\"also this\",\"type\":\"text\"},{\"text\":\"The following message comes from Servo, the program running this session, not from the user.\\n\\na job finished\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"functions_bash_0_3\",\"input\":{\"invalid_arguments\":\"[1]\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"three\",\"type\":\"text\"}],\"tool_use_id\":\"functions_bash_0_3\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-opus-4-20250514\",\"stream\":true,\"system\":\"You are servo.\"}"
+        }
+      }
+    },
+    {
+      "name": "images and pdfs from a person and a tool",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "see"
+              },
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e"
+              },
+              {
+                "type": "document",
+                "media_type": "application/pdf",
+                "blob": "sha256:d1cb546b102fab8362de413fdacc187b05be10df72b72db3b3e50b4953f6a555",
+                "name": "spec.pdf"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "tool_call",
+                "call_id": "a",
+                "name": "bash",
+                "arguments_raw": "{}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "a",
+            "content": [
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e"
+              }
+            ],
+            "is_error": true
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e",
+          "base64": "cG5nIGJ5dGVz"
+        },
+        {
+          "blob": "sha256:d1cb546b102fab8362de413fdacc187b05be10df72b72db3b3e50b4953f6a555",
+          "base64": "cGRmIGJ5dGVz"
+        }
+      ],
+      "expected": {
+        "1": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"see\",\"type\":\"text\"},{\"source\":{\"data\":\"cG5nIGJ5dGVz\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"},{\"source\":{\"data\":\"cGRmIGJ5dGVz\",\"media_type\":\"application/pdf\",\"type\":\"base64\"},\"title\":\"spec.pdf\",\"type\":\"document\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"a\",\"input\":{},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"source\":{\"data\":\"cG5nIGJ5dGVz\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}],\"tool_use_id\":\"a\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}}"
+        }
+      }
+    },
+    {
+      "name": "an image without its bytes",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "expected": {
+        "1": {
+          "error": "Invalid: the bytes of attachment sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e were not supplied with the request"
+        }
+      }
+    },
+    {
+      "name": "a document that is not a pdf",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "document",
+                "media_type": "text/csv",
+                "blob": "sha256:d1cb546b102fab8362de413fdacc187b05be10df72b72db3b3e50b4953f6a555",
+                "name": "spec.pdf"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e",
+          "base64": "cG5nIGJ5dGVz"
+        },
+        {
+          "blob": "sha256:d1cb546b102fab8362de413fdacc187b05be10df72b72db3b3e50b4953f6a555",
+          "base64": "cGRmIGJ5dGVz"
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: text/csv documents are not supported by this encoder; it sends application/pdf only"
+        }
+      }
+    },
+    {
+      "name": "audio",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "audio",
+                "media_type": "audio/wav",
+                "blob": "sha256:d1cb546b102fab8362de413fdacc187b05be10df72b72db3b3e50b4953f6a555",
+                "name": "a.wav"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e",
+          "base64": "cG5nIGJ5dGVz"
+        },
+        {
+          "blob": "sha256:d1cb546b102fab8362de413fdacc187b05be10df72b72db3b3e50b4953f6a555",
+          "base64": "cGRmIGJ5dGVz"
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: audio is not supported by this encoder; use a model whose endpoint takes it"
+        }
+      }
+    }
+  ]
+}

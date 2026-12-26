@@ -18,9 +18,9 @@ use crate::args::Resume;
 use crate::plugins;
 
 use super::{
-    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
-    models_dev_refresh, scan, settle_below, settle_descendants, settle_refresh_within, spec,
-    workspace,
+    NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, ignored_effort_warnings,
+    lock, missing, models_dev_refresh, scan, settle_below, settle_descendants,
+    settle_refresh_within, spec, workspace,
 };
 
 fn id() -> SessionId {
@@ -209,6 +209,82 @@ async fn a_reasoning_effort_in_extra_body_is_warned_about() {
         "{:?}",
         built.warnings
     );
+}
+
+#[test]
+fn an_effort_is_warned_about_where_the_api_would_read_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let warned = |api: &str, extra_body: &str| {
+        let config = format!(
+            r#"{{"model": {{"default": "mine/m"}}, "providers": {{"mine": {{
+                "api": "{api}", "base_url": "http://localhost/v1", "api_key_env": "PATH",
+                "extra_body": {extra_body}}}}}}}"#
+        );
+        ignored_effort_warnings(&prepared_with(dir.path(), &config).config.providers)
+            .into_iter()
+            .map(|warning| {
+                let (key, _) = warning
+                    .message
+                    .split_once(" is ignored")
+                    .expect("what is ignored");
+                key.to_owned()
+            })
+            .collect::<Vec<String>>()
+    };
+    for (api, setting, nested) in [
+        (
+            "messages",
+            "output_config.effort",
+            r#""output_config": {"effort": "high"}"#,
+        ),
+        (
+            "responses",
+            "reasoning.effort",
+            r#""reasoning": {"effort": "high"}"#,
+        ),
+        (
+            "generate_content",
+            "generationConfig.thinkingConfig.thinkingLevel",
+            r#""generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}"#,
+        ),
+        (
+            "interactions",
+            "generation_config.thinking_level",
+            r#""generation_config": {"thinking_level": "high"}"#,
+        ),
+    ] {
+        let setting = format!("providers.mine.extra_body.{setting}");
+        assert_eq!(
+            warned(api, &format!("{{{nested}}}")),
+            std::slice::from_ref(&setting)
+        );
+        assert_eq!(
+            warned(api, &format!(r#"{{"reasoning_effort": "high", {nested}}}"#)),
+            [
+                "providers.mine.extra_body.reasoning_effort".to_owned(),
+                setting
+            ]
+        );
+        // Sent as it is to an API that has no such field of its own.
+        assert!(warned("chat_completions", &format!("{{{nested}}}")).is_empty());
+    }
+    for (api, nothing_dropped) in [
+        ("messages", "{}"),
+        ("messages", r#"{"output_config": {"format": null}}"#),
+        ("responses", r#"{"reasoning": null}"#),
+        ("responses", r#"{"reasoning": {"summary": null}}"#),
+        ("responses", r#"{"reasoning": {"effort": null}}"#),
+        (
+            "generate_content",
+            r#"{"generationConfig": {"thinkingConfig": {"thinkingBudget": 1024}}}"#,
+        ),
+        (
+            "interactions",
+            r#"{"generation_config": {"thinking_summaries": "none"}}"#,
+        ),
+    ] {
+        assert!(warned(api, nothing_dropped).is_empty(), "{nothing_dropped}");
+    }
 }
 
 /// A session that has already run, so a resume has a log to pick up.

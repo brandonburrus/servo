@@ -7,6 +7,13 @@
   `servo session keep`, and `/sessions keep` are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the
   action words go under `/sessions`, and two changes for [workflows](tech/workflows.md#past-runs): files of finished runs can be
   trimmed, and an open session's limit counts what its agents save.
+- Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
+  caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
+- A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,
+  [provider APIs](tech/provider-apis.md#request-settings)), checked against Anthropic's documentation.
+- A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,
+  `invalid_key`, and `invalid_request` apart ([provider APIs](tech/provider-apis.md#errors)). The table there
+  no longer has a spend limit or a too-long input for `generate_content`, which Google does not tell apart.
 - The owner kept `agent run`, and the [`agent` command's](tech/subagents.md#the-agent-command) summary and help now prefer
   `start` over it for most uses. `run` is for piping the answer into another command.
 - The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
@@ -154,6 +161,27 @@
 
 ## 2026-12-24
 
+- Core speaks the OpenAI Responses API (`responses`, `S24`). [Provider APIs](tech/provider-apis.md#responses)
+  now also says which settings it refuses, what `prompt_cache_key` costs on newer models, and that a
+  fork keeps its source's key. `S24` also takes the thinking rule for every API from `S554`, which
+  keeps only the notice.
+- Core speaks Google's Generate Content API (`generate_content`, `S529`).
+  [Provider APIs](tech/provider-apis.md#generate_content) now also gives its URL and key header, the
+  settings it refuses, the form of structured answers, and how the other endings are read. That form
+  follows the host, and `model.request.dialect.google_response_format` records it. Google
+  reports a wrong key as a 400, which Servo shows as a 401.
+- A 402 whose envelope says `insufficient_quota` is an exhausted quota, as a 429 already was
+  ([providers](tech/providers.md)).
+- Core speaks the Google Interactions API (`interactions`, `S553`). It uses the stable `v1` URL and sends
+  no `Api-Revision` header, which replaces the fixed revision. [Provider APIs](tech/provider-apis.md#interactions)
+  now also covers how files, endings, and calls from other providers are sent, checked against
+  Google's documentation, and which settings are refused.
+- On the new APIs what agents answered goes out as plain user text, a compaction summary is asked
+  for with the model's output limit, and `context` counts the thinking they are sent back.
+- A reply from an API other than `chat_completions` records `reasoning_field: "native"`, so its
+  thinking is not sent to a `chat_completions` endpoint that names no shape for it
+  ([providers](tech/providers.md)). A reader of schema 7 cannot parse that value, so the event log
+  moves to schema 8.
 - The owner ruled out `servo session attach`, also as an alias: `servo session resume` will join a session that is running and
   open one that is saved ([ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends
   [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md)). Detached sessions (`F136`) no longer wait for notifications (`F154`).
@@ -307,6 +335,13 @@
 
 ## 2026-12-23
 
+- Provider APIs are built into core and not plugins ([ADR-0089](adr/0089-provider-apis-are-built-into-core.md)),
+  which supersedes ADR-0004. It covers `messages`, `responses`, `interactions`, `generate_content`,
+  and `systemone`. `S23` takes the thinking rule for `messages` from `S554`.
+- Nothing in the plan tests against a real provider. `S555` and `task test:live` are gone, and the
+  owner tries each API by hand.
+- Core speaks the Anthropic Messages API (`messages`, `S23`). [Provider APIs](tech/provider-apis.md#messages)
+  now also says how it sends calls that another provider's model made and which settings it refuses.
 - Shipped command permissions (`F38`), all but questions from an agent (`S516`) and allowing an untagged
   MCP tool by name for a read-only agent (`S590`). An agent follows the permissions of the session that
   started it, and what would ask is refused in it. [ADR-0054](adr/0054-command-permissions.md) is

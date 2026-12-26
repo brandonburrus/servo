@@ -572,7 +572,8 @@ stands in `prompt`, as byte offsets with `end` not included.
 ```
 
 `reasoning_tokens` is a part of `output_tokens` and is `null` when the endpoint reported none, which is not the same as zero. A failed hash check reports a failure rather than a warning. `inspect request`
-covers only the built-in `chat_completions` encoder, so it refuses a request a
+covers the built-in `chat_completions`, `messages`, `responses`, `generate_content`,
+and `interactions` encoders, so it refuses a request a
 plugin's provider encoded. `servo session inspect` loads configuration without
 requiring a configured model or key, so it can report what the build would
 assemble.

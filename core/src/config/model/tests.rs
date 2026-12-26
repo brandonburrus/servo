@@ -10,6 +10,7 @@ fn providers(names: &[&str]) -> BTreeMap<String, ProviderConfig> {
             (
                 (*name).to_owned(),
                 ProviderConfig {
+                    cache_ttl: None,
                     api: "chat_completions".to_owned(),
                     base_url: Some(format!("https://{name}.test/v1")),
                     api_key_env: Some("KEY".to_owned()),

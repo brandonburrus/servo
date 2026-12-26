@@ -119,6 +119,37 @@ output, or search annotations. It reads one text answer and would discard the
 rest. The [config.json reference](/reference/configuration/config-json/#dialect-and-request-knobs)
 lists every key and value.
 
+## Use Claude with its own API
+
+Anthropic's API carries Claude's thinking from one step to the next and caches your
+conversation, which costs less than sending it fresh each time. Set
+`"api": "messages"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-anthropic) shows.
+
+Compacting the conversation leaves some of Claude's earlier thinking out of later
+requests, because Claude rejects thinking when something before it has changed.
+The messages and results themselves are still sent.
+
+## Use OpenAI models with the Responses API
+
+OpenAI's Responses API carries a reasoning model's thinking from one step to the next.
+Set `"api": "responses"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#use-openais-responses-api) shows.
+
+The thinking comes back encrypted, so only the model that wrote it can read it. When you
+switch models, Servo leaves the earlier model's thinking out until you switch back. Servo
+sends the whole conversation each time and asks OpenAI not to store it.
+
+## Use Gemini with its own API
+
+Google's API carries Gemini's thinking from one step to the next and caches your
+conversation. Set `"api": "interactions"` on the provider to use it, as
+[Set Up a Model Provider](/docs/setup-provider/#connect-to-google) shows.
+Compacting or editing the conversation keeps the thinking that is still in it.
+
+For a gateway that serves Gemini through Google's Generate Content API, set
+`"api": "generate_content"` instead.
+
 ## Understand reply warnings
 
 Servo tells you when an endpoint answers differently than you asked. These
@@ -154,8 +185,9 @@ Two kinds of limit are not retried:
 - **A wait the remaining attempts cannot cover**, which is more than 5 minutes
   on the first failure. A subscription that has used up its monthly allowance is
   the usual case. The turn ends at once and the error names the wait.
-- **Spent credit**, when a 429 response reports `insufficient_quota`. Waiting
-  does not restore credit, so it is recorded as a quota failure.
+- **Spent credit**, when a 402 or 429 response reports
+  `insufficient_quota`. Waiting does not restore credit, so it is recorded as a
+  quota failure.
 
 To keep working before a limit resets, switch to another provider with `/model`.
 

@@ -1154,3 +1154,25 @@ fn a_save_that_cannot_replace_the_target_reports_it_and_leaves_no_temp_file() {
         .collect();
     assert_eq!(left, ["models-dev.json"]);
 }
+
+#[test]
+fn an_output_limit_is_a_fact_that_survives_the_cache_and_needs_agreement() {
+    let text = r#"{
+        "anthropic": {"models": {"claude": {"limit": {"context": 1000000, "output": 128000}},
+                                 "bare": {"limit": {"context": 1000000}}}},
+        "gateway": {"models": {"claude": {"limit": {"output": 64000}},
+                               "solo": {"limit": {"output": 32000}}}}
+    }"#;
+    let catalog = ModelCatalog::from_catalog(text, 1).unwrap();
+    let limit = |provider: &str, model: &str| catalog.facts(provider, model).max_output_tokens;
+    assert_eq!(limit("anthropic", "claude"), Some(128_000));
+    assert_eq!(limit("anthropic", "bare"), None);
+    // Another name for the provider gets only what every listing agrees on.
+    assert_eq!(limit("mine", "claude"), None);
+    assert_eq!(limit("mine", "solo"), Some(32_000));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.json");
+    catalog.save(&path).unwrap();
+    assert_eq!(ModelCatalog::load(&path), catalog);
+}

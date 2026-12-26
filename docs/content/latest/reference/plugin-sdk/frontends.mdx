@@ -590,7 +590,7 @@ reproducing a stored log.
 A plugin uses the service to start, inspect, wait for, kill, and stop a
 session's jobs, and can arm a non-blocking `wake` watch that calls the listener
 installed with `set_wake_listener` when the selected jobs settle; the host turns
-that wake into a developer message the model reads as a developer-role turn. The
+that wake into a developer message, which starts a turn. The
 [jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
 lifecycle.
 

@@ -13,6 +13,7 @@ use servo_agent_sdk::{
 };
 
 use super::strict::make_strict;
+use crate::provider::run_together;
 
 pub(crate) const MAX_CACHE_MARKERS: usize = 4;
 
@@ -295,20 +296,6 @@ fn user_message(content: &[ContentPart], marking: Option<bool>, media: &Media) -
         last.insert("cache_control".to_owned(), cache_control());
     }
     Ok(json!({ "role": "user", "content": parts }))
-}
-
-/// `content` with each run of texts in it made one.
-fn run_together(content: &[ContentPart]) -> Vec<ContentPart> {
-    let mut parts: Vec<ContentPart> = Vec::new();
-    for part in content {
-        match (parts.last_mut(), part) {
-            (Some(ContentPart::Text { text: said }), ContentPart::Text { text }) => {
-                said.push_str(text);
-            }
-            _ => parts.push(part.clone()),
-        }
-    }
-    parts
 }
 
 fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {

@@ -2055,6 +2055,41 @@ fn lineage(cwd: &Path) -> Lineage {
     }
 }
 
+/// A whole tree of agents shares the prompt cache of the session at its top, and a
+/// parent that was itself forked passes on the cache it was cut from.
+#[tokio::test]
+async fn a_child_shares_the_prompt_cache_of_the_session_at_the_top() {
+    let dir = tempdir("child-cache-key");
+    let spec = servo_agent_sdk::ChildSpec::new("go");
+    let parent = lineage(&dir);
+    let child = super::build_child(&parent, &spec, 2, super::Place::default())
+        .await
+        .expect("built");
+    assert_eq!(child.identity().cache_key().as_deref(), Some("sess_parent"));
+
+    let below = Lineage {
+        hosting: super::child_hosting(&child, 2, Vec::new()),
+        ..lineage(&dir)
+    };
+    let grandchild = super::build_child(&below, &spec, 3, super::Place::default())
+        .await
+        .expect("built");
+    assert_eq!(
+        grandchild.identity().cache_key().as_deref(),
+        Some("sess_parent")
+    );
+
+    parent
+        .hosting
+        .identity
+        .share_cache(Some("sess_source".to_owned()));
+    let child = super::build_child(&parent, &spec, 2, super::Place::default())
+        .await
+        .expect("built");
+    assert_eq!(child.identity().cache_key().as_deref(), Some("sess_source"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A record is what a session hands on rather than reads back: the id it is,
 /// how deep it sits, the commands it hosts, and the model a switch landed on.
 #[test]

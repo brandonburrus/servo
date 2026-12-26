@@ -42,7 +42,8 @@ unpin      withdraw a pin.
 
 An id is one `context usage` lists. A tool result is edited with the message that
 made its call. Nothing is deleted: the session log keeps every message, and an edit
-only changes what you are sent from the next request on.";
+only changes what you are sent from the next request on. With some models, dropping or
+summarizing a message also leaves out your earlier thinking that came after it.";
 
 /// The `context` command.
 #[derive(Clone, Copy, Debug, Default)]

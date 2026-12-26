@@ -13,6 +13,7 @@ expression: log
 2026-05-28T20:26:40.000Z INFO outside.message msg_id="msg-t" parts=1 session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO model.request turn_id="turn-1" req_id="req-1" attempt=1 provider="provider-a" api="chat" model="model-a" encoder_version=2 reasoning_effort="low" message_count=1 body_len=12 session_id="sess-1"
 2026-05-28T20:26:40.000Z WARN model.retry req_id="req-1" attempt=1 error_kind="rate_limit" retry_in_ms=500 status=429 session_id="sess-1"
+2026-05-28T20:26:40.000Z WARN thinking.dropped req_id="req-1" through="msg-1" session_id="sess-1"
 2026-05-28T20:26:40.000Z INFO model.request turn_id="turn-1" req_id="req-2" attempt=1 provider="provider-a" api="chat" model="model-a" encoder_version=2 message_count=1 body_len=12 session_id="sess-1"
 2026-05-28T20:26:40.000Z ERROR model.error req_id="req-2" error_kind="server" status=500 session_id="sess-1"
 2026-05-28T20:26:40.000Z ERROR model.response req_id="req-2" msg_id="msg-2" finish_reason="error" input_tokens=7 output_tokens=5 latency_ms=40 interrupted=true tool_call_count=1 cached_tokens=3 reasoning_tokens=2 thought_ms=25 session_id="sess-1"

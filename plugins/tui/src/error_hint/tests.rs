@@ -37,3 +37,22 @@ fn a_limit_is_told_apart_from_a_setting_to_check() {
         );
     }
 }
+
+#[test]
+fn each_kind_says_what_to_do_about_it() {
+    for (kind, status, says) in [
+        (ErrorKind::RATE_LIMIT, 503, "wait for the provider's limit"),
+        (ErrorKind::OVERLOADED, 529, "the provider is having trouble"),
+        (ErrorKind::SERVER, 500, "the provider is having trouble"),
+        (ErrorKind::INVALID_KEY, 401, "check the provider's API key"),
+        (
+            ErrorKind::INVALID_REQUEST,
+            400,
+            "check the provider's credentials",
+        ),
+    ] {
+        let hint = model_error(&ErrorKind::new(kind), Some(status));
+        assert!(hint.starts_with(says), "{kind}: {hint}");
+        assert!(hint.contains("/model"), "{kind}: {hint}");
+    }
+}

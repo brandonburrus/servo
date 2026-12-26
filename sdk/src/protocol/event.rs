@@ -10,11 +10,11 @@ use serde_json::{Map, Value};
 use crate::attention::AttentionKind;
 use crate::protocol::{
     AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
-    AssistantBlock, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint,
-    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueueId,
-    QueuedInput, ReasoningEffort, ReasoningField, RunTerms, ServedBy, ToolCall, UnsentInput, Usage,
-    Withdrawal, display_safe, id_type,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom,
+    HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
+    PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
+    QueueId, QueuedInput, ReasoningEffort, ReasoningField, RunTerms, ServedBy, ToolCall,
+    UnsentInput, Usage, Withdrawal, display_safe, id_type,
 };
 
 id_type! {
@@ -243,6 +243,7 @@ pub struct ErrorKind(String);
 impl ErrorKind {
     pub const CONNECT: &'static str = "connect";
     pub const TIMEOUT: &'static str = "timeout";
+    /// An error status whose provider did not say what kind of failure it is.
     pub const HTTP_STATUS: &'static str = "http_status";
     /// The endpoint refused the prompt for exceeding the context window.
     pub const CONTEXT_LENGTH: &'static str = "context_length";
@@ -251,6 +252,16 @@ impl ErrorKind {
     /// The account is out of quota or credit. Permanent: a retry spends the
     /// attempts and only delays the message that says what to do.
     pub const QUOTA: &'static str = "quota";
+    /// The endpoint is limiting how fast this account may ask. Waiting ends it.
+    pub const RATE_LIMIT: &'static str = "rate_limit";
+    /// The endpoint has no room for the request at the moment, for any account.
+    pub const OVERLOADED: &'static str = "overloaded";
+    /// The endpoint failed on its own side.
+    pub const SERVER: &'static str = "server";
+    /// The endpoint did not accept the API key.
+    pub const INVALID_KEY: &'static str = "invalid_key";
+    /// The endpoint refused the request for a reason no other kind names.
+    pub const INVALID_REQUEST: &'static str = "invalid_request";
     /// A failure the provider could not classify. Never retried.
     pub const OTHER: &'static str = "other";
 
@@ -731,7 +742,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 7;
+pub const EVENT_SCHEMA_VERSION: u32 = 8;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1375,6 +1386,25 @@ event_payload! {
         /// Absent means the default, which is how every earlier log reads.
         @serde(default, skip_serializing_if = "Dialect::is_default")
         dialect: Dialect,
+        /// The output limit sent when `params` sets none, for an API that
+        /// requires one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        max_output_tokens: Option<u64>,
+        /// How long the provider keeps the cache entries `cache_markers` asked
+        /// for. Absent means its default.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_ttl: Option<CacheTtl>,
+        /// The conversation whose prompt cache the request was sent under: this
+        /// session's, or that of the session it was forked from or started by.
+        /// Recorded for an API that takes such a key.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_key: Option<String>,
+        /// A digest of the conversation as sent: the system prompt, the tools,
+        /// every message, and which reasoning went back. A later request sends
+        /// this reply's reasoning only where it matches. Recorded for an API that
+        /// rejects reasoning when anything before it changed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        thinking_digest: Option<Sha256Hex>,
         /// The transcript message ids this request cites, as schema v1-v3
         /// recorded them. Schema v4 records [`message_count`] and
         /// [`message_ids_hash`] instead; old logs remain readable.
@@ -1411,6 +1441,13 @@ event_payload! {
         system_prompt_sha256: Sha256Hex,
         body_sha256: Sha256Hex,
         body_len: u64,
+    },
+    /// The provider rejected reasoning that was sent back, so none recorded up to
+    /// and including the reply `through` is sent again. `req_id` is the rejected
+    /// request.
+    ThinkingDropped("thinking.dropped") {
+        req_id: ReqId,
+        through: MsgId,
     },
     ModelRetry("model.retry") {
         req_id: ReqId,

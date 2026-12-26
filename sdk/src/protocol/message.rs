@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -841,18 +841,22 @@ pub enum ReasoningEcho {
     None,
 }
 
-/// The wire field a reply's reasoning text arrived in, recorded only when that
-/// was not `reasoning_content`. A log written before the field existed holds only
+/// Where a reply's reasoning text arrived, recorded only when that was not a
+/// `reasoning_content` field. A log written before this existed holds only
 /// `reasoning_content` text, so absent means exactly that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ReasoningField {
+    /// The `reasoning` field of Chat Completions.
     Reasoning,
+    /// The form an API other than Chat Completions has for its model's thinking.
+    /// It has no place in a request to an endpoint that names no shape for it.
+    Native,
 }
 
-/// The places an OpenAI-compatible endpoint's wire format varies, as the encoder
+/// The places the wire format of one API varies between endpoints, as the encoder
 /// sees them.
 ///
 /// The default is the encoder's original behavior, so a request that sets none of
@@ -867,6 +871,10 @@ pub struct Dialect {
     /// Whether each tool schema is rewritten to the strict form the endpoint
     /// validates arguments against.
     pub strict_tools: bool,
+    /// Whether a structured answer is asked for with the `responseFormat` of
+    /// Google's own Generate Content API, and not the older `responseJsonSchema`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub google_response_format: bool,
 }
 
 impl Dialect {
@@ -888,11 +896,48 @@ impl Dialect {
         self
     }
 
+    #[must_use]
+    pub fn with_google_response_format(mut self, google_response_format: bool) -> Self {
+        self.google_response_format = google_response_format;
+        self
+    }
+
     /// Whether every choice is the original one, which is when a record leaves
     /// the dialect out.
     #[must_use]
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// How long a provider keeps a prompt cache entry that a request marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub enum CacheTtl {
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+}
+
+impl CacheTtl {
+    /// Every lifetime, in the order a config error lists them.
+    pub const ALL: [Self; 2] = [Self::FiveMinutes, Self::OneHour];
+
+    /// The value this lifetime is written as, in config and on the wire.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "5m",
+            Self::OneHour => "1h",
+        }
+    }
+
+    /// The lifetime a config value names, or `None` for anything else.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ttl| ttl.as_str() == value)
     }
 }
 
@@ -926,6 +971,26 @@ pub struct ModelRequest {
     /// default is what the encoder sent before dialects existed.
     #[serde(default, skip_serializing_if = "Dialect::is_default")]
     pub dialect: Dialect,
+    /// The most tokens the reply may hold, for an API that requires a limit. The
+    /// session takes it from the model catalog; `params` can still set a lower
+    /// one. Absent for an API that needs none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    /// How long the cache entries that `cache_markers` asks for are kept. Absent
+    /// means the provider's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl: Option<CacheTtl>,
+    /// Names the conversation whose prompt cache this request belongs to, for an
+    /// API that takes such a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<String>,
+    /// The messages, by index, whose signed or encrypted reasoning goes back to
+    /// the provider, for an API that has a rule for when that is allowed.
+    ///
+    /// The session decides it last, after every hook, so a value a hook writes is
+    /// replaced. An encoder for another kind of API ignores it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub replay_thinking: BTreeSet<usize>,
     /// The bytes behind the attachments in `messages`. See [`Media`].
     #[serde(skip)]
     pub media: Media,
@@ -951,6 +1016,10 @@ impl ModelRequest {
             reasoning_effort,
             cache_markers,
             dialect: Dialect::default(),
+            max_output_tokens: None,
+            cache_ttl: None,
+            cache_key: None,
+            replay_thinking: BTreeSet::new(),
             media,
         }
     }
@@ -1166,7 +1235,7 @@ pub struct ReasoningDelta {
     /// endpoint that streams them beside the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Vec<Value>>,
-    /// The field `text` arrived in, when not `reasoning_content`.
+    /// Where `text` arrived, when not in `reasoning_content`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<ReasoningField>,
 }

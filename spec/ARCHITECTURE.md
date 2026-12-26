@@ -16,7 +16,7 @@ Start here. This document orients a reader in the system as a whole; the deep di
 
 ## Summary
 
-Servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, and records every event to an append-only per-session log.
+Servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, the Anthropic Messages API, the OpenAI Responses API, or one of Google's Interactions and Generate Content APIs, and records every event to an append-only per-session log.
 
 All other capabilities enter through a plugin registry. Model-facing capabilities are **commands**: executables on the bash `PATH`, listed as one line each in the system prompt and documented through `--help`. Human-facing capabilities are hooks, slash commands, and frontends, and the terminal UI is itself a plugin. Plugins can also drive sessions through the same session API the UI uses, which is what lets subagents, `/btw`, and workflows ship as plugins and not as loop features.
 
@@ -78,7 +78,7 @@ flowchart LR
   subgraph proc[one servo process per session]
     CORE[servo-agent-core<br/>loop + session + registry]
   end
-  CORE -->|HTTPS SSE| LLM[(OpenAI-compatible<br/>Chat Completions)]
+  CORE -->|HTTPS SSE| LLM[(Chat Completions,<br/>Anthropic Messages,<br/>OpenAI Responses, or Google<br/>Interactions or Generate Content)]
   CORE -->|spawn via executor| BASH[bash processes]
   BASH -->|hosted commands<br/>Unix socket| CORE
   CORE -->|OTLP/gRPC or HTTP, opt-in| OTEL[(trace backend)]
@@ -98,7 +98,7 @@ flowchart LR
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
 | `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the session connection's calls, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture and process contracts (`Executor`, `ExecChild`, `ExecutorInfo`, `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`, `ExitStatus`), the background process contract (`BackgroundProcesses`, `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`), `ProcessExecutor`, the `SessionHandle`, `Sessions`, `SessionControl`, and `SessionSurfaces` traits with the admin traits and `EventSink`, and the ratatui-free palette with its five built-in themes. | serde |
-| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, both ends of the session connection, shell manager, built-in `chat_completions` provider, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing (OTLP exporter behind the default-on `otlp` feature) | sdk |
+| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, both ends of the session connection, shell manager, built-in `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` providers, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing (OTLP exporter behind the default-on `otlp` feature) | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/commands` | `servo-agent-plugin-commands` | FSL | yes | The slash commands that act on a session, such as `/model`, `/config`, and `/reload`, linked with or without the terminal ([ADR-0062](adr/0062-a-session-has-its-own-host.md)) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
@@ -123,7 +123,7 @@ flowchart LR
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
 | `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend), `otlp` (OTLP export in core), and `voice` (voice input) | core, sdk, plugin-agents, plugin-btw, plugin-checkpoints, plugin-commands, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-hooks, plugin-jobs, plugin-mcp, plugin-secrets, plugin-sandbox, plugin-skills, plugin-voice (optional), plugin-worktree, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, session and manager fakes, recording sinks, and reply builders | core, sdk |
-| `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
+| `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions, Messages, Responses, Generate Content, and Interactions server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
 The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The workspace manifests define the published set: a crate marked `Ships` sets its publish flag for crates.io, while every other crate, including the test-only crates, stays unpublished with `publish = []`. `scripts/publish-plan.py` derives the dependency order from `cargo metadata`, and publishing runs bottom-up from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md) and [ADR-0042](adr/0042-published-set-from-manifests.md); a release packages and verifies every published crate before the first upload.
@@ -166,7 +166,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
 | Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
-| Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
+| Provider APIs | Built into core behind the `Provider` trait; a plugin can add another | A plugin per vendor; Chat Completions only | [0089](adr/0089-provider-apis-are-built-into-core.md) |
 | Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
 | Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |

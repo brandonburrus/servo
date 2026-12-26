@@ -13,9 +13,9 @@ transcript for the next model request.
 An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
 `ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
 Transient events are broadcast only and carry neither `seq` nor `ts`; they are
-folded into a later committed event. Schema version for this build is `7`;
+folded into a later committed event. Schema version for this build is `8`;
 `session.created` records it with the `servo_version` that wrote the log, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. Servo
-reads schema versions 1 through 7 and upgrades older records on read, refuses a
+reads schema versions 1 through 8 and upgrades older records on read, refuses a
 newer schema with an error naming the schema and writer, and treats an
 unsupported older schema as corrupt. The CLI's error hint tells you to upgrade
 Servo when the schema is newer.
@@ -23,7 +23,7 @@ Servo when the schema is newer.
 | Type | Persisted | Fields |
 |---|---|---|
 | `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
-| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 7; the remaining fields are present only when this run differs) |
+| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 8; the remaining fields are present only when this run differs) |
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
@@ -37,14 +37,15 @@ Servo when the schema is newer.
 | `message.withdrawn` | Yes | `queue_id`, `why`: `taken` back by a person, `dropped` by a person or left out of a fork, `refused` by a hook or because a skill it names could not be loaded, or `interrupted` with its turn before it was recorded. The message will not be read |
 | `steering.requeued` | No | `from_turn`, `turn_id`. The turn `from_turn` ended without reading a steered input, which now opens `turn_id` |
 | `queue.changed` | No | `queue`, a list of `{id, turn_id, steering, text, attachments?, expand?}`: every message a person sent that waits to be read, each time the list changes. A message leaves the list when its turn comes up, before the hooks that run ahead of its `user.message`. `text` is redacted, `attachments` holds file names, and `expand` is as in `message.queued`. `steering` is `true` for a message the running turn will read, and `false` for one with a turn of its own. `unsent?`, a list of `{id, text, attachments?, expand?}`, holds the messages that still waited when the session was last open, which Servo does not send by itself |
-| `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`, `steered?` (`true` when it reached a turn that was already running). A harness-authored message the model reads in the developer role, never as user input. It skips user hooks, attachments, mention and skill parsing, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake` and `{"kind":"agents","count":N}` when agents ended, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
+| `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`, `steered?` (`true` when it reached a turn that was already running). A harness-authored message, never the person's input. The model reads it in the developer role on `chat_completions` and `responses`, and as marked user text on the other built-in APIs. It skips user hooks, attachments, mention and skill parsing, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake` and `{"kind":"agents","count":N}` when agents ended, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
 | `agent.report` | Yes | `msg_id`, `content`, `agents` [{`id`, `child_id?`, `turn?`}]. What agents answered, read right after the `developer.message` that says they ended. It is never the owner speaking: it runs no user hooks and names no session |
 | `turn.started` | Yes | `turn_id` |
-| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `dialect?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `cache_ttl?`, `cache_key?`, `max_output_tokens?`, `thinking_digest?`, `dialect?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id`, `block?` (the block of the reply the text or reasoning belongs to, when the provider numbers them), and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`), plus `opaque?` when the provider streamed metadata for the chunk |
 | `model.retry` | Yes | `req_id`, `attempt`, `max_attempts?`, `error_kind`, `status?`, `retry_in_ms`, `message?` |
 | `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `reasoning_details?`, `reasoning_field?`, `served?`, `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_sha256?`, `reply_blob?`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
+| `thinking.dropped` | Yes | `req_id`, `through` (the `msg_id` of the last reply whose thinking is no longer sent) |
 | `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to the summarizer model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary. It belongs to no turn and nothing of it is in the transcript |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
@@ -332,7 +333,8 @@ encoder (version `7`) writes that canonical effort as `reasoning_effort`,
 overriding `params` and `extra_body` for that key, and removes any configured
 `reasoning_effort` when no canonical effort is set. Replay encodes an older
 `model.request` through the frozen encoder for its recorded version and refuses
-only a version it does not support; versions 1 through 7 are kept. Version 5
+only a version it does not support; `chat_completions` versions 1 through 7,
+and version 1 of `messages`, `responses`, `generate_content`, and `interactions` are kept. In `chat_completions`, version 5
 refuses a request with `n` above 1, and version 6 writes a tool result's text
 parts as one flattened string, ignoring its error flag. Version 7 sends what
 agents answered in the `user` role.
@@ -342,7 +344,11 @@ the provider read from its prompt cache) and `cache_write_tokens` (tokens it
 wrote into it) are parts of that number, not additions to it, and are left out
 when the provider reports none. A reported zero is kept: a miss is information.
 `reasoning_tokens` is the part of `output_tokens` the provider reports the model
-spent reasoning (decoded from `usage.completion_tokens_details.reasoning_tokens`),
+spent reasoning (`usage.completion_tokens_details.reasoning_tokens` on
+`chat_completions`, `usage.output_tokens_details.thinking_tokens` on `messages`,
+`usage.output_tokens_details.reasoning_tokens` on `responses`,
+`usageMetadata.thoughtsTokenCount` on `generate_content`, and
+`usage.total_thought_tokens` on `interactions`),
 never added to it; it too is absent rather than zero when the provider reports
 no split, and the terminal shows it beside the duration in its status and thought
 lines.
@@ -353,15 +359,30 @@ the whole field left out when it sent none. `reasoning_details` is the endpoint'
 structured reasoning array, kept exactly as it arrived so a later request can echo it
 back unchanged, and present only when the reply had some. `reasoning_field` is
 `reasoning` when the thought arrived under that field instead of `reasoning_content`,
+`native` when it came from an API other than `chat_completions`, in that API's own form,
 and left out otherwise. A reply that ended in a refusal records the refusal as its
 text and `refusal` as `finish_reason`.
 
-`model.retry` and `model.error` name the failure in `error_kind`: `connect`,
-`timeout`, `http_status` (any other error status, retried or not), `stream`,
-`decode`, `other`, and two the endpoint's error body decides.
-`quota` is a permanent refusal for want of credit, such as a 429 whose
-error says `insufficient_quota`, and is never retried. `context_length` is a request
-the model's window refused (`context_length_exceeded`).
+`model.retry` and `model.error` name the failure in `error_kind`:
+
+| `error_kind` | The failure |
+|---|---|
+| `connect`, `timeout` | The endpoint was not reached, or did not answer in time |
+| `rate_limit` | The endpoint limits how fast the account may ask. Retried |
+| `overloaded` | The endpoint has no room for the request at the moment. Retried |
+| `server` | Any other failure on the endpoint's side, such as a `500`. Retried |
+| `quota` | The account is out of credit or over a spending limit, such as a `402`, or a `429` whose error says `insufficient_quota`. Never retried |
+| `invalid_key` | The endpoint did not accept the API key |
+| `context_length` | The request is longer than the model's context window |
+| `invalid_request` | Any other refusal of the request, such as a `400` or a `404`. A `408` and a `409` are retried |
+| `stream`, `decode` | The reply broke off, or could not be read |
+| `http_status` | An error status from a plugin's provider that did not say which kind it is, or any error status in a log written before these kinds were told apart |
+| `other` | None of these |
+
+The type or code in the endpoint's error decides the kind, and the status decides
+where the endpoint sent neither or one that Servo does not know. An error that arrives
+inside a stream gets the same kind as one that arrives as a response. Whether a
+request is retried goes by the status, which `status` records, and by `quota`.
 
 `model.retry` is recorded when an attempt failed and another will follow.
 `attempt` is the one that failed, counting from 1, and `message` is why, in the
@@ -372,14 +393,40 @@ remaining attempts can cover ends with `model.error` instead.
 `model.request` carries `cache_markers: true` when the encoder marked the
 request for the provider's prompt cache (`caching.mode` of `markers`), and omits
 it otherwise. Only the fact is recorded: the markers are part of the bytes sent
-and never of the log, and a replay builds them again from the flag.
+and never of the log, and a replay builds them again from the flag. `cache_ttl` is
+`5m` or `1h` when `caching.ttl` is set.
+
+Two more fields appear only on requests to the `messages` API. `max_output_tokens`
+is the model's output limit, which that API requires. `thinking_digest` is a SHA-256
+over what the request sent.
+
+Claude rejects its own earlier thinking when anything before it changed. Servo
+therefore sends a reply's thinking back only when everything before that reply still
+has the digest of the request that produced it. If the endpoint refuses the thinking
+anyway, Servo commits `thinking.dropped` and sends the request once more without it.
+No later request sends the thinking it covers.
+
+On `responses`, a reply's encrypted thinking goes back only to the same provider entry
+and model that produced it, and a refusal is recovered from in the same way.
+`cache_key` appears only on requests to this API. It is the ID the endpoint is given to
+find the conversation's prompt cache by: the session's own, or that of the session it was
+forked from or started by.
+
+On `generate_content`, a reply's thinking goes back to the model and provider entry
+that its own `model.request` names, whatever has changed before it. On `interactions` it
+goes back to any model of that provider entry.
 
 `model.request` also carries `dialect`, `{system_role, reasoning_echo,
 strict_tools}`, when any member is off its default (`system`, `undeclared`,
 `false`), and omits it otherwise. It is the resolved capabilities the encoder wrote
 the request in, so a replay encodes the same bytes without your config or the
 models.dev cache. The request knobs of a model's `request` object other than
-`strict_tools` are recorded in `params` under their wire names.
+`strict_tools` are recorded in `params` under their `chat_completions` names, whatever
+the API.
+
+A `generate_content` request to a Google host also has `google_response_format: true`
+in its `dialect`. It says that the request asks for a structured answer with
+`responseFormat`. Without the member, it asks with `responseJsonSchema`.
 
 ### Content parts
 
@@ -404,6 +451,7 @@ The default `identity` view builds the next request in log order:
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: [{type:"text", text: <result header + output_inline>}], is_error, annotations?}`; a vetoed call reads `denied by <plugin>: <reason>` and is an error |
 | `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
 | `shell.started` | Nothing; only the end of a command is a message |
+| `thinking.dropped` | Nothing; the messages stay whole, and later requests leave out the thinking it covers |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | Nothing; hook outcomes, refused steers, and MCP elicitation records are bookkeeping, not transcript messages |
 | `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | Nothing; a refused call's `tool.vetoed` carries what the model is told |
