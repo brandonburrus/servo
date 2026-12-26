@@ -5,8 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{Call, DetailText, ReadDetail, Tell};
-use servo_agent_sdk::{Error, Page, PageContent, Result, RpcError, SessionId};
+use servo_agent_sdk::protocol::connection::{
+    Call, DetailText, FindInPage, FoundRows, ReadDetail, Tell,
+};
+use servo_agent_sdk::{
+    BrowserSheets, Error, Page, PageContent, PageDetail, Result, RpcError, SessionId, Sheet,
+};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
@@ -35,6 +39,12 @@ struct Open {
     pages: HashMap<u64, Page>,
     /// The work behind each aside the client is showing.
     asides: HashMap<u64, AbortHandle>,
+}
+
+/// What is behind a row.
+enum Behind {
+    Text(PageDetail),
+    Sheet(BrowserSheets, Sheet),
 }
 
 /// Why the client gave no answer.
@@ -125,15 +135,50 @@ impl Link {
                 .pages
                 .get(&asked.page_id)
                 .ok_or_else(|| Error::Invalid(format!("page {} is not open", asked.page_id)))?;
-            let PageContent::Table { rows, .. } = &page.content else {
-                return Err(Error::Invalid("a page of text has no rows".to_owned()));
-            };
-            rows.get(asked.row)
-                .and_then(|row| row.detail.clone())
-                .ok_or_else(|| Error::Invalid(format!("row {} has nothing behind it", asked.row)))?
+            let nothing = || Error::Invalid(format!("row {} has nothing behind it", asked.row));
+            match &page.content {
+                PageContent::Table { rows, .. } => Behind::Text(
+                    rows.get(asked.row)
+                        .and_then(|row| row.detail.clone())
+                        .ok_or_else(nothing)?,
+                ),
+                PageContent::Browser { browser, sheets } => {
+                    let sheet = asked.sheet.unwrap_or_default();
+                    browser
+                        .rows
+                        .get(asked.row)
+                        .filter(|row| row.sheets.contains(&sheet))
+                        .ok_or_else(nothing)?;
+                    Behind::Sheet(sheets.clone(), sheet)
+                }
+                _ => return Err(Error::Invalid("a page of text has no rows".to_owned())),
+            }
         };
         // Made after the lock is let go: a detail can take as long as reading a file.
-        Ok(DetailText::new(detail.text()))
+        Ok(match detail {
+            Behind::Text(detail) => DetailText::new(detail.text()),
+            Behind::Sheet(sheets, sheet) => DetailText::parts(sheets.read(asked.row, sheet)),
+        })
+    }
+
+    /// The rows of a page the client is showing that say something.
+    pub(super) fn find(&self, asked: &FindInPage) -> Result<FoundRows> {
+        let sheets = match self
+            .open()
+            .pages
+            .get(&asked.page_id)
+            .map(|page| &page.content)
+        {
+            Some(PageContent::Browser { sheets, .. }) => sheets.clone(),
+            Some(_) => return Err(Error::Invalid("this page cannot be searched".to_owned())),
+            None => {
+                return Err(Error::Invalid(format!(
+                    "page {} is not open",
+                    asked.page_id
+                )));
+            }
+        };
+        Ok(FoundRows::new(sheets.find(&asked.text)))
     }
 
     /// Remember the work behind an aside, so closing it stops the work.

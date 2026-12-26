@@ -223,6 +223,12 @@ async fn a_failure_says_so_and_that_nothing_changed() {
         warning.contains("changed nothing") && warning.contains("no route"),
         "{warning}"
     );
+    let logged = session.logged.lock().unwrap().clone();
+    let [(code, kept)] = &logged[..] else {
+        panic!("{logged:?}");
+    };
+    assert_eq!(code, "compaction");
+    assert!(kept.contains("no route"), "{kept}");
     assert!(session.edits.lock().unwrap().is_empty());
 }
 

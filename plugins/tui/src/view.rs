@@ -40,6 +40,7 @@ use crate::app::{
     group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
+use crate::browser::Browser;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
@@ -956,11 +957,25 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
+    if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
+        left.push(vec![Span::styled(
+            told.to_owned(),
+            palette.style(Role::Prose),
+        )]);
+    }
     let keys = control_hints(view)
         .iter()
-        .map(|hint| hint_piece(palette, hint))
+        .map(|hint| {
+            let piece = hint_piece(palette, hint);
+            let sheds = view.page.and_then(Pager::browser).is_some()
+                && !hint.keys.iter().any(|key| Browser::keeps(key));
+            match sheds {
+                true => RightPiece::sheds_first(piece),
+                false => RightPiece::durable(piece),
+            }
+        })
         .collect();
-    draw_row(frame, area, GAP, left, keys);
+    draw_row_inner(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
@@ -1232,6 +1247,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 },
                 esc,
             ],
+            Mode::Browse => page
+                .browser()
+                .map(Browser::hints)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(key, verb)| Hint {
+                    keys: vec![key.to_owned()],
+                    verb,
+                })
+                .collect(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],

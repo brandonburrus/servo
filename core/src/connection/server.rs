@@ -15,11 +15,11 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind, CloseAside, Complete,
-    Data, DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST,
-    Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place, ReadData, ReadDetail,
-    ReadModels, Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set,
-    ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop,
-    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    Data, DeliveryKind, DropQueued, FindInPage, ForAgent, Hello, History, INVALID_PARAMS,
+    INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place,
+    ReadData, ReadDetail, ReadModels, Reload, RunShell, RunSlash, Running, SendInput, SendUnsent,
+    Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered,
+    Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
@@ -1038,6 +1038,12 @@ impl Served {
                 self.run(id, params, |asked: ReadDetail| async move {
                     // A detail is made by a closure that may read a file.
                     blocking(move || link.detail(asked)).await?
+                })
+            }
+            FindInPage::METHOD => {
+                let link = Arc::clone(&self.link);
+                self.run(id, params, |asked: FindInPage| async move {
+                    blocking(move || link.find(&asked)).await?
                 })
             }
             CloseAside::METHOD => {

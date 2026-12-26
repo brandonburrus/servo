@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
+use crate::browser::{Ask, Browser, Got};
 use crate::form::{Answer, Form};
 use crate::history::Walk;
 use crate::input::{Draft, Input};
@@ -75,6 +76,10 @@ pub(crate) enum Row {
 pub(crate) enum Reading {
     /// A row was opened, whose detail the page has yet to be given.
     Opened(usize, PageDetail),
+    /// The page is to be told these.
+    Asked(Vec<Ask>),
+    /// This is to go on the clipboard.
+    Copied(String),
     Closed,
 }
 
@@ -253,6 +258,12 @@ impl App {
                 Control::Open(row, detail) => {
                     let _ = heard.send(Reading::Opened(row, detail));
                 }
+                Control::Ask(asks) => {
+                    let _ = heard.send(Reading::Asked(asks));
+                }
+                Control::Copy(text) => {
+                    let _ = heard.send(Reading::Copied(text));
+                }
                 Control::Close => self.close_read(),
             },
             Shown::Keybinds { editor, typing, .. } => {
@@ -397,6 +408,39 @@ impl App {
         }
     }
 
+    /// The rows to look through that are up, with where to say what they ask for.
+    fn browser(&mut self) -> Option<(&mut Browser, &mpsc::UnboundedSender<Reading>)> {
+        match self.modal.as_mut().map(|up| &mut up.shown)? {
+            Shown::Page { pager, heard } => Some((pager.browser_mut()?, heard)),
+            _ => None,
+        }
+    }
+
+    /// Give the page that is up what it asked for.
+    pub(crate) fn page_got(&mut self, got: Got) {
+        if let Some((browser, heard)) = self.browser() {
+            let asks = browser.got(got);
+            ask(heard, asks);
+        }
+    }
+
+    /// Say `text` on the page that is up.
+    pub(crate) fn page_told(&mut self, text: String) {
+        if let Some((browser, _)) = self.browser() {
+            browser.tell(text);
+        }
+    }
+
+    /// Give a click to the page that is up. Says whether there was one to take it.
+    pub(super) fn modal_click(&mut self, event: &MouseEvent) -> bool {
+        let Some((browser, heard)) = self.browser() else {
+            return false;
+        };
+        let asks = browser.click(event.column, event.row);
+        ask(heard, asks);
+        true
+    }
+
     fn ask_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
         let Some(key) = &self.vim_key(keymap, key, Field::Ask) else {
             return;
@@ -431,11 +475,16 @@ impl App {
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
             Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
+            Some(Shown::Page { pager, heard }) => {
+                if let Some(browser) = pager.browser_mut() {
+                    ask(heard, browser.paste(text));
+                }
+            }
             Some(Shown::Models { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Models { screen, .. }) => screen.search(text),
             Some(Shown::Form { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Form { form, .. }) => form.write(text),
-            Some(Shown::List { .. } | Shown::Page { .. }) | None => {}
+            Some(Shown::List { .. }) | None => {}
         }
     }
 
@@ -455,8 +504,13 @@ impl App {
                 }
                 Some(moves)
             }
-            Shown::Page { pager, .. } => {
-                pager.wheel(down, WHEEL);
+            Shown::Page { pager, heard } => {
+                match pager.browser_mut() {
+                    Some(browser) => {
+                        ask(heard, browser.wheel(down, WHEEL, event.column, event.row));
+                    }
+                    None => pager.wheel(down, WHEEL),
+                }
                 Some(true)
             }
             Shown::Keybinds { editor, .. } => {
@@ -472,6 +526,13 @@ impl App {
                 Some(true)
             }
         }
+    }
+}
+
+/// Pass on what a page asks for, when it asks for anything.
+fn ask(heard: &mpsc::UnboundedSender<Reading>, asks: Vec<Ask>) {
+    if !asks.is_empty() {
+        let _ = heard.send(Reading::Asked(asks));
     }
 }
 

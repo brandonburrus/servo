@@ -469,6 +469,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot edit its context".to_owned(),
         ))
     }
+    /// Keep `warning` in the log as a `session.warning` under `code`, which is the id of
+    /// the plugin that warns.
+    ///
+    /// It is for what a person has to be able to look up later, such as why something
+    /// they asked for did not happen. A handle that cannot answers with an error.
+    async fn log_warning(&self, _code: &str, _warning: &Warning) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep a warning".to_owned(),
+        ))
+    }
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -823,11 +833,18 @@ pub trait SessionDriver: SessionOps {
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Inspection {
     /// One per message the log committed, in the order it did.
     pub messages: Vec<InspectedMessage>,
+    /// Everything the session did, in the order it did it. Every record of the log is on
+    /// at least one step.
+    pub steps: Vec<crate::InspectedStep>,
+    /// The agents the session started and the ones those started, each with its own steps.
+    pub agents: Vec<crate::InspectedAgent>,
+    /// What the session sent to its model.
+    pub sent: crate::SentRequests,
     /// What is wrong with the log on disk, when something is: it could not be read, it
     /// is gone, the session keeps none, or some of its lines are not records. Every
     /// record's `json` is `None` when it could not be read at all, and only some are
@@ -908,6 +925,10 @@ pub struct StoredRecord {
     /// disk has no such line to give. Shared between records that come from the same
     /// line, so a context edit naming many messages does not copy it for each one.
     pub json: Option<Arc<str>>,
+    /// When it was written, in milliseconds since the Unix epoch, when that was asked.
+    pub at_ms: Option<u64>,
+    /// The same instant as a clock in this place shows it: `18:22:26`.
+    pub clock: String,
 }
 
 impl StoredRecord {
@@ -918,6 +939,8 @@ impl StoredRecord {
             seq,
             kind: kind.into(),
             json,
+            at_ms: None,
+            clock: String::new(),
         }
     }
 }
@@ -1400,6 +1423,9 @@ pub enum ReplyEnd {
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }
+
+/// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
+pub const COMPACTION_PURPOSE: &str = "compaction";
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

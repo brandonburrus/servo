@@ -6,7 +6,8 @@
 //! everything here can be tested without either.
 
 use crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::display_safe;
@@ -2187,6 +2188,10 @@ impl App {
     /// on. Says whether anything moved, so a notch that changed nothing draws no
     /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if event.kind == MouseEventKind::Down(MouseButton::Left) && self.modal_seen() == Some(true)
+        {
+            return self.modal_click(event);
+        }
         let Some(down) = notch(event) else {
             return false;
         };

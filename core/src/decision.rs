@@ -7,16 +7,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     Answer, CommittedPayload, Decider, Decision, DecisionModel, DecisionRequest, Error,
     FinishReason, Media, Message, ModelRef, ModelRequest, Provider, Question, ReasoningEffort,
     ReqId, Result, Usage,
 };
+use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{CacheMode, Cutoff, ReasoningProfile};
@@ -92,6 +95,29 @@ pub(crate) struct Asking<'a> {
     pub(crate) emitter: &'a Emitter,
     /// Told what each answered request used.
     pub(crate) spent: &'a (dyn Fn(Bill) + Send + Sync),
+    /// The folder that keeps what was asked, for whoever takes the answers apart later.
+    pub(crate) keep: Option<&'a Path>,
+}
+
+/// What a model was asked, as it is kept in a file named by the `req_id` of its record.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    pub(crate) instructions: String,
+    pub(crate) state: String,
+    pub(crate) questions: Vec<KeptQuestion>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct KeptQuestion {
+    pub(crate) id: String,
+    pub(crate) text: String,
+}
+
+/// Where what was asked as `req_id` is kept, or `None` for an id that is no file name.
+pub(crate) fn kept_at(folder: &Path, req_id: &ReqId) -> Option<PathBuf> {
+    let name = req_id.to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    (!name.is_empty() && name.chars().all(plain)).then(|| folder.join(format!("{name}.json")))
 }
 
 #[async_trait]
@@ -154,6 +180,7 @@ impl Asking<'_> {
         };
         let answered = self.retried(DECISION_TRY, attempt).await?;
         let req_id = self.record(request, None, answered.usage, started);
+        self.keep(&req_id, request, &request.questions).await;
         let answers = request
             .questions
             .iter()
@@ -220,6 +247,7 @@ impl Asking<'_> {
         let said = self.retried(ORDINARY_TRY, attempt).await?;
         let declined = said.declined();
         let req_id = self.record(request, said.finish, said.usage, started);
+        self.keep(&req_id, request, &questions).await;
         if declined {
             return Err(Error::Other("the model declined to answer".to_owned()));
         }
@@ -252,6 +280,54 @@ impl Asking<'_> {
             .await
             .map_err(|error| self.redaction.redact_error(error))?
             .ok_or_else(|| Error::Other("the request was cancelled".to_owned()))
+    }
+
+    /// Keep what was asked as `req_id`. The log does not hold it, and what it was made of can
+    /// change.
+    async fn keep(&self, req_id: &ReqId, request: &DecisionRequest, questions: &[Question]) {
+        let Some((folder, file)) = self
+            .keep
+            .and_then(|folder| Some((folder, kept_at(folder, req_id)?)))
+        else {
+            return;
+        };
+        let pass = self.redaction.pass();
+        let scrubbed = |text: &str| {
+            let mut text = text.to_owned();
+            if let Some(pass) = &pass {
+                pass.text(&mut text);
+            }
+            text
+        };
+        let kept = Kept {
+            instructions: scrubbed(&request.instructions),
+            state: scrubbed(&request.state),
+            questions: questions
+                .iter()
+                .map(|question| KeptQuestion {
+                    id: question.id.clone(),
+                    text: scrubbed(&question.text),
+                })
+                .collect(),
+        };
+        let written = async {
+            // It holds what the owner said and what a command would do.
+            let mut private = tokio::fs::DirBuilder::new();
+            private.recursive(true).mode(0o700).create(folder).await?;
+            let kept = serde_json::to_vec_pretty(&kept)?;
+            let mut options = tokio::fs::OpenOptions::new();
+            options.write(true).create_new(true).mode(0o600);
+            let mut file = options.open(&file).await?;
+            file.write_all(&kept).await?;
+            file.flush().await
+        };
+        if let Err(error) = written.await {
+            self.emitter.commit(CommittedPayload::Warning {
+                code: "review_kept".to_owned(),
+                message: format!("what a review was asked could not be kept: {error}"),
+                hint: None,
+            });
+        }
     }
 
     /// Record an answered request and what it used.

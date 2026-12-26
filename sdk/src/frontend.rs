@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
+use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
 use crate::manager::{
@@ -736,7 +737,7 @@ pub trait Frontend: Send + Sync + 'static {
 /// it reaches the model.
 ///
 /// A frontend builds none of its own; a command builds one with [`Page::text`],
-/// [`Page::parts`], or [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// [`Page::parts`], [`Page::table`], or [`Page::browser`]. The struct is `#[non_exhaustive]` so that a field added later does
 /// not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -763,6 +764,18 @@ impl Page {
         Self {
             title: title.into(),
             content: PageContent::Parts(parts),
+        }
+    }
+
+    /// A page to look through `browser` in, whose rows `source` answers for.
+    #[must_use]
+    pub fn browser(title: impl Into<String>, browser: Browser, source: impl BrowserSource) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Browser {
+                browser,
+                sheets: BrowserSheets::new(source),
+            },
         }
     }
 
@@ -801,9 +814,17 @@ pub enum PageContent {
         /// One line each, in the order given.
         rows: Vec<PageRow>,
     },
+    /// Rows to look through in several views, with what is behind the chosen one beside
+    /// them.
+    Browser {
+        browser: Browser,
+        /// What is behind the rows.
+        sheets: BrowserSheets,
+    },
 }
 
-/// One part of a page of [`PageContent::Parts`].
+/// One part of a page of [`PageContent::Parts`], or of what is behind a row of a
+/// [`PageContent::Browser`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -821,6 +842,123 @@ pub enum PagePart {
     Note { text: String },
     /// A line across the page.
     Rule,
+    /// What the parts after it are about.
+    Heading {
+        text: String,
+        /// What is said beside it, dimmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// One thing and what it is, its name in a column of its own.
+    Field {
+        name: String,
+        value: String,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// A command line, drawn as one the agent runs.
+    Command { text: String },
+    /// What a command printed, dimmed so that it stands apart from what is said of it.
+    Output { text: String },
+    /// How much of a whole something is, or when it was.
+    Bar {
+        name: String,
+        /// The filled stretches, each where it begins and how long it is, in thousandths
+        /// of the width.
+        fill: Vec<(u16, u16)>,
+        value: String,
+        tone: Role,
+    },
+    /// Words that lead to another row of the browser, to another sheet of this one, or to
+    /// a sheet of another row.
+    Link {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sheet: Option<Sheet>,
+    },
+    /// One record of the log, for a surface to lay out or to show as it is stored.
+    Record {
+        seq: u64,
+        /// Its type, such as `tool.finished`.
+        kind: String,
+        /// When it was written, as a clock shows it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        clock: String,
+        /// The line the log holds for it, or nothing when it holds none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        json: Option<String>,
+    },
+    /// Parts under a line of their own, which the person opens and closes.
+    Fold {
+        name: String,
+        /// The start of what is inside, for while it is closed.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preview: String,
+        /// What is said at the right of the line, such as a size.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        size: String,
+        /// Whether it is new, which is said beside its size.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new: bool,
+        /// Whether it starts open.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        parts: Vec<PagePart>,
+    },
+}
+
+fn prose() -> Role {
+    Role::Prose
+}
+
+impl PagePart {
+    /// Text with no marker.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            marker: None,
+        }
+    }
+
+    #[must_use]
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note { text: text.into() }
+    }
+
+    /// A heading that says nothing by its tone. A surface draws it apart from the text under
+    /// it.
+    #[must_use]
+    pub fn heading(text: impl Into<String>) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: None,
+            tone: Role::Prose,
+        }
+    }
+
+    /// A heading that says `note` beside it, in `tone`.
+    #[must_use]
+    pub fn heading_with(text: impl Into<String>, note: impl Into<String>, tone: Role) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: Some(note.into()),
+            tone,
+        }
+    }
+
+    #[must_use]
+    pub fn field(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Field {
+            name: name.into(),
+            value: value.into(),
+            tone: Role::Prose,
+        }
+    }
 }
 
 /// What opening a [`PageRow`] shows, as text drawn exactly as given.

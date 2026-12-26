@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
-    Completion, FrontendServices, Page, PageRow, Result, SessionHandle, SlashCommand,
-    SlashCommandEntry, SlashCommandOptions,
+    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Completion, FrontendServices,
+    Page, PagePart, PageRow, Result, SessionHandle, Sheet, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions,
 };
 
 use super::desk::TYPED;
@@ -30,6 +32,7 @@ pub(super) fn commands(gates: &Arc<Gates>) -> Vec<Arc<SlashCommandEntry>> {
         ("grind", Manner::Grinding),
         ("okf", Manner::Skill),
         ("rows", Manner::Page),
+        ("look", Manner::Browser),
     ]
     .map(|(name, manner)| {
         let options = match manner {
@@ -60,6 +63,8 @@ enum Manner {
     Skill,
     /// It shows a page of one row, whose text is a [`Call::Detail`].
     Page,
+    /// It shows a page to look through, whose one row is read by a [`Call::Detail`].
+    Browser,
 }
 
 /// A command whose work is a [`Call::Command`].
@@ -110,6 +115,16 @@ impl SlashCommand for Works {
                 });
                 return services.page(Page::table("Rows", ["Row"], vec![row])).await;
             }
+            Manner::Browser => {
+                let mark = BrowserCell::new("·", Role::Dim);
+                let page = Browser::new(
+                    vec![BrowserView::new("Everything", Vec::new())],
+                    Vec::new(),
+                    vec![BrowserRow::new(ROW, mark, vec![0])],
+                );
+                let sheets = Reads(Arc::clone(&self.gates));
+                return services.page(Page::browser("Look", page, sheets)).await;
+            }
             Manner::Blocking | Manner::Grinding => {
                 // What it says wakes the loop, which must not then wait for this thread.
                 services.print("one moment");
@@ -124,6 +139,21 @@ impl SlashCommand for Works {
                 Ok(())
             }
         }
+    }
+}
+
+/// What answers for the row of [`Manner::Browser`].
+struct Reads(Arc<Gates>);
+
+impl BrowserSource for Reads {
+    fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+        self.0.block(Call::Detail);
+        vec![PagePart::text(DETAIL)]
+    }
+
+    fn find(&self, _text: &str) -> Vec<usize> {
+        self.0.block(Call::Detail);
+        Vec::new()
     }
 }
 

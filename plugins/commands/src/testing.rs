@@ -8,7 +8,7 @@ use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
     FrontendServices, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind, Page,
-    PickItem, PluginAdmin, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp,
+    PickItem, PluginAdmin, PriceTable, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp,
     ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle,
     SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
     SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
@@ -33,7 +33,7 @@ pub(crate) async fn does_its_work(
     surface: &Said,
     session: Arc<dyn SessionHandle>,
 ) -> bool {
-    let commands = crate::builtins();
+    let commands = crate::builtins(PriceTable::default());
     let command = named(&commands, name).expect("a command");
     command
         .run(args, surface, session)

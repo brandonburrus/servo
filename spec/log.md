@@ -2,6 +2,18 @@
 
 ## 2026-12-26
 
+- `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
+  model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
+  now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
+  `tool.started` records as `allowed`.
+- The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
+  and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
+  ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
 - The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
   surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
   The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).

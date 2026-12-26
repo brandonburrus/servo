@@ -3924,11 +3924,11 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     assert_eq!(mock.received(), 0, "completing asks the model nothing");
 }
 
-/// `/inspect` lists every message the session committed, opens the records behind one
-/// exactly as the log stores them, and backs out a step at a time. Like any page it
+/// `/inspect` lists every step of the session, opens what became of one, its records and
+/// the request it came from, and backs out a step at a time. Like any page it
 /// spends no turn, and it answers a session that has not said anything yet.
 #[test]
-fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
+fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![running("echo from-the-tool"), saying("all done")]);
     let mut surface = Surface::start(scratch.path(), &mock);
@@ -3943,33 +3943,48 @@ fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
     let spent = mock.received();
     assert_eq!(spent, 2, "the command's turn took two requests");
 
-    // The person's line, and the model's two replies: the one that ran the command
-    // and the one that answered.
+    // One message, with the command it ran and the reply under it. The page opens on the
+    // last step.
     surface.type_at("/inspect\r");
-    surface.wait_for("Session · 3 messages");
-    surface.wait_for("Commands");
-    surface.wait_for("user.message");
-    surface.wait_for("model.response");
-    surface.wait_for("echo from-the-tool");
+    surface.wait_for("Inspect · 1 message · ");
+    surface.wait_for("System prompt");
+    surface.wait_for("run it");
+    surface.wait_for("all done");
     surface.wait_for("Esc Close");
 
-    // The model's first reply made the call: opening it shows the records of the call
-    // as the log stores them.
-    surface.type_at("j");
+    // The next view has only the command.
+    surface.type_at("\t");
     surface.type_at("\r");
-    surface.wait_for("Session · 3 messages · msg_");
-    surface.wait_for("tool.started");
-    surface.wait_for("tool.finished");
-    surface.wait_for(r#""type":"tool.started""#);
+    surface.wait_for("$ echo from-the-tool");
+    surface.wait_for("Worked");
     surface.wait_for("Esc Back");
 
-    // Esc goes back to the table, and the next one closes the page.
+    // Its records are laid out, and then are the lines of the log.
+    surface.type_at("r");
+    surface.wait_for("› Records");
+    surface.wait_for("model.request");
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("tool.finished");
+    surface.type_at("r");
+    surface.wait_for("› Exact lines");
+    surface.wait_for(r#""type":"model.request""#);
+    surface.type_at("r");
+
+    // What the model was sent for it can be shown to be what was sent.
+    surface.type_at("m");
+    surface.wait_for("› Sent to the model");
+    surface.wait_for("matches the hash");
+    surface.type_at("r");
+    surface.wait_for("› Exact body");
+    surface.type_at("m");
+
+    // Esc goes back to the list, and the next one closes the page.
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Esc Back");
     surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
-    surface.wait_until_gone("Session · 3 messages");
+    surface.wait_until_gone("Inspect · 1 message");
     assert_eq!(mock.received(), spent, "a page spends no turn");
 
     surface.type_at("\u{3}");
@@ -4012,12 +4027,17 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
 
     // The records of the turn that ran behind the page are all there.
     surface.type_at("/inspect\r");
-    surface.wait_for("Session · 3 messages");
-    surface.wait_for("sleep 2");
+    surface.wait_for("Inspect · 1 message");
+    surface.wait_for("finished behind the page");
+    surface.type_at("\t");
+    surface.type_at("\r");
+    surface.wait_for("$ sleep 2");
+    surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     // The status row stays visible under a page, so `SETTLED` alone would let
     // the interrupt below reach the page and close it instead of quitting.
-    surface.wait_until_gone("Session · 3 messages");
+    surface.wait_until_gone("Inspect · 1 message");
     surface.wait_for(SETTLED);
     surface.wait_until_idle();
 
@@ -5538,12 +5558,59 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
         !surface.screen.text().contains("Compaction is running"),
         "the warning took the running line's place"
     );
+    surface.type_at("/inspect\r");
+    surface.wait_for("▲ Compaction");
+    surface.type_at("\r");
+    surface.wait_for("Nothing changed. The model still gets every message.");
+    let shown = surface.screen.text();
+    assert!(shown.contains("the summarizer failed"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Nothing changed. The model");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("▲ Compaction");
 
     turn(&mut surface, "third question", "third answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
-    assert!(!session_log(scratch.path()).contains("context.edit"));
+    let log = session_log(scratch.path());
+    assert!(!log.contains("context.edit"));
+    assert_eq!(log.matches("compaction failed").count(), 1, "{log}");
+}
+
+/// A turn that a refused request ended is one step of `/inspect` that says so, with what the
+/// provider said and what to do, and the warning of it is not a second one.
+#[test]
+fn inspect_says_why_a_turn_ended_early() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let refused = Reply {
+        status: Some(400),
+        text: None,
+        ..says("")
+    };
+    let mock = Mock::start(vec![refused]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("first question\r");
+    surface.wait_for("the model failed");
+    surface.type_at("/inspect\r");
+    surface.wait_for("✗ A failed request ended it here");
+    surface.type_at("\r");
+    surface.wait_for("How to go on");
+    let shown = surface.screen.text();
+    assert!(
+        shown.contains("Try 1") && shown.contains("gave up"),
+        "{shown}"
+    );
+    assert!(shown.contains("1 ended early"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_for("✗ A failed request ended it here");
+    assert!(!surface.screen.text().contains("▲"), "one row says it");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("ended it here");
+    surface.type_at("\u{3}");
+    // The last turn failed, and so does the program.
+    assert_eq!(surface.wait_for_exit(), 1);
 }
 
 /// A scripted reply that runs a command whose output is long enough to be worth

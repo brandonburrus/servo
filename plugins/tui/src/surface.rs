@@ -34,7 +34,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
+use futures::StreamExt as _;
 use futures::future::{BoxFuture, OptionFuture};
+use futures::stream::FuturesUnordered;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
@@ -50,6 +52,8 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::app::modal::{Reading, Row, Shown};
 use crate::app::{App, Block, Compactor};
+use crate::browser::{Ask, Browser, Got};
+use crate::clipboard;
 use crate::editor::{self, Edited};
 use crate::frontend::here;
 use crate::history;
@@ -1227,10 +1231,16 @@ impl FrontendServices for Shared {
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
         let (heard, mut keys) = mpsc::unbounded_channel();
-        let pager = Pager::new(page, self.height());
+        let mut pager = Pager::new(page, self.height());
+        let sheets = pager.browser().map(Browser::sheets);
+        if let Some(browser) = pager.browser_mut() {
+            let _ = heard.send(Reading::Asked(browser.wants()));
+        }
         let closed = async move {
             // The detail of the row opened last. One that was left is nothing to wait for.
             let mut reading = OptionFuture::default();
+            let mut asked = FuturesUnordered::new();
+            let mut copying = OptionFuture::default();
             loop {
                 tokio::select! {
                     key = keys.recv() => match key {
@@ -1238,9 +1248,46 @@ impl FrontendServices for Shared {
                             let read = move || (row, detail.text().into_owned());
                             reading = Some(tokio::task::spawn_blocking(read)).into();
                         }
+                        Some(Reading::Asked(asks)) => {
+                            for ask in asks {
+                                let Some(sheets) = sheets.clone() else {
+                                    continue;
+                                };
+                                asked.push(tokio::task::spawn_blocking(move || match ask {
+                                    Ask::Sheet(row, sheet) => {
+                                        Got::Sheet(row, sheet, sheets.read(row, sheet))
+                                    }
+                                    Ask::Find(text) => {
+                                        let rows = sheets.find(&text);
+                                        Got::Found(text, rows)
+                                    }
+                                }));
+                            }
+                        }
+                        Some(Reading::Copied(text)) => {
+                            let copy = async move { (text.lines().count(), clipboard::copy(&text).await) };
+                            copying = Some(Box::pin(copy)).into();
+                        }
                         Some(Reading::Closed) => return true,
                         None => return false,
                     },
+                    Some(got) = asked.next() => {
+                        match got.map_err(tokio::task::JoinError::try_into_panic) {
+                            Ok(got) => self.app().page_got(got),
+                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
+                            Err(Err(_)) => return false,
+                        }
+                        self.ask_for_frame();
+                    }
+                    Some((lines, copied)) = &mut copying => {
+                        copying = OptionFuture::default();
+                        self.app().page_told(match copied {
+                            Ok(_) if lines == 1 => "Copied 1 line".to_owned(),
+                            Ok(_) => format!("Copied {lines} lines"),
+                            Err(why) => format!("Could not copy: {why}"),
+                        });
+                        self.ask_for_frame();
+                    }
                     Some(read) = &mut reading => {
                         reading = OptionFuture::default();
                         // What fails in the command's own code fails the command.

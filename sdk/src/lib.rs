@@ -46,6 +46,8 @@ mod attention;
 #[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
+mod browser;
+#[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
@@ -65,6 +67,8 @@ mod frontend;
 mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "plugin")]
+mod inspection;
 #[cfg(feature = "plugin")]
 mod library;
 #[cfg(feature = "plugin")]
@@ -161,6 +165,11 @@ pub use background::{
     BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
+pub use browser::{
+    Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSheets, BrowserSource,
+    BrowserView, Sheet,
+};
+#[cfg(feature = "plugin")]
 pub use command::{
     CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
     TimeoutPaused,
@@ -203,6 +212,10 @@ pub use hooks::{
     ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
+};
+#[cfg(feature = "plugin")]
+pub use inspection::{
+    InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
 #[cfg(feature = "plugin")]
 pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
@@ -294,10 +307,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, ChildSpec, Delivery, EventStream, HistoryPage, InspectedMessage,
-    Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize, ReasoningInfo,
-    ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, Spawned,
-    StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom, Watched,
+    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, Delivery, EventStream, HistoryPage,
+    InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize,
+    ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef,
+    Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom,
+    Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

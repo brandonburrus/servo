@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
+use crate::browser::{Browser, Sheet};
 use crate::frontend::{
     CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
     SwitchTo, Switched,
@@ -157,6 +158,7 @@ methods! {
         CancelSlash => "slash.cancel" -> EmptyResult,
         Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
+        FindInPage => "page.find" -> FoundRows,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
         ReadModels => "session.models" -> ModelOffers,
@@ -951,12 +953,55 @@ pub struct ReadDetail {
     pub page_id: u64,
     /// The row, counted from zero.
     pub row: usize,
+    /// Which of the things behind a row of a browser. A table has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<Sheet>,
 }
 
 impl ReadDetail {
     #[must_use]
     pub fn new(page_id: u64, row: usize) -> Self {
-        Self { page_id, row }
+        Self {
+            page_id,
+            row,
+            sheet: None,
+        }
+    }
+
+    with_fields!(with_sheet => sheet: Option<Sheet>);
+}
+
+/// Look for text in everything behind the rows of a browser.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FindInPage {
+    pub page_id: u64,
+    pub text: String,
+}
+
+impl FindInPage {
+    #[must_use]
+    pub fn new(page_id: u64, text: impl Into<String>) -> Self {
+        Self {
+            page_id,
+            text: text.into(),
+        }
+    }
+}
+
+/// The rows that say it, in ascending order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FoundRows {
+    pub rows: Vec<usize>,
+}
+
+impl FoundRows {
+    #[must_use]
+    pub fn new(rows: Vec<usize>) -> Self {
+        Self { rows }
     }
 }
 
@@ -965,13 +1010,29 @@ impl ReadDetail {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct DetailText {
+    /// What is behind a row of a table.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// What is behind a row of a browser.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PagePart>,
 }
 
 impl DetailText {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            parts: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn parts(parts: Vec<PagePart>) -> Self {
+        Self {
+            text: String::new(),
+            parts,
+        }
     }
 }
 
@@ -1529,6 +1590,9 @@ impl ShowPage {
                     })
                     .collect(),
             },
+            PageContent::Browser { browser, .. } => ShownContent::Browser {
+                browser: browser.clone(),
+            },
         };
         Self {
             page_id,
@@ -1553,6 +1617,9 @@ pub enum ShownContent {
     Table {
         columns: Vec<String>,
         rows: Vec<ShownRow>,
+    },
+    Browser {
+        browser: Browser,
     },
 }
 
