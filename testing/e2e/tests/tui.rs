@@ -3050,7 +3050,7 @@ fn a_warning_from_a_command_is_drawn_as_a_warning() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
-    surface.type_at("/resume\r");
+    surface.type_at("/resume anything\r");
     surface.wait_for("skipped 20260101-120000-dead");
     let screen = surface.screen.text();
     let row = screen
@@ -3863,16 +3863,16 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
-    // `resu` begins `resume`. A line no row begins with would only complete if Tab
+    // `renam` begins `rename`. A line no row begins with would only complete if Tab
     // landed before its own, empty answer replaced the rows for a shorter one.
-    surface.type_at("/help resu");
-    surface.wait_for("/help resu");
+    surface.type_at("/help renam");
+    surface.wait_for("/help renam");
     surface.wait_for("Arguments");
     surface.type_at("\t");
-    surface.wait_for("/help resume");
+    surface.wait_for("/help rename");
     surface.wait_until_gone("Arguments");
     surface.type_at("\r");
-    surface.wait_for("Opens an earlier session of this repository");
+    surface.wait_for("Names this session for");
     surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");

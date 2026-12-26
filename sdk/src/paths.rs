@@ -80,6 +80,9 @@ pub const ENDED_FILE: &str = "ended.json";
 /// When the owner last saw a session.
 pub const SEEN_FILE: &str = "seen";
 
+/// What was trimmed from a session, and whether the person keeps it.
+pub const STORAGE_FILE: &str = "storage.json";
+
 /// Host-owned entries under the servo home that are protected from sandboxed
 /// reads and writes. The whole servo home is write-denied; this list is the
 /// never-grant and read-protection set shared by core and plugins.
@@ -124,6 +127,7 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     UNSAVED_FILE,
     ENDED_FILE,
     SEEN_FILE,
+    STORAGE_FILE,
 ];
 
 /// Relative paths under the user's home that hold credentials or shell history

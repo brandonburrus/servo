@@ -531,6 +531,12 @@ impl App {
         }
         self.approval.is_some() || self.question.is_some() || !self.permissions.is_empty()
     }
+
+    /// Whether what a command has up takes the next key, which a frame that shows it is not
+    /// enough for.
+    pub(crate) fn modal_takes_keys(&self) -> bool {
+        self.modal_seen() == Some(true)
+    }
 }
 
 /// What the startup question makes of a key with nothing held.

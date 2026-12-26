@@ -18,6 +18,8 @@ fn the_manifest_names_the_plugin_and_asks_for_a_longer_hook_timeout() {
     assert_eq!(manifest.id, "checkpoints");
     assert!(Manifest::is_valid_id(&manifest.id));
     assert_eq!(manifest.hook_timeout_s, Some(30));
+    assert_eq!(manifest.extras.len(), 1);
+    assert_eq!(manifest.extras[0].name, "checkpoints");
 }
 
 #[test]

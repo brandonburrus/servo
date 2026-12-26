@@ -92,6 +92,7 @@ impl Provider for Scripted {
 struct Host(
     Option<std::sync::Arc<dyn Provider>>,
     servo_agent_sdk::Dialect,
+    Option<u64>,
 );
 
 impl std::fmt::Debug for Host {
@@ -122,6 +123,7 @@ impl Providers for Host {
                 },
                 ReasoningProfile {
                     dialect: self.1,
+                    max_output_tokens: self.2,
                     ..ReasoningProfile::default()
                 },
             )),
@@ -134,6 +136,7 @@ fn host(provider: &std::sync::Arc<Scripted>) -> Host {
     Host(
         Some(std::sync::Arc::clone(provider) as std::sync::Arc<dyn Provider>),
         servo_agent_sdk::Dialect::default(),
+        None,
     )
 }
 
@@ -182,6 +185,7 @@ async fn the_title_request_uses_the_summarizers_system_role_and_nothing_else_of_
             .with_system_role(SystemRole::Developer)
             .with_reasoning_echo(ReasoningEcho::ReasoningDetails)
             .with_strict_tools(true),
+        None,
     );
 
     generate(&host, "hello").await.expect("a title");
@@ -191,6 +195,16 @@ async fn the_title_request_uses_the_summarizers_system_role_and_nothing_else_of_
         asked[0].dialect,
         Dialect::default().with_system_role(SystemRole::Developer)
     );
+}
+
+/// An API that requires an output limit refuses one above the model's own.
+#[tokio::test]
+async fn the_title_request_carries_the_summarizers_output_limit() {
+    let provider = Scripted::saying("A title");
+    let mut host = host(&provider);
+    host.2 = Some(4_096);
+    generate(&host, "hello").await.expect("a title");
+    assert_eq!(provider.asked()[0].max_output_tokens, Some(4_096));
 }
 
 #[tokio::test]
@@ -260,9 +274,12 @@ async fn a_stream_that_breaks_is_an_error() {
 
 #[tokio::test]
 async fn a_host_with_no_summarizer_gives_no_title() {
-    let error = generate(&Host(None, servo_agent_sdk::Dialect::default()), "hello")
-        .await
-        .unwrap_err();
+    let error = generate(
+        &Host(None, servo_agent_sdk::Dialect::default(), None),
+        "hello",
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("no summarizer"), "{error}");
 }
 

@@ -1392,7 +1392,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":8,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":9,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1400,7 +1400,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 8,
+                    schema_version: 9,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1409,7 +1409,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 7"), "{text}");
+        assert!(text.contains("version 8"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -1429,7 +1429,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":8,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":9,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -1455,7 +1455,7 @@ fn a_torn_newer_header_is_not_a_schema_error() {
     let (id, dir) = leftover(&store);
     append(
         &dir,
-        b"{\"type\":\"session.created\",\"schema_version\":8,\"servo_version\":\"9.9.9\"",
+        b"{\"type\":\"session.created\",\"schema_version\":9,\"servo_version\":\"9.9.9\"",
     );
     assert!(store.committed(&id).expect("torn tail ignored").is_empty());
 }

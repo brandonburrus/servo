@@ -160,6 +160,10 @@ impl Log {
             body_sha256: hash(),
             body_len: 0,
             cache_markers: false,
+            cache_ttl: None,
+            cache_key: None,
+            max_output_tokens: None,
+            thinking_digest: None,
             dialect: servo_agent_sdk::Dialect::default(),
         })
     }

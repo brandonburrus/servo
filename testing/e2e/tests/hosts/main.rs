@@ -4,6 +4,7 @@
 
 mod asking;
 mod broken;
+mod choosing;
 mod commands;
 mod detaching;
 mod ending;

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Sessions screen
-description: "The planned /sessions screen: every running session and this project's saved ones in one place, with previews, answers, approvals, new sessions, and switching without stopping anything."
+description: "The /sessions screen: every running session and this project's saved ones in one place, and switching without stopping anything. Previews, answers, and new sessions are planned."
 tags: [spec, tech, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,19 +9,19 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Sessions screen
 
-**Status**: Approved by the owner on 2026-12-22, with a lighter layout on 2026-12-26. Being built · **Owner**: @brandonburrus
+**Status**: The list, opening, and switching are built (`S581`, `S582`). [The preview](#preview) (`S583`) and
+[starting a session](#starting-a-session) with `tui.start` (`S584`) are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F139`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 Sessions run without a terminal, so the owner needs one place that says what is running, what needs
-them, and what is done. `/sessions` is that place. It replaces `/resume`, and it is where
+them, and what is done. `/sessions` is that place, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
 **Typing filters by title and folder at first**, over the sessions of the list that `Tab` chose. The
 session library (`F23`) comes after this screen and widens the same field to everything said in a
 session, archived ones included.
 
-The owner approved the commands, flags, keys, and config keys below. A change to one goes back to the
-owner before it is built.
+The owner approved the commands, flags, keys, and config keys below, those of the planned parts included.
 
 ## The screen
 
@@ -49,6 +49,8 @@ owner before it is built.
 ╰──────────────────────────────────────────────────────────────────────────╯
  ~/billing                    Enter Open  → Preview  Ctrl+N New  Ctrl+K More
 ```
+
+The bottom row names `→` and `Ctrl+N` once those parts are built.
 
 - **It shows no more than it takes to pick a session**: a title, one line, and a time. A blank row
   separates the groups. The folder of the selected session is at the bottom left, and its model, cost,
@@ -80,20 +82,22 @@ owner before it is built.
 | From | How |
 |---|---|
 | A session | `/sessions`, or `Ctrl+G` |
-| The shell | `servo -s`, or `servo --sessions`. It always opens this screen, whatever `tui.start` says and whether anything is running |
+| The shell | `servo -s`, or `servo --sessions`. It always opens this screen, whether anything is running or not |
 | The shell | `servo session` on a terminal. In a pipe, and from a `bash` call, it lists sessions as today |
 | Plain `servo` | A new session. The line that says what else runs names this screen: `4 other sessions are running, 1 needs you: /sessions` |
 
 `Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
 first, and then does the same.
 
-`servo -s` takes only [`--cwd`](starting-sessions.md#--cwd), which says whose project comes first. Without a terminal it exits `2` and names `servo session ls`, and from a
-`bash` call it is refused.
+`servo -s` takes only [`--cwd`](starting-sessions.md#--cwd), which says whose project comes first, and
+`-c`. Without a terminal it exits `2` and names `servo session ls`, and from a `bash` call it is refused.
 
 `"tui": { "start": "new" }` can be `"sessions"`, and plain `servo` then opens this screen. It is
-user-only. `/resume` stays as a second name for `/sessions`. Words after either one open the session with that
-ID or title at once. After `/sessions`, an action such as `keep` is taken first, so a session with
-that title is reached with `/resume keep`.
+user-only, and planned with [`Ctrl+N`](#starting-a-session): without that key, a person who set it could not
+start a session. `/resume` stays as a second name for `/sessions`. Words after either one open the session with that
+ID or title at once. An action such as
+[`keep`](storage.md#everything-else) is taken first, so a session with that title is opened from
+the screen.
 
 ## Opening and switching
 
@@ -106,12 +110,16 @@ there. `SessionControl::startup_in` asks it for any folder.
 ends by itself after 10 minutes, and one that was never used ends at once and leaves nothing.
 
 - **The line that says what was left running** names this screen, such as
-  `Rate limiter goes on: 1 turn, 1 job. /sessions`.
+  `Rate limiter goes on: 1 turn, 1 job. /sessions shows it.`
 - **Unsent text and attachments stay with their session** for as long as the terminal is open, and are
   there again when it comes back. This comes with the screen and holds for every switch. Without it, what
   was not sent goes along to the session that is opened.
+- **What is sent behind plain `/sessions`** comes back to the prompt, because it was not written for the
+  session under the list. Behind `/sessions` with words, it goes to the session that they open.
 
 ## Preview
+
+**Planned** (`S583`).
 
 `→` at the end of the search text shows the selected session in place of the list.
 
@@ -138,15 +146,15 @@ ends by itself after 10 minutes, and one that was never used ends at once and le
   below them either a message field or the question that waits.
 - **The message field** sends to that session. `Enter` queues the message for after the turn or steers
   the turn, by the same setting as in the session. `@` files work. A slash command or `!` needs the
-  session open, and the panel says so. A half-written message stays with its session.
+  session open, and the preview says so. A half-written message stays with its session.
 - **A question takes the place of the message field**, the oldest first, with a count when there are
   more. It is the same box as in the session, with the same choices, glob editing included, and the
   agent that asked. `No` is selected first.
-- **Nothing is approved with a part out of view.** When the box does not fit, the panel says so, and
+- **Nothing is approved with a part out of view.** When the box does not fit, the preview says so, and
   `Enter` opens the session instead.
 - **A saved session** shows its last messages. Sending one a message starts it again.
 
-**Keys in the panel belong to what is in it.** The arrows move within the question or the text, `Esc`
+**Keys in the preview belong to what is in it.** The arrows move within the question or the text, `Esc`
 goes back to the list, and only there do they move between sessions.
 
 - **A question never takes over a key press.** One that arrives while the owner is writing waits, with a
@@ -161,6 +169,8 @@ closes. Two things take it into account: this terminal does not notify about the
 and a time limit does not run out on a question that is on the screen.
 
 ## Starting a session
+
+**Planned** (`S584`).
 
 `Ctrl+N` opens a field for a task in place of the list, with the folder at the bottom left:
 
@@ -184,7 +194,7 @@ and a time limit does not run out on a question that is on the screen.
 
 ## Other actions
 
-- **`Ctrl+X`** stops a running session. It asks when the session is not empty. The one that is open in
+- **`Ctrl+X`** stops a running session. It asks first. The one that is open in
   this terminal ends with `/quit`, and the screen says so.
 - **`Ctrl+K`** opens a list with the rest: stop, all projects, rename, and mark as seen. The features that archive, export,
   keep, and [delete](session-library.md#deleting) sessions add their own entries. What does not fit the
@@ -210,9 +220,9 @@ file.
 - **A surface asks a `SessionLibrary` for all of this**, which `FrontendHost` offers. It lists what runs
   and what is stored, marks as seen, renames, and stops. `sessions.seen` of [`servo rpc`](rpc.md) uses
   it too.
-- **Only the preview connects to a host**, one at a time, after the selection has rested for 150
+- **Only the preview will connect to a host**, one at a time, after the selection has rested for 150
   ms. So a list of fifty sessions opens no connections. Only then can it be known that a host does
-  not answer, and the panel says so.
+  not answer, and the preview says so.
 - The screen runs in the client. It needs no session of its own, so `servo session` starts no host.
 
 ## Failure modes
@@ -233,17 +243,19 @@ file.
 | Opening a preview | p95 at most 200 ms after the selection rests | End-to-end test |
 | Processor use while open with 50 sessions | At most 1% of one core | `scripts/tui-bench.py` |
 
-These are goals until it is built.
+These are goals. No benchmark measures them yet.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F139`.
+End-to-end tests cover each way in, the trust question, and switching with unsent text
+(`testing/e2e/tests/hosts/choosing.rs`). The rest of the built parts has tests in the crates
+(`plugins/tui/src/sessions/`, `cli/src/sessions/`). The rows of the planned parts are their acceptance test.
 
 | Area | Cases |
 |---|---|
 | The list | Each group and its order; other projects; a worktree of this project; `Tab`, with and without a search; one that finished and one that failed while nobody was there, after its host has ended; seen, and after 7 days; one held by `servo run`; a small terminal |
 | Its line | A question, a command, a reply, a failure; a secret in each |
-| Getting there | Each way; `-s` with nothing running, with `tui.start` set to `new`, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start`; `/resume` with and without an ID |
+| Getting there | Each way; `-s` with nothing running, with `--cwd` and with another flag, without a terminal, and from a `bash` call; `servo session` in a pipe; `Esc` and `Ctrl+C`; both values of `tui.start` (planned); `/resume` with and without an ID |
 | Switching | From a working, waiting, empty, and never used session; unsent text comes back; `/new` and `/fork` during a turn; a project whose config changed |
 | Preview | A message to a working, idle, and saved session; a question; each answer to a permission, also from an agent; two questions; one that arrives while writing, and one that replaces another; answered elsewhere first; a box that does not fit; a host that does not answer |
 | Looking changes nothing | Each value of `on_ask_detached` and `on_disconnect` with a preview open and closed; the 10 minutes; `/quit` in another terminal |

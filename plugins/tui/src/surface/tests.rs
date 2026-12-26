@@ -230,6 +230,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "sandbox",
             "system-prompt",
             "inspect",
+            "storage",
             "theme",
             "keybinds",
             "config",

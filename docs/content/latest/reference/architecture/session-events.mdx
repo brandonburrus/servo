@@ -64,10 +64,11 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `7` and carry the fields listed in the reference.
-Servo reads versions 1 through 7, upgrading older records on read. Version 7 adds
+Records name schema version `8` and carry the fields listed in the reference.
+Servo reads versions 1 through 8, upgrading older records on read. Version 7 adds
 `message.queued`, `message.withdrawn`, `outside.message`, `run.started`, and `run.ended`, and
-changes nothing about how a version 6 log reads.
+changes nothing about how a version 6 log reads. Version 8 adds `thinking.dropped` and the
+`native` value of `reasoning_field`, and changes nothing about how a version 7 log reads.
 
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is
@@ -95,7 +96,7 @@ The default view maps each event to at most one message:
 | `outside.message` | Text that somebody else wrote, sent with `--from`. It stands where a `user.message` would, between two lines that name where it came from and carry a token its author could not know. The transcript keeps it as a role of its own, `outside`, and it is sent to the model in the `user` role. |
 | `message.queued`, `message.withdrawn` | No message. These record that a message waits for the model and that it will not be read after all. The `user.message` or `outside.message` of the turn that reads it is the message. |
 | `run.started`, `run.ended` | No message. These record what a detached run was started with, and what it came to. |
-| `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. When agents end, the same kind of message names them (`agents` with the count); it can also reach a turn that is already running. |
+| `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn without user hooks, attachments, mentions, skills, steering markers, or title derivation. It encodes in the developer role on `chat_completions` and `responses`, and as user text marked as the harness's on the other built-in APIs. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. When agents end, the same kind of message names them (`agents` with the count); it can also reach a turn that is already running. |
 | `agent.report` | What the agents named by the message before it answered, between markers none of them saw. The transcript keeps it as a role of its own, and it is sent to the model in the `user` role: an agent's words carry neither the harness's authority nor the owner's. |
 | `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed, a hook vetoed it, or it had no permission to run. A vetoed call reads `denied by <plugin>: <reason>`, where the plugin is `permissions` for a refused permission. |
@@ -105,7 +106,7 @@ The default view maps each event to at most one message:
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | No message. Hook outcomes, refused steers, and MCP elicitation records are bookkeeping. |
 | `question.requested`, `question.resolved` | No message. These record a model-authored question to the owner and its outcome on a plane separate from approvals; the answer and context reach the model only as the hosting command's output. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
-| `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
+| `turn.started`, `model.request`, `model.retry`, `model.error`, `thinking.dropped`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
 | `session.read_only` | No message. It records that no command of the session may write to its project. The prompt says so. |
 | `session.renamed` | No message. It records a session name: one a person gave, or with `generated: true` one the summarizer wrote. The title is the latest name a person gave, else the latest generated one. |
@@ -223,8 +224,8 @@ in the record.
 `servo session inspect request <session> <seq>` rebuilds the body from the
 recipe, re-encodes it with the named encoder version, and compares both
 `body_sha256` and `body_len`. It prints the body only when both match. An
-unverified body is never printed. Replay covers only the built-in
-`chat_completions` encoder: a request a plugin's provider encoded is refused.
+unverified body is never printed. Replay covers the built-in
+`chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` encoders: a request a plugin's provider encoded is refused.
 
 For a reply, `model.response` records the ordered assistant blocks (text,
 reasoning with any provider `opaque` metadata, and tool calls), the effective
@@ -257,14 +258,15 @@ stripped when no canonical effort is set and replaced by the canonical effort
 when one is, so replay reproduces the body exactly.
 
 For the same key, request params override `extra_body`, so a request that set
-that key in params replays exactly. Encoder version 4 added the canonical
+that key in params replays exactly. In `chat_completions`, encoder version 4 added the canonical
 `reasoning_effort` behavior, version 5 refuses a request that asks for more than
 one choice (`n` above 1), version 6 flattens a tool result's text parts into
 one string while ignoring its error flag, and version 7 sends what agents
 answered in the `user` role. Replay keeps frozen encoders for
-versions 1 through 7, so logs written by older versions of the same API still
-verify; an unsupported version is refused. A request `n` above 1 is refused from
-version 5; earlier versions encoded it while decoding only the first choice.
+`chat_completions` versions 1 through 7 and version 1 of the other built-in
+APIs, so logs written by older versions of the same API still
+verify; an unsupported version is refused. A `chat_completions` request with `n` above 1 is
+refused from version 5; earlier versions encoded it while decoding only the first choice.
 
 ## Recovery closes an open turn
 

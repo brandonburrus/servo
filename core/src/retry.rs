@@ -109,6 +109,9 @@ pub struct RetryNotice {
 /// describe the same failure differently.
 #[must_use]
 pub fn error_kind(error: &Error) -> ErrorKind {
+    if let Some(stated) = error.error_kind() {
+        return stated.clone();
+    }
     ErrorKind::new(match error {
         Error::Connect(_) => ErrorKind::CONNECT,
         Error::Timeout(_) => ErrorKind::TIMEOUT,

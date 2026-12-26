@@ -234,6 +234,7 @@ async fn it_keeps_the_models_knobs_and_leaves_out_what_a_tool_or_a_format_needs(
     let profile = ReasoningProfile {
         default: Some(effort.clone()),
         request: request.as_object().unwrap().clone(),
+        max_output_tokens: Some(4_096),
         ..ReasoningProfile::default()
     };
 
@@ -250,6 +251,7 @@ async fn it_keeps_the_models_knobs_and_leaves_out_what_a_tool_or_a_format_needs(
     let asked = &provider.asked()[0];
     assert!(asked.tools.is_empty());
     assert_eq!(asked.system_prompt, "shorten this");
+    assert_eq!(asked.max_output_tokens, Some(4_096));
     assert_eq!(asked.reasoning_effort, Some(effort));
     assert_eq!(
         serde_json::Value::Object(asked.params.clone()),

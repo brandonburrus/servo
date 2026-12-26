@@ -9,10 +9,11 @@
 use servo_agent_sdk::TextBlock;
 use std::collections::BTreeMap;
 
+use crate::provider::thinking_rule;
 use servo_agent_sdk::{
     ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
     EventPayload, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord, ReasoningEcho,
-    SessionSnapshot, TurnRecord, display_safe,
+    ReasoningField, SessionSnapshot, TurnRecord, display_safe,
 };
 
 pub use servo_agent_sdk::tool_result_text;
@@ -57,9 +58,13 @@ fn text_len(message: &Message) -> usize {
 }
 
 /// How much of what `message` thought goes back to the model with it, in bytes, on an
-/// endpoint that takes it as `echo`. The encoder decides what goes back, and this
-/// says how long that is, so the two change together.
-pub(crate) fn echoed_len(message: &Message, echo: ReasoningEcho) -> usize {
+/// endpoint of `api` that takes it as `echo`. The encoder decides what goes back, and
+/// this says how long that is, so the two change together.
+///
+/// An API with a thinking rule of its own takes no echo. Its thoughts count as going
+/// back even when the rule leaves one out: which ones go is known only once a request
+/// is built, and sizing runs at every tool call.
+pub(crate) fn echoed_len(message: &Message, api: &str, echo: ReasoningEcho) -> usize {
     let Message::Assistant {
         blocks,
         reasoning_details,
@@ -78,6 +83,12 @@ pub(crate) fn echoed_len(message: &Message, echo: ReasoningEcho) -> usize {
             })
             .sum()
     };
+    if thinking_rule(api).is_some() {
+        return match reasoning_field {
+            Some(ReasoningField::Native) => thought(),
+            _ => 0,
+        };
+    }
     match echo {
         ReasoningEcho::ReasoningContent | ReasoningEcho::Reasoning => thought(),
         ReasoningEcho::ReasoningDetails => {
@@ -105,12 +116,13 @@ fn strings_len(value: &serde_json::Value) -> usize {
 /// has none, and neither has a message the log does not hold, so neither gets an
 /// entry. A tool result is counted into the assistant message that made its call,
 /// which is also what an edit of that message removes, and so is the reasoning that
-/// goes back with it on an endpoint that takes it as `echo`.
+/// goes back with it on an endpoint of `api` that takes it as `echo`.
 ///
 /// This is the one rule for what a message costs: `context` reports it to the model
 /// and `/inspect` shows it to a person, and two copies of it would drift.
 pub(crate) fn sized<'a>(
     messages: impl IntoIterator<Item = (Option<&'a MsgId>, &'a Message)>,
+    api: &str,
     echo: ReasoningEcho,
 ) -> Vec<Sized> {
     let mut sizes: Vec<Sized> = Vec::new();
@@ -142,7 +154,7 @@ pub(crate) fn sized<'a>(
                 }
                 (
                     "assistant",
-                    text_len(message) + echoed_len(message, echo) + arguments,
+                    text_len(message) + echoed_len(message, api, echo) + arguments,
                 )
             }
             Message::Tool { .. } => continue,

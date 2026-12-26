@@ -232,6 +232,7 @@ than it uses. Slash commands reach the same capabilities through
 | `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
 | `WorktreeAdmin` | `with_worktrees` | `worktrees()` | Removing a worktree |
+| `StorageAdmin` | `with_storage` | `storage()` | What stored sessions take on disk, trimming them, and keeping one |
 
 ```rust
 #[async_trait]
@@ -391,6 +392,15 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
   with uncommitted changes is refused unless `force` is `true`, which deletes
   them: pass it only after a person has confirmed. The branch it had checked out
   is deleted only when git agrees it is merged.
+- `StorageAdmin::storage` answers a `StorageReport`: the total and the limit, what
+  the total is made of, the largest sessions, and what the next cleanup removes.
+  `trim` takes a `TrimRequest`, whose default is what the host does by itself.
+  With `preview` it removes nothing and answers what would go. Show that to the
+  person and ask before you call it without, because what is removed cannot be
+  brought back. A session that is open or kept is left alone, and refused when it
+  is the one the request names. `keep` protects a session and its agents, or stops,
+  and answers whether that changed anything. `readable_size` spells a size the way
+  Servo does.
 
 ### Administration
 
@@ -580,7 +590,7 @@ reproducing a stored log.
 A plugin uses the service to start, inspect, wait for, kill, and stop a
 session's jobs, and can arm a non-blocking `wake` watch that calls the listener
 installed with `set_wake_listener` when the selected jobs settle; the host turns
-that wake into a developer message the model reads as a developer-role turn. The
+that wake into a developer message, which starts a turn. The
 [jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
 lifecycle.
 

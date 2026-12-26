@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use servo_agent_sdk::resume;
 
 use super::*;
+
+/// The longest a session is waited for while it is trimmed.
+const TRIMMED_WITHIN: Duration = Duration::from_secs(10);
 
 impl SessionStore {
     /// A store at `<home>/sessions`, the layout `SERVO_HOME` names.
@@ -617,7 +621,37 @@ impl SessionStore {
     /// A lock file is made for a session that has none, never for one that is gone:
     /// [`SessionStore::remove`] takes a directory out of the store whole, so one that
     /// is still here is all of it.
+    ///
+    /// A session that is being trimmed is free again in a moment, so that is waited for.
     pub(super) fn lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
+        let give_up = Instant::now() + TRIMMED_WITHIN;
+        loop {
+            match self.try_lock(id, dir) {
+                Err(StoreError::SessionLocked { .. })
+                    if Instant::now() < give_up && crate::storage::trimming(self, id) =>
+                {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// [`SessionStore::lock_only`], for the pass that trims: it waits for nobody.
+    pub(crate) fn lock_now(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let lock = self.try_lock(id, &dir)?;
+        Ok(LockedDir {
+            id: id.clone(),
+            dir,
+            _lock: lock,
+        })
+    }
+
+    fn try_lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let path = dir.join(LOCK_FILE);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);

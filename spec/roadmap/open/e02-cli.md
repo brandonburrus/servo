@@ -18,6 +18,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S528** — Ship fifteen hosted presets and three local ones, with the catalog's other providers searchable and marked untested, so adding one needs only a key.
   - [ ] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
   - [ ] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
+  - [ ] **S798** — Give each built-in provider a preferred API, `messages` for Anthropic, and a default prompt caching strategy, chosen automatically and replaced by what the config says ([open questions](../../tech/provider-setup.md#defaults-by-provider)).
   - [ ] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
   - [ ] **S361** — List providers and add, remove, and test one with `/provider`, applying a change to the open session at once.
   - [ ] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
@@ -31,8 +32,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S283** — Delete a session and its agents for good with `servo session rm`, after a yes or no that names what is lost, keeping any worktree or branch that holds something, and finishing after a crash. Automatic trimming is defined separately by `F135`.
 - [ ] **F135 — Storage and memory limits** (M12) (P2) ([ADR-0061](../../adr/0061-storage-is-trimmed-before-sessions.md), [spec](../../tech/storage.md))
   - [ ] **S443** — Keep stored sessions under `session.storage.limit`, `16GiB` by default, by trimming the extras the owner allows from the least recently used sessions, deleting whole sessions only when set to, and never touching one that is open or kept.
-  - [ ] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.
-  - [ ] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/session keep`.
+  - [x] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.
+  - [x] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/sessions keep`.
   - [ ] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
   - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
 - [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [spec](../../tech/automations.md))

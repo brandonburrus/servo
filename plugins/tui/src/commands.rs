@@ -14,8 +14,8 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, ListFilter,
-    NoticeKind, PickItem, Result, SessionHandle, SessionMeta, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, ThemeList, Warning, WatchFrom,
+    NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, ThemeList, Warning, WatchFrom,
 };
 
 use crate::clipboard::{self, Copied};
@@ -106,7 +106,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 28] = [
+const LISTED: [&str; 29] = [
     "new",
     "sessions",
     "fork",
@@ -127,6 +127,7 @@ const LISTED: [&str; 28] = [
     "sandbox",
     "system-prompt",
     "inspect",
+    "storage",
     "theme",
     "keybinds",
     "config",
@@ -659,7 +660,7 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 20] = [
+const OFFERED: [&str; 21] = [
     "new",
     "sessions",
     "fork",
@@ -672,6 +673,7 @@ const OFFERED: [&str; 20] = [
     "plugin",
     "permissions",
     "sandbox",
+    "storage",
     "theme",
     "keybinds",
     "config",
@@ -964,6 +966,38 @@ impl SlashCommand for Copy {
 /// where a host has no list of what runs.
 struct GoTo;
 
+/// The words of `/sessions` that act on the session on screen, and what each does.
+const KEEP: [(&str, &str); 2] = [
+    ("keep", "Keep this session's files from being trimmed"),
+    ("keep off", "Stop keeping this session's files"),
+];
+
+/// Keep the files of `id` from being trimmed, or stop that.
+async fn keep(services: &dyn FrontendServices, id: &SessionId, kept: bool) -> Result<()> {
+    let admin = services.storage().ok_or_else(|| {
+        Error::Invalid("this surface cannot say what stored sessions take".to_owned())
+    })?;
+    let changed = match admin.keep(id, kept).await {
+        Ok(changed) => changed,
+        Err(error) => {
+            services.warn(&servo_agent_sdk::Warning::new(
+                format!("the session could not be changed: {error}"),
+                "check that its folder is writable, then try again",
+            ));
+            return Ok(());
+        }
+    };
+    services.done();
+    let said = match (kept, changed) {
+        (true, true) => "Kept: nothing is removed from this session to free disk space",
+        (true, false) => "This session is kept already",
+        (false, true) => "No longer kept: the cleanup may trim this session once it is old",
+        (false, false) => "This session was not kept",
+    };
+    services.notice(NoticeKind::Feedback, said);
+    Ok(())
+}
+
 #[async_trait]
 impl SlashCommand for GoTo {
     fn name(&self) -> &str {
@@ -990,17 +1024,24 @@ impl SlashCommand for GoTo {
         let Ok(stored) = Stored::of(services, &here, session.id().as_str()).await else {
             return Vec::new();
         };
-        resume::offered(&stored.entries, args)
-            .into_iter()
-            .map(|meta| {
-                Completion::new(meta.id.to_string(), stored.detail(meta))
-                    .with_label(pick_label(meta))
-            })
+        let keep = Some(args.trim_start())
+            .filter(|typed| !typed.is_empty())
+            .and_then(|typed| KEEP.iter().find(|(words, _)| words.starts_with(typed)))
+            .map(|(words, does)| Completion::new(*words, *does));
+        keep.into_iter()
+            .chain(
+                resume::offered(&stored.entries, args)
+                    .into_iter()
+                    .map(|meta| {
+                        Completion::new(meta.id.to_string(), stored.detail(meta))
+                            .with_label(pick_label(meta))
+                    }),
+            )
             .collect()
     }
 
     fn usage(&self) -> &str {
-        "[title | session-id]"
+        "[title | id | keep]"
     }
 
     fn details(&self) -> &str {
@@ -1012,14 +1053,31 @@ impl SlashCommand for GoTo {
          - A session another process is writing is reported, not opened"
     }
 
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("keep", KEEP[0].1)
+                .with_usage("[off]")
+                .with_details(
+                    "The daily cleanup and `/storage trim` leave its files alone. With `off`, \
+                     they may trim the session again.",
+                ),
+        ]
+    }
+
     async fn run(
         &self,
         args: &str,
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
         let line = args.trim();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            ["keep"] => return keep(services, &session.id(), true).await,
+            ["keep", "off"] => return keep(services, &session.id(), false).await,
+            _ => {}
+        }
+        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
         let chosen = match line {
             "" => stored.pick(services, stored.all()).await?,
             _ => match resume::named(&stored.entries, line) {

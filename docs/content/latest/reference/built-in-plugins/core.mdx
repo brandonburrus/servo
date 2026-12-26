@@ -47,8 +47,8 @@ disabled.
   records carry the redacted question, optional title, choices, multi-select
   flag, and outcome, never the answer or context.
 
-- The `chat_completions` provider factory registered for `providers.*.api`, and
-  the `none` executor factory registered for `sandbox.mode`.
+- The `chat_completions`, `messages`, `responses`, `generate_content`, and
+  `interactions` provider factories registered for `providers.*.api`, and the `none` executor factory registered for `sandbox.mode`.
 - The `identity` context policy registered for the host's transcript view; it
   sends the folded messages unchanged and is selected internally with no config
   key.
@@ -60,6 +60,35 @@ The `chat_completions` factory encodes an image attachment as an `image_url` par
 and a PDF attachment as a `file` part, each as a base64 data URL. A WAV or MP3
 recording goes as an `input_audio` part with its base64 bytes and a `wav` or
 `mp3` format. Attachments come ahead of the task text.
+
+## Messages encoding
+
+The `messages` factory speaks the Anthropic Messages API, version `2026-10-21`. It
+encodes an image as an `image` block and a PDF as a `document` block, and refuses
+audio. See [The Messages API](/reference/configuration/config-json/#the-messages-api)
+for the settings that behave differently on it.
+
+## Responses encoding
+
+The `responses` factory speaks the OpenAI Responses API. It encodes an image as an
+`input_image` part and a PDF as an `input_file` part, each as a base64 data URL, and
+refuses audio. See
+[The Responses API](/reference/configuration/config-json/#the-responses-api) for the
+settings that behave differently on it.
+
+## Generate Content encoding
+
+The `generate_content` factory speaks Google's Generate Content API. It encodes images,
+PDFs, and audio as `inlineData` parts, and names the model in the URL. See
+[The Generate Content API](/reference/configuration/config-json/#the-generate-content-api)
+for the settings that behave differently on it.
+
+## Interactions encoding
+
+The `interactions` factory speaks the Google Interactions API. It encodes an image as
+an `image` part, a PDF as a `document` part, and a recording as an `audio` part, each
+in base64. See [The Interactions API](/reference/configuration/config-json/#the-interactions-api)
+for the settings that behave differently on it.
 
 ## Prompt blocks
 

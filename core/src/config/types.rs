@@ -5,9 +5,21 @@ use std::time::Duration;
 
 use super::*;
 
-/// The only encoder this build ships: the OpenAI-compatible Chat Completions
-/// wire format (`spec/adr/0004-chat-completions-only-core.md`).
+/// The encoder a provider uses when it names none: the OpenAI-compatible Chat
+/// Completions wire format.
 pub const DEFAULT_API: &str = "chat_completions";
+
+/// The Anthropic Messages API.
+pub(crate) const MESSAGES_API: &str = "messages";
+
+/// The OpenAI Responses API.
+pub(crate) const RESPONSES_API: &str = "responses";
+
+/// Google's Generate Content API.
+pub(crate) const GENERATE_CONTENT_API: &str = "generate_content";
+
+/// Google's Interactions API.
+pub(crate) const INTERACTIONS_API: &str = "interactions";
 
 /// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
@@ -26,8 +38,18 @@ pub fn default_sandbox_mode() -> &'static str {
     }
 }
 
+/// The output limit for a model the catalog does not list, on an API that
+/// requires one. Every current model allows it.
+pub(crate) const DEFAULT_OUTPUT_LIMIT: u64 = 8_192;
+
 /// What a `model` string may name as its encoder.
-pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API];
+pub const AVAILABLE_APIS: &[&str] = &[
+    DEFAULT_API,
+    MESSAGES_API,
+    RESPONSES_API,
+    GENERATE_CONTENT_API,
+    INTERACTIONS_API,
+];
 
 /// Headers that frame the connection. They belong to the transport, so no
 /// provider may be configured with one. An encoder reserves its own on top of
@@ -175,6 +197,9 @@ pub struct ModelProfile {
     pub cache_rates: CacheRates,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
+    /// How long this model's marked cache entries are kept, overriding the
+    /// endpoint's.
+    pub cache_ttl: Option<CacheTtl>,
     /// The request knobs sent with every request to this model. There is no
     /// provider-level form: a seed or a response format is a property of one
     /// model's use, not of an endpoint.
@@ -199,8 +224,15 @@ pub struct ReasoningProfile {
     /// is no built-in guess: an unstated window is unknown.
     pub context_window: Option<u64>,
     /// How the model's prompt cache is fed: the model's own setting, else its
-    /// endpoint's, else [`CacheMode::Prefix`].
+    /// endpoint's, else what its API needs, which is [`CacheMode::Prefix`] for
+    /// one that caches by itself.
     pub caching: CacheMode,
+    /// How long marked cache entries are kept, when the config says.
+    pub cache_ttl: Option<CacheTtl>,
+    /// The most tokens a reply may hold, for an API that requires a limit: what
+    /// the catalog lists, else 8,192. A configured
+    /// `request.max_completion_tokens` is in `request` and wins over it.
+    pub max_output_tokens: Option<u64>,
     /// The kinds of input the model accepts, when the config declares them.
     /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
     /// what nobody said it refuses.
@@ -332,6 +364,9 @@ pub struct ProviderConfig {
     pub models: BTreeMap<String, ModelProfile>,
     /// How this endpoint's prompt cache is fed, unless a model says otherwise.
     pub caching: Option<CacheMode>,
+    /// How long this endpoint keeps marked cache entries, unless a model says
+    /// otherwise.
+    pub cache_ttl: Option<CacheTtl>,
 }
 
 // A header value, a body value, or a base URL may carry a session token, so the
@@ -351,6 +386,7 @@ impl fmt::Debug for ProviderConfig {
             .field("cache_rates", &self.cache_rates)
             .field("models", &self.models)
             .field("caching", &self.caching)
+            .field("cache_ttl", &self.cache_ttl)
             .finish()
     }
 }
@@ -369,6 +405,7 @@ impl Default for ProviderConfig {
             cache_rates: CacheRates::default(),
             models: BTreeMap::new(),
             caching: None,
+            cache_ttl: None,
         }
     }
 }
@@ -706,11 +743,13 @@ impl Default for LoggingConfig {
 }
 
 /// Session behavior settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionConfig {
     /// Whether a new session is titled from its first message by the summarizer
     /// role. On unless `session.auto_title` says otherwise.
     pub auto_title: bool,
+    /// What stored sessions may take on disk.
+    pub storage: StorageConfig,
     /// What becomes of a session in a process of its own when the last terminal that
     /// shows it is lost.
     pub on_disconnect: OnDisconnect,
@@ -722,6 +761,7 @@ impl Default for SessionConfig {
     fn default() -> Self {
         Self {
             auto_title: true,
+            storage: StorageConfig::default(),
             on_disconnect: OnDisconnect::default(),
             on_ask_detached: OnAskDetached::default(),
         }
@@ -783,6 +823,44 @@ impl OnAskDetached {
         let seconds = count.parse::<u64>().ok()?.checked_mul(seconds)?;
         (seconds > 0).then(|| Self::After(Duration::from_secs(seconds)))
     }
+}
+
+/// What stored sessions may take on disk, and what goes to keep them there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageConfig {
+    /// The most that all of them may take together, in bytes. `None` is no limit.
+    pub limit: Option<u64>,
+    /// What a pass does over the limit.
+    pub over_limit: OverLimit,
+    /// The kinds that may be removed, in the order they go, each once. Which kinds there
+    /// are depends on the plugins of the build: see [`Kinds`](crate::storage::Kinds).
+    pub trim: Vec<String>,
+    /// How many days a session goes unused before those kinds go from it. `None`
+    /// keeps them whatever their age.
+    pub trim_after_days: Option<u64>,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            limit: Some(16 * 1024 * 1024 * 1024),
+            over_limit: OverLimit::Trim,
+            trim: ["checkpoints", "outputs", "jobs"]
+                .map(str::to_owned)
+                .to_vec(),
+            trim_after_days: Some(30),
+        }
+    }
+}
+
+/// What happens to stored sessions that no person asked to trim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverLimit {
+    /// Remove what may go, by age and then by size.
+    #[default]
+    Trim,
+    /// Remove nothing, and say when the limit is passed.
+    Warn,
 }
 
 /// What the TUI does after the user declines to trust a project.
@@ -1009,7 +1087,9 @@ impl Config {
                 !has_fact || request_params.is_some_and(|declared| declared.contains(&knob))
             })
         });
-        echo.is_some() && parts && knobs
+        let output_limit = !crate::provider::requires_output_limit(&provider.api)
+            || profile.is_some_and(|profile| profile.request.max_completion_tokens.is_some());
+        echo.is_some() && parts && knobs && output_limit
     }
 
     /// Whether `model` takes a JSON Schema in `response_format`: what its
@@ -1169,7 +1249,16 @@ impl Config {
         let caching = profile
             .and_then(|profile| profile.caching)
             .or(provider.caching)
-            .unwrap_or_default();
+            .unwrap_or_else(|| crate::provider::default_cache_mode(&provider.api));
+        let cache_ttl = profile
+            .and_then(|profile| profile.cache_ttl)
+            .or(provider.cache_ttl);
+        let max_output_tokens = crate::provider::requires_output_limit(&provider.api).then(|| {
+            self.catalog
+                .facts(&model.provider, &model.id)
+                .max_output_tokens
+                .unwrap_or(DEFAULT_OUTPUT_LIMIT)
+        });
         // A declaration wins; the catalog only fills a list nobody declared.
         let declared_parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
@@ -1199,12 +1288,19 @@ impl Config {
             default,
             context_window,
             caching,
+            cache_ttl,
+            max_output_tokens,
             parts,
             parts_from_catalog,
             dialect: Dialect::default()
                 .with_system_role(system_role)
                 .with_reasoning_echo(reasoning_echo)
-                .with_strict_tools(knobs.is_some_and(|knobs| knobs.strict_tools == Some(true))),
+                .with_strict_tools(knobs.is_some_and(|knobs| knobs.strict_tools == Some(true)))
+                .with_google_response_format(provider.base_url.as_deref().is_some_and(
+                    |base_url| {
+                        crate::provider::takes_google_response_format(&provider.api, base_url)
+                    },
+                )),
             request: knobs.map(RequestKnobs::params).unwrap_or_default(),
         }
     }

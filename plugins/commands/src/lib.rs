@@ -1,5 +1,5 @@
 //! The slash commands that act on a session: the model it asks, what it may do, what
-//! is in it, and the config and plugins it runs with.
+//! is in it, what stored ones take on disk, and the config and plugins it runs with.
 //!
 //! They are written against [`FrontendServices`](servo_agent_sdk::FrontendServices) and
 //! the session's handle rather than against a surface, so the same `/model` runs in a
@@ -16,6 +16,7 @@ mod plugin;
 mod reload;
 mod rename;
 mod sandbox;
+mod storage;
 mod system_prompt;
 #[cfg(test)]
 mod testing;
@@ -73,6 +74,7 @@ fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(plugin::Plugin),
         Arc::new(permissions::Permissions),
         Arc::new(sandbox::Sandbox),
+        Arc::new(storage::Storage),
         Arc::new(config::Config),
         Arc::new(reload::Reload),
     ]

@@ -3,7 +3,7 @@
 Each file here describes one behavior the suite must prove about a *real*
 `servo` process: what the model is scripted to say, what the user types, and
 what the resulting session log must contain. The Rust driver lives in
-`../tests/common/` (the mock Chat Completions server, the process runner, and the
+`../tests/common/` (the mock provider server, the process runner, and the
 scenario schema); `../tests/scenarios.rs` names one test per file here.
 
 A scenario is YAML with three top-level keys, and every key is checked: a

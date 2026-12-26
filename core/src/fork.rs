@@ -272,6 +272,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::SessionRenamed { .. }
         | EventPayload::SessionReadOnly {}
         | EventPayload::TurnStarted { .. }
+        | EventPayload::ThinkingDropped { .. }
         | EventPayload::ModelRetry { .. }
         | EventPayload::ModelError { .. }
         | EventPayload::ModelSideRequest { .. }

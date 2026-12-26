@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0034](0034-checkpoints-plugin.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0063](0063-provider-apis-and-thinking.md)
+**Amended by**: [ADR-0089](0089-provider-apis-are-built-into-core.md)
 
 ## Context
 
@@ -81,7 +82,8 @@ answers a sandbox question.
 - **Harder**: a second kind of model to configure, list, and price.
 - **A wrong flag costs the model a detour** that the owner may only see in the transcript.
 - **The cutoffs ship as estimates**, marked as such, until the evals exist.
-- Two published crates join the set, for the reviewer and for `systemone`.
+- One published crate joins the set, for the reviewer. `systemone` is built into core
+  ([ADR-0089](0089-provider-apis-are-built-into-core.md)).
 
 ## Revisit When
 

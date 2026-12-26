@@ -120,7 +120,7 @@ fn only_the_terminals_own_commands_are_for_the_surface() {
         [
             "voice",
             "new",
-            "resume",
+            "sessions",
             "copy",
             "theme",
             "keybinds",

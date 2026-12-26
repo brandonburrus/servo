@@ -39,7 +39,7 @@ impl Context {
 pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) -> Option<String> {
     let key = context.key();
     let hint = match (kind, status) {
-        ("http_status", Some(401 | 403)) => match &context.key {
+        ("invalid_key", _) | ("http_status" | "invalid_request", Some(401 | 403)) => match &context.key {
             KeyHint::Env(variable) => format!(
                 "{key}api_key_env names ${variable}: check that it is set in this shell and holds a current key"
             ),
@@ -54,23 +54,32 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
                 )
             }
         },
-        ("http_status", Some(404 | 405)) => format!(
-            "{}base_url is {}: it has to end where the endpoint's own /chat/completions begins",
-            key, context.base_url
-        ),
-        ("http_status", Some(400 | 422)) => format!(
+        ("http_status" | "invalid_request", Some(404 | 405)) => {
+            let ending = match api_path(&context.api) {
+                Some(path) => format!("it has to end where the endpoint's own {path} begins"),
+                None => format!("check that it is what the {} api expects", context.api),
+            };
+            format!(
+                "{key}base_url is {}: {ending}; if it does, check that the endpoint has this model",
+                context.base_url
+            )
+        }
+        ("http_status" | "invalid_request", Some(400 | 422)) => format!(
             "the endpoint rejected the request body: check {}model and any extra_body",
             key
         ),
-        ("http_status", Some(429)) => {
+        ("rate_limit", _) | ("http_status", Some(429)) => {
             "the endpoint is limiting this account: wait for the limit to reset, raise it with the provider, or pick another model with -m"
                 .to_owned()
         }
-        ("http_status", Some(500..=599)) => {
+        ("overloaded", _) => {
+            "the endpoint is overloaded and servo has already retried: try again later, or pick another model with -m"
+                .to_owned()
+        }
+        ("server", _) | ("http_status", Some(500..=599)) => {
             "the endpoint failed and servo has already retried: check the provider's status page"
                 .to_owned()
         }
-        ("http_status", _) => return None,
         ("quota", _) => {
             let source = match &context.key {
                 KeyHint::Env(variable) => format!("{key}api_key_env (${variable})"),
@@ -95,6 +104,18 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
         _ => return None,
     };
     Some(hint)
+}
+
+/// What a built-in API adds after `base_url`, or `None` for a plugin's API.
+fn api_path(api: &str) -> Option<&'static str> {
+    Some(match api {
+        "chat_completions" => "/chat/completions",
+        "messages" => "/messages",
+        "responses" => "/responses",
+        "generate_content" => "/models",
+        "interactions" => "/interactions",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

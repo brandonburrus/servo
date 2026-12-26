@@ -1,5 +1,5 @@
 //! The servo agent harness: the fixed loop, sessions, the command runtime, the
-//! system prompt, and the built-in OpenAI-compatible provider and local executor.
+//! system prompt, and the built-in providers and local executor.
 //!
 //! Nothing in this crate knows about a frontend. Surfaces (the terminal app, the
 //! future desktop app, the headless `run` subcommand) drive a session through a
@@ -7,8 +7,8 @@
 //!
 //! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
-//! local executor and shell manager, the `chat_completions` encoder, and the retry
-//! wrapper so far.
+//! local executor and shell manager, the `chat_completions`, `messages`, `responses`,
+//! `generate_content`, and `interactions` encoders, and the retry wrapper so far.
 
 mod actor;
 pub mod admin;
@@ -57,6 +57,7 @@ mod side_request;
 mod socket;
 mod spending;
 mod steer;
+pub mod storage;
 mod store;
 mod supervisor;
 mod telemetry;
@@ -86,12 +87,12 @@ pub use config::{
     GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
     MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
     ModelFacts, ModelProfile, ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy,
+    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy,
     ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
     RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
-    SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice, TrustConfig,
-    TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
+    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
     edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
     load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
     load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
@@ -133,7 +134,8 @@ pub use prompt::{
     render_with_blocks,
 };
 pub use provider::{
-    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
+    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
+    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

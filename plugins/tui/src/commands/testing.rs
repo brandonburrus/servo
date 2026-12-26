@@ -98,6 +98,15 @@ pub(crate) fn shipped() -> Vec<Arc<SlashCommandEntry>> {
         ),
         stands_in("sandbox", None, "", vec![]),
         stands_in(
+            "storage",
+            None,
+            "[sessions | trim]",
+            vec![
+                sub("sessions", "", &[]),
+                sub("trim", "[--older-than <days>] [<kind>...]", &[]),
+            ],
+        ),
+        stands_in(
             "config",
             None,
             "[command]",

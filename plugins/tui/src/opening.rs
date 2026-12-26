@@ -34,7 +34,7 @@ use crate::history::History;
 use crate::joining::join;
 use crate::keymap::Keymap;
 use crate::sessions::{Ask, Screen as List, Watch, why};
-use crate::surface::{Shared, Signals, Tty, tty};
+use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
 
 /// The terminal, once the surface has taken it.
@@ -316,7 +316,8 @@ impl Choosing<'_> {
                             self.work = None;
                             match done {
                                 Ok(Some(ready)) => return Ok(Over::Came(Ok(Some(ready)))),
-                                Ok(None) => self.stays("It was not opened"),
+                                // Nobody left, or this loop would be over, so they said no.
+                                Ok(None) => self.stays(NOT_TRUSTED),
                                 Err(error) => self.stays(&why(&error)),
                             }
                         }

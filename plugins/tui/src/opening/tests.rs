@@ -2248,6 +2248,14 @@ async fn a_start_at_the_list_opens_the_session_that_is_picked() {
     desk.writes("docs");
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.shows("Trust this project?").await;
+    desk.host.answered.comes_to(Ok(StartupAnswer::stop()));
+    stood().await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.shows("its project is not trusted").await;
+
+    *desk.host.elsewhere.lock().expect("not poisoned") = Some(question());
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("Trust this project?").await;
     desk.host.answered.comes_to(Ok(StartupAnswer::proceed()));
     desk.host.open.comes_to(Ok(()));
     desk.takes_the_first_row().await;

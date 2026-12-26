@@ -43,7 +43,7 @@ use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
     ListFilter, NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
     SessionHandle, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
-    StatusContribution, StreamItem, Warning, WorktreeAdmin,
+    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -90,6 +90,10 @@ pub(crate) fn nowhere() -> Tty {
     )
     .expect("a fixed viewport needs no terminal")
 }
+
+/// Why the list of sessions is still there after a person said no to a project.
+pub(crate) const NOT_TRUSTED: &str =
+    "The session was not opened, because its project is not trusted";
 
 /// More bytes than a full frame of a large terminal comes to.
 const FRAME: usize = 256 * 1024;
@@ -807,9 +811,7 @@ impl Shared {
         }
         match answer.proceed {
             true => Ok(()),
-            false => Err(Error::Invalid(
-                "The session was not opened, because its project is not trusted".to_owned(),
-            )),
+            false => Err(Error::Invalid(NOT_TRUSTED.to_owned())),
         }
     }
 
@@ -1113,6 +1115,10 @@ impl FrontendServices for Shared {
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.host.worktrees()
+    }
+
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.host.storage()
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {

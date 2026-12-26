@@ -388,6 +388,46 @@ async fn a_session_that_only_looked_has_nothing_to_undo() {
     );
 }
 
+/// What Servo removes from a closed session is what the manifest lists.
+fn trim(project: &Project) {
+    for extra in crate::plugin().manifest().extras {
+        for path in &*extra.paths {
+            let path = project.plugin_dir().join(&**path);
+            match path.is_dir() {
+                true => std::fs::remove_dir_all(path).expect("a folder"),
+                false => drop(std::fs::remove_file(path)),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn restore_points_that_were_removed_to_free_space_are_said_to_be_gone() {
+    let mut project = after_one_edit().await;
+    trim(&project);
+    // Only a closed session is trimmed, so the next look opens the history again.
+    project.reload(crate::settings::Settings {
+        max_history: 7,
+        exclude: Vec::new(),
+    });
+    let surface = Surface::choosing(Some(0));
+    run(&project, &surface, "").await;
+    let gone = "older restore points were removed to free disk space";
+    assert!(surface.text().contains(gone), "{}", surface.text());
+
+    // A new history does not hide it, with nothing in it and with a point in it.
+    project.turn("look").await;
+    let surface = Surface::choosing(Some(0));
+    run(&project, &surface, "").await;
+    assert!(surface.text().contains(gone), "{}", surface.text());
+    project
+        .call("Edit the readme", "sed", |p| p.write("README", "again\n"))
+        .await;
+    let surface = Surface::answering([Some(0), Some(1)]);
+    run(&project, &surface, "").await;
+    assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+}
+
 #[tokio::test]
 async fn a_session_with_no_directory_keeps_no_checkpoints() {
     let project = Project::shaped(Shape {
