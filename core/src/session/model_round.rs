@@ -241,8 +241,8 @@ impl<'a> ModelRound<'a> {
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
         request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
-        request.cache_key =
-            takes_cache_key(&self.session.settings.api).then(|| self.session.cache_key());
+        request.cache_key = (profile.cache_key || takes_cache_key(&self.session.settings.api))
+            .then(|| self.session.cache_key());
         request
     }
 

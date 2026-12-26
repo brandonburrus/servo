@@ -1,14 +1,15 @@
-use servo_agent_sdk::{ReasoningInfo, SessionRef};
+use servo_agent_sdk::{PriceTable, SessionRef};
 
+use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Said, does_its_work, named};
+use crate::testing::{Fake, Manager, Said, does_its_work, named};
 
 /// A bare `/effort` reports the level the next turn asks for and the levels
 /// the model offers, so the person can choose without guessing.
 #[tokio::test]
 async fn a_bare_effort_command_says_the_level_and_the_levels() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("", &surface, Fake::effort(Some("high"), &["low", "high"]))
@@ -31,7 +32,7 @@ async fn a_bare_effort_command_says_the_level_and_the_levels() {
 #[tokio::test]
 async fn a_bare_effort_command_with_no_levels_says_so() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("", &surface, Fake::effort(None, &[]))
@@ -53,7 +54,7 @@ async fn a_bare_effort_command_with_no_levels_says_so() {
 async fn a_supported_effort_is_set_and_reported() {
     let session = Fake::effort(None, &["low", "medium", "high"]);
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("medium", &surface, session.clone())
@@ -73,7 +74,7 @@ async fn a_supported_effort_is_set_and_reported() {
 async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
     let session = Fake::effort(Some("low"), &["low", "high"]);
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "thinking").expect("`/thinking` is an alias");
     command
         .run("max", &surface, session.clone())
@@ -102,7 +103,7 @@ async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
 #[tokio::test]
 async fn changing_effort_waits_for_the_turn_to_end() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     let busy = Fake::mid_turn();
     command
@@ -127,7 +128,7 @@ async fn changing_effort_waits_for_the_turn_to_end() {
 #[tokio::test]
 async fn a_bare_effort_command_answers_while_a_turn_is_running() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("", &surface, Fake::mid_turn())
@@ -149,7 +150,7 @@ async fn a_bare_effort_command_answers_while_a_turn_is_running() {
 async fn an_effort_the_session_will_not_take_is_said_rather_than_claimed() {
     let session = Fake::refusing_effort(&["low", "high"]);
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "effort").expect("`/effort` is a command");
     command
         .run("high", &surface, session.clone())
@@ -212,5 +213,30 @@ fn the_effort_readout_names_where_the_levels_come_from() {
     assert_eq!(
         super::reasoning_readout(&info(&[], "your config")),
         "No reasoning effort is set. This model has no reasoning levels (from your config)"
+    );
+}
+
+/// The levels of the model in use are offered in its own order, and the one in force
+/// says so. With no list of them there is nothing to offer.
+#[tokio::test]
+async fn the_levels_the_model_supports_are_offered() {
+    let info = ReasoningInfo::default()
+        .with_supported(vec!["low".into(), "medium".into(), "high".into()])
+        .with_effort(Some("medium".into()));
+    let session = Fake::ready();
+    *session.reasoning.lock().unwrap() = info;
+    let surface = Said::over(Arc::new(Manager::empty()));
+    let rows = Effort.completions("", &surface, session.clone()).await;
+    let rows: Vec<_> = rows.iter().map(|row| (&*row.value, &*row.detail)).collect();
+    assert_eq!(rows, [("low", ""), ("medium", "Current"), ("high", "")]);
+
+    let rows = Effort.completions("H", &surface, session).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].value, "high");
+    assert!(
+        Effort
+            .completions("", &surface, Fake::ready())
+            .await
+            .is_empty()
     );
 }

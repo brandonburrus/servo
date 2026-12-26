@@ -45,7 +45,8 @@ The crate root re-exports four areas:
   `PromptAdornmentEnv`, `PromptAdornmentSlot`, `PromptAdornmentSpan`,
   `Dictation`, `DictationEvent`, `RecordMode`, `Recording`,
   `Frontend`, `FrontendHost`, `FrontendStart`, `FrontendServices`,
-  `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, the session traits
+  `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, `HelpTopic`,
+  `HelpSection`, `HelpEntry`, the session traits
   (`Sessions`, `SessionControl`, `SessionSurfaces`) and their options
   (`CreateOpts`, `ResumeOpts`, `OpenOptions`), `EventSink`, `DiscardEvents`,
   `SessionHandle` with the `SessionRef`, `SessionOps`, and `SessionDriver`
@@ -60,7 +61,10 @@ The crate root re-exports four areas:
   `SettingEditReport`), the per-file settings types (`ConfigScope`,
   `SettingsLayer`), the manifest narrowing types (`Manifest`, `NarrowRule`,
   `NarrowCheck`), the page types (`Page`, `PageContent`, `PageDetail`,
-  `PageRow`), the background process types (`BackgroundProcesses`,
+  `PageRow`, `PagePart`, `Browser`, `BrowserView`, `BrowserColumn`, `BrowserRow`,
+  `BrowserRowKind`, `BrowserCell`, `BrowserSource`, `BrowserSheets`, `Sheet`), the
+  inspection types (`Inspection`, `InspectedMessage`, `InspectedStep`,
+  `InspectedAgent`, `StepKind`, `StoredRecord`, `SentRequest`, `SentReview`, `SentRequests`), the background process types (`BackgroundProcesses`,
   `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`,
   `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`,
   `DEFAULT_BACKGROUND_LOG_CAP`), the process executor types (`ExecChild`,
@@ -151,7 +155,7 @@ re-exported at the root.
 | Approvals | `ApprovalId`, `Denial`, `Capabilities`, `NetworkGrant`, `Grant`, `Escalation`, `ApprovalDecision`, `ApprovalBy`, `ApprovalPolicy`, `ApprovalRecord`, `ESCALATION_KIND` |
 | Permissions | `PermissionId`, `PermissionItem`, `PermissionKind`, `PermissionAccess`, `PermissionVerdict`, `PermissionCause`, `PermissionMode`, `PermissionPattern`, `PermissionDecision`, `ReviewContext`, `ReviewResult`, `ReviewAnswer`, `COMMAND_PERMISSION_KIND`, `PERMISSIONS_ID` |
 | Questions | `QuestionId`, `QuestionOutcome`, `QuestionRecord`, `QuestionReply` |
-| Attention | `AttentionKind`, `OwnerNeed`, `OwnerNotice`, `OwnerNotices`, `Standing` |
+| Attention | `AttentionKind`, `Notifications`, `NotifyMethod`, `OwnerNeed`, `OwnerNotice`, `OwnerNotices`, `Standing` |
 | Messages that wait | `QueueId`, `QueuedInput`, `UnsentInput`, `Withdrawal` |
 | Detached runs | `RunTerms`, `OnAsk` |
 | Hooks and prompts | `HookPoint`, `PromptEnv` |

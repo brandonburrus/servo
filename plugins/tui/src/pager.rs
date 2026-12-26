@@ -32,6 +32,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart, is_invisible};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::browser::{Ask, Browser};
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
@@ -48,7 +49,7 @@ const MIN_HEIGHT: u16 = 5;
 
 /// What stands for content a later SDK adds and this build cannot draw: saying so
 /// is better than drawing nothing.
-const UNKNOWN: &str = "This page holds something this surface cannot show.";
+pub(crate) const UNKNOWN: &str = "This page holds something this surface cannot show.";
 
 /// What a tab becomes. A terminal's own tab stop is its business and not the
 /// page's, so the width a tab takes is the same everywhere and a wrapped line is
@@ -77,6 +78,8 @@ pub(crate) enum Mode {
     Read,
     /// The detail of a row, with the table under it to go back to.
     Detail,
+    /// Rows to look through, which say themselves what the keys do.
+    Browse,
 }
 
 impl Mode {
@@ -86,6 +89,7 @@ impl Mode {
             Self::List => LIST_KEYS,
             Self::Read => READ_KEYS,
             Self::Detail => DETAIL_KEYS,
+            Self::Browse => "",
         }
     }
 }
@@ -98,6 +102,10 @@ pub(crate) enum Control {
     /// it can mean to ask another process, so the loop, which has the page, cannot wait
     /// for it.
     Open(usize, PageDetail),
+    /// Find these out, for [`Pager::got`].
+    Ask(Vec<Ask>),
+    /// Put this on the clipboard.
+    Copy(String),
     Close,
 }
 
@@ -143,6 +151,7 @@ enum Content {
         /// its cells. Measured once, because the rows do not change.
         natural: Vec<usize>,
     },
+    Browser(Box<Browser>),
 }
 
 /// What is being read: one text, or the parts of one.
@@ -233,13 +242,16 @@ impl Pager {
                     natural,
                 }
             }
+            PageContent::Browser { browser, sheets } => {
+                Content::Browser(Box::new(Browser::new(title.clone(), browser, sheets)))
+            }
             // A kind of page a later SDK adds.
             _ => Content::Text(UNKNOWN.to_owned()),
         };
         let inner = height.saturating_sub(CHROME + 2) as usize;
         let rows = match content {
             Content::Table { .. } => inner.saturating_sub(1),
-            Content::Text(_) | Content::Parts(_) => inner,
+            _ => inner,
         };
         Self {
             title,
@@ -262,6 +274,22 @@ impl Pager {
             (Content::Text(_) | Content::Parts(_), _) => Mode::Read,
             (Content::Table { .. }, Some(_)) => Mode::Detail,
             (Content::Table { .. }, None) => Mode::List,
+            (Content::Browser(_), _) => Mode::Browse,
+        }
+    }
+
+    /// The rows to look through, on a page of them.
+    pub(crate) fn browser(&self) -> Option<&Browser> {
+        match &self.content {
+            Content::Browser(browser) => Some(browser),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn browser_mut(&mut self) -> Option<&mut Browser> {
+        match &mut self.content {
+            Content::Browser(browser) => Some(browser),
+            _ => None,
         }
     }
 
@@ -270,6 +298,9 @@ impl Pager {
     /// The page's own keys are fixed. What scrolls the transcript scrolls it too, as the
     /// person has those keys.
     pub(crate) fn key(&mut self, keymap: &Keymap, key: KeyEvent) -> Control {
+        if let Some(browser) = self.browser_mut() {
+            return browser.key(keymap, key);
+        }
         if let Some(scroll) = keymap.scroll(&key, Context::Transcript) {
             self.go(match (scroll.by, scroll.up) {
                 // One key wraps at the ends of a table, and this one does not.
@@ -322,7 +353,7 @@ impl Pager {
                     self.go(motion);
                 }
             }
-            Mode::Read | Mode::Detail => (0..lines).for_each(|_| self.go(motion)),
+            Mode::Read | Mode::Detail | Mode::Browse => (0..lines).for_each(|_| self.go(motion)),
         }
     }
 
@@ -396,6 +427,7 @@ impl Pager {
                 };
                 self.cursor.first = self.first(shape.rows);
             }
+            Mode::Browse => {}
             Mode::Read | Mode::Detail => {
                 let max = shape.furthest;
                 let scroll = self.scroll.min(max);
@@ -441,7 +473,7 @@ impl Pager {
     fn rows(&self) -> &[Row] {
         match &self.content {
             Content::Table { rows, .. } => rows,
-            Content::Text(_) | Content::Parts(_) => &[],
+            _ => &[],
         }
     }
 
@@ -452,7 +484,7 @@ impl Pager {
             (Content::Text(text), _) => Some(Body::Text(text)),
             (Content::Parts(parts), _) => Some(Body::Parts(parts)),
             (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref().map(Body::Text),
-            (Content::Table { .. }, None) => None,
+            (Content::Table { .. }, None) | (Content::Browser(_), _) => None,
         }
     }
 
@@ -529,6 +561,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         return;
     }
+    if let Some(browser) = pager.browser() {
+        return crate::browser::draw(frame, area, browser, palette);
+    }
     frame.render_widget(Clear, area);
     let width = area.width as usize;
     let shape = pager.measure(area);
@@ -541,7 +576,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
     ));
     let range = match pager.mode() {
         Mode::List => table(&mut drawn, pager, width, shape, palette),
-        Mode::Read | Mode::Detail => text(&mut drawn, pager, width, shape, palette),
+        _ => text(&mut drawn, pager, width, shape, palette),
     };
     // The page is the whole band, so the rows a short body leaves are rows of the
     // box, not rows of what is behind it.
@@ -779,7 +814,7 @@ fn furthest(lines: &[Laid], rows: usize) -> usize {
 /// one cell and `⚠️` is two), so it is carried to the next line with that symbol or
 /// not at all. A character that no longer fits after a break is broken before, not
 /// squeezed in.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     for raw in text.split('\n') {
@@ -853,7 +888,7 @@ fn clusters(line: &str) -> impl Iterator<Item = &str> {
 /// a person is reading into something it is not, and a page is where a record that
 /// came from a model or a command is read as it is. Spelled as `\u{1b}`, the way a
 /// listing spells a title that holds one.
-fn spell(text: &str) -> String {
+pub(crate) fn spell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch != '\n' && ch != '\t' && (ch.is_control() || is_invisible(ch)) {
@@ -879,7 +914,7 @@ fn spelled(part: PagePart) -> PagePart {
 
 /// One line of text for a cell or a title: spelled, and with its line breaks and tabs
 /// turned into the space a line has room for.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     spell(text).replace(['\n', '\t'], " ")
 }
 

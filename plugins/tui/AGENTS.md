@@ -82,9 +82,9 @@ gotcha there unless it spans files.
   `take_queued` removed it. So each path that ends the edit, or the surface, sends it
   back or puts its words in the history. An unsent one stays in the session, because
   taking it cannot be undone.
-- **A file is on a line in one of two ways.** One the start attached has a label in the text
-  (`Draft::placed`), which is edited like a character and takes the file with it. One that came
-  back from the session has none (`Input::files`): only sending a message or clearing the field
+- **A file is on a line in one of two ways.** One that was attached has a label in the text
+  (`Draft::placed`), which is edited like a character and takes the file with it. One that an
+  `@path` of a queued message named comes back without one (`Input::files`): only sending a message or clearing the field
   takes it away, so what replaces the text has to leave it.
 - **What is sent and what is kept of a line are its `Draft::words`**, which leave the labels
   out. `mention::names` answers with places in those words, and whatever compares a line with
@@ -102,7 +102,8 @@ gotcha there unless it spans files.
 - **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
   the question about leaving, permission questions oldest first, then the owner
   question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
-  that order and must agree, and any of the four hides the `/agents` screen. Every path
+  that order and must agree, and any of the four hides the `/agents` screen. `/diff` is the other way round: it hides
+  all of them but the leaving question, and says that one waits (`App::asks_behind`). Every path
   that takes a box down restarts the wait of the next one (`stand_permission`,
   `stand_leaving`), or the `Enter` that closed one box answers the next.
 - **A box takes nothing typed before it was on screen** but what refuses it. Each goes
@@ -131,7 +132,7 @@ gotcha there unless it spans files.
   belongs in its `Key`.
 - **The session runs on other threads.** A finished reply is on screen before
   its turn is over, and the session goes idle later still.
-- **`/agents` alone is a screen in the main loop, not a modal one**, because the
+- **`/agents` and `/diff` are screens in the main loop, not modal ones**, because the
   agents and the session go on behind it. `agents/watch.rs` waits for what it
   needs, a key only returns `Action::Agents`, and what was asked goes on after it
   closes. It opens before the command is looked up; `/agents <anything>` is the
@@ -196,16 +197,24 @@ one:
   `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
 - `commands.rs`: the slash commands that act on the terminal, and the order of every
-  built-in one in `/help` (`LISTED`) and its completion (`OFFERED`), the `commands`
+  built-in one in completion (`LISTED`, `OFFERED`), the `commands`
   plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
   cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
-  opens by name.
+  opens by name, as it does `help.rs`, the `/help` screen. `help/topics.rs`: its topics, and
+  the order of Servo's commands in them (`ORDER`). A command names its topic when it registers.
 - Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
   only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion),
   `files.rs` (the files the session offers), `mention.rs` (where a line names something),
   `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- `notify.rs`: whether the person is at the terminal, and what it is sent to tell them
+  something. `frontend/notifying.rs`: what the session on screen has to tell.
 - `elsewhere.rs`: what sessions that no terminal shows have to tell, asked of the host
   every five seconds.
+- Attachments, a module in each layer: `attach.rs` (which files may be read, and reading
+  them), `attach/paste.rs` (a paste that is paths), `attach/clipboard.rs` (the clipboard's
+  tool), `app/attaching.rs` (the places held in the prompt) and `frontend/attaching.rs`
+  (reading beside the loop, and an `@path` on its way out). The contract is
+  `spec/tech/terminal-attachments.md`.
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - `queue.rs`: what waits in the session, as the dock shows it. `queue/taken.rs`: the lines
   that it took and no turn has read yet. `queue/fake.rs`: the queue of a fake session.
@@ -216,6 +225,8 @@ one:
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).
   `/permissions` is in `plugins/commands/`. The contract is `spec/tech/permissions.md`.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
+- `diff.rs`: the `/diff` screen. `diff/watch.rs` asks the session, `diff/text.rs` makes the
+  lines of a file, and `diff/draw.rs` draws.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.
 

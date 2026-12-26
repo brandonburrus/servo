@@ -69,10 +69,10 @@ pub use message::{
     WireRequest, outside_words,
 };
 pub use permission::{
-    AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess,
-    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer, ReviewContext,
-    ReviewResult,
+    Allowance, AllowedBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID,
+    PermissionAccess, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer,
+    ReviewContext, ReviewResult,
 };
 pub use pick::PickItem;
 pub use plugin_host::{
@@ -84,7 +84,7 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
-pub use queue::{QueueId, QueuedInput, UnsentInput, Withdrawal};
+pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{OnAsk, RunTerms};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,

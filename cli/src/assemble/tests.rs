@@ -1302,6 +1302,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
         CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
@@ -2329,7 +2330,7 @@ fn a_configured_window_keeps_the_one_attempt_a_day_rule_and_the_opt_out() {
     std::fs::create_dir_all(cache.parent().expect("a parent")).expect("cache dir");
     std::fs::write(
         &cache,
-        r#"{"fetched_at": 1, "attempted_at": 9999990, "attempted_version": 2, "windows": {}}"#,
+        r#"{"fetched_at": 1, "attempted_at": 9999990, "attempted_version": 3, "windows": {}}"#,
     )
     .expect("a cache after a failed attempt");
     tried.config.catalog = servo_agent_core::ModelCatalog::load(&cache);

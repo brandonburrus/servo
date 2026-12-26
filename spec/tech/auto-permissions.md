@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Built, apart from what names a later feature (`F103`, `F127`, `F133`) · **Owner**: @brandonburrus
+**Status**: Built, apart from what names a later feature (`F127`, `F133`, `F179`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
@@ -108,11 +108,12 @@ This API is built into core. It sends `POST <base_url>/systemone`
 with `model`, `state`, and `questions`, and reads one probability per question. Its answers
 carry no reason.
 
-- **The `typesafe` preset** (planned, `F103`) uses `https://api.typesafe.ai/v1` and
+- **The `typesafe` preset** (planned, `F179`) uses `https://api.typesafe.ai/v1` and
   `TYPESAFE_API_KEY`. Until then the provider is written by hand, as above. Setup
   offers it only when a reviewer is being chosen, since it cannot be a main model. Its key is
   checked with the free model list.
-- **OpenRouter and OpenCode** (planned, `F103`) serve Jev under keys the owner may already have. Their presets
+- **OpenRouter and OpenCode** serve Jev under keys the owner may already have. `api_by_model` asks it there over
+  `systemone`, as in `{"typesafe/jev*": "systemone"}`. Their presets are planned (`F179`) to do that by themselves: they
   use `systemone` for the models they list as decision models. Vercel serves Jev on a path that
   has to be confirmed before it is built on.
 - **A local server** that speaks it works as a provider with `"api": "systemone"`.
@@ -226,7 +227,7 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 - **For an ordinary model**, the parts that stay the same come first, so its cache is used.
 
 **Another company may receive this.** Choosing Jev sends the owner's messages and commands to
-TypeSafe or the gateway. The docs say so, and setup will before it is chosen (`F103`).
+TypeSafe or the gateway. The docs say so, and setup will before it is chosen (`F179`).
 
 ## The questions
 
@@ -339,7 +340,7 @@ the turn stops. One `bash` call can need many reviews, because a script can call
 the next request of the working model would let all of them through. Only reviews that are already on their way can
 pass a limit.
 
-The price is the config's, the catalog's, or the one the `typesafe` preset ships (planned, `F103`).
+The price is the config's, the catalog's, or the one the `typesafe` preset ships (planned, `F179`).
 
 As a guide, a full 24,000-token review costs about $0.001 with Jev 1.16 and $0.0024 with
 Claude Haiku 5.5 before caching.
@@ -361,10 +362,13 @@ Claude Haiku 5.5 before caching.
 
 `permission.reviewed` holds the line, the context level, each question's answer, the cutoff, the
 result, the reason, the wording's version, the time, and the `req_ids` of its `model.side_request`
-records, which have the model and the usage. A project's `flag` entries make a second one. What the reviewer
-saw can be rebuilt from the log, and what the log does not hold, such as a script's text, is kept
-beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can
-name the reviewer as its cause. A resume restores the counts from these events.
+records, which have the model and the usage. A project's `flag` entries make a second one.
+`permission.requested` can name the reviewer as its cause. A resume restores the counts from these events.
+
+What each request asked is kept in the session's folder as `reviews/<req_id>.json`, so a wrong answer can be
+studied and used as a test case: its instructions, what the reviewer saw, and its questions, all after redaction.
+Only the owner can read it. A file that cannot be written gives a warning, and the answer stands. `/inspect`
+shows it with the command.
 
 ## Components
 

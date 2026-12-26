@@ -86,6 +86,7 @@ fn tool_started(call_id: &str) -> CommittedPayload {
         command: "ls".to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 

@@ -1,0 +1,188 @@
+//! A library of sessions that a test has written down.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ForkOpts, Forked, HistoryPage,
+    Input, ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
+    SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionStatus, Sessions, StoredList,
+    Warning,
+};
+
+use crate::agents::fake::FakeTree;
+
+/// What there is, and what was asked of it, in order.
+#[derive(Default)]
+pub(crate) struct FakeLibrary {
+    pub(crate) running: Mutex<Vec<RunningSession>>,
+    pub(crate) stored: Mutex<Vec<SessionMeta>>,
+    pub(crate) ended: Mutex<Vec<(SessionId, Ended)>>,
+    pub(crate) unread: Mutex<usize>,
+    /// The ones that run and can be looked at, and the logs of the ones that do not.
+    pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
+    pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
+    pub(crate) did: Mutex<Vec<String>>,
+    /// Why the next thing that is asked for is refused, when it is.
+    pub(crate) refusal: Mutex<Option<String>>,
+}
+
+impl FakeLibrary {
+    pub(crate) fn of(
+        running: impl IntoIterator<Item = RunningSession>,
+        stored: impl IntoIterator<Item = SessionMeta>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            running: Mutex::new(running.into_iter().collect()),
+            stored: Mutex::new(stored.into_iter().collect()),
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn refuses(&self, why: &str) {
+        *self.refusal.lock().expect("not poisoned") = Some(why.to_owned());
+    }
+
+    /// What it was asked to do, reading aside.
+    pub(crate) fn did(&self) -> Vec<String> {
+        self.did.lock().expect("not poisoned").clone()
+    }
+
+    fn does(&self, what: String) -> Result<()> {
+        if let Some(why) = self.refusal.lock().expect("not poisoned").take() {
+            return Err(Error::Invalid(why));
+        }
+        self.did.lock().expect("not poisoned").push(what);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionLibrary for FakeLibrary {
+    async fn running(&self) -> Result<Vec<RunningSession>> {
+        Ok(self.running.lock().expect("not poisoned").clone())
+    }
+
+    async fn stored(&self) -> Result<StoredList> {
+        self.did
+            .lock()
+            .expect("not poisoned")
+            .push("read".to_owned());
+        let mut listing = Listing::default();
+        listing.entries = self.stored.lock().expect("not poisoned").clone();
+        for _ in 0..*self.unread.lock().expect("not poisoned") {
+            listing
+                .warnings
+                .push(Warning::new("a log could not be read", ""));
+        }
+        let ended = self.ended.lock().expect("not poisoned").clone();
+        Ok(StoredList::new(listing).with_ended(ended))
+    }
+
+    async fn mark_seen(&self, id: &SessionId) -> Result<()> {
+        self.does(format!("saw {id}"))?;
+        let mut ended = self.ended.lock().expect("not poisoned");
+        ended.retain(|(of, _)| of != id);
+        Ok(())
+    }
+
+    async fn rename(&self, id: &SessionId, name: &str) -> Result<String> {
+        self.does(format!("called {id} {name}"))?;
+        let mut stored = self.stored.lock().expect("not poisoned");
+        for meta in stored.iter_mut().filter(|meta| meta.id == *id) {
+            meta.title = Some(name.to_owned());
+        }
+        Ok(name.to_owned())
+    }
+
+    async fn stop(&self, id: &SessionId) -> Result<()> {
+        self.does(format!("stopped {id}"))?;
+        let mut running = self.running.lock().expect("not poisoned");
+        running.retain(|session| session.id != *id);
+        Ok(())
+    }
+
+    async fn preview(&self, id: &SessionId) -> Result<Preview> {
+        if let Some(tree) = self.trees.lock().expect("not poisoned").get(id) {
+            return Ok(Preview::Running(Arc::clone(tree) as Arc<_>));
+        }
+        match self.logs.lock().expect("not poisoned").get(id) {
+            Some(log) => Ok(Preview::Stored(HistoryPage::new(log.clone(), true))),
+            None => Err(Error::Invalid("the session did not answer".to_owned())),
+        }
+    }
+
+    async fn send(&self, id: &SessionId, input: Input) -> Result<()> {
+        self.does(format!("sent {id} {}", input.text))
+    }
+}
+
+/// It opens nothing.
+#[async_trait]
+impl Sessions for FakeLibrary {
+    async fn create(&self, _: CreateOpts) -> Result<Opened> {
+        Err(Error::Invalid("nothing is opened here".to_owned()))
+    }
+
+    async fn resume(&self, _: ResumeOpts) -> Result<Opened> {
+        Err(Error::Invalid("nothing is opened here".to_owned()))
+    }
+
+    async fn list(&self, _: ListFilter) -> Result<Listing> {
+        Ok(Listing::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn fork(&self, _: ForkOpts) -> Result<Forked> {
+        Err(Error::Invalid("nothing is opened here".to_owned()))
+    }
+
+    async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// A session that runs in `cwd` since `since`.
+pub(crate) fn runs(
+    id: &str,
+    title: &str,
+    cwd: &str,
+    state: RunningState,
+    since: &str,
+    line: &str,
+) -> RunningSession {
+    RunningSession::new(SessionId::new(id), cwd, state, since)
+        .with_title(Some(title.to_owned()))
+        .with_line((!line.is_empty()).then(|| line.to_owned()))
+}
+
+/// A stored session of `cwd` that was last used at `used`.
+pub(crate) fn saved(id: &str, title: &str, cwd: &str, used: &str) -> SessionMeta {
+    SessionMeta::new(
+        SessionId::new(id),
+        cwd.to_owned(),
+        Some(title.to_owned()),
+        used.to_owned(),
+        used.to_owned(),
+        "a/model".to_owned(),
+        "a".to_owned(),
+        "test".to_owned(),
+        None,
+        0,
+        None,
+        SessionStatus::Idle,
+        "0.1.0".to_owned(),
+    )
+}
+
+pub(crate) fn finished(at: &str, line: &str) -> Ended {
+    Ended::new(at, AttentionKind::Finished, line)
+}
+
+pub(crate) fn failed(at: &str, line: &str) -> Ended {
+    Ended::new(at, AttentionKind::Error, line)
+}

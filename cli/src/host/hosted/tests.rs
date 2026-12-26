@@ -1,4 +1,5 @@
 mod environment;
+mod library;
 mod moving;
 
 use std::path::Path;
@@ -340,7 +341,8 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
             let told = root.join("told");
             let program = scripted(&root, &format!("echo running; cat > '{}'", told.display()));
             let found = ProjectContent::resolve(&project).expect("a project");
-            let found = json!({ found.root().as_path().to_str().expect("utf8"): found.files() });
+            let found =
+                json!({ found.root().as_path().to_str().expect("utf8"): { "Ok": found.files() } });
 
             for (accept, policy) in [
                 (false, ProjectConfigPolicy::IgnoreUntrusted),
@@ -458,7 +460,7 @@ fn a_terminal_says_once_what_else_runs() {
             let first = sessions.create(new_in(&root)).await.expect("it opens");
             assert_eq!(
                 first.notes,
-                ["1 other session is running, 1 needs you: servo session ls --running"]
+                ["1 other session is running, 1 needs you: /sessions"]
             );
             let second = sessions.create(new_in(&root)).await.expect("it opens");
             assert_eq!(second.notes, [] as [&str; 0]);

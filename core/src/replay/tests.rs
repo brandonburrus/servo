@@ -416,7 +416,7 @@ fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
 
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
-    assert_eq!(replayed.encoder_version, 7);
+    assert_eq!(replayed.encoder_version, 8);
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
 }
@@ -764,6 +764,84 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
     // The first round stays replayable too: the log is append-only, so an
     // earlier request is still answered by the prefix it was built from.
     assert!(seeded.replay(first).is_ok());
+}
+
+/// A person who reads a request is told which of its messages the one before it had, and
+/// has the body when it is the one that was sent.
+#[test]
+fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() {
+    let seeded = Seeded::new();
+    seeded.say("msg_1", "list the tree");
+    let first = seeded.record(Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]));
+    seeded.say("msg_2", "and this");
+    let messages = vec![user("list the tree"), user("and this")];
+    let second = seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2"]));
+
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let read = |seq| sent(&dir, &events, seq).expect("the request is read");
+    let (one, two) = (read(first), read(second));
+    assert_eq!((one.earlier, one.messages.len()), (0, 1));
+    assert_eq!((two.earlier, two.messages.len()), (1, 2));
+    assert_eq!(two.system_prompt, PROMPT);
+    assert_eq!(two.tools, ToolDefinition::bash());
+    assert_eq!((two.attempt, two.rewritten), (1, false));
+    assert_eq!(two.unverified, None);
+    let replayed = seeded.replay(second).expect("it replays");
+    assert_eq!(
+        two.body.as_deref().map(str::as_bytes),
+        Some(&*replayed.body)
+    );
+}
+
+/// What moved because something before it was replaced is told from what is new.
+#[test]
+fn a_request_after_an_edit_says_what_it_sends_again() {
+    let seeded = Seeded::new();
+    for (id, text) in [("msg_1", "one"), ("msg_2", "two"), ("msg_3", "three")] {
+        seeded.say(id, text);
+    }
+    let messages = vec![user("one"), user("two"), user("three")];
+    seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2", "msg_3"]));
+    seeded.say("msg_4", "four");
+    let summary = user("[summary of earlier context]\nshort");
+    let messages = vec![user("one"), summary, user("three"), user("four")];
+    let second = seeded.record(Recipe {
+        messages_blob: true,
+        ..Recipe::new(PROMPT, messages, &["msg_1", "msg_3", "msg_4"])
+    });
+
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let sent = sent(&dir, &events, second).expect("the request is read");
+    assert_eq!(sent.messages.len(), 4);
+    assert_eq!((sent.earlier, sent.again), (1, vec![2]));
+}
+
+/// A request whose body cannot be verified is read all the same, and says why there is no
+/// body, because what it was made of is still what the person came to see.
+#[test]
+fn a_request_whose_body_differs_is_read_without_one() {
+    let seeded = Seeded::new();
+    seeded.say("msg_1", "list the tree");
+    let mut recipe = Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]);
+    recipe.sha = Some(sha256_hex(b"another body"));
+    let seq = seeded.record(recipe);
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let sent = sent(&dir, &events, seq).expect("the request is read");
+    assert_eq!(sent.messages.len(), 1);
+    assert_eq!(sent.body, None);
+    assert!(sent.unverified.is_some());
 }
 
 /// `params` is part of the recipe, and it is what the encoder reads: a run

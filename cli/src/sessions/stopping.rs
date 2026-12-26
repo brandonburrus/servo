@@ -60,6 +60,18 @@ pub(crate) fn run(ids: &[String], all: bool) -> Result<u8, Fail> {
     Ok(code)
 }
 
+/// End the session `id` if it runs, as [`run`] does, for a surface that says so itself.
+pub(crate) async fn stop(id: &SessionId) -> Result<(), Fail> {
+    let home = home()?;
+    let stopping = Stopping {
+        store: store()?.0,
+        files: HostFiles::new(&home),
+        home,
+        patience: PATIENCE,
+    };
+    stopping.end(id).await.map(drop)
+}
+
 /// The one session that `id` starts, whether it is stored or has only just begun to run.
 pub(super) fn the_one(id: &str) -> Result<SessionId, Fail> {
     let hosts = HostFiles::new(&home()?).list();

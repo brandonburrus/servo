@@ -27,7 +27,7 @@ pub const FOLDER: &str = "agents";
 /// Where the commits agents started from are kept, one folder for each session. Each
 /// also reserves its agent's name: a stored session still goes by it after the branch is
 /// gone, so another agent of that name would lose its worktree to the first one's end.
-const STARTS: &str = "refs/servo/agents";
+pub(super) const STARTS: &str = "refs/servo/agents";
 
 /// What the first line of a branch's reflog says when Servo made the branch.
 const MADE: &str = "servo: made for an agent";
@@ -127,13 +127,13 @@ struct Copied<'a> {
 
 /// A working tree, and what every git command run there starts with.
 #[derive(Clone, Debug)]
-struct Repo {
+pub(super) struct Repo {
     dir: PathBuf,
     settings: Vec<String>,
 }
 
 impl Repo {
-    fn at(dir: &Path) -> Result<Self, Refusal> {
+    pub(super) fn at(dir: &Path) -> Result<Self, Refusal> {
         let mut settings = vec!["--no-pager".to_owned()];
         for setting in SETTINGS {
             settings.extend(["-c".to_owned(), setting.to_owned()]);
@@ -180,7 +180,7 @@ impl Repo {
             .map_err(Refusal::new)
     }
 
-    fn git(&self, args: &[&str]) -> Result<String, Refusal> {
+    pub(super) fn git(&self, args: &[&str]) -> Result<String, Refusal> {
         self.run(args)
             .map(|output| String::from_utf8_lossy(&output).into_owned())
     }
@@ -1019,7 +1019,7 @@ impl<'a> Tree<'a> {
     }
 
     /// The commit the branch is at.
-    fn tip(&self) -> Option<String> {
+    pub(super) fn tip(&self) -> Option<String> {
         if self.taken {
             return None;
         }

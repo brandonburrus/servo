@@ -387,6 +387,10 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::Permissions,
         HelpTopic::PermissionsCheck,
         HelpTopic::Provider,
+        HelpTopic::ProviderLs,
+        HelpTopic::ProviderShow,
+        HelpTopic::ProviderAdd,
+        HelpTopic::ProviderRm,
         HelpTopic::ProviderTest,
         HelpTopic::Plugin,
         HelpTopic::PluginLs,
@@ -458,6 +462,10 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::Permissions => "permissions",
             HelpTopic::PermissionsCheck => "permissions check",
             HelpTopic::Provider => "provider",
+            HelpTopic::ProviderLs => "provider ls",
+            HelpTopic::ProviderShow => "provider show",
+            HelpTopic::ProviderAdd => "provider add",
+            HelpTopic::ProviderRm => "provider rm",
             HelpTopic::ProviderTest => "provider test",
             HelpTopic::Plugin => "plugin",
             HelpTopic::PluginLs => "plugin ls",
@@ -834,6 +842,10 @@ const LINES: &[&str] = &[
     "worktree ls",
     "worktree rm quiet-otter",
     "permissions check ls",
+    "provider ls",
+    "provider show a",
+    "provider add openai",
+    "provider rm a",
     "provider test a",
     "session move 01ABC /elsewhere",
     "session keep 01ABC",
@@ -889,8 +901,10 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
 ];
 
 fn invoked(line: &str) -> args::Invocation {
-    args::parse_invocation(line.split_whitespace().map(OsString::from))
-        .unwrap_or_else(|fail| panic!("{line}: {fail}"))
+    let mut invocation = args::parse_invocation(line.split_whitespace().map(OsString::from))
+        .unwrap_or_else(|fail| panic!("{line}: {fail}"));
+    invocation.browses(false);
+    invocation
 }
 
 /// The words that name `verb`: `session inspect request`.
@@ -1033,8 +1047,8 @@ fn only_a_verb_that_declares_one_gets_an_async_runtime() {
 fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
-        "-c does not apply to servo config, servo mcp add|add-json|rm|enable|disable, or servo plugin \
-         enable|disable (-c changes one run; these read and write the user config file)"
+        "-c does not apply to servo config, servo mcp add|add-json|rm|enable|disable, servo plugin \
+         enable|disable, or servo provider add|rm (-c changes one run; these read and write the user config file)"
     );
 }
 

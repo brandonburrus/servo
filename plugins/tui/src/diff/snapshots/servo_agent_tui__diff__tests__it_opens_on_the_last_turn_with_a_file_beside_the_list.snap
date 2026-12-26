@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/diff/tests.rs
+expression: surface.wide()
+---
+~/src/shop ⤷ fix/invoice-cents
+╭ Diff · 3 files · +8 -1 ──────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Diff › Last turn › shop/totals.py                                                                                    │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Last turn  Uncommitted  Session  Branch                                                                              │
+│ Since you asked “Round discounts the same way”. Includes your own edits and jobs.                                    │
+│                                                                                                                      │
+│ ./                                    │ shop/totals.py  +4 -1                                                        │
+│ M logo.png                     binary │ Changed by  Round discounts once, at the end  14:02                          │
+│                                       │                                                                              │
+│ shop/                                 │    ⋯   def line_total(price, quantity, country):                             │
+│ M totals.py                  +4    -1 │   16   def invoice_total(lines, country):                                    │
+│                                       │   17       total = sum(lines)                                                │
+│ tests/                                │   18 -     return total.quantize(CENT, ROUND_HALF_UP)                        │
+│ A test_discount.py           +4       │   18 +     return total.quantize(CENT, ROUND_HALF_EVEN)                      │
+│                                       │   19                                                                         │
+│ In an agent's own copy                │    ⋯                                                                         │
+│ ◇ csv-export                 +3       │   40   def discount(total, percent):                                         │
+│                                       │   41 +     """Take a percentage off."""                                      │
+│                                       │   42 +     off = total * percent / 100                                       │
+│                                       │   43 +     return total - off                                                │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                                                          Enter Open  Tab View  / Find  Esc Close

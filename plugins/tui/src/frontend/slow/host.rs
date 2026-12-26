@@ -16,10 +16,11 @@ use servo_agent_sdk::{
     ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
     ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
     PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
-    QuestionId, QuestionReply, QueueId, Result, ResumeOpts, SessionControl, SessionDriver,
-    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, ThemeAdmin, ThemeList, TurnId,
-    TurnOutcome, TurnReason, WatchFrom, Watched,
+    Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession, RunningState,
+    SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
+    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, Standing,
+    StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
+    WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -71,6 +72,10 @@ pub(super) enum Call {
     Detail,
     /// What sessions that are not on screen have to tell.
     News,
+    /// The lists of the sessions there are.
+    Library,
+    /// The end of a session that is not on screen.
+    StopSession,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -282,6 +287,43 @@ impl SessionControl for SlowHost {
     async fn news(&self) -> Vec<String> {
         let _ = self.gates.pass(Call::News).await;
         std::mem::take(&mut *lock(&self.news))
+    }
+}
+
+/// One other session, which runs whatever is asked of it.
+#[async_trait]
+impl SessionLibrary for SlowHost {
+    async fn running(&self) -> Result<Vec<RunningSession>> {
+        self.gates.pass(Call::Library).await?;
+        let other = SessionId::new("other");
+        let since = "2026-01-01T00:00:00.000Z";
+        let other = RunningSession::new(other, "/work/api", RunningState::Idle, since);
+        Ok(vec![other.with_title(Some("Rate limiter".to_owned()))])
+    }
+
+    async fn stored(&self) -> Result<StoredList> {
+        self.gates.pass(Call::Library).await?;
+        Ok(StoredList::default())
+    }
+
+    async fn mark_seen(&self, _: &SessionId) -> Result<()> {
+        Ok(())
+    }
+
+    async fn rename(&self, _: &SessionId, name: &str) -> Result<String> {
+        Ok(name.to_owned())
+    }
+
+    async fn stop(&self, _: &SessionId) -> Result<()> {
+        self.gates.pass(Call::StopSession).await
+    }
+
+    async fn preview(&self, _: &SessionId) -> Result<Preview> {
+        Err(Error::Invalid("nothing is looked at here".to_owned()))
+    }
+
+    async fn send(&self, _: &SessionId, _: Input) -> Result<()> {
+        Err(Error::Invalid("nothing is sent here".to_owned()))
     }
 }
 

@@ -77,8 +77,14 @@
     "bash_verbosity": "output",
     "transcript_verbosity": "full",
     "submit_while_running": "queue",
-    "notifications": { "detached": "off" },
+    "notifications": {
+      "method": "bell",
+      "on": ["needs_you"],
+      "min_work_s": 60,
+      "detached": "off"
+    },
     "editing_mode": "vim",
+    "diff_tint": false,
     "disabled": false,
     "hook_timeout_s": 5
   },

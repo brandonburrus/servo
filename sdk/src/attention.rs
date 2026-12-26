@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod notice;
 
-pub use notice::{OwnerNotice, OwnerNotices};
+pub use notice::{Notifications, NotifyMethod, OwnerNotice, OwnerNotices};
 
 /// Why a session wants its owner's attention.
 ///

@@ -29,6 +29,7 @@ mod permissions_cmd;
 mod plan;
 mod plugins;
 mod provider_cmd;
+mod providers;
 mod refused;
 mod relay;
 mod run;
@@ -146,6 +147,8 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         Ok(invocation) => invocation,
         Err(fail) => return usage(fail),
     };
+    // A list that is read by a program, an agent's command included, is printed.
+    invocation.browses(access == Access::Human && cfg!(feature = "tui") && lists_on_screen());
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
     if let Some(fail) = access
@@ -339,6 +342,8 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        // Settled above, before anything was refused.
+        Command::Session(SessionArgs::Browse) => ExitCode::SUCCESS,
         Command::Session(SessionArgs::Ls {
             all,
             running,
@@ -462,6 +467,7 @@ fn started(terminal: &TerminalArgs) -> Result<FrontendStart, Fail> {
         .with_worktree(terminal.worktree.clone())
         .with_prompt(terminal.prompt.clone())
         .with_attachments(attachments)
+        .with_sessions(terminal.sessions)
         .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
 }
 
@@ -614,6 +620,12 @@ fn frontend_for(
     Ok((chosen, config.tui()))
 }
 
+/// Whether somebody is at a terminal that can show the list of sessions.
+fn lists_on_screen() -> bool {
+    use std::io::IsTerminal as _;
+    host::in_use() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
 /// Run the frontend the build has under `id`, or say what is `absent` instead.
 ///
 /// Which surface to start is a contribution like any other: the build decides it by
@@ -626,6 +638,12 @@ fn surface(
     needs: Needs,
     mut overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
+    if terminal.sessions && !lists_on_screen() {
+        return usage(Fail::new(
+            "the list of sessions needs a terminal",
+            "servo session ls prints it",
+        ));
+    }
     overrides.extend(terminal.model.as_deref().map(ConfigOverride::model_flag));
     let mut start = match started(&terminal) {
         Ok(start) => start,
@@ -803,7 +821,8 @@ fn opened_by(
 ) -> servo_agent_sdk::Result<FrontendHost> {
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
-        Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted),
+        Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted.clone())
+            .with_library(hosted),
         None => served_by(manager),
     })
 }
@@ -830,6 +849,7 @@ fn frontend_host(
         .with_plugins(plugins)
         .with_worktrees(worktrees)
         .with_storage(Arc::new(storage))
+        .with_providers(Arc::new(providers::admin::Admin::of(manager)))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

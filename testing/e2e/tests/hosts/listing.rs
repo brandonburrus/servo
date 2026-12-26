@@ -188,7 +188,7 @@ fn a_start_says_what_else_runs_and_who_needs_the_owner() {
 
     let mut second = Terminal::open(home.path(), &mock, &[]);
     second.wait_until_ready();
-    second.wait_for("1 other session is running, 1 needs you: servo session ls --running");
+    second.wait_for("1 other session is running, 1 needs you: /sessions");
     home.stop_all();
     for terminal in [&mut asking, &mut second] {
         terminal.wait_for_exit();

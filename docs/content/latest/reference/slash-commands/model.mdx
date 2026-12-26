@@ -1,21 +1,62 @@
 ---
 title: /model
-description: "Show the model the session will ask next, or switch to another one between turns."
+description: "Choose the model the session asks from every provider you have set up, or switch to one by name."
 order: 20
 ---
 
-With no argument, `/model` reports the model the session will ask: the
-configured default until the session has run a turn, then the session's own
-choice. Pass a `provider/model` name to switch models between turns. A name that
-does not resolve leaves the current model unchanged and reports the error.
+`/model` lists the models of every configured provider, with what each holds and costs, and
+switches the session to the one you choose.
 
-A model switch applies between turns. To change models while a turn is running,
-interrupt the turn with `Esc` first, then run `/model`. A switch also clears a
-stored reasoning-effort override when the new model does not support that level.
-If the new model cannot read earlier thinking, Servo leaves it out and says so
-once; switching back sends it again.
+```text
+/model
+/model <provider>/<model>
+```
+
+A name switches at once. One that does not resolve leaves the current model unchanged and
+reports the error. Where no list can be shown, `/model` alone reports the current model.
+
+## The list
+
+Models are grouped by provider. A group with many models shows the main ones, and a row that shows the
+rest. Press `/` to search all of them by provider and model name.
+
+| Column or line | Meaning |
+|---|---|
+| Window | The tokens the model holds |
+| Price | Dollars for one million tokens of input and of output |
+| Effort | The reasoning levels the model takes, with the chosen one in brackets |
+| Reads | The kinds of files it takes |
+| Switching | What reading the conversation again takes, and about what it costs |
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` or `k` `j` | Move in the list |
+| `/` | Search |
+| `Enter` | Use the model in this session |
+| `Ctrl+S` | Use it, and start new sessions on it |
+| `←` `→` | Change its effort level |
+| `Ctrl+R` | Ask the providers for their lists again |
+| `Esc` | End the search and stay on the model it found, then close the list |
+
+**+ Add a provider**, the last row, opens the setup that
+[`/provider add`](/reference/slash-commands/provider/) does and comes back to the list.
+
+Servo asks a provider for its list when the last one is over a day old. A provider without a list shows the
+models that the [models.dev catalog](/reference/configuration/config-json/#the-modelsdev-catalog)
+or your config names. One that cannot be used shows why, such as a missing key.
+
+## What cannot be chosen
+
+- A model known not to call tools. It is hidden until you search for it.
+- A model whose window is smaller than the conversation.
+
+A switch applies between turns. To change models while a turn is running, interrupt it with
+`Esc` first. A switch also clears a stored reasoning-effort override when the new model does
+not support that level. If the new model cannot read earlier thinking, Servo leaves it out
+and says so once; switching back sends it again.
 
 ## See also
 
+- [`/provider`](/reference/slash-commands/provider/)
 - [Slash commands](/reference/slash-commands/)
 - [Configuration](/reference/configuration/)

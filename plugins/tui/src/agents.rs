@@ -39,7 +39,7 @@ use crate::palette_style::PaletteStyle;
 use crate::picker;
 use crate::view::{self, Settled};
 
-pub(crate) use watch::{Told, Watch};
+pub(crate) use watch::{Told, Watch, due};
 
 /// The narrowest and shortest the screen is drawn: its edges, the field with a row
 /// of its own, the line above it, and two rows of conversation.
@@ -319,6 +319,10 @@ impl Screen {
             Some(KeyAction::Interrupt) => input.clear(),
             // The editor takes the terminal, which is the session's own line to give.
             Some(KeyAction::Edit) => {}
+            Some(KeyAction::AttachClipboard) => self.refuse(
+                "A message to an agent cannot carry a file: name the file's path in the message"
+                    .to_owned(),
+            ),
             _ => {
                 opened.app.route(keymap, key);
             }
