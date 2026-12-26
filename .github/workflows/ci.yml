@@ -21,6 +21,9 @@ env:
   # Nothing in CI benefits from incremental state, and it only makes the cache
   # larger and the cold build slower.
   CARGO_INCREMENTAL: "0"
+  # The toolchain action turns debug info off for `dev` alone. Without it `test`
+  # compiles faster. A panic still names its line; a backtrace names functions.
+  CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
 # Cache policy, in one place:
