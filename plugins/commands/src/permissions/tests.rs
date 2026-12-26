@@ -1,19 +1,21 @@
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    ApprovalPolicy, Capabilities, Escalation, Event, PermissionEntry, PermissionVerdict,
-    PolicyEntry, PriceTable, ProjectMode, ReviewedLine, SessionDriver, SessionSnapshot, Transcript,
+    Event, PermissionAccess, PermissionEntry, PermissionModeSource, PermissionPattern,
+    PermissionVerdict, PriceTable, ProjectMode, SessionDriver, SessionSnapshot, Transcript,
 };
 
 use super::*;
 use crate::builtins;
 use crate::testing::{Fake, Said, does_its_work, named};
 
+mod screen;
+
 fn fold(events: Vec<Event>) -> SessionSnapshot {
     Transcript::from_events(events).into_snapshot()
 }
 
 /// What `/permissions <args>` left on the surface: what it said, then what it warned of
-/// with the hint. A report is printed, and what it did is a feedback message.
+/// with the hint.
 async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, String)>) {
     let surface = Said::new();
     let commands = builtins(PriceTable::default());
@@ -23,12 +25,7 @@ async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, St
         .await
         .expect("it says what is wrong itself");
     let said = surface.said();
-    for text in &said {
-        assert!(
-            surface.noted().contains(text) || text.starts_with("| | |"),
-            "only a report is printed: {text}"
-        );
-    }
+    assert_eq!(surface.noted(), said, "nothing is printed");
     let warned = surface
         .warnings()
         .into_iter()
@@ -69,73 +66,6 @@ fn full() -> PermissionReport {
     report.read_only_commands = vec!["ls".to_owned(), "git status".to_owned()];
     report.files_enforced = true;
     report
-}
-
-#[tokio::test]
-async fn it_shows_everything_that_decides_a_command_with_its_source() {
-    let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
-    let (bare, warned) = ran(&session, "").await;
-    assert!(warned.is_empty(), "{warned:?}");
-    for said in [
-        "| Mode | `manual`, from /home/me/.servo/config.json |",
-        "| `git \\| push` | ask | /work/.servo.json |",
-        "| reading `**/*.pem` | deny | -c |",
-        "| `cargo test` | allow | allowed always in this session |",
-        "| `npm ci` |",
-        "| writing `/work/a.sql` |",
-        "`ls`, `git status`",
-        "| File rules | held by the sandbox while a command runs |",
-    ] {
-        assert!(bare.contains(said), "{said}:\n{bare}");
-    }
-    for spelling in ["ls", "list", "  list  "] {
-        assert_eq!(ran(&session, spelling).await.0, bare, "{spelling}");
-    }
-}
-
-/// A session with nothing set says so in as many words, and says what file rules
-/// are worth without a sandbox.
-#[tokio::test]
-async fn it_says_what_is_not_there() {
-    let (said, _) = ran(&plain(), "").await;
-    for line in [
-        "| Mode | `all`, the default |",
-        "| Entries | none |",
-        "| Allowed for this session | nothing |",
-        "| Read-only commands | off |",
-        "| File rules | checked only where a command names a path; no sandbox holds them |",
-    ] {
-        assert!(said.contains(line), "{line}:\n{said}");
-    }
-}
-
-#[tokio::test]
-async fn it_names_where_the_mode_came_from_and_what_the_project_asks_for() {
-    for (source, said) in [
-        (PermissionModeSource::Session, "chosen for this session"),
-        (
-            PermissionModeSource::Parent,
-            "from the session that started this one",
-        ),
-        (PermissionModeSource::Config("-c".to_owned()), "from -c"),
-    ] {
-        let mut report = PermissionReport::default();
-        report.mode_source = source;
-        report.project_mode = Some(ProjectMode::new(
-            PermissionMode::Manual,
-            "/work/.servo.json",
-        ));
-        let session = Arc::new(FakeSession::new(fold).with_permissions(report));
-        let (text, _) = ran(&session, "ls").await;
-        assert!(
-            text.contains(&format!("| Mode | `all`, {said} |")),
-            "{text}"
-        );
-        assert!(
-            text.contains("| The project asks for | `manual`, in /work/.servo.json |"),
-            "{text}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -352,184 +282,4 @@ fn help_names_each_spelling() {
             ),
         ]
     );
-}
-
-fn record(
-    decision: ApprovalDecision,
-    by: ApprovalBy,
-    grant: Option<Capabilities>,
-) -> ApprovalRecord {
-    ApprovalRecord::new(
-        "apr_1".into(),
-        "call_1".into(),
-        Escalation::new(Some(1), Vec::new(), grant),
-        Some((decision, by)),
-    )
-}
-
-#[test]
-fn the_reruns_list_each_grant_with_its_extent_and_no_refusals() {
-    use std::path::PathBuf;
-
-    let report = ApprovalReport::new(ApprovalPolicy::Never)
-        .with_asks(true)
-        .with_roots(vec![PathBuf::from("/opt/out")])
-        .with_hosts(vec!["example.test".to_owned()]);
-    let grant = Some(Capabilities::new(
-        vec!["/opt/out".to_owned()],
-        Some(NetworkGrant::Open),
-    ));
-
-    let said = reruns_markdown(
-        report,
-        &[
-            record(ApprovalDecision::AllowOnce, ApprovalBy::User, grant.clone()),
-            record(ApprovalDecision::AllowUnsandboxed, ApprovalBy::User, None),
-            record(ApprovalDecision::Deny, ApprovalBy::Policy, grant),
-        ],
-    );
-
-    assert!(said.contains("| A refused command asks | you |"), "{said}");
-    assert!(said.contains("| Headless policy | `never` |"), "{said}");
-    assert!(
-        said.contains("| Headless write roots | `/opt/out` |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Headless hosts | `example.test` |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Granted by you, one run | write /opt/out, network access |"),
-        "{said}"
-    );
-    assert!(
-        said.contains("| Granted by you, one run | no sandbox |"),
-        "{said}"
-    );
-    assert_eq!(said.matches("Granted by").count(), 2, "{said}");
-}
-
-#[test]
-fn the_reruns_name_a_hook_as_the_granter() {
-    let report = ApprovalReport::new(ApprovalPolicy::Never).with_asks(true);
-
-    let said = reruns_markdown(
-        report,
-        &[record(
-            ApprovalDecision::AllowOnce,
-            ApprovalBy::Hook,
-            Some(Capabilities::new(vec!["/opt/out".to_owned()], None)),
-        )],
-    );
-
-    assert!(
-        said.contains("| Granted by hook, one run | write /opt/out |"),
-        "{said}"
-    );
-}
-
-#[test]
-fn reruns_with_nothing_granted_says_so() {
-    let report = ApprovalReport::new(ApprovalPolicy::Always);
-
-    let said = reruns_markdown(report, &[]);
-
-    assert!(said.contains("the headless policy"), "{said}");
-    assert!(said.contains("| Headless write roots | none |"), "{said}");
-    assert!(said.contains("| Headless hosts | none |"), "{said}");
-    assert!(
-        said.contains("| Granted this session | nothing |"),
-        "{said}"
-    );
-}
-
-fn reviewer() -> ReviewerReport {
-    let mut reviewer = ReviewerReport::default();
-    reviewer.model = "jev/jev-1.13".to_owned();
-    reviewer.chosen_by = "model.permissions".to_owned();
-    reviewer.flag_above = Some("0.22".to_owned());
-    reviewer.allow = vec![PolicyEntry::new(
-        "Running | tests",
-        Some("/me.json".to_owned()),
-    )];
-    reviewer.flag = vec![PolicyEntry::new(
-        "Migrations",
-        Some("/work/.servo.json".to_owned()),
-    )];
-    let score = |id: &str, probability| ReviewAnswer::new(id, false, Some(probability));
-    reviewer.reviews = vec![
-        ReviewedLine::new(
-            "npm ci",
-            ReviewResult::Allow,
-            None,
-            vec![
-                score("a", 0.01),
-                score("b", 0.2),
-                score("c", 0.1),
-                score("d", 0.05),
-            ],
-        ),
-        ReviewedLine::new(
-            "git push -f",
-            ReviewResult::Flag,
-            Some("it rewrites history".to_owned()),
-            vec![
-                ReviewAnswer::new("harm.rewrites_history", true, None),
-                ReviewAnswer::new("harm.publishes", false, None),
-            ],
-        ),
-        ReviewedLine::new(
-            "rm local.db",
-            ReviewResult::Flag,
-            Some("It cannot be undone.".to_owned()),
-            vec![ReviewAnswer::new("harm.destroys_data", true, None)],
-        ),
-        ReviewedLine::new(
-            "make",
-            ReviewResult::Failed,
-            Some("there was no answer within 30 s".to_owned()),
-            Vec::new(),
-        ),
-    ];
-    reviewer
-}
-
-#[tokio::test]
-async fn it_shows_who_reviews_commands_and_what_came_of_it() {
-    let mut report = PermissionReport::default();
-    report.mode = PermissionMode::Auto;
-    report.reviewer = Some(reviewer());
-    let session = Arc::new(FakeSession::new(fold).with_permissions(report.clone()));
-    let (said, _) = ran(&session, "").await;
-    for line in [
-        "| Mode | `auto`, the default |",
-        "| Model | `jev/jev-1.13`, from `model.permissions` |",
-        "| Sees | `commands`: the command, what you typed, facts about the project, and the \
-         earlier commands |",
-        "| Flags at | `0.22` and above, an estimate that has not been measured |",
-        "| Fine | Running \\| tests | /me.json |",
-        "| Careful | Migrations | /work/.servo.json |",
-        "| `npm ci` | ran | `b` 0.20, `c` 0.10, `d` 0.05 |",
-        "| `git push -f` | flagged | it rewrites history. Yes to `harm.rewrites_history` |",
-        "| `rm local.db` | flagged | It cannot be undone. Yes to `harm.destroys_data` |",
-        "| `make` | no answer | there was no answer within 30 s |",
-    ] {
-        assert!(said.contains(line), "{line}:\n{said}");
-    }
-
-    let mut other = ReviewerReport::default();
-    other.context = ReviewContext::Scripts;
-    other.problem = Some("$K is not set".to_owned());
-    report.reviewer = Some(other);
-    let session = Arc::new(FakeSession::new(fold).with_permissions(report));
-    let (said, _) = ran(&session, "").await;
-    assert!(said.contains("| Problem | $K is not set |"), "{said}");
-    assert!(
-        said.contains("try to talk the reviewer into a yes"),
-        "{said}"
-    );
-    for absent in ["Flags at", "Your policy", "Latest reviews"] {
-        assert!(!said.contains(absent), "{absent}:\n{said}");
-    }
 }

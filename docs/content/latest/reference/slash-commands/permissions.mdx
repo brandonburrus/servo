@@ -1,12 +1,12 @@
 ---
 title: /permissions
-description: "Show what decides a command before it runs, change this session's permission mode, or take back an answer."
+description: "Look through and change what decides a command before it runs: the mode, your rules, the reviewer's decisions, and the sandbox."
 order: 40
 ---
 
-`/permissions` shows what decides whether a command may run in this session. It
-also sets the session's permission mode and takes back what you allowed. It works
-while a turn is running, and a change applies from the next command.
+`/permissions` opens a page with everything that decides whether a command may
+run in this session. You can change the mode and your rules there, and ask what
+would happen to a command without running it.
 
 ```text
 /permissions [ls]
@@ -16,56 +16,92 @@ while a turn is running, and a change applies from the next command.
 
 | Form | Action |
 |---|---|
-| `/permissions`, `ls`, `list` | Show the mode, the entries, this session's answers, and sandbox reruns. |
-| `all` | Run every command no entry stops. |
-| `auto` | Have a [model review](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) a command no entry decides. |
-| `manual` | Ask before a command no entry allows. |
-| `forget <glob>` | Take back one answer, spelled as the listing shows it. |
+| `/permissions`, `ls`, `list` | Open the page. |
+| `all` | Run every command no rule stops. |
+| `auto` | Have a [model review](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) a command no rule decides. |
+| `manual` | Ask before a command no rule allows. |
+| `forget <glob>` | Take back one answer, spelled as the page shows it. |
 | `forget --all` | Take back every answer. |
 
 `rm`, `remove`, and `delete` do the same as `forget`. Anything else is refused
 with the forms the command takes, and changes nothing.
 
-## What the listing shows
+The page and each form work while a turn is running. A change applies from the
+next command.
 
-| Row or table | Meaning |
+## The page
+
+It opens on four parts, with what each one comes to beside its name. `Enter`
+goes into a part, and `Esc` goes back. A terminal narrower than 110 columns shows
+the list alone, and `Enter` opens the details first.
+
+| Part | Shows |
 |---|---|
-| Mode | `all`, `auto`, or `manual`, and where it came from: the default, a config file, `-c`, this session, or the session that started this one. |
-| The project asks for | The mode in a project's `.servo.json`, shown when yours is different. |
-| Entries | Each `permissions.commands` and `permissions.files` entry with its verdict and the file that holds it. A file entry says `reading` or `writing`. An entry you just added with `Always` reads `allowed always in this session` until a reload finds it in your config. |
-| Allowed for this session | Each answer you gave with `This session`, as `forget` takes it. |
-| Read-only commands | The commands that run without a question or a review in `manual` and `auto`, or `off`. |
-| File rules | Whether the sandbox holds file entries while a command runs, or they are checked only where a command names a path. |
+| Mode | `All`, `Auto`, and `Manual`, with a dot at the one in use, and who set it. |
+| Rules | What is refused, what asks you first, what runs, and what you allowed for this session. |
+| Reviews | The last 20 commands a model reviewed in `auto` mode, newest first. |
+| Sandbox | What commands can change, read, and reach once they run. |
 
-In `auto` mode, three more tables follow:
-
-| Table | Shows |
+| Key | Action |
 |---|---|
-| Reviewer | The model and the setting that chose it, a problem that keeps it from working, and what it sees. For a decision model, also the probability from which it flags, and whether that comes from your config or is an estimate that has not been measured. |
-| Your policy | Each `auto.allow` entry as `Fine` and each `auto.flag` entry as `Careful`, with its file. Shown when there is one. |
-| Latest reviews | The last 20 commands reviewed, whether each ran or was flagged, and the answers behind it. |
+| `Enter` | Use the selected mode, change the selected rule, or make a rule from the selected review. |
+| `Ctrl+S` | On a mode, use it and make it your default for new sessions. |
+| `a` | Add a rule. |
+| `c` | Check a command. |
+| `/` | Search all four parts. |
 
-The last section, for commands the
-[sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command),
-shows:
+### Change a rule
 
-- whether a refused command asks you or the headless policy;
-- the headless policy, `never` or `always`, which child sessions and headless
-  runs follow;
-- the headless write roots and hosts from `permissions.approval.roots` and
-  `permissions.approval.hosts`; empty lists are shown as `none`, and headless
-  `always` covers no write or host outside them;
-- each rerun recorded as allowed in this session's log, including earlier runs
-  of a resumed session, with who allowed it and what it could reach: the added
-  write paths, network access, or hosts, or `no sandbox`.
+`Enter` on a rule offers `Refuse it`, `Ask me first`, `Run it`, and
+`Remove the rule`. Servo writes the change to `~/.servo/config.json`, and
+you don't need `/reload`.
 
-Each of those grants covered one run. A child session's grants are recorded in
-the child's own log and are not listed here.
+`a` adds a rule in three steps: what it is about, which command or file, and what
+should happen. A file name alone, such as `.env`, covers that name anywhere in
+the project.
+
+For something you allowed for this session, `Enter` offers `Keep it for good`,
+which makes it a rule in your config, and `Take it back`.
+
+A rule from a project's `.servo.json` or from `-c` can be read here but not
+changed. Its details name where it comes from.
+
+### Check a command
+
+`c` says what would happen to a command while you type it: whether it would run,
+ask you, be refused, or go to the reviewer. Each part of a longer line is listed
+with the rule or the mode that decides it. One refused part refuses the whole
+line. Nothing is run, and no model is asked.
+
+The answer holds for this session, including what you allowed in it. To check a
+command from a shell, use
+[`servo permissions check`](/reference/commands/permissions/).
+
+### Reviews
+
+Each review says whether the command ran or was held back, why, and what the
+reviewer noticed, with how sure it was when the model says so. `Enter` makes a
+rule for the command, so that it is not reviewed again. It is not offered when no
+single rule could name the command.
+
+### Sandbox
+
+| Row | Shows |
+|---|---|
+| Files | The folders commands can change, and what they cannot read. |
+| Network | Whether commands can reach any address, only some hosts, or none. |
+| When it stops a command | Whether you are asked about a [rerun with more access](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command), and what happens when nobody is there to ask. |
+| Given this session | Each rerun that was allowed, when, by whom, and what it could reach. |
+| Outside the sandbox | MCP servers and commands from plugins, which run without these limits. |
+
+[`/sandbox`](/reference/slash-commands/sandbox/) opens the page on this part. The
+reruns include those of earlier runs of a resumed session. An
+agent's reruns are in the agent's own log and are not listed here.
 
 ## Setting the mode
 
 The mode you set is saved with the session, so a resume and a fork keep it. It
-can be looser than the one a project asks for; the reply then names the project's
+can be looser than the one a project asks for. The page then names the project's
 mode and its file. `permissions.mode` in your config sets the mode of new
 sessions, and [`Ctrl+P`](/reference/configuration/keybinds/#prompt) moves to the
 next mode.
@@ -77,17 +113,18 @@ for the reviewer. `Ctrl+P` then goes on to `manual`.
 ## Forgetting an answer
 
 `forget` drops answers given for this session, and says how many. A command it
-covered is asked about again. A glob that matches no answer is a warning and
-changes nothing.
+covered is decided anew. A glob that matches no answer is a warning and changes
+nothing.
 
-An entry in a config file is not an answer. Remove one with
-[`servo config unset`](/reference/commands/config/#servo-config-unset-key), such
-as `servo config unset 'permissions.commands."git push"'`, then run `/reload`.
+A rule in your config is not an answer. Remove it on the page, or from a shell
+with [`servo config unset`](/reference/commands/config/#servo-config-unset-key),
+such as `servo config unset 'permissions.commands."git push"'`.
 
 ## See also
 
 - [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
 - [config.json](/reference/configuration/config-json/#permissions)
+- [`servo permissions check`](/reference/commands/permissions/)
 - [`servo run`](/reference/commands/run/#commands-that-need-permission)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
 - [Slash commands](/reference/slash-commands/)

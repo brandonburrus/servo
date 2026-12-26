@@ -219,13 +219,12 @@ conversation or the running surface rather than on stored state. `/theme` is a s
 user-only top-level `theme` key while `servo config set theme <value>` is the CLI
 path; there is no `theme` verb, so the pair stays one command wide. Duplicating everything would
 mean two inventories that drift, and most of the second one nobody would type.
-`/sandbox` and `servo sandbox status` are the same read-only posture report from the session and from the shell; the session form shows the live executor's paths for that session, so both exist without duplicating a mutation path.
+`/sandbox` opens the last part of `/permissions`, which says what the session's live executor lets a command touch. `servo sandbox status` is the read-only report of the same posture from the shell.
 `/worktree` and `/branch` have no verb: `servo run --worktree` creates a worktree from the shell, and `git worktree` and `git switch` are already the shell's way to list, remove, and switch. The slash commands add what git cannot know, which session holds a checkout, and they create and remove through the session manager so the trust decision follows the worktree.
 `/undo` has no verb, because it acts on the open session's checkout: it puts back the files that session changed, from restore points the session recorded in its own plugin state directory, and it is refused while a turn is running.
-`/permissions` has no verb, because it is about the open session. Alone, or as `ls` or `list`, it shows
-the mode and where it came from, every entry with its source, what the owner allowed for this
-session, the read-only list, whether the sandbox holds the file entries, who answers for a refused
-command, and each rerun the log records as allowed. `/permissions all` and `/permissions manual`
+`/permissions` has no verb, because it is about the open session. Alone, or as `ls` or `list`, it opens
+[a page](permissions.md#modes) with the mode, the rules, the reviews, and the sandbox, where the owner
+changes the mode and their own rules and checks a command. `/permissions all` and `/permissions manual`
 choose the mode, and `/permissions forget <glob>` or `forget --all` (`rm`, `remove`, `delete`) takes
 back answers. It works while a turn runs, from the next command.
 

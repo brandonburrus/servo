@@ -145,9 +145,14 @@ fn a_flagged_command_is_refused_then_asked_about_and_the_answer_stands() {
 
     // A session's rule settles the command before any review.
     surface.type_at("/permissions\r");
-    surface.wait_for("Sandbox reruns");
-    surface.page_up_to("jev/jev-1.13");
-    surface.wait_for("model.permissions");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at("\r");
+    surface.wait_for("Permissions › Mode › All");
+    surface.type_at("\u{1b}[B");
+    surface.wait_for("Permissions › Mode › Auto");
+    surface.type_at("\r");
+    surface.wait_for("jev/jev-1.13, from model.permissions");
+    surface.type_at("\u{3}");
     world.leave(surface);
 }
 
