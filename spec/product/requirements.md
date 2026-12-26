@@ -133,12 +133,12 @@ These criteria describe intended behavior, not implementation status. Use the
 
 ## Checkpoints and undo
 - Serves: interactive session.
-- Independent test: in a scripted session inside a git checkout, the model runs `bash` calls that change a tracked file and add a new one; the person types `/undo`, picks the first row, and sees the tracked file back as it was, the new file gone, and a report naming both. The next message to the model carries a note saying what was restored, and `git status`, `git log`, and `git stash list` in the checkout are the same as before the session.
+- Independent test: in a scripted session inside a git checkout, the model runs `bash` calls that change a tracked file and add a new one; the person types `/undo`, sees both files under the first row, restores it, and sees the tracked file back as it was, the new file gone, and a report naming both. The next message to the model carries a note saying what was restored, and `git status`, `git log`, and `git stash list` in the checkout are the same as before the session.
 - Description: the session keeps a restore point for each change it makes to the checkout, in a git repository the session owns, and `/undo` puts the files back to the state before a chosen change, says what it did, and tells the model.
 - Acceptance criteria:
   - A `bash` call that changes the checkout records one restore point. A call that changes nothing records none.
-  - `/undo` lists the restore points newest first, each with a label (the call's description), the number of files it changed and the prompt it came from, and its age. Esc changes nothing.
-  - Picking a restore point puts every file the change touched back as it was before the change, and prints which files were changed back, which were re-created, and which were removed, at most 20 of each followed by a count of the rest.
+  - `/undo` lists the restore points newest first, under the prompt they came from, each with a label (the call's description) and its age. Before anything is restored, it shows every file that going back to a point changes, what becomes of it, and its changed lines. Esc changes nothing.
+  - Confirming a restore point puts every file the change touched back as it was before the change, and prints which files were changed back, which were re-created, and which were removed, at most 20 of each followed by a count of the rest.
   - A file the model deleted is re-created, and a file the model created is removed.
   - Ignored files are never captured and never touched: an ignored file the model changed or deleted is left as it is, and a restore never writes one.
   - A file matched by `checkpoints.exclude` is treated the same way, even when the checkout tracks it, and a file that starts being ignored or excluded after a restore point was recorded is left alone when that point is restored.
@@ -147,7 +147,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - At most `checkpoints.max_history` restore points are kept (default 50). The first one since the person's latest message is kept beside them. Recording one past the cap drops the oldest of the rest, and a dropped point's content is reclaimed when the session ends. The oldest point kept still restores.
   - The checkout's git history is untouched: no ref, index, `HEAD`, stash, reflog, or config entry is written, so `git status` and `git log` read as they did before.
   - Outside a git checkout the plugin warns once per session that checkpoints are off, and records nothing, so `/undo` has nothing to restore.
-  - `/undo` is refused while a turn is running, when there is nothing to undo yet, and when the plugin's hooks have been switched off for the session by a failure, because the model could not be told what the undo moved.
+  - `/undo` says when there is nothing to undo yet. It is refused while a turn is running, and when the plugin's hooks have been switched off for the session by a failure, because the model could not be told what the undo moved.
   - A restore point's label is the call's description with anything the session redacts removed, and never the command.
   - The next message the person sends carries a short note of what an undo restored, once, and not again after it.
   - A restore that cannot be completed leaves the checkout as it was before the attempt and says so, and a restore point whose content is gone is refused with nothing changed.

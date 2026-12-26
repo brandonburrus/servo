@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use servo_agent_sdk::changes::MOST_BYTES;
 use servo_agent_sdk::{LineSide, display_safe};
 
-use super::text::{Lines, Row, spelled};
 use super::unique;
+use crate::changed::{Lines, Row, spelled};
 use crate::input::Input;
 
 /// The most lines that a comment quotes.

@@ -655,6 +655,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(screen) = view.cost {
         screen.sized(inset(whole).width);
     }
+    // The status row is drawn before the page is, and teaches its keys.
+    if let Some(rows) = browsed(view) {
+        rows.at_width(inset(whole).width);
+    }
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     let questioning = !asking && view.question.is_some();
@@ -797,6 +801,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         frame.set_cursor_position(caret);
     }
     if let Some(screen) = view.agents {
+        // The list is a page and reaches as far down as one. A conversation leaves the
+        // line of what needs the person free, as the prompt does.
+        let under = u16::from(screen.list().is_some()) * layout[6].height;
+        let band = Rect {
+            height: band.height + under,
+            ..band
+        };
         crate::agents::draw(frame, band, screen, view.palette);
     }
     let around = crate::panes::Around {
@@ -827,7 +838,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             }
         }
     }
-    draw_attention(frame, wide(layout[6]), view);
+    if view.agents.is_none_or(|screen| screen.list().is_none()) {
+        draw_attention(frame, wide(layout[6]), view);
+    }
     // After the answer, which says as it is drawn whether there is more of it to scroll to.
     draw_line(frame, wide(layout[7]), view, Which::Status);
     settled.line = wide(layout[7]).width;
@@ -1104,7 +1117,7 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
     };
     let (mut left, mut center, right) =
         (pieces(line.left), pieces(line.center), pieces(line.right));
-    let told = view.page.and_then(Pager::browser).and_then(Browser::told);
+    let told = browsed(view).and_then(Browser::told);
     if let Some(told) = told.filter(|_| which == Which::Status) {
         let told = Span::styled(told.to_owned(), palette.style(Role::Prose));
         let around = right_pieces_width(&left, GAP) + right_pieces_width(&center, GAP) + 2 * GAP;
@@ -1121,7 +1134,7 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
 
 /// The keys that work now, each a piece.
 fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
-    let browses = view.page.and_then(Pager::browser).is_some();
+    let browses = browsed(view).is_some();
     control_hints(view)
         .iter()
         .map(|hint| {
@@ -1252,6 +1265,21 @@ struct Hint {
     keys: Vec<String>,
     /// What it does, one word, in the dim tone behind the caps.
     verb: Cow<'static, str>,
+}
+
+/// The keys that a page teaches itself.
+fn page_hints(hints: Vec<(String, String)>) -> Vec<Hint> {
+    let hint = |(key, verb): (String, String)| Hint {
+        keys: key.split('+').map(str::to_owned).collect(),
+        verb: verb.into(),
+    };
+    hints.into_iter().map(hint).collect()
+}
+
+/// The rows to look through that are on screen, on a page or as the `/agents` list.
+fn browsed<'a>(view: &View<'a>) -> Option<&'a Browser> {
+    let list = view.agents.and_then(crate::agents::Screen::list);
+    view.page.or(list).and_then(Pager::browser)
 }
 
 /// The keys worth teaching right now, at most four, chosen by what has the
@@ -1547,25 +1575,14 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .collect();
     }
     if let Some(screen) = view.agents {
-        use crate::agents::Mode;
-        return match screen.mode() {
-            Mode::List { any: false } => vec![hint(KeyAction::AgentsClose, "Close")],
-            Mode::List { any: true } => vec![
-                moving(keys, KeyAction::AgentsPrevious, KeyAction::AgentsNext, true),
-                hint(KeyAction::AgentsOpen, "Open"),
-                hint(KeyAction::AgentsStop, "Stop"),
-                hint(KeyAction::AgentsClose, "Close"),
-            ],
-            Mode::Confirm => vec![
-                hint(KeyAction::AgentsOpen, "Stop"),
-                hint(KeyAction::AgentsClose, "Keep"),
-            ],
-            Mode::Open => vec![
-                hint(KeyAction::ToggleOutput, "Expand"),
-                hint(KeyAction::Submit, "Send"),
-                hint(KeyAction::Cancel, "Back"),
-            ],
+        if let Some(hints) = screen.list().and_then(Pager::hints) {
+            return page_hints(hints);
         }
+        return [
+            hint(KeyAction::ToggleOutput, "Expand"),
+            hint(KeyAction::Submit, "Send"),
+            hint(KeyAction::Cancel, "Back"),
+        ]
         .into_iter()
         .flatten()
         .collect();
@@ -1625,13 +1642,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .collect();
     }
     if let Some(hints) = view.page.and_then(Pager::hints) {
-        return hints
-            .into_iter()
-            .map(|(key, verb)| Hint {
-                keys: key.split('+').map(str::to_owned).collect(),
-                verb: verb.into(),
-            })
-            .collect();
+        return page_hints(hints);
     }
     if let Some(page) = view.page {
         let esc = Hint {

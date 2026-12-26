@@ -39,6 +39,7 @@ mod request;
 mod resolved;
 mod rows;
 mod schema;
+mod settings;
 pub(crate) mod source;
 mod theme;
 mod types;
@@ -94,6 +95,7 @@ pub use presets::{PRESETS, Preset};
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
+pub use settings::settings;
 pub use source::FactSource;
 pub use theme::{list_themes, load_theme};
 
