@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Automations
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
+**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../adr/0104-an-automation-can-use-auto.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 An automation starts work without the owner: every morning, when CI breaks, or when a script the
 model wrote finds something. Nobody is there when it runs, so most of this design is about what it
@@ -35,7 +35,7 @@ on:
   - github: { repo: brandonburrus/servo, event: ci_failed, mine: true }
 goes_to: dispatch
 worktree: true
-when_asked: wait
+on_ask: 24h
 limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
 ---
 CI failed on one of my pull requests. Find out why, fix it, and push to the same branch.
@@ -49,13 +49,13 @@ If the failure is a flaky test, say so and change nothing.
 | `on` | What starts it, one or more of the [triggers](#what-starts-it) | Required |
 | `goes_to` | `new`, `continue`, or `dispatch` ([below](#where-a-run-goes)) | `new` |
 | `worktree` | Whether a new session gets one | `false` |
-| `when_asked` | `wait` or `refuse`, for what is not allowed yet | `wait` |
-| `wait_for` | How long a question waits before it is refused, also while a surface is attached | `24h` |
-| `model`, `effort`, `agent`, `permissions` | As the flags of `servo run` | The owner's config |
+| `on_ask` | What a question does: `wait`, `refuse`, or how long it waits before it is refused, such as `10m`, also while a surface is attached | `24h` |
+| `model`, `effort`, `agent` | As the flags of `servo run` | The owner's config |
+| `permissions` | `all`, `auto`, or `manual` ([below](#permissions-of-a-run)) | The owner's mode, with `manual` for `auto` |
 | `workflow`, `inputs` | A [workflow](#starting-a-workflow) to run in place of a task | None |
 | `limits` | See [limits](#limits) | See there |
 | `missed` | `once` or `skip`, for a time at which the machine was off or asleep | `once` |
-| `tell` | `always`, `problems`, or `never`. A question always tells | `problems` |
+| `tell` | `always`, `problems`, or `never`. A question always tells, and so does a [fix that keeps failing](#when-a-fix-fails-too) | `problems` |
 
 - **Only this folder counts.** A project cannot bring an automation, trusted or not.
 - **A project's instructions still apply** in a run, as in any session in `cwd`: its `AGENTS.md`,
@@ -105,7 +105,8 @@ write it.
   which means port 443, and `secrets: [shop-token]`, each as a variable of the same name in
   capitals. The owner's own denied hosts still win. A script with a host can send that host anything
   it can read, and the page says so.
-- **Of the owner's environment it gets** `PATH`, `HOME`, `LANG`, and `TZ`, and no more.
+- **Of the owner's environment it gets** `PATH`, `HOME`, `LANG`, and `TZ`, and no more. Servo adds its own for the notes, the secrets, and the
+  hosts.
 - **After 5 failures in a row** the automation is turned off, and the owner is told with the
   script's last line of error.
 
@@ -124,10 +125,31 @@ and text were left out because of who wrote them. `by: anyone` is refused where 
 
 - **What an automation did itself.** Servo cannot see each comment or push a run makes, so it goes
   by who and when. Passed over are events on GitHub by the owner's own login while a run of any
-  automation was going, or within a minute of its end; commits that a branch gained, and files that
+  automation was working, or within a minute after; commits that a branch gained, and files that
   changed, in that time and folder; and the end of a session that an automation started or last
-  wrote to. The log names each one it passed over, since now and then it is something the owner did.
+  wrote to. A run works while a turn, an agent, or a job of it does. One where all that is left waits for the owner
+  does not, or a day of the owner's own work would go unseen. A failed check on GitHub has [a rule of its own](#when-a-fix-fails-too). The log names each one it passed over, since now and then it is something the owner did.
 - **What was there already** when the automation was turned on.
+
+### When a fix fails too
+
+A check on GitHub often fails long after the run that pushed has ended, so neither who nor when can tell. `ci_failed` goes by the commit:
+
+- **One commit is one item**, however many of its checks fail. The item lists those that had failed when it was found.
+- **A failure on a commit that a run made goes back to the session of the automation's last run for that branch**, whatever
+  `goes_to` says. That session knows what it tried. If there is none, it goes where `goes_to` says. An automation with a
+  [workflow](#starting-a-workflow) starts it anew, in a new session, and that is a try too.
+- **After the first run for a branch there are two more.** Then the branch starts nothing, and the owner is told, also with
+  `tell: never`.
+- **The tries start over** when the checks of the branch pass, when a commit fails that the owner made and no run did, or when the automation is turned on
+  again. A commit of anyone else, such as a bot that formats each push, does not start them over. They are counted for each automation,
+  repository, and branch.
+- **A run's commits are those made in its own checkout while it worked**: by a commit, an amend, a rebase, or a merge, as the log
+  of that checkout's `HEAD` says. What it fetched is not its own, and neither is what the owner commits in another checkout of the repository. In a
+  checkout that both use at once, a commit counts as the run's. The run's host records them, because it outlives the service.
+- **What it made elsewhere**, in a clone of its own or on GitHub, is not known to be a run's. Such a failure starts a run as a stranger's or the
+  owner's would, and the limits of the day hold.
+- **Each is a run like any other**: it has its own limits, counts toward the day, and is allowed nothing from before.
 
 ## Where a run goes
 
@@ -161,7 +183,7 @@ inputs: { url: "{{item.url}}" }
 - **Only `goes_to: new`** goes with it, because another session can have a run of its own.
 - **Turning the automation on checks the workflow and its inputs.** A text below the settings is refused. `agent` and `model` are for the session that
   gets the workflow's end, and not for its steps.
-- **Both limits hold**, the automation's and the workflow's. An `ask` step waits for the owner as any question does, by `when_asked` and `wait_for`. One that is
+- **Both limits hold**, the automation's and the workflow's. An `ask` step waits for the owner as any question does, by `on_ask`. One that is
   refused has failed.
 - **A run that cannot go on has failed**, once the session had its turn to repair it. It does not wait for the owner, because the run of the automation would end first.
 
@@ -173,8 +195,8 @@ characters of its last answer. It answers with one of those numbers, `new`, or `
 
 - **It can do nothing else.** It has no commands, sees no other session, and its answer has to be
   one of those. Anything else counts as `new`.
-- **The model** is `model.decision`, else `model.summarizer`. It costs well under a cent, counts
-  toward the automation's day, and is asked at most 100 times in one.
+- **The model** is `model.summarizer`. `model.decision` can name a [decision model](auto-permissions.md#two-kinds-of-model), which
+  answers only yes or no and gives no reason. It costs well under a cent, counts toward the automation's day, and is asked at most 100 times in one.
 - **`none`** starts nothing, and is in the automation's log with the reason.
 
 **What an earlier run was allowed does not carry over.** A turn that an item starts ignores what the
@@ -183,25 +205,49 @@ that dispatch chose. When `session: <id>` names one of the owner's, the stricter
 automation's holds for that turn. A hostile item could otherwise ask to go where a push was allowed
 last week.
 
+**What the owner said does not carry over either.** In `auto` an earlier "yes, push it" would excuse the push that a later item
+asks for. So in a turn that an item starts, the reviewer gets the approved task as the owner's words, with what the owner says
+during that run, and nothing older. What the owner refused in the session stays refused.
+
 **The item is never the owner speaking.** The task in the file is the owner's, since they approved
 it. The item arrives marked as coming from somewhere else, as
 [`--from`](detached-sessions.md#sending-from-a-script) does, and so does the last run's answer.
 
 **An item for a session that is busy waits** for the turn to end. One for a session that waits for
-the owner waits with it, for as long as `wait_for`, and then goes to a new session. Its limits and
-its `when_asked` go with each message, which `servo session send` gains for this.
+the owner waits with it, for as long as `on_ask` says, and then goes to a new session. With `on_ask: wait` it stays in
+line until the owner answers. Its limits and its `on_ask` go with each message, as its [terms](#where-it-lives).
 
 ## When nobody is there
 
-- **A run has the owner's own rules, mode, and sandbox.** `permissions` in the file can only make
-  the mode stricter.
-- **`when_asked: wait`** stops the run at the question and tells the owner. It goes on when they
-  answer, from any surface. After `wait_for` the answer is no, and the run goes on with that.
-- **`when_asked: refuse`** answers no at once. The model is told that nobody is there, and may find
+- **A run has the owner's own rules and sandbox**, and a [mode](#permissions-of-a-run) that its page shows.
+- **A time in `on_ask`** stops the run at the question and tells the owner. It goes on when they
+  answer, from any surface. After that time the answer is no, and the run goes on with that.
+- **`on_ask: wait`** does the same, and waits until the owner answers.
+- **`on_ask: refuse`** answers no at once. The model is told that nobody is there, and may find
   another way.
-- **Nothing is approved by itself**, in either.
+- **A question is never answered yes by itself**, in any of them.
 - **A run can start agents and jobs**, inside its limits, and they end with it. It cannot make,
   change, or start an automation.
+
+### Permissions of a run
+
+| The owner's mode | A file without `permissions` | A file with it |
+|---|---|---|
+| `all` | `all` | What it says |
+| `manual` | `manual` | What it says |
+| `auto` | `manual` | What it says |
+
+- **[`auto`](auto-permissions.md) has to be in the file.** The owner who chose it for sessions they watch has not chosen it for runs that
+  nobody does. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
+- **In `auto` the reviewer decides what no rule does.** What it flags is refused with a reason, and what it flags again is a
+  question, for `on_ask`. Its reviews count toward `cost`.
+- **The reviewer gets the task as the owner's words**, since they approved it. Of the item it gets one fact, that something from outside started
+  this run, and which kind of trigger. It gets neither the item's text nor the last run's answer, because each could argue for the command.
+- **It has to be there.** Turning the automation on and each start check it as [`auto` does](auto-permissions.md#failures): without a key, or without a
+  known price while `cost` limits the run, there is no run.
+- **A project can only make the mode stricter**, as in any session: one that asks for `manual` gets it.
+- **`all` asks nothing** but what an `ask` rule names. The page says so in words when a run has it.
+- **In a session of the owner's**, which `session: <id>` names, the stricter of the two modes holds, as [above](#dispatch).
 
 ### When a run ends
 
@@ -249,6 +295,7 @@ The owner then sees one page:
   and read, which secrets it is given, `by: anyone`, the agent it runs as, a session it goes on in,
   whether it waits, and whether it tells
 - that the project's instructions and hooks apply as they are at the time
+- how its commands are allowed: its mode in words, and with `auto` the model that reviews them
 - what it may cost at most in a day
 - what is different, when there is one with that name
 - `Save and turn on`, `Save`, or `No`, with `No` selected. The first two work only after the end of
@@ -309,14 +356,61 @@ Mac, and a systemd user unit on Linux.
 - **One at a time.** A lock makes a second one end. `servo doctor` says whether it runs.
 - **After an update of Servo** it starts again by itself, once no check is running.
 
+## Where it lives
+
+| Part | Holds |
+|---|---|
+| `servo-agent-plugin-automations` | The file and its page, the triggers, the line, the limits of the day, the state, the log, the loop of the service, `automation`, and `/automation`. It depends on the SDK alone |
+| The CLI | `servo automation`, which calls the plugin as `servo mcp` does, and what the plugin asks of its host. A build without the plugin has neither |
+| The `sandbox` plugin | The sandbox of a check script |
+| Core | The terms of a message to a session, and enforcing them in its host |
+
+- **The plugin cannot start a session, so it asks its host** through [`RunHost`](#names-in-the-sdk). The CLI answers with what
+  `servo run --detach` and `servo session` use. The [web interface](web.md) shares the installer.
+- **A check script needs a sandbox that does not exist yet.** Today's lets a command read everything but what is protected or denied.
+  This one starts from nothing: the folders of the system, the interpreter, the approved copy of the script, its notes,
+  and what `reads` names. What is protected stays closed, also when `reads` names it. An executor says whether it can do this, and one that cannot counts as no sandbox.
+- **An interpreter is more than one file.** A shim, such as pyenv's, is followed to the real program when the script is approved. The script may read the
+  libraries that program links to and its own standard library, which for Homebrew lie in several packages. With `hosts` it also gets the
+  variables of the sandbox's proxy. Python and Node are tried in a prototype before this contract is settled.
+
+### Names in the SDK
+
+Approved by the owner on 2026-12-26. None exists yet but `RunTerms`, `SendInput`, `ExecutorContext`, and `ExecutorFactory`, which gain what is named here.
+
+**`RunHost`** is a trait that the CLI implements and hands to the plugin:
+
+| Method | What it does |
+|---|---|
+| `start(StartRun)` | Starts a new session |
+| `send(SessionId, SendInput)` | Sends an item to a session |
+| `status(SessionId)` | Gives a `RunStatus`: how the session stands, and what it cost |
+| `stop(SessionId)` | Ends the run and everything it started |
+| `ask_model(ModelQuestion)` | Asks the [dispatch](#dispatch) question, with no commands |
+| `check(CheckScript)` | Runs a check script in its sandbox |
+| `install_service()`, `remove_service()` | Adds or removes [the service](#the-service) |
+
+**`ReadScope`** is what a sandbox lets a command read. `ExecutorContext::reads` is `Open`, the default, or `Only` with a list of paths.
+`ExecutorFactory::enforces_read_scope()` says whether an executor holds to it, and is `false` unless the executor says otherwise. The prototype can
+still change this part, and a change goes back to the owner.
+
+**`RunTerms`**, which a headless run already has, also goes with a message, as the optional `SendInput::terms`. It gains three optional fields:
+
+| Field | Meaning |
+|---|---|
+| `permissions` | The run's [permission mode](#permissions-of-a-run) |
+| `ask_timeout_ms` | How long a question waits before it is refused |
+| `max_active_ms` | How long the run may work, without the time it waits for the owner. `max_time_ms` counts that time too |
+
 ## Records
 
 - **A session that an automation started** says so in its `session.created`, with the automation's
   name and the item's `id`. Lists show the name.
 - **Each automation has a log**, `~/.servo/automations/log/<name>.jsonl`: every item, where it went
   and why, the session, how it ended, and what it cost. It keeps the last 1,000 lines.
-- **`state.json`** in the same folder has the digests, the line, the items seen, what runs caused,
-  and the day's totals. Only one process writes it, under a lock. When it is missing or cannot be
+- **`state.json`** in the same folder has the digests, the line, the items seen, what runs caused, their
+  commits and the tries for each branch, and the day's totals. Only one process writes it, under a lock in
+  [`locks`](executors.md). When it is missing or cannot be
   read, every automation is off until the owner turns it on again.
 
 ## Security
@@ -333,6 +427,8 @@ Mac, and a systemd user unit on Linux.
 - **An answer carried from run to run** could carry a stranger's instructions with it. It is marked
   in the same way. `continue` keeps everything, which the docs name as the reason to prefer `new`
   for anything a stranger can reach.
+- **With `auto`, a model stands where the owner would.** It can be wrong, and an item may be written to mislead it. It never sees the item, so it
+  cannot tell that a command is what a stranger asked for, only that a stranger may have. The sandbox and the rules hold as before, and the docs advise `manual` with `by: anyone`.
 - **Running as the owner on GitHub**: a run that comments or pushes does so with the owner's login.
   The docs say to add an `ask` rule for `gh` and `git push` where that should not happen unseen.
 
@@ -350,6 +446,7 @@ Mac, and a systemd user unit on Linux.
 | A run's host crashes | The run is `failed` in the log, and its share of the day is given back but for what was spent |
 | The session to go on in was deleted, or is held by another process | A new one is made, and the log says why |
 | The model that dispatch needs is not there | The item goes to a new session |
+| The model that reviews in `auto` stops answering during a run | Each command it would review is a question, for `on_ask` |
 
 ## Performance targets
 
@@ -369,9 +466,11 @@ clock that the test moves.
 | File | Each key; a bad one; changed by hand while on; two automations with one script |
 | Times | Each form; a day the clock changes; asleep over one time and over many, with `once` and `skip` |
 | Checks | New, seen, and first items; 21 items; a script that imports a file of the project, reads the owner's home, and has a changed interpreter; a line that is not JSON; a timeout; 5 failures; `test` on each of these, and that nothing is marked as seen; a script that writes elsewhere, uses the network, and reads a secret, allowed and not |
-| Ready-made | Each event of GitHub, from someone who can write and someone who cannot; a stranger's issue that a member labels; a run that comments, pushes to the branch it watches, and changes the files it watches; a session that pauses and one that ends; `gh` logged out; a branch, files, and a session that ends; a session of an automation starts nothing |
+| Ready-made | Each event of GitHub, from someone who can write and someone who cannot; a stranger's issue that a member labels; a run that comments, pushes to the branch it watches, and changes the files it watches; a commit of the owner's while a run waits for them; a session that pauses and one that ends; `gh` logged out; a branch, files, and a session that ends; a session of an automation starts nothing |
+| A fix that fails | Back to its session, with each `goes_to`; that session deleted; a workflow; the third failure told and the next not started; a pass, a commit of the owner's, and one of a bot in between; a commit the owner makes in another checkout meanwhile; one that the run fetched; a rebase and an amend; two checks of one commit; two automations on one branch; a restart of the service |
 | Where it goes | Each `goes_to`; dispatch to a session, to a new one, to none, and with an answer that is not allowed; an item that tells the dispatcher what to do; a session that is working, and one that waits for the owner; a session where the owner allowed something before; a session of the owner's with a looser mode |
 | Nobody there | `wait` answered later, from the terminal and from a notification; `wait` that runs out; `refuse`; an agent that asks |
+| Permissions | Each mode of the owner's without the key and with each value; a flagged command with `wait` and `refuse`; an item that says the owner allowed something; a push the owner asked for in an earlier run; a refusal from an earlier run; a project that asks for `manual`; a reviewer without a key or a price, and one that stops answering; the mode on the page |
 | Limits | Each one; a day that five waiting runs and one more would pass; a run that waits over midnight, and what may still start then; an agent and a job that outlive the run; a turn after the run that nobody asked for; the eleventh in line; the sixth that waits; the 101st dispatch; a model with no price |
 | Making one | Proposed and approved, saved, and refused; files that change while the page is open; a link; hidden characters; every setting on the page; a changed agent definition; without a sandbox; from an agent, from a run, and headless; a script that changed after approval |
 | Service | Items in line through an update and a restart; a `state.json` that is missing, broken, or written twice; installed and removed; killed during a run and during a check; a restart; a second one; an update |
@@ -383,6 +482,8 @@ clock that the test moves.
 | A script that the model can write is a trigger | The owner's choice. It covers whatever Servo does not ship |
 | Wait or refuse is set for each automation | The owner's choice |
 | New, continue, and dispatch | The owner's choice, dispatch included. A request with one fixed form of answer cannot be talked into more |
+| `auto` only when the file says so | The owner's choice. [ADR-0104](../adr/0104-an-automation-can-use-auto.md) |
+| Two more tries for a fix that fails | The owner's choice. The session that tried knows most, and a loop ends |
 | No webhook yet | The owner's choice. Nothing listens for a call from outside |
 | Files, not entries in config | A task is text, and one file can be read, shared, and kept in version control |
 | Never from a project | A repository must not start work, or spend money, on the owner's machine |
