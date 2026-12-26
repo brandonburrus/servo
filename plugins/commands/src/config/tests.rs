@@ -640,7 +640,7 @@ async fn config_set_writes_while_a_turn_is_running() {
         )]
     );
     assert!(
-        surface.said()[0].starts_with("Saved model.default"),
+        surface.said()[0] == "Saved model.default, for when this turn ends",
         "{:?}",
         surface.said()
     );

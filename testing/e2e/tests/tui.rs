@@ -3552,7 +3552,7 @@ fn the_plugin_and_config_pages_change_the_session_they_are_open_in() {
     surface.type_at("\r");
     surface.wait_for("Applies");
     surface.type_at("\r");
-    surface.wait_for("default");
+    surface.wait_for("Enter Choose");
     surface.type_at("\u{1b}[A\r");
     surface.wait_for("Saved worktree.auto");
     assert!(written().contains("\"auto\": true"), "{}", written());

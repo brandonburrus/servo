@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
-    FrontendServices, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind,
-    OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PluginAdmin, PriceTable,
-    PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport,
-    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps,
-    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
-    Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
+    ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts, EndReason, Error, EventStream,
+    ForkOpts, FrontendServices, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick,
+    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PluginAdmin,
+    PriceTable, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo,
+    ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
+    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
+    TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -425,6 +426,13 @@ impl SessionDriver for Fake {
         self.offers
             .clone()
             .ok_or_else(|| Error::Other("this session offers no models".into()))
+    }
+
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        if !self.busy {
+            return self.reload().await.map(ConfigApplied::Now);
+        }
+        Ok(ConfigApplied::AfterTurn)
     }
 
     async fn reload(&self) -> Result<ReloadReport> {

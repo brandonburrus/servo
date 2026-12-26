@@ -183,6 +183,20 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
     }
 }
 
+/// A turn that runs is not in the way: the plugin goes when it ends.
+#[tokio::test]
+async fn a_plugin_turned_off_during_a_turn_goes_when_it_ends() {
+    let row = plugin_row("btw", true, PluginContributionsListing::default());
+    let surface = Said::plugins(Arc::new(PluginManager { rows: vec![row] }));
+    let commands = builtins(PriceTable::default());
+    let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+
+    let run = plugin.run("disable btw", &surface, Fake::mid_turn()).await;
+
+    run.expect("it is turned off");
+    assert_eq!(surface.said(), ["btw is off, for when this turn ends"]);
+}
+
 /// F105/S377: `list` is `ls` spelled the other way, so it prints the same table.
 #[tokio::test]
 async fn plugin_list_prints_what_plugin_ls_prints() {

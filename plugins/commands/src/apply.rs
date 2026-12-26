@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use servo_agent_sdk::{ConfigApply, Error, FrontendServices, Result, SessionHandle};
+use servo_agent_sdk::{ConfigApplied, ConfigApply, Error, FrontendServices, Result, SessionHandle};
 
 use crate::reload::{install_surfaces, say_warnings};
 use crate::text::plain;
@@ -35,7 +35,9 @@ pub(crate) async fn apply(
     if when != ConfigApply::Reload {
         return Ok(Reached::Later(when));
     }
-    let report = session.reload().await?;
+    let ConfigApplied::Now(report) = session.apply_config().await? else {
+        return Ok(Reached::AfterTurn);
+    };
     if let Some(surfaces) = services.surfaces() {
         install_surfaces(services, surfaces.as_ref(), session);
     }
