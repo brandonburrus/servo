@@ -310,7 +310,7 @@ fn the_mode_key_reaches_auto_and_passes_it_by_when_it_cannot_start() {
 fn another_reviewer_is_chosen_on_the_permissions_page() {
     let world = World::new(
         &json!({"model": {}}),
-        vec![runs("touch made"), says("done")],
+        vec![runs("touch made"), says("the file is made")],
         [],
     );
     let path = world.home.join(".servo/config.json");
@@ -370,7 +370,7 @@ fn another_reviewer_is_chosen_on_the_permissions_page() {
     surface.wait_until_gone("Permissions › Mode");
 
     surface.type_at("go\r");
-    surface.wait_for("done");
+    surface.wait_for("the file is made");
     surface.wait_until_idle();
     assert!(world.has("made"));
     assert_eq!(world.mock.reviewed(), ["touch made"]);
