@@ -359,16 +359,35 @@ async fn the_end_of_a_session_reclaims_what_dropped_rows_held() {
             .await;
     }
     assert!(
-        project.plugin_dir().join(PRUNE_DUE).is_file(),
+        project.plugin_dir().join("prune-due").is_file(),
         "rows were dropped"
     );
 
     project.end().await;
     assert!(
-        !project.plugin_dir().join(PRUNE_DUE).exists(),
+        !project.plugin_dir().join("prune-due").exists(),
         "pruned and cleared"
     );
     assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+}
+
+#[tokio::test]
+async fn the_end_of_a_long_session_packs_its_restore_points() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("start", "x", |_| {}).await;
+    project
+        .call("make a lot", "x", |p| {
+            for n in 0..100 {
+                p.write(&format!("{n}.txt"), &n.to_string());
+            }
+        })
+        .await;
+    assert!(crate::shadow::compacting_is_due(&project.plugin_dir()));
+    project.end().await;
+    assert!(!crate::shadow::compacting_is_due(&project.plugin_dir()));
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+    assert_eq!(project.rows().len(), 1);
 }
 
 #[tokio::test]
@@ -795,7 +814,10 @@ async fn the_start_of_a_turn_trims_when_it_is_told_to() {
     project.turn("first").await;
     project.call("one", "x", |p| p.write("a", "1")).await;
     project.end_turn().await;
-    let left = answering(&project, vec![StorageRoom::Trim(1), StorageRoom::Free]);
+    let left = answering(
+        &project,
+        vec![StorageRoom::Trim(u64::MAX), StorageRoom::Free],
+    );
     project.turn("second").await;
     project.settled().await;
     assert!(left.lock().unwrap().is_empty(), "it asked again");

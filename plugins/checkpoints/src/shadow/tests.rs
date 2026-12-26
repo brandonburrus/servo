@@ -1461,7 +1461,7 @@ fn a_shadow_that_dropped_nothing_has_nothing_to_prune() {
     let fx = Fixture::new();
     let (shadow, _) = through_versions(&fx, 3, 2);
     assert!(!fx.plugin_dir.join("prune-due").exists());
-    assert!(!shadow.prune_if_due().expect("prunes"));
+    assert!(!shadow.compact_if_due().expect("prunes"));
 }
 
 #[test]
@@ -1473,7 +1473,7 @@ fn pruning_deletes_only_what_dropped_rows_alone_held_and_then_the_marker() {
         "dropping a row deletes no object by itself"
     );
 
-    assert!(shadow.prune_if_due().expect("prunes"));
+    assert!(shadow.compact_if_due().expect("prunes"));
 
     assert!(!has_object(&fx, &ids[0]), "v0 was only in the dropped rows");
     assert!(!has_object(&fx, &ids[1]), "v1 was only in the dropped rows");
@@ -1481,7 +1481,7 @@ fn pruning_deletes_only_what_dropped_rows_alone_held_and_then_the_marker() {
         assert!(has_object(&fx, kept), "{kept} is in a kept row");
     }
     assert!(!fx.plugin_dir.join("prune-due").exists());
-    assert!(!shadow.prune_if_due().expect("nothing is due"));
+    assert!(!shadow.compact_if_due().expect("nothing is due"));
 }
 
 #[test]
@@ -2039,6 +2039,9 @@ fn labels(shadow: &Shadow) -> Vec<String> {
 fn the_oldest_go_and_their_space_is_free_at_once() {
     let fx = Fixture::new();
     let shadow = with_noise(&fx, 5);
+    // What packing gives goes before any of them.
+    shadow.drop_oldest(1, true).unwrap();
+    assert_eq!(labels(&shadow).len(), 5);
     let before = space(&fx.plugin_dir.join("repo"));
     let freed = shadow.drop_oldest(20 * 1024, true).unwrap();
     assert!(freed >= 20 * 1024, "{freed}");
@@ -2078,7 +2081,7 @@ fn one_made_after_all_were_dropped_is_still_since_the_message() {
     assert!(labels(&shadow).is_empty());
     write(&fx.root, "a.txt", "since");
     call(&shadow, "since");
-    assert_eq!(shadow.drop_oldest(u64::MAX, false).unwrap(), 0);
+    shadow.drop_oldest(u64::MAX, false).unwrap();
     assert_eq!(labels(&shadow), ["since"]);
 }
 
@@ -2105,4 +2108,84 @@ fn dropping_every_restore_point_keeps_only_the_newest_state() {
     );
     write(&fx.root, "a.txt", "after\n");
     assert_eq!(call(&shadow, "after").files, 1);
+}
+
+/// The files under the shadow's objects: loose objects, then packs.
+fn object_files(fx: &Fixture) -> (usize, usize) {
+    let objects = fx.plugin_dir.join("repo/objects");
+    let (mut loose, mut packs) = (0, 0);
+    for folder in fs::read_dir(objects).unwrap().flatten() {
+        let files = || fs::read_dir(folder.path()).unwrap().flatten();
+        if folder.file_name() == "pack" {
+            packs += files()
+                .filter(|file| file.path().extension().is_some_and(|kind| kind == "pack"))
+                .count();
+        } else if folder.file_name().len() == 2 {
+            loose += files().count();
+        }
+    }
+    (loose, packs)
+}
+
+#[test]
+fn compacting_leaves_one_small_pack_and_every_restore_point() {
+    let fx = Fixture::new();
+    let shadow = started(&fx, 50);
+    let mut text = noise(1);
+    for n in 0..5 {
+        text.push_str(&format!("line {n}\n"));
+        write(&fx.root, "noise", &text);
+        call(&shadow, &format!("write {n}"));
+    }
+    let before = space(&fx.plugin_dir.join("repo"));
+    shadow.compact().unwrap();
+    assert_eq!(object_files(&fx), (0, 1));
+    assert!(space(&fx.plugin_dir.join("repo")) < before / 2);
+    fx.shadow_git(&["fsck", "--strict"]);
+
+    // Again after more changes: still one, with what the first one held.
+    write(&fx.root, "noise", "short\n");
+    call(&shadow, "shorten");
+    shadow.compact().unwrap();
+    assert_eq!(object_files(&fx), (0, 1));
+    assert_eq!(shadow.rows().unwrap().len(), 6);
+    let row = shadow.rows().unwrap().remove(0);
+    shadow.undo(&row).unwrap();
+    assert_eq!(fs::read_to_string(fx.root.join("noise")).unwrap(), text);
+}
+
+/// `git repack -l` would leave these out, and the checkout may delete its own copy.
+#[test]
+fn an_object_that_the_checkout_has_by_now_stays_in_the_pack() {
+    let fx = Fixture::new();
+    let shadow = started(&fx, 50);
+    write(&fx.root, "a.txt", "kept\n");
+    let id = run(&fx.root, &["hash-object", "-w", "a.txt"]);
+    let own = fx.root.join(".git/objects").join(&id[..2]);
+    fs::remove_dir_all(&own).unwrap();
+    call(&shadow, "make it");
+    write(&fx.root, "a.txt", "changed\n");
+    call(&shadow, "change it");
+
+    write(&fx.root, "copy", "kept\n");
+    run(&fx.root, &["hash-object", "-w", "copy"]);
+    fs::remove_file(fx.root.join("copy")).unwrap();
+    shadow.compact().unwrap();
+    fs::remove_dir_all(&own).unwrap();
+
+    let row = shadow.rows().unwrap().remove(0);
+    shadow.undo(&row).unwrap();
+    assert_eq!(fs::read_to_string(fx.root.join("a.txt")).unwrap(), "kept\n");
+}
+
+/// Packing one would take long and save nothing.
+#[test]
+fn a_large_object_keeps_a_file_of_its_own() {
+    let fx = Fixture::new();
+    let shadow = started(&fx, 50);
+    let large: String = (0..64).map(noise).collect();
+    write(&fx.root, "large", &large);
+    call(&shadow, "make it");
+    shadow.compact().unwrap();
+    assert_eq!(object_files(&fx), (1, 1));
 }
