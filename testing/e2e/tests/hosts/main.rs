@@ -4,6 +4,7 @@
 
 mod asking;
 mod broken;
+mod choosing;
 mod commands;
 mod detaching;
 mod ending;
@@ -15,6 +16,7 @@ mod moving;
 mod notifying;
 mod opening;
 mod paging;
+mod previewing;
 mod relay;
 mod resuming;
 mod sending;

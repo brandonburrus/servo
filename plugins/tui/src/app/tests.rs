@@ -7394,14 +7394,14 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
 fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
     let mut app = keyed(
         r#"{ "prompt": { "newline": "alt+n" },
-                 "transcript": { "toggle_output": "ctrl+g" },
+                 "transcript": { "toggle_output": "ctrl+q" },
                  "picker": { "next": "n" } }"#,
     );
     app.input.insert("draft");
     app.float("btw");
     for event in [
         keyed_press(KeyCode::Char('n'), KeyModifiers::ALT),
-        keyed_press(KeyCode::Char('g'), KeyModifiers::CONTROL),
+        keyed_press(KeyCode::Char('q'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Char('n'), KeyModifiers::NONE),
         keyed_press(KeyCode::Char('o'), KeyModifiers::CONTROL),
         keyed_press(KeyCode::Backspace, KeyModifiers::NONE),
@@ -9871,6 +9871,21 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         assert!(keys.contains(kept), "{kept} in {keys}");
     }
     assert!(!keys.contains("Records"), "{keys}");
+    // What was just said is read whole where it fits, before the model and the keys.
+    let mut tell = |text: &str| {
+        let up = app.modal.as_mut().map(|modal| &mut modal.shown);
+        let Some(Shown::Page { pager, .. }) = up else {
+            panic!("it is up");
+        };
+        let browser = pager.browser_mut().expect("rows");
+        browser.tell(text.to_owned());
+        let screen = drawn(&mut app, 50, 24);
+        screen.trim_end().lines().last().expect("a row").to_owned()
+    };
+    let saved = "Saved in your config. It applies from now on";
+    assert!(tell(saved).contains(saved));
+    let cut = tell(&"It could not be saved ".repeat(9));
+    assert!(cut.starts_with("It could not be saved "), "{cut}");
     let screen = drawn(&mut app, 120, 24);
     let (y, line) = screen
         .lines()

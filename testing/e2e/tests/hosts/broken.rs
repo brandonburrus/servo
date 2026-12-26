@@ -169,8 +169,8 @@ fn a_terminal_whose_host_hangs_can_be_left() {
     assert!(said.contains(&format!("servo session stop {id}")), "{said}");
     assert!(runs(host.pid));
 
+    // It reads what it was asked while it hung, and ends without being asked again.
     signal(host.pid, "CONT");
-    home.stop_all();
     eventually("nothing is left", || home.nothing_runs());
 }
 
