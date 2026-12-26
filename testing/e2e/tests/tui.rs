@@ -3070,9 +3070,8 @@ fn a_panic_and_the_end_turn_the_reports_of_focus_off() {
     let off = surface.raw.find(NO_FOCUS).expect("the panic turned it off");
     let on = surface.raw.find(FOCUS).expect("it is on again");
     assert!(off < on, "{:?}", surface.raw);
-    // It draws in full without asking where the cursor is: the reader of the keys can
-    // take the answer, and the surface would end.
     surface.wait_for("panicked");
+    // Asking where the cursor is races the reader of the keys for the answer.
     assert!(!surface.raw.contains("\u{1b}[6n"), "{:?}", surface.raw);
 
     surface.raw.clear();
