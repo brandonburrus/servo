@@ -17,7 +17,7 @@ use servo_agent_sdk::protocol::ModelDelta;
 use servo_agent_sdk::{CancellationToken, Error, Result};
 use tokio::sync::mpsc;
 
-use crate::body::{Body, File, Mark, Turn};
+use crate::body::{Body, File, Mark, TIERS, Turn};
 use crate::decode::{End, Reply, Step};
 use crate::rpc::Event;
 use crate::runtime::Runtime;
@@ -174,9 +174,11 @@ pub(crate) async fn send(
         live.open.clear();
     }
     let one_off = body.tools.is_empty();
+    let fusion = body.is_fusion();
+    let tools = body.tools.into_iter().map(|tool| tool.name).collect();
     let reading = Reading {
         going,
-        reply: Reply::new(body.tools.into_iter().map(|tool| tool.name).collect()),
+        reply: Reply::new(tools, fusion),
         ready: VecDeque::new(),
         cancel,
         one_off,
@@ -374,12 +376,11 @@ fn setup(body: &Body, runtime: &Runtime) -> Value {
         .collect();
     let mut inference = json!({});
     let mut capi = json!({ "enableWebSocketResponses": false });
-    if let Some(effort) = &body.effort {
-        if body.is_fusion() {
-            capi["fusionTier"] = json!(effort);
-        } else {
-            inference["reasoningEffort"] = json!(effort);
-        }
+    if body.is_fusion() {
+        // Stated also when nobody chose one, as for a title, so that it is the smallest.
+        capi["fusionTier"] = json!(body.effort.as_deref().unwrap_or(TIERS[0]));
+    } else if let Some(effort) = &body.effort {
+        inference["reasoningEffort"] = json!(effort);
     }
     #[cfg_attr(not(test), allow(unused_mut))]
     let mut setup = json!({

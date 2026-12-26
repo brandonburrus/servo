@@ -96,7 +96,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted | 2026-12-24 |
 | 0087 | [A job may listen on a port that the owner allowed](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) | Accepted, amends 0015 | 2026-12-24 |
 | 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081 | 2026-12-24 |
-| 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064 | 2026-12-23 |
+| 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064, amended by 0106 | 2026-12-23 |
 | 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
 | 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
 | 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027, amended by 0062 | 2026-12-24 |
@@ -107,3 +107,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Proposed, amends 0043 | 2026-12-25 |
+| 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089 | 2026-12-26 |

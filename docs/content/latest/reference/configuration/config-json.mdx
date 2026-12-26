@@ -107,7 +107,7 @@ The published file describes the latest release.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`secrets`, `context`, `compaction`, `worktree`, `checkpoints`,
+`secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
 `mcp`, `budgeting`, and `hooks`.
 
@@ -201,7 +201,7 @@ does not change the reviewer.
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless `preset` names a built-in provider or `SERVO_BASE_URL` overrides it. |
 | `base_url_by_api` | Yes | object | The endpoint root of one API, for a provider that serves each API at its own URL. The other APIs use `base_url`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
-| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`, except a built-in provider on this machine, which is sent no key. `SERVO_API_KEY_ENV` overrides either source. |
+| `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`, except a built-in provider on this machine, which is sent no key, and `copilot`, which has a sign-in of its own. `SERVO_API_KEY_ENV` overrides either source. |
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched, except the few that the section on each API below names. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
@@ -256,6 +256,7 @@ host you did not configure.
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | By model |
 | `opencode` | By model | One for each API under `https://opencode.ai/inference` | By model |
 | `opencode-go` | By model | One for each API under `https://opencode.ai/inference/go` | By model |
+| `copilot` | `copilot` | `https://github.com`, through the Copilot CLI | By Copilot |
 | `ollama` | `chat_completions` | `http://127.0.0.1:11434/v1` | `prefix` |
 | `lmstudio` | `chat_completions` | `http://127.0.0.1:1234/v1` | `prefix` |
 | `llamacpp` | `chat_completions` | `http://127.0.0.1:8080/v1` | `prefix` |
@@ -268,6 +269,9 @@ host you did not configure.
 - **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
   OpenCode Go wants to know which session a request belongs to, so Servo sends the
   session's ID in `x-opencode-session`. A value under `headers` replaces it.
+- **`copilot` needs no key.** It uses the sign-in of the
+  [Copilot CLI](/reference/built-in-plugins/copilot/), which has to be installed. A key the
+  entry names is used in its place.
 - **A cache key** is the session's ID, sent as `prompt_cache_key` so that the provider
   can find the cache again. A `prompt_cache_key` in `extra_body` replaces it, and
   `null` sends none.

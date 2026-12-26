@@ -191,3 +191,27 @@ fn a_kind_gets_its_advice_whatever_the_status() {
     assert!(busy.contains("try again later"), "{busy}");
     assert!(busy.contains("-m"), "{busy}");
 }
+
+#[test]
+fn copilot_is_told_about_by_its_sign_in_and_not_an_address_or_a_key() {
+    let context = Context {
+        provider: "copilot".to_owned(),
+        api: "copilot".to_owned(),
+        base_url: "https://github.com".to_owned(),
+        key: KeyHint::Unneeded,
+    };
+    let said = |kind: &str, status| model_error(kind, status, &context);
+    for (kind, status, names) in [
+        ("invalid_key", Some(401), "copilot login"),
+        ("quota", Some(429), "AI credits"),
+        ("rate_limit", Some(429), "wait"),
+        ("http_status", Some(403), "plan"),
+        ("context_length", Some(400), "/compact"),
+        ("process", None, "copilot update"),
+    ] {
+        let hint = said(kind, status).expect("a hint");
+        assert!(hint.contains(names), "{hint}");
+        assert!(!hint.contains("base_url") && !hint.contains("  "), "{hint}");
+    }
+    assert_eq!(said("decode", None), None);
+}

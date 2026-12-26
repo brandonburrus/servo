@@ -55,14 +55,17 @@ pub(crate) struct Reply {
     usage: Usage,
     finish: Option<String>,
     served: Option<String>,
+    /// Whether Fusion was asked, so that a model of another name is what was asked for.
+    routed: bool,
     /// Billionths of a credit that this reply was charged, when any call said.
     credits: Option<f64>,
 }
 
 impl Reply {
-    pub(crate) fn new(tools: BTreeSet<String>) -> Self {
+    pub(crate) fn new(tools: BTreeSet<String>, fusion: bool) -> Self {
         Self {
             tools,
+            routed: fusion,
             ..Self::default()
         }
     }
@@ -102,13 +105,14 @@ impl Reply {
                 let pattern = text_of(data, "pattern");
                 think(out, &format!("Copilot Fusion chose {pattern}: {hint}\n\n"));
             }
-            "session.fusion_route_failed" => think(
-                out,
-                &format!(
-                    "Copilot Fusion could not choose, so {} answers\n\n",
-                    text_of(data, "fallbackModel")
-                ),
-            ),
+            "session.fusion_route_failed" => {
+                self.routed = false;
+                let model = text_of(data, "fallbackModel");
+                think(
+                    out,
+                    &format!("Copilot Fusion could not choose, so {model} answers\n\n"),
+                );
+            }
             "assistant.fusion_phase_started" => think(
                 out,
                 &format!(
@@ -209,9 +213,6 @@ impl Reply {
     }
 
     fn fused(&mut self, data: &Value, turn_credits: &mut f64) {
-        if let Some(model) = data["finalSourceModel"].as_str() {
-            self.served = Some(model.to_owned());
-        }
         if let Some(step) = data["finalSourcePhaseId"].as_str()
             && let Some(answer) = self.steps.remove(step)
         {
@@ -238,7 +239,7 @@ impl Reply {
                 opaque: None,
             });
         }
-        if self.served.is_some() {
+        if self.served.is_some() && !self.routed {
             out.push_back(ModelDelta::Served(ServedBy::new(
                 self.served.clone(),
                 None,

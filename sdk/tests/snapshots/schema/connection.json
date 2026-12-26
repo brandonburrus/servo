@@ -9530,6 +9530,15 @@
             "null"
           ]
         },
+        "charged_nano_usd": {
+          "description": "What the provider says it charged for the reply, in billionths of a US\ndollar, when it says. It is the cost, whatever the token counts come to.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "input_tokens": {
           "format": "uint64",
           "minimum": 0,

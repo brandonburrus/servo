@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot
+  Fusion included, through the Copilot CLI that the user installed. `usage.charged_nano_usd` is the cost where a provider
+  states one. Fusion itself has not run yet: `S857` waits for an account with credits left.
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.

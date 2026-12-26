@@ -159,6 +159,7 @@ fn each_preset_brings_the_api_address_and_caching_of_its_provider() {
             Prefix,
             false,
         ),
+        ("copilot", "copilot", "https://github.com", Prefix, false),
     ];
     for (name, api, base_url, caching, cache_key) in cases {
         let config = preset(name, "a-model");
@@ -174,6 +175,15 @@ fn each_preset_brings_the_api_address_and_caching_of_its_provider() {
         PRESETS.len(),
         "every preset is covered"
     );
+}
+
+#[test]
+fn a_provider_that_signs_in_by_itself_needs_no_key_and_is_no_local_server() {
+    let copilot = Preset::named("copilot").expect("a preset");
+    assert!(copilot.signs_in && !copilot.needs_key() && !copilot.is_local());
+    let ollama = Preset::named("ollama").expect("a preset");
+    assert!(ollama.is_local() && !ollama.needs_key());
+    assert!(Preset::named("openai").expect("a preset").needs_key());
 }
 
 #[test]

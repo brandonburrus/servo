@@ -4,7 +4,7 @@ use super::*;
 
 /// Read `events`, each a kind and its data, as one reply.
 fn read(events: &[(&str, Value)]) -> (Vec<ModelDelta>, Step) {
-    let mut reply = Reply::new(["bash".to_owned()].into());
+    let mut reply = Reply::new(["bash".to_owned()].into(), true);
     let mut out = VecDeque::new();
     let mut credits = 0.0;
     for (kind, data) in events {
@@ -190,7 +190,8 @@ fn a_fusion_turn_shows_its_steps_as_thinking_and_answers_once() {
     // The size of the conversation is the drafter's, and the charge the whole turn's.
     assert_eq!(usage.input_tokens, 100);
     assert_eq!(usage.charged_nano_usd, Some(90_000_000));
-    assert_eq!(served, Some("large"));
+    // Which model answered is among the thoughts, and is no surprise to warn about.
+    assert_eq!(served, None);
 
     // A runtime that does not state the answer again leaves the last step's.
     events.remove(8);
@@ -204,6 +205,7 @@ fn a_single_pattern_streams_as_any_model_does() {
             "session.fusion_route_failed",
             json!({ "fallbackModel": "m" }),
         ),
+        ("assistant.usage", json!({ "model": "m" })),
         (
             "assistant.message_delta",
             json!({ "messageId": "a", "deltaContent": "Hi",
@@ -214,6 +216,7 @@ fn a_single_pattern_streams_as_any_model_does() {
     let (said, thought) = texts(&deltas);
     assert_eq!(said, "Hi");
     assert!(thought.contains("so m answers"));
+    assert_eq!(end(&deltas).2, Some("m"));
     // Nothing said what it cost, which is not the same as free.
     assert_eq!(end(&deltas).1.charged_nano_usd, None);
 }

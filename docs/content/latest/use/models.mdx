@@ -188,6 +188,24 @@ once.
 For a gateway that serves Gemini through Google's Generate Content API, set
 `"api": "generate_content"` instead.
 
+## Use Copilot Fusion
+
+Copilot Fusion can use several models for one turn, such as one that writes an answer and
+another that checks it. With [GitHub Copilot set up](/docs/setup-provider/#use-a-github-copilot-subscription),
+choose it like any model, and set its tier as the effort level:
+
+```sh
+servo -m copilot/fusion --effort high
+```
+
+The tiers are `standard`, `high`, and `max`. You see each step and the model that took it as
+thinking, and the reply is the answer Fusion settled on. Every command that a step asks for
+runs under your usual permissions.
+
+Each step uses AI credits from your plan, and the cost Servo shows includes all of them. The
+[Copilot reference](/reference/built-in-plugins/copilot/#cost) explains how to set a cost limit
+on Fusion.
+
 ## Understand reply warnings
 
 Servo tells you when an endpoint answers differently than you asked. These

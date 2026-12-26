@@ -29,6 +29,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S797** — Refuse a `tool_choice` that forces a call for a Claude model that rejects it, on `messages`, when a session starts or changes model and before a request is sent, naming the setting to change.
   - [x] **S554** — Say once per switch of model that earlier thinking is not being sent.
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
+- [ ] **F185 — GitHub Copilot and Copilot Fusion** (M11) (P2) (after `F103`) ([ADR-0106](../../adr/0106-github-copilot-through-its-own-runtime.md), [spec](../../tech/copilot.md))
+  - [x] **S854** — Run a session on a Copilot model through the installed Copilot CLI, with Servo's prompt and `bash` in place of the CLI's own, from `preset: "copilot"` and its own sign-in.
+  - [x] **S855** — Go on after a resume, a compaction, a context edit, or a fork by importing the history from Servo's log.
+  - [x] **S856** — Choose Copilot Fusion as a model with its tier as the effort, show its steps as thinking, and count the credits of every step as the cost.
+  - [ ] **S857** — Verify all three Fusion tiers, the credits, and the sign-in on a real account.
 - [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
   - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.
   - [ ] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume.

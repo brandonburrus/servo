@@ -825,3 +825,12 @@ fn a_simple_start_keeps_the_rules_the_provider_and_what_is_needed() {
     }
     assert!(!off_when_simple(&["worktree"]).contains(&"worktree".to_owned()));
 }
+
+#[test]
+fn the_build_links_the_copilot_provider() {
+    let rows = rows_of(&PluginSettings::default());
+    assert_eq!(
+        row(&rows, "copilot").providers,
+        [servo_agent_plugin_copilot::API]
+    );
+}
