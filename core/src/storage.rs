@@ -8,6 +8,7 @@
 //! left with commands that may still run. See `spec/tech/storage.md`.
 
 mod archiving;
+mod deleting;
 mod index;
 mod kinds;
 mod record;
@@ -26,6 +27,8 @@ use crate::config::{OverLimit, StorageConfig};
 use crate::store::{LockedDir, SessionStore, StoreError, last_activity};
 
 pub use archiving::{Marks, archive, marks};
+pub(crate) use deleting::going;
+pub use deleting::{Contents, Deleting, Going, GoingBranch, GoingRef, GoingWorktree, contents};
 use index::Index;
 pub use index::Sizes;
 pub(crate) use index::trimming;
