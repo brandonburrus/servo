@@ -1325,6 +1325,9 @@ event_payload! {
         /// It went ahead of the turns that waited, rather than behind them.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         front: bool,
+        /// The line as the person typed it, when `text` is not that.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        typed: Option<String>,
         /// Where the text came from, when it is not the sender's own. The model then reads
         /// it as an `outside.message`.
         @serde(default, skip_serializing_if = "Option::is_none")

@@ -1930,6 +1930,13 @@
             "type": {
               "const": "message.queued",
               "type": "string"
+            },
+            "typed": {
+              "description": "The line as the person typed it, when `text` is not that.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -4104,6 +4111,13 @@
         },
         "text": {
           "type": "string"
+        },
+        "typed": {
+          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4142,6 +4156,13 @@
         },
         "text": {
           "type": "string"
+        },
+        "typed": {
+          "description": "As for [`SendInput::typed`].",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6581,6 +6602,13 @@
         },
         "text": {
           "type": "string"
+        },
+        "typed": {
+          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7182,6 +7210,13 @@
         },
         "text": {
           "type": "string"
+        },
+        "typed": {
+          "description": "As for [`SendInput::typed`].",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

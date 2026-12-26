@@ -32,6 +32,7 @@ fn log(shape: &str) -> Vec<Event> {
                     queue_id: (kind == 'w').then(|| waits(&shape[..index])),
                 },
                 'q' => CommittedPayload::MessageQueued {
+                    typed: None,
                     queue_id: waits(&shape[..=index]),
                     text: "hello".to_owned(),
                     attachments: Vec::new(),
@@ -363,6 +364,7 @@ fn a_message_from_elsewhere_cites_every_file_attached_to_it() {
 #[test]
 fn a_queued_message_cites_every_file_attached_to_it() {
     let queued = |attachments| EventPayload::MessageQueued {
+        typed: None,
         queue_id: "queue_1".into(),
         text: "look".to_owned(),
         attachments,

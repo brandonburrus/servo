@@ -476,6 +476,13 @@
         "type": {
           "type": "string",
           "const": "message.queued"
+        },
+        "typed": {
+          "description": "The line as the person typed it, when `text` is not that.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

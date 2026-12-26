@@ -145,7 +145,7 @@ fn a_shell_that_was_changed_has_no_plain_edits() {
         reply.tool_calls[0].arguments["shell"] = json!("py");
         reply
     };
-    let lines = ["export BASH_ENV=x", "touch made", "agent run 'do it'"];
+    let lines = ["export ANY=x", "touch made", "agent run 'do it'"];
     let mut replies = vec![to("go", in_shell("touch first"))];
     replies.extend(lines.map(|line| to("go", in_shell(line))));
     replies.extend([to("do it", says("did it")), to("go", says("done"))]);
@@ -153,6 +153,6 @@ fn a_shell_that_was_changed_has_no_plain_edits() {
     world.goes();
     assert_eq!(world.reviewed(), lines);
     let shown = &world.reviews()[1].shown;
-    let fact = "Earlier commands in the same shell changed BASH_ENV.";
+    let fact = "Earlier commands in the same shell changed ANY.";
     assert!(shown.contains(fact), "{shown}");
 }

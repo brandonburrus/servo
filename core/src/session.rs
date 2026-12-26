@@ -770,6 +770,8 @@ pub(crate) enum TurnOrigin {
         names: Names,
         /// Where it came from, when these are not the owner's words.
         from: Option<String>,
+        /// What they typed, when the message holds more than that.
+        typed: Option<String>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -2674,6 +2676,7 @@ impl Session {
             refused: None,
             names: Names::default(),
             from: None,
+            typed: None,
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -2699,6 +2702,7 @@ impl Session {
             queue_id: message.queue_id,
             refused,
             from: message.input.from,
+            typed: message.input.typed,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -3895,7 +3899,7 @@ impl Session {
     fn record_input(
         &mut self,
         text: String,
-        typed: &str,
+        input: &str,
         attachments: Vec<ContentPart>,
         origin: TurnOrigin,
     ) {
@@ -3904,6 +3908,7 @@ impl Session {
                 sent,
                 queue_id,
                 from,
+                typed,
                 ..
             } => {
                 // A session with no message from a person yet starts its title
@@ -3919,7 +3924,7 @@ impl Session {
                 let text = self.record_user_message(
                     text,
                     attachments,
-                    Some(typed.to_owned()),
+                    typed.or_else(|| Some(input.to_owned())),
                     false,
                     sent,
                     queue_id,
