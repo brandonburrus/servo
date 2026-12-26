@@ -536,7 +536,7 @@ pub(crate) fn launch(
     let permissions = session.permissions();
     let aside = session.aside_seed();
     let names = session.lookup();
-    let refresher = session.refresher();
+    let refresher = session.refresher().as_ref().map(Arc::downgrade);
     if let (Some(fanout), Some(title)) = (&fanout, session.called()) {
         fanout.call(title);
     }
@@ -632,8 +632,9 @@ struct Driven {
     /// Changed here for the same reason: a mode chosen while a turn runs applies
     /// from its next command.
     permissions: Arc<Permissions>,
-    /// Reads what config says about them again, for the same reason.
-    refresher: Option<Arc<dyn SessionRefresher>>,
+    /// Reads what config says about them again, for the same reason. The session owns it:
+    /// it can lead back to this handle, and then neither would ever be let go.
+    refresher: Option<Weak<dyn SessionRefresher>>,
     /// What a copy of the session is built from, read here for the same reason.
     aside: AsideSeed,
     /// The same session seen by a command running inside it, which can start
@@ -1206,7 +1207,7 @@ impl SessionDriver for Driven {
     async fn apply_config(&self) -> Result<ConfigApplied> {
         reached_itself(&self.hosted.id())?;
         if self.idle.busy() > 0
-            && let Some(refresher) = self.refresher.clone()
+            && let Some(refresher) = self.refresher.as_ref().and_then(Weak::upgrade)
         {
             let (model, permissions) = (self.model(), Arc::clone(&self.permissions));
             off_the_runtime(move || {
