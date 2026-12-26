@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::frontend::PagePart;
+use crate::page_actions::PageAction;
 use crate::theme::Role;
 
 /// What a [`PageContent::Browser`](crate::PageContent::Browser) lists.
@@ -31,6 +32,12 @@ pub struct Browser {
     /// The row the page opens on.
     #[serde(default)]
     pub start: usize,
+    /// What can be done on the page whatever row the person is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PageAction>,
+    /// What the page says while it has no rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty: Vec<PagePart>,
 }
 
 impl Browser {
@@ -45,10 +52,16 @@ impl Browser {
             columns,
             rows,
             start: 0,
+            actions: Vec::new(),
+            empty: Vec::new(),
         }
     }
 
-    with_fields!(with_start => start: usize);
+    with_fields!(
+        with_start => start: usize,
+        with_actions => actions: Vec<PageAction>,
+        with_empty => empty: Vec<PagePart>,
+    );
 }
 
 /// One way to look at the rows.
@@ -160,6 +173,9 @@ pub enum BrowserRowKind {
     Whole,
     /// The rows [`under`](BrowserRow::under) it belong to it. Not counted.
     Head,
+    /// The name of the group of rows [`under`](BrowserRow::under) it, which is there while
+    /// any of them is. The person goes past it, and it is not counted.
+    Label,
     #[default]
     Item,
 }
@@ -169,6 +185,11 @@ pub enum BrowserRowKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct BrowserRow {
+    /// What stays the same when the page is shown anew and the row is somewhere else, and
+    /// what [`PageAct::rows`](crate::PageAct::rows) calls it. No two rows share one, but
+    /// any number can have none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     #[serde(default)]
     pub kind: BrowserRowKind,
     /// What it says, on one line.
@@ -199,7 +220,8 @@ pub struct BrowserRow {
     pub cells: Vec<BrowserCell>,
     /// The views that list it.
     pub views: Vec<usize>,
-    /// The [`Head`](BrowserRowKind::Head) row it belongs to.
+    /// The [`Head`](BrowserRowKind::Head) or [`Label`](BrowserRowKind::Label) row it
+    /// belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<usize>,
     /// The row that is opened to see this one. Rows that are within none are what the page
@@ -211,6 +233,13 @@ pub struct BrowserRow {
     /// For a [`Whole`](BrowserRowKind::Whole) row, what the top edge says beside the title.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<BrowserCell>,
+    /// What can be done to it, the most likely first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PageAction>,
+    /// Whether what is behind it grows, such as the output of what still runs. It opens at
+    /// the end, and stays there when it is shown anew.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
 }
 
 impl BrowserRow {
@@ -218,6 +247,7 @@ impl BrowserRow {
     #[must_use]
     pub fn new(text: impl Into<String>, mark: BrowserCell, views: Vec<usize>) -> Self {
         Self {
+            id: String::new(),
             kind: BrowserRowKind::Item,
             text: text.into(),
             other: None,
@@ -233,10 +263,13 @@ impl BrowserRow {
             within: None,
             sheets: vec![Sheet::Details],
             facts: Vec::new(),
+            actions: Vec::new(),
+            follow: false,
         }
     }
 
     with_fields!(
+        with_id => id: String,
         with_kind => kind: BrowserRowKind,
         with_other => other: Option<String>,
         with_name => name: Option<String>,
@@ -249,6 +282,8 @@ impl BrowserRow {
         with_within => within: Option<usize>,
         with_sheets => sheets: Vec<Sheet>,
         with_facts => facts: Vec<BrowserCell>,
+        with_actions => actions: Vec<PageAction>,
+        with_follow => follow: bool,
     );
 }
 
@@ -271,6 +306,8 @@ pub enum Sheet {
     Review,
     /// The same, exactly as it is kept.
     ReviewBody,
+    /// What has the whole page once the row is opened, when that is more than its details.
+    Whole,
 }
 
 /// What answers for the rows of a [`Browser`].

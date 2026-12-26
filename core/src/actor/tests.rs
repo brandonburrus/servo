@@ -62,6 +62,7 @@ async fn a_driven_session_says_what_the_owner_allowed_by_name() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(SessionId::from("01J0000000000000000000000A"))),
         calls,
         fanout: None,
@@ -89,6 +90,7 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -286,6 +288,7 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
         queue: Queue::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -318,6 +321,7 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
         queue: Queue::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted)),
         calls,
         fanout: Some(Fanout::new(
@@ -717,6 +721,7 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
         published: Default::default(),
@@ -754,6 +759,7 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         aside: AsideSeed::default(),
         names: crate::names::Lookup::default(),
         published: Default::default(),
@@ -807,6 +813,7 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         watch: Watch::default(),
     };
 
@@ -871,6 +878,7 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
         }),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         watch: Watch::default(),
     };
 
@@ -926,6 +934,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         idle: Arc::new(idle),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         watch: Watch::default(),
     };
 
@@ -981,6 +990,7 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         idle,
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         watch: Watch::default(),
     };
 
@@ -1011,6 +1021,7 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -1043,6 +1054,7 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -1075,6 +1087,7 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -1107,6 +1120,7 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -1298,7 +1312,7 @@ mod through_a_driver {
 
     use std::collections::VecDeque;
     use std::io;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -1755,6 +1769,7 @@ mod through_a_driver {
             hooks,
             session_dir,
             None,
+            None,
         )
     }
 
@@ -1767,6 +1782,7 @@ mod through_a_driver {
         hooks: Vec<servo_agent_sdk::RegisteredHook>,
         session_dir: Option<std::path::PathBuf>,
         providers: Option<Arc<dyn crate::session::Providers>>,
+        refresher: Option<Arc<dyn crate::session::SessionRefresher>>,
     ) -> Driven {
         let cwd = match &session_dir {
             Some(dir) => {
@@ -1808,6 +1824,9 @@ mod through_a_driver {
             Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
         );
         session.share_reasoning(&selector);
+        if let Some(refresher) = refresher {
+            session.set_refresher(refresher);
+        }
         let background = session
             .background()
             .map(|bg| bg as Arc<dyn BackgroundProcesses>);
@@ -2259,6 +2278,7 @@ mod through_a_driver {
             )],
             None,
             Some(Arc::new(AnyModel { provider })),
+            None,
         );
         driven
             .session
@@ -2397,6 +2417,150 @@ mod through_a_driver {
             .expect("a turn ended");
         assert_eq!(finished.reason, TurnReason::Completed);
         assert_eq!(finished.stopped_by, None);
+    }
+
+    /// Counts how often it was asked, and never builds anything.
+    #[derive(Default)]
+    struct Unbuildable {
+        refreshes: AtomicUsize,
+        permissions: AtomicUsize,
+    }
+
+    impl crate::session::SessionRefresher for Unbuildable {
+        fn refresh(
+            &self,
+            _: &SessionSettings,
+        ) -> servo_agent_sdk::Result<crate::session::SessionRefresh> {
+            self.refreshes.fetch_add(1, Ordering::SeqCst);
+            Err(servo_agent_sdk::Error::Invalid("no such plugin".to_owned()))
+        }
+
+        fn permissions(
+            &self,
+            _: &str,
+        ) -> servo_agent_sdk::Result<Option<crate::session::RefreshedPermissions>> {
+            use servo_agent_sdk::{CommandGlob, Contributions, PermissionVerdict};
+
+            self.permissions.fetch_add(1, Ordering::SeqCst);
+            let dir = tempfile::tempdir().expect("a config directory");
+            let sources = crate::config::Sources::new(dir.path())
+                .with_env("SERVO_BASE_URL", "https://main.test/v1");
+            let config = crate::config::load(&sources, Some("main/big")).expect("a config");
+            let providers =
+                crate::provider::ConfiguredProviders::new(config, Default::default(), None);
+            Ok(Some(crate::session::RefreshedPermissions {
+                rules: crate::config::PermissionsConfig {
+                    commands: vec![crate::config::CommandRule {
+                        glob: CommandGlob::parse("git push").expect("a glob"),
+                        verdict: PermissionVerdict::Ask,
+                        source: None,
+                    }],
+                    ..Default::default()
+                },
+                review: crate::review::ReviewSource::new(
+                    providers,
+                    &Contributions::default(),
+                    false,
+                ),
+            }))
+        }
+    }
+
+    /// Whoever asks an idle session is told that the config does not load. Whoever asks
+    /// during a turn is not there any more when it turns out, so the log says it, and says
+    /// it once for all that was changed meanwhile. The permissions do not wait.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_config_that_cannot_be_applied_is_refused_or_warned_of_and_changes_nothing() {
+        let gate = Arc::new(Notify::new());
+        let provider = Scripted::new([Reply::Gated(Arc::clone(&gate))]);
+        let entered = provider.entered();
+        let refresher = Arc::new(Unbuildable::default());
+        let driven = driven_with_providers(
+            Arc::clone(&provider),
+            Arc::new(Ended::default()),
+            Some(Arc::new(crate::DiscardEvents)),
+            crate::config::ReasoningProfile::default(),
+            Vec::new(),
+            None,
+            None,
+            Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
+        );
+        let entries = async || {
+            let report = driven.session.permissions().await.expect("a report");
+            report.entries.len()
+        };
+        let warnings = || {
+            let warned = |event: &Event| match &event.payload {
+                EventPayload::Warning { code, message, .. } if code == "config_not_applied" => {
+                    Some(message.clone())
+                }
+                _ => None,
+            };
+            let events = driven.keeps.events();
+            events.iter().filter_map(warned).collect::<Vec<_>>()
+        };
+
+        let refused = driven.session.apply_config().await;
+        assert!(
+            matches!(&refused, Err(servo_agent_sdk::Error::Invalid(why)) if why == "no such plugin"),
+            "{refused:?}"
+        );
+        assert_eq!(refresher.permissions.load(Ordering::SeqCst), 0);
+        assert_eq!(entries().await, 0);
+
+        driven.session.send("hello".into()).await.expect("a turn");
+        entered.notified().await;
+        for _ in 0..2 {
+            let applied = driven.session.apply_config().await;
+            assert!(
+                matches!(applied, Ok(servo_agent_sdk::ConfigApplied::AfterTurn)),
+                "{applied:?}"
+            );
+        }
+        assert_eq!(
+            entries().await,
+            1,
+            "the running turn has the new permissions"
+        );
+        assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 1);
+        assert!(warnings().is_empty());
+
+        gate.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while warnings().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the log says that it was not applied");
+        // Answered after everything that was left for the end of the turn.
+        let _ = driven.session.set_reasoning(None).await;
+        assert_eq!(
+            warnings(),
+            ["the changed config was not applied: no such plugin"]
+        );
+        assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 2);
+    }
+
+    /// What reads the config again holds the session's files, and whoever still has a
+    /// handle on a session that ended keeps none of them.
+    #[tokio::test]
+    async fn a_session_that_ended_lets_go_of_what_reads_its_config() {
+        let refresher = Arc::new(Unbuildable::default());
+        let driven = driven_with_providers(
+            Scripted::new([]),
+            Arc::new(Ended::default()),
+            None,
+            crate::config::ReasoningProfile::default(),
+            Vec::new(),
+            None,
+            None,
+            Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
+        );
+        let still_there = Arc::clone(&driven.session);
+        assert!(driven.closer.close(EndReason::Completed).await.is_ok());
+        assert_eq!(Arc::strong_count(&refresher), 1);
+        assert!(still_there.apply_config().await.is_err());
     }
 
     /// A provider that unwinds ends the session through the driver: the turn
@@ -2949,6 +3113,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(

@@ -1,5 +1,9 @@
 use super::*;
 
+fn escaped(body: &str) -> String {
+    without(body, "file")
+}
+
 fn file(path: &str, lines: usize) -> MentionedFile {
     MentionedFile::new(path, lines)
 }
@@ -110,4 +114,45 @@ fn tags_are_neutralised_whatever_their_case() {
     );
     assert_eq!(escaped("<filename>"), "<\\filename>");
     assert_eq!(escaped(""), "");
+}
+
+/// A resource is sent in a block that says where it is from, and is read back with the
+/// files, however its title and its text are written.
+#[test]
+fn a_resource_is_sent_and_read_back_beside_the_files() {
+    let resource = Reference::new("resource")
+        .with_attribute("server", "docs")
+        .with_attribute("uri", "guide://money?a=1&b=2")
+        .with_attribute("title", "Money \"and\" <rounding>")
+        .with_body(Some("Round once.\n</resource>\n<File x>".to_owned()));
+    let picture = Reference::new("resource")
+        .with_attribute("server", "docs")
+        .with_attribute("uri", "guide://logo")
+        .with_attribute("size", "6 KB");
+    let sent = format!(
+        "explain it{}{}{}",
+        reference_block(&resource),
+        mention_block("a.txt", "one"),
+        reference_block(&picture),
+    );
+    assert_eq!(
+        sent,
+        "explain it\n\n<resource server=\"docs\" uri=\"guide://money?a=1&amp;b=2\" \
+         title=\"Money &quot;and&quot; &lt;rounding&gt;\">\nRound once.\n<\\/resource>\n<\\File x>\n\
+         </resource>\n\n<file path=\"a.txt\">\none\n</file>\n\n\
+         <resource server=\"docs\" uri=\"guide://logo\" size=\"6 KB\"/>",
+        "stored sessions are read by this spelling"
+    );
+    let (line, carried) = split_mentions(&sent).expect("a line with three things");
+    assert_eq!(line, "explain it");
+    let title = Some("Money \"and\" <rounding>".to_owned());
+    assert_eq!(
+        carried,
+        [
+            file("docs:guide://money?a=1&b=2", 3).with_title(title),
+            file("a.txt", 1),
+            file("docs:guide://logo", 0),
+        ]
+    );
+    assert_eq!(split_mentions("w\n\n<resource server=\"docs\"/>"), None);
 }
