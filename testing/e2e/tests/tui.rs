@@ -5536,6 +5536,41 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
     assert_eq!(log.matches("compaction failed").count(), 1, "{log}");
 }
 
+/// A turn that a refused request ended is one step of `/inspect` that says so, with what the
+/// provider said and what to do, and the warning of it is not a second one.
+#[test]
+fn inspect_says_why_a_turn_ended_early() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let refused = Reply {
+        status: Some(400),
+        text: None,
+        ..says("")
+    };
+    let mock = Mock::start(vec![refused]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("first question\r");
+    surface.wait_for("the model failed");
+    surface.type_at("/inspect\r");
+    surface.wait_for("✗ A failed request ended it here");
+    surface.type_at("\r");
+    surface.wait_for("How to go on");
+    let shown = surface.screen.text();
+    assert!(
+        shown.contains("Try 1") && shown.contains("gave up"),
+        "{shown}"
+    );
+    assert!(shown.contains("1 ended early"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_for("✗ A failed request ended it here");
+    assert!(!surface.screen.text().contains("▲"), "one row says it");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("ended it here");
+    surface.type_at("\u{3}");
+    // The last turn failed, and so does the program.
+    assert_eq!(surface.wait_for_exit(), 1);
+}
+
 /// A scripted reply that runs a command whose output is long enough to be worth
 /// summarizing: five hundred lines, each starting with `mark`.
 fn works(mark: &str) -> Reply {

@@ -11,6 +11,9 @@
 - The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
   and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
   ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.

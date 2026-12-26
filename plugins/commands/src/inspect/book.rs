@@ -8,8 +8,10 @@ use servo_agent_sdk::{
     SentRequests, Sheet, StepKind,
 };
 
-use super::compaction::Came;
+use super::beside::{blocked, calls};
+use super::compaction::{Came, Unsent};
 use super::figures::{self, Figures, Span, count, covered, many, summarizing, time};
+use super::message::plus;
 use super::words::{Outcome, Told, asked_reviewer, ended, first, line, said, told};
 
 /// The views, in the order the page has them.
@@ -35,6 +37,8 @@ pub(super) const AGENT: Role = Role::Paste;
 
 /// The session, or one of its agents.
 pub(super) struct Log {
+    /// Whether it is that of an agent.
+    pub(super) is_agent: bool,
     /// What the agent was called. The session has no name here.
     pub(super) label: String,
     pub(super) state: Option<AgentState>,
@@ -97,6 +101,7 @@ impl Book {
         }));
         let mut from = 0;
         for log in &mut logs {
+            log.is_agent = from > 0;
             log.from = from;
             from += log.steps.len();
         }
@@ -241,15 +246,18 @@ impl Book {
                     tally.commands += 1;
                     match outcome {
                         Outcome::Failed(_) => tally.failed += 1,
-                        Outcome::Refused => tally.refused += 1,
+                        Outcome::Refused | Outcome::Hooked => tally.refused += 1,
                         Outcome::Blocked => tally.blocked += 1,
                         Outcome::Held => tally.held += 1,
+                        // It went on without what it asked for.
+                        _ if blocked(step) > 0 => tally.other += 1,
                         _ => {}
                     }
                 }
                 StepKind::Compaction if matches!(Came::of(step), Came::Failed(..)) => {
                     tally.compactions += 1;
                 }
+                StepKind::End => tally.early += 1,
                 StepKind::Event if told(step).problem => tally.other += 1,
                 _ => {}
             }
@@ -273,8 +281,8 @@ impl Book {
     pub(super) fn browser(&self) -> Browser {
         let views = vec![
             BrowserView::new("Everything", vec![NOTE, TOOK, STATUS]),
-            BrowserView::new("Commands", vec![TOOK, STATUS]).with_within(true),
-            BrowserView::new("Problems", vec![TOOK, STATUS]).with_within(true),
+            BrowserView::new("Commands", vec![NOTE, TOOK, STATUS]).with_within(true),
+            BrowserView::new("Problems", vec![NOTE, TOOK, STATUS]).with_within(true),
             BrowserView::new("Permissions", vec![ALLOWED])
                 .with_within(true)
                 .with_other(true),
@@ -317,6 +325,9 @@ impl Book {
                 let took = self.took(row);
                 figure_cells(&mut cells, &sum, took);
                 cells[STATUS] = BrowserCell::new(summary(took, &sum), Role::Faint);
+                if let Some(plus) = plus(step) {
+                    cells[NOTE] = BrowserCell::new(plus, Role::Faint);
+                }
                 let said = said(step, self.is_task(index, at), |id| self.called(log, id));
                 BrowserRow::new(said.text, said.mark, vec![EVERYTHING, COST])
                     .with_kind(BrowserRowKind::Head)
@@ -346,10 +357,16 @@ impl Book {
                 };
                 self.compaction_row(row, step, views, &mut cells[STATUS])
             }
-            _ => {
-                let told = told(step);
-                event(told)
+            StepKind::End => {
+                let (said, mark) = self.ending(row);
+                BrowserRow::new(said, mark, vec![EVERYTHING, PROBLEMS])
             }
+            _ => match Unsent::of(step) {
+                Some(unsent) => {
+                    self.unsent_row(row, step, &unsent, vec![EVERYTHING], &mut cells[STATUS])
+                }
+                None => event(told(step)),
+            },
         };
         let mut made = made
             .with_at(step.clock.clone())
@@ -411,6 +428,7 @@ impl Book {
         for (many, what) in [
             (tally.refused, "refused"),
             (tally.failed + tally.compactions, "failed"),
+            (tally.early, "ended early"),
         ] {
             if many > 0 {
                 facts.push(BrowserCell::new(format!("{many} {what}"), Role::Alert));
@@ -444,7 +462,14 @@ impl Book {
         cells[STATUS] = outcome.cell();
         cells[ALLOWED] = outcome.allowed();
         let mut views = vec![EVERYTHING, COMMANDS];
-        if outcome.is_problem() {
+        let hosts = blocked(step) as u64;
+        let calls = calls(step, self.lines[row].as_deref()).len() as u64;
+        if hosts > 0 {
+            cells[NOTE] = BrowserCell::new(format!("{} blocked", many(hosts, "host")), Role::Warn);
+        } else if calls > 0 {
+            cells[NOTE] = BrowserCell::new(many(calls, "call"), Role::Faint);
+        }
+        if outcome.is_problem() || hosts > 0 {
             views.push(PROBLEMS);
         }
         if was_judged(step) {
@@ -530,6 +555,7 @@ impl Log {
         unread: Option<String>,
     ) -> Self {
         Self {
+            is_agent: false,
             label,
             state,
             opener: None,
@@ -555,13 +581,21 @@ pub(super) struct Tally {
     pub(super) held: u64,
     /// Compactions that changed nothing.
     pub(super) compactions: u64,
+    /// Turns that ended early.
+    pub(super) early: u64,
     /// Problems of something else.
     pub(super) other: u64,
 }
 
 impl Tally {
     pub(super) fn problems(&self) -> u64 {
-        self.failed + self.refused + self.blocked + self.held + self.compactions + self.other
+        self.failed
+            + self.refused
+            + self.blocked
+            + self.held
+            + self.compactions
+            + self.early
+            + self.other
     }
 }
 
