@@ -21,6 +21,7 @@ setting `mcp.disabled: true` in user config removes its commands, hooks, and
   and a `session_end` hook that stops live connections. Lazy servers, the
   default, connect on first use.
 - The [`/mcp`](/reference/slash-commands/mcp/) slash command.
+- One slash command per prompt of a server, and the server's resources after `@`.
 - Form and URL MCP elicitation: the client advertises both, logs
   `mcp.elicitation.requested` and `mcp.elicitation.resolved`, and answers
   through the owner, the `mcp_elicitation` hooks, or the no-owner decline
@@ -162,11 +163,11 @@ session, and if you decline, Servo exits or starts without the project's
 config, as `trust.deny_behavior` says. `servo mcp ls` leaves an untrusted
 project's servers out and names the project on stderr.
 
-Even in a trusted project, each server runs only after
-`servo mcp approve <name>` approves its exact effective definition (SHA-256
-over every anchored field). An unapproved server registers no command, is not
+Even in a trusted project, each server runs only after you approve its exact
+effective definition (SHA-256 over every anchored field), on the page that `/mcp`
+opens or with `servo mcp approve <name>`. An unapproved server registers no command, is not
 started or logged in, and is listed as `needs approval` (`needs_approval` in
-JSON); `tools` and `login` give the terminal-only approval hint.
+JSON); `tools` and `login` say how to approve it.
 
 Changing any effective field invalidates the approval. User-scope servers are
 always approved, and approving refuses an untrusted project, an unknown name,
@@ -191,6 +192,8 @@ mcp-<server>                              list the server's tools
 mcp-<server> --help                       the same list, with usage
 mcp-<server> --all                        list every tool, past the listing cap
 mcp-<server> --grep <pattern>             list the tools whose name or description matches
+mcp-<server> --resources                  list what can be read, with --grep and --all too
+mcp-<server> --read <address>             read one resource
 mcp-<server> <tool> --help                the tool's description and flags
 mcp-<server> <tool>                       call with no arguments ({})
 mcp-<server> <tool> --json '<object>'     call with a JSON object
@@ -294,6 +297,42 @@ The model cannot log in: login is interactive, `servo mcp login` is refused
 under `SERVO_BASH`, and `/mcp` is a slash command for a person. See
 [`servo mcp`](/reference/commands/mcp/).
 
+## Prompts and resources
+
+Servo lists a server's prompts and resources when it connects, and again when the
+server says that they changed. It keeps at most 2,000 of each.
+
+**Prompts** of an approved server are slash commands named `/<server>:<prompt>`. A character
+that a command name cannot have is typed as `_`.
+
+- Arguments follow in the order the server gives them. Quotes hold words
+  together, and the last argument takes the rest of the line.
+- When a required argument is missing, a warning names it and your line comes
+  back into the field.
+- What the server answers is sent as one message, at most 256 KiB, and shown whole.
+  A model that reviews commands in `auto` does not take it for your own words.
+
+**Resources** are named in a message as `@<server>:<address>`. The list that opens
+after `@` finds them by title, name, or address. For an address with a part to fill
+in, the list shows what the server suggests. Servo reads the resource when the
+turn starts and puts it after your words:
+
+```text
+<resource server="docs" uri="guide://money" title="Money and rounding">
+Prices are whole cents.
+</resource>
+```
+
+Data that is not text is named with its type and size, and not sent. If a resource
+cannot be read, the message goes as you typed it, with a warning.
+
+The model reads resources with `mcp-<server> --resources` and
+`mcp-<server> --read <address>`. The tool list says how many there are.
+
+Servo keeps the names, titles, descriptions, and addresses under `cache/mcp/` in its home,
+so that it can offer them before the server has started. It never keeps what
+a prompt or a resource holds. You can delete the folder at any time.
+
 ## Permission
 
 A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
@@ -311,7 +350,7 @@ reads. The `auto` mode reviews the same commands instead:
 
 | Command | In `manual` |
 |---|---|
-| A tool list, `--grep`, or a tool's `--help` | Runs. |
+| A tool list, `--grep`, `--resources`, `--read`, or a tool's `--help` | Runs. |
 | A tool whose server tags it `readOnlyHint: true` and does not also tag it `destructiveHint: true` | Runs. |
 | Any other tool, and a tool of a server that cannot be reached to read its tags | Needs permission. |
 
@@ -336,7 +375,8 @@ The plugin keeps one connection per effective server for a session.
   connecting in the background when the session begins; a command whose server
   is connecting waits for it. A handshake that does not finish within 30 seconds
   fails. After a `/reload`, new connections start when a command first needs
-  them.
+  them. A change you make with `/mcp` leaves the servers it does not touch
+  running.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.

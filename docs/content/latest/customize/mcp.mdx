@@ -1,6 +1,6 @@
 ---
 title: MCP Servers
-description: "Connect MCP servers to Servo so their tools become commands the model can use."
+description: "Connect MCP servers to Servo so the model can use their tools, and you can use their prompts and resources."
 order: 22
 ---
 
@@ -40,6 +40,9 @@ definition:
 ```sh
 servo mcp approve <name>
 ```
+
+You can also approve it in a session: open `/mcp`, choose the server, and press
+`Enter`. The page shows what it runs first.
 
 Trust alone does not start the server, and any change to its definition cancels
 the approval. Approving lets that program run on your machine outside the
@@ -147,8 +150,8 @@ servo mcp approve <name>
 
 Until you approve it, `servo mcp ls` shows the server as `needs approval`.
 
-A new server reaches a running session after `/reload`, and a new session picks
-it up at start. From then on you can ask for work that needs it:
+A server you add in a terminal reaches a running session after `/reload`, and a new
+session picks it up at start. From then on you can ask for work that needs it:
 
 <Prompt>
   Find the open bugs on GitHub and tell me which to fix first
@@ -158,9 +161,45 @@ The model picks the server's tools, and each call and its result appear in the
 transcript. If a call fails, the model reads the error and a hint, and can
 adjust.
 
-Inside a session, `/mcp` lists your servers and their status. `/mcp add`, `rm`,
-`login`, `logout`, and `tools` work like their `servo mcp` forms. See the
-[`/mcp` reference](/reference/slash-commands/mcp/).
+## Manage servers in a session
+
+Type `/mcp` to see your servers, with those that need you first. You can approve
+one, log in, turn one off, or read why one did not start. Press `a` to add a server
+in a few steps, and Servo starts it at the end to check that it works.
+
+What you change there applies at once, without `/reload`, or when the running
+turn ends. Your other servers go on running. See the
+[`/mcp` reference](/reference/slash-commands/mcp/) for every action and the typed
+forms, such as `/mcp add`.
+
+## Use a server's prompts
+
+Some servers offer prompts: requests that the server words for you. Each is a
+slash command named after its server, so typing `/` finds it. Here a server called
+`github` has a prompt that takes a pull request's number:
+
+<Prompt>
+  /github:review_pull_request 482
+</Prompt>
+
+The server writes the message, Servo sends it, and the transcript shows all of
+it. Put a value with spaces in quotes, unless it is the last one. If you leave out something
+the prompt needs, Servo puts your line back for you to finish.
+
+## Give the model a resource
+
+A resource is something a server lets you read, such as a page of documentation.
+Type `@` and part of its title, and choose it from the list beside your files:
+
+<Prompt>
+  Does our checkout follow @docs:guide://money?
+</Prompt>
+
+Servo reads the resource when it sends your message and puts the text after your words.
+Pictures and other data that is not text are only named, with their size.
+
+The model can find resources by itself too. It runs `mcp-docs --resources` to
+list them and `mcp-docs --read <address>` to read one.
 
 ## Give a slow tool more time
 
@@ -192,7 +231,9 @@ A pending request is cancelled when its connection drops or the session ends.
   its own approval.
 - Permission entries such as `"mcp-linear": "ask"` decide which tool calls ask
   you first.
-- Use `/reload` to pick up a new server in a running session.
+- `/mcp` manages servers in a session, and its changes apply without `/reload`.
+- A server's prompts are `/<server>:<prompt>`, and its resources are
+  `@<server>:<address>`.
 
 ## Next
 

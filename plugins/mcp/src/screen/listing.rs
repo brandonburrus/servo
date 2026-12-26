@@ -657,6 +657,12 @@ fn failure(server: &str, error: &McpError) -> Vec<PagePart> {
     // The page says already which server it is and that it did not start.
     let known = format!("mcp server {server} could not be reached: ");
     let why = problem.strip_prefix(&known).unwrap_or(problem);
+    // Which of its pipes broke first is chance, and says nothing to a person.
+    let ended = ["connection closed", "Broken pipe"];
+    let why = match ended.iter().any(|said| why.contains(said)) {
+        true if wrote.is_some() => "it ended before it answered",
+        _ => why,
+    };
     let mut letters = why.chars();
     let first = letters.next().map(|first| first.to_uppercase().to_string());
     let why = first.unwrap_or_default() + letters.as_str();

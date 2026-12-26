@@ -141,7 +141,7 @@ project's `.servo.json` before granting trust. Trusting a project never unlocks
 the user-only keys above, and it never turns off the sandbox.
 
 MCP servers need one more step. Trust alone does not start a project's server:
-you approve each one with `servo mcp approve <name>`, for that exact
+you approve each one in `/mcp` or with `servo mcp approve <name>`, for that exact
 definition. Changing the definition cancels the approval.
 
 Context files such as `AGENTS.md` are the exception. They load without a

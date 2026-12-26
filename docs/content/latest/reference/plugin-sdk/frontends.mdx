@@ -125,6 +125,7 @@ process starts, so it is the same in every workspace the surface opens
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is what became of a compaction, and `NoticeKind::Feedback` is a short status, such as what a command did or why it did nothing. The TUI draws the first behind a dim `▰` and the second behind a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
 | `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
+| `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
@@ -227,6 +228,48 @@ that returns an error sends nothing.
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values
 are lowercase names.
+
+### Commands and names that come and go
+
+`Registry::slash_command_source` installs a `SlashCommandSource`, for commands a
+plugin learns of while a session runs. The `mcp` plugin uses one for the prompts of
+its servers.
+
+```rust
+pub trait SlashCommandSource: Send + Sync + 'static {
+    fn commands(&self) -> Vec<Arc<SlashCommandEntry>>;
+}
+```
+
+- Each name is a command's spelling, a colon, and up to 128 letters, digits, and
+  any of `_`, `-`, `.`, and `/`, such as `github:review_pull_request`. Servo leaves
+  out any other name, and the second of two that are the same.
+- Servo calls `commands` several times a second. Return what you already hold, and the
+  same `Arc` for a command that did not change.
+
+`Registry::reference_source` installs a `ReferenceSource`, for what a message can
+name after `@` besides a file:
+
+```rust
+#[async_trait]
+pub trait ReferenceSource: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn claims(&self, name: &str) -> bool;
+    async fn complete(&self, typed: &str) -> Completions;
+    async fn resolve(&self, name: &str) -> Result<Reference>;
+}
+```
+
+- `claims` says from its spelling whether a name is the source's. The first source that claims a
+  name reads it, and a name no source claims is a file's.
+- `complete` gives rows for the list that opens after `@`. It runs with every key, so
+  answer from memory, and set `reading` on the `Completions` when asking again can find more.
+- `resolve` reads the name when the turn that carries the message starts. An error leaves the
+  name as typed and shows a warning.
+
+A `Reference` has a `tag`, `attributes`, and an optional `body`. Servo writes them after the
+words of the message as one `<tag name="value">` block, and escapes them so that
+the text cannot end the block.
 
 ## Prompt adornments
 
@@ -1187,6 +1230,7 @@ pub struct SettingEdit {
     pub change: SettingChange,
     pub scope: ConfigScope,
     pub file: Option<PathBuf>,
+    pub keep_trust: bool,
 }
 
 pub enum SettingChange {
@@ -1207,6 +1251,7 @@ pub struct SettingEditReport {
 | `change` | `Set(value)` stores the value, replacing whatever is at the path. `Remove` deletes the key, and a key that is not there is not an error. |
 | `scope` | `ConfigScope::User` for the user config, or `ConfigScope::Project` for a project file. |
 | `file` | For `Project`, the project file to edit, which must be one the session's configuration reads. `None` writes the project root's `.servo.json`, creating it when absent. Always `None` for `User`. |
+| `keep_trust` | For `Project`, whether the project stays trusted with this change in it. Set it only for a change the person made and was shown. The edit is refused when the project is not trusted as it is, or when a command the model ran asks for it. |
 
 `SettingEditReport` names the file that was written and whether its content
 changed; writing the value that is already there reports `changed: false`.
@@ -1217,10 +1262,15 @@ and for a project that is not trusted, with a hint to run `servo trust grant`. A
 project write takes its lock under `<SERVO_HOME>/locks/`, so no lock file lands
 in the repository.
 
-The change reaches a running session on its next reload. The CLI's manager calls
+The change reaches a running session when it reloads or when you call `SessionHandle::apply_config`. The CLI's manager calls
 `servo_agent_core::edit_plugin_setting`, which `servo mcp` also calls directly.
 [`servo mcp`](/reference/commands/mcp/) and
 [`/mcp`](/reference/slash-commands/mcp/) are the plugin commands built on it.
+
+`PluginAdmin::approve_entry(plugin, name, definition)` lets a trusted project use one
+entry of a plugin's settings, such as an MCP server, while its definition has the
+given SHA-256 digest. Call it only after a person has seen the definition and agreed. It is
+refused for a command the model ran.
 
 ## Related
 

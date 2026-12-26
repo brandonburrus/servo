@@ -235,6 +235,22 @@ fn values_that_can_be_secret_are_not_shown() {
 }
 
 #[test]
+fn a_program_that_ends_as_it_starts_is_said_in_plain_words() {
+    for said in [
+        "connection closed: discover response",
+        "Send message error Transport [rmcp] error: Broken pipe (os error 32)",
+    ] {
+        let error = McpError::connect("db", format!("{said}; it wrote:\nno config"));
+        let listing = listing(vec![shown("db", State::Failed(error))]);
+        let details = behind(&listing, "server db");
+        assert!(
+            details.contains("Did not start\nIt ended before it answered\nIt wrote:\nno config"),
+            "{details}"
+        );
+    }
+}
+
+#[test]
 fn a_failure_has_what_the_server_wrote_apart() {
     let error = McpError::connect("db", "it exited with 1; it wrote:\nno route\nto host");
     let listing = listing(vec![shown("db", State::Failed(error))]);

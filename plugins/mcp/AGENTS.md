@@ -56,12 +56,20 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   its announcement but opens the real URL. Do not add a display path that
   formats a server name, description, schema, result, stderr line, or error
   without these helpers.
+- `offers.rs` is what a server lists besides tools: prompts and resources. A `Shelf` keeps it per
+  definition digest in `cache/mcp/` of Servo's home, without contents, and follows the server's list
+  changes for as long as a connection is up. `prompts.rs` makes slash commands of the prompts
+  (`SlashCommandSource`) and `resources.rs` makes `@` names of the resources (`ReferenceSource`). Both are asked
+  often, so they answer from the shelf and never wait for a server.
+- `screen.rs` is the page of bare `/mcp`: `screen/listing.rs` says what it shows, `screen/adding.rs` asks
+  the steps. `changes.rs` makes every change that `/mcp` offers, typed or on the page, and applies it to the
+  session. The page must not show a value of a header or of a variable whose name looks like a secret's.
 - `admin.rs` holds the operations behind `servo mcp` (in `cli/src/mcp.rs`) and
   `/mcp` (`slash.rs`); `surface.rs` holds the flags and wording both use.
   Unapproved servers are `needs approval` (`needs_approval` in JSON), are not probed
-  or started, and `tools`/`login` fail with the terminal-only `servo mcp approve`
-  hint. There is no `/mcp approve`; approval is a person's terminal action, also
-  refused under `SERVO_BASH` alongside `add`, `rm`, and `login`.
+  or started, and `tools`/`login` fail with a hint: `servo mcp approve` in a terminal, the page in a
+  session. There is no `/mcp approve`, because a person approves only after seeing the definition.
+  Approval is refused under `SERVO_BASH` alongside `add`, `rm`, and `login`.
 
 ## Constraints and gotchas
 
@@ -92,7 +100,10 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 - Secrets in `env` and `headers` are references resolved through `SecretsHandle` when a
   server connects. The handle is empty inside `register`.
 - A plugin keeps no process-global state: `/reload` registers again and builds new
-  connections, so servers restart on first use afterwards.
+  connections, so servers restart on first use afterwards. A reload registers the same `Mcp` instance, and its
+  `Hub` remembers the last `Setup`. When `/mcp` made the change it calls `Hub::keep_running(true)` first, and
+  `Connections::after` then takes over each `Server` whose entry is the same. `retire` stops the rest. A failed
+  reload leaves the old setup in use, so stop nothing before the new one is.
 - `unsafe_code` is forbidden. Process groups are rmcp's (`process-wrap`).
 
 ## Testing

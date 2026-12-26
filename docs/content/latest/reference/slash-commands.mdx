@@ -22,7 +22,8 @@ command available in your build, including commands added by plugins.
 | `/model [provider/model]` | Choose the model from every configured provider, or switch to one by name |
 | `/provider [add \| rm \| test]` | List the providers, or set up, remove, or test one |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
-| `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
+| `/mcp [command]` | Open the page of MCP servers and what they offer, or run one of its typed forms (contributed by the `mcp` plugin) |
+| `/<server>:<prompt> [arguments]` | Send a message that an MCP server words, one command for each prompt it offers (contributed by the `mcp` plugin) |
 | `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |

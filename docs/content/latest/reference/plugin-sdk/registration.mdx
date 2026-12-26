@@ -287,6 +287,8 @@ impl Registry {
         command: Arc<dyn SlashCommand>,
         options: SlashCommandOptions,
     );
+    pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>);
+    pub fn reference_source(&mut self, source: Arc<dyn ReferenceSource>);
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>);
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
@@ -317,10 +319,15 @@ must have the shape of a command name and be unique within its plugin; two
 plugins may use the same status id, and the first non-empty status by plugin
 priority wins. See [Live statuses](/reference/plugin-sdk/statuses/).
 `dictation` adds a source of spoken text for the prompt field, described in
-[Dictation](/reference/plugin-sdk/dictation/).
+[Dictation](/reference/plugin-sdk/dictation/). `slash_command_source` and
+`reference_source` add commands and `@` names that a plugin learns of while a
+session runs, described in
+[Front-ends](/reference/plugin-sdk/frontends/#commands-and-names-that-come-and-go).
 
 `Plugin::register` is called again on an explicit `/reload`, so it must be safe
-to repeat and must not rely on being called once per process.
+to repeat and must not rely on being called once per process. Within a session
+Servo registers the same plugin instance again, so a plugin can hand something
+from one registration to the next.
 
 `warning` reports something about this plugin's contributions without failing
 startup, such as a configured item it skipped, and takes both the message and a
