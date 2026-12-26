@@ -9833,8 +9833,8 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         palette::Role,
     };
 
-    use crate::app::modal::{Reading, Shown};
-    use crate::browser::{Ask, Got};
+    use crate::app::modal::{PageId, Reading, Shown};
+    use crate::browser::{Ask, Browser as Rows, Got};
 
     struct Quiet;
     impl BrowserSource for Quiet {
@@ -9850,14 +9850,19 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         let mark = BrowserCell::new("·", Role::Dim);
         BrowserRow::new(text, mark, vec![0])
     };
-    let views = vec![BrowserView::new("Everything", Vec::new())];
+    let views = ["Everything", "Problems"];
+    let views = views
+        .map(|name| BrowserView::new(name, Vec::new()))
+        .to_vec();
     let rows = vec![row("the first"), row("the second")];
     let browser = Browser::new(views, Vec::new(), rows);
     let page = Page::browser("Look", browser, Quiet);
     let mut app = app();
     let (heard, mut read) = tokio::sync::mpsc::unbounded_channel();
-    let pager = crate::pager::Pager::new(page, 24);
-    app.show_modal(Shown::Page { pager, heard });
+    let pager = Box::new(crate::pager::Pager::new(page, 24));
+    let sheets = pager.browser().map(Rows::sheets);
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
     app.modal.as_mut().expect("it is up").standing.stand();
     // The keys that lead further and back outlast the others on a narrow terminal.
     let narrow = drawn(&mut app, 50, 24);
@@ -9866,6 +9871,21 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         assert!(keys.contains(kept), "{kept} in {keys}");
     }
     assert!(!keys.contains("Records"), "{keys}");
+    // What was just said is read whole where it fits, before the model and the keys.
+    let mut tell = |text: &str| {
+        let up = app.modal.as_mut().map(|modal| &mut modal.shown);
+        let Some(Shown::Page { pager, .. }) = up else {
+            panic!("it is up");
+        };
+        let browser = pager.browser_mut().expect("rows");
+        browser.tell(text.to_owned());
+        let screen = drawn(&mut app, 50, 24);
+        screen.trim_end().lines().last().expect("a row").to_owned()
+    };
+    let saved = "Saved in your config. It applies from now on";
+    assert!(tell(saved).contains(saved));
+    let cut = tell(&"It could not be saved ".repeat(9));
+    assert!(cut.starts_with("It could not be saved "), "{cut}");
     let screen = drawn(&mut app, 120, 24);
     let (y, line) = screen
         .lines()
@@ -9881,7 +9901,7 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
     };
     let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
     let mut asked = || match read.try_recv() {
-        Ok(Reading::Asked(asks)) => asks,
+        Ok(Reading::Asked(_, asks)) => asks,
         other => panic!("{:?}", other.is_ok()),
     };
 
@@ -9892,8 +9912,11 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
     pressed(&mut app, KeyCode::Char('/'));
     app.paste("said");
     assert_eq!(asked(), [Ask::Find("said".to_owned())]);
-    app.page_got(Got::Found("said".to_owned(), vec![1]));
+    app.page_got(id, sheets.as_ref(), Got::Found("said".to_owned(), vec![1]));
     assert!(drawn(&mut app, 120, 24).contains("Everything 1"));
-    app.page_told("Copied 2 lines".to_owned());
+    app.with_page(id, |pager| {
+        let rows = pager.browser_mut().expect("rows to look through");
+        rows.tell("Copied 2 lines".to_owned());
+    });
     assert!(drawn(&mut app, 120, 24).contains("Copied 2 lines"));
 }

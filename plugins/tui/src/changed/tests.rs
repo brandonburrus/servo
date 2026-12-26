@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ChangeStatus, DiffLine};
+use servo_agent_sdk::DiffLine;
 
 use super::*;
 
@@ -149,15 +149,15 @@ fn a_line_is_cut_into_rows_by_the_cells_it_takes() {
 
 #[test]
 fn what_is_looked_for_is_the_name_and_the_changed_lines() {
-    let file = ChangedFile::new("src/Lib.rs", ChangeStatus::Modified);
+    let file = "src/Lib.rs";
     let hunks = vec![hunk(
         1,
         1,
         &[(Both, "Same"), (Before, "Old"), (After, "New")],
     )];
-    let body = Body::of(&file, FileDiff::Hunks { hunks });
+    let body = Body::of(file, FileDiff::Hunks { hunks });
     assert_eq!(body.searched, "src/lib.rs\nold\nnew");
     assert!(body.lines().is_some());
-    let body = Body::of(&file, FileDiff::Hunks { hunks: Vec::new() });
+    let body = Body::of(file, FileDiff::Hunks { hunks: Vec::new() });
     assert!(body.lines().is_none(), "only its permissions changed");
 }

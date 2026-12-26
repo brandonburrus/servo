@@ -247,7 +247,7 @@ fn what_a_long_run_changed_is_undone_to_where_the_owner_left_it() {
     assert!(world.has("file0.txt") && world.has("file5.txt"));
 
     surface.type_at("/undo\r");
-    surface.wait_for("Restore the files to just before");
+    surface.wait_for("r Restore");
     // Two are kept, and the one from before the first change.
     surface.type_at(&DOWN.repeat(2));
     confirm_restore(&mut surface);

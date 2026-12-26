@@ -19,6 +19,14 @@
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
   [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
   prompt of its turn again: the start of the turn used to clear it.
+- `/undo` shows the files a restore changes and their lines before it asks
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)), and `/worktree` is a page of the worktrees
+  ([worktree commands](tech/surfaces.md#worktree-commands)) (`S836`). The owner approved both as mocks, and three
+  additions to a page's parts: line counts on a heading, a changed file, and changed lines ([design](DESIGN.md#a-page-to-look-through)).
+- A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
+  under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
+  [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
+  [editing from /inspect](tech/inspect-editing.md) had planned.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
   The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
@@ -56,6 +64,11 @@
 - A command refused by a first flag of `auto` adds nothing to the terminal's transcript
   ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
   model and found the line to be noise. They also approved that `servo permissions check` answers `review`.
+- [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
+  changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
+  files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
+  [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
+  prompt of its turn again: the start of the turn used to clear it.
 - A second `Ctrl+C` always [leaves the opening](tech/surfaces.md#terminal-opening), and a trust check that failed is
   handed to the session's process instead of being made again there, which ran into its 10 second limit.
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an

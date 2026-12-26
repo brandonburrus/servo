@@ -14,6 +14,7 @@ mod app;
 mod aside;
 mod browser;
 mod calls;
+mod changed;
 mod clipboard;
 mod commands;
 mod compose;

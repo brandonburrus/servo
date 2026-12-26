@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    Activity, BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error,
-    EventStream, FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result,
-    SessionCtx, SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps,
-    SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndHook, TurnEndInput,
-    TurnId, TurnOutcome, TurnReason, TurnStartHook, TurnStartInput, UserMessageAnswer,
-    UserMessageHook, UserMessageInput, Warning,
+    Activity, BashArgs, BashCall, BashOutput, BrowserRowKind, CallId, ChildSpec, CommandDoc,
+    EndReason, Error, EventStream, FrontendServices, HookPoint, ModelInfo, OpenPage, Page, PageAct,
+    PageAnswer, PageContent, PageQuestion, PickItem, RegisteredHook, Result, SessionCtx,
+    SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps, SessionRef,
+    SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
+    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndHook, TurnEndInput, TurnId,
+    TurnOutcome, TurnReason, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, Warning,
 };
 
 use crate::git::testing::repository;
@@ -105,40 +106,154 @@ impl SessionDriver for Handle {
     }
 }
 
-/// A frontend that records what it was shown and answers a pick as told.
+/// What the person does on a page, in turn.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Does {
+    /// Go to the change at this place, the newest first, and look at its files.
+    See(usize),
+    /// Go to the row at this place, past the headings, and restore.
+    Restore(usize),
+    /// Close the page.
+    Leave,
+}
+
+/// What the page is asked, and what the person did.
+#[derive(Default)]
+struct Board {
+    does: Mutex<VecDeque<Does>>,
+    /// What each question is answered with, `None` for Esc, which is also the answer once
+    /// they run out.
+    answers: Mutex<VecDeque<Option<usize>>>,
+    /// Every page that was shown, in order.
+    shown: Mutex<Vec<Page>>,
+    asked: Mutex<Vec<PageQuestion>>,
+    told: Mutex<Vec<String>>,
+    /// What goes on while the person thinks about a question.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+/// The terminal under `/undo`: it does on the page what it was told to, and keeps what was
+/// said and shown.
 pub(crate) struct Surface {
-    /// What `print` and `warn` were given, in order.
+    /// What `print` and `notice` were given, in order.
     pub(crate) said: Mutex<Vec<String>>,
-    /// The rows the first pick offered.
-    pub(crate) offered: Mutex<Vec<PickItem>>,
-    /// The question put after a row was picked: its title and rows.
-    pub(crate) asked: Mutex<Option<(String, Vec<PickItem>)>>,
-    /// What each pick answers in turn, `None` for Esc, which is also the answer
-    /// once they run out.
-    picks: Mutex<VecDeque<Option<usize>>>,
+    board: Arc<Board>,
     /// Whether the command said that it did its work.
     pub(crate) done: AtomicBool,
 }
 
 impl Surface {
-    /// Picks the row `index` and goes ahead when asked, or dismisses the list.
+    /// Restores the change at `index` and goes ahead when asked, or closes the page.
     pub(crate) fn choosing(index: Option<usize>) -> Self {
-        Self::answering([index, Some(1)])
+        Self::doing(index.map(Does::Restore), [Some(1)])
     }
 
-    pub(crate) fn answering(picks: impl IntoIterator<Item = Option<usize>>) -> Self {
+    /// Does each of `does` in turn, and answers the questions with `answers`. It closes
+    /// what is up once it has done them all.
+    pub(crate) fn doing(
+        does: impl IntoIterator<Item = Does>,
+        answers: impl IntoIterator<Item = Option<usize>>,
+    ) -> Self {
+        let board = Board {
+            does: Mutex::new(does.into_iter().collect()),
+            answers: Mutex::new(answers.into_iter().collect()),
+            ..Board::default()
+        };
         Self {
-            said: Mutex::new(Vec::new()),
-            offered: Mutex::new(Vec::new()),
-            asked: Mutex::new(None),
-            picks: Mutex::new(picks.into_iter().collect()),
+            said: Mutex::default(),
+            board: Arc::new(board),
             done: AtomicBool::new(false),
         }
+    }
+
+    /// Have `goes_on` happen while the person thinks about the first question.
+    pub(crate) fn meanwhile(self, goes_on: impl FnOnce() + Send + 'static) -> Self {
+        *self.board.meanwhile.lock().unwrap() = Some(Box::new(goes_on));
+        self
     }
 
     /// Everything said so far, one string.
     pub(crate) fn text(&self) -> String {
         self.said.lock().unwrap().join("\n")
+    }
+
+    /// Everything said on the pages, one string.
+    pub(crate) fn told(&self) -> String {
+        self.board.told.lock().unwrap().join("\n")
+    }
+
+    /// The questions asked.
+    pub(crate) fn asked(&self) -> Vec<PageQuestion> {
+        self.board.asked.lock().unwrap().clone()
+    }
+
+    /// The pages shown, each with its title and the text of its rows.
+    pub(crate) fn pages(&self) -> Vec<(String, Vec<String>)> {
+        let shown = self.board.shown.lock().unwrap();
+        let rows = |page: &Page| match &page.content {
+            PageContent::Browser { browser, .. } => {
+                browser.rows.iter().map(|row| row.text.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let pages = shown.iter().map(|page| (page.title.clone(), rows(page)));
+        pages.collect()
+    }
+
+    /// What the last page says in place of its rows.
+    pub(crate) fn nothing(&self) -> String {
+        let shown = self.board.shown.lock().unwrap();
+        let Some(PageContent::Browser { browser, .. }) = shown.last().map(|page| &page.content)
+        else {
+            return String::new();
+        };
+        format!("{:?}", browser.empty)
+    }
+}
+
+/// A page that is up.
+struct Up {
+    board: Arc<Board>,
+    page: Mutex<Page>,
+}
+
+#[async_trait]
+impl OpenPage for Up {
+    async fn next(&self) -> Option<PageAct> {
+        let does = self.board.does.lock().unwrap().pop_front()?;
+        let (action, place) = match does {
+            Does::See(place) => ("see", place),
+            Does::Restore(place) => ("restore", place),
+            Does::Leave => return None,
+        };
+        let page = self.page.lock().unwrap();
+        let PageContent::Browser { browser, .. } = &page.content else {
+            return None;
+        };
+        let mut rows = browser.rows.iter();
+        let row = rows
+            .by_ref()
+            .filter(|row| row.kind == BrowserRowKind::Item)
+            .nth(place)?;
+        Some(PageAct::new(action, vec![row.id.clone()]))
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        self.board.asked.lock().unwrap().push(question);
+        if let Some(goes_on) = self.board.meanwhile.lock().unwrap().take() {
+            goes_on();
+        }
+        let answer = self.board.answers.lock().unwrap().pop_front().flatten();
+        answer.map(PageAnswer::Chosen)
+    }
+
+    fn show(&self, page: Page) {
+        self.board.shown.lock().unwrap().push(page.clone());
+        *self.page.lock().unwrap() = page;
+    }
+
+    fn say(&self, text: &str) {
+        self.board.told.lock().unwrap().push(text.to_owned());
     }
 }
 
@@ -156,14 +271,16 @@ impl FrontendServices for Surface {
         Ok(String::new())
     }
 
-    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
-        let mut offered = self.offered.lock().unwrap();
-        if offered.is_empty() {
-            *offered = items;
-        } else {
-            *self.asked.lock().unwrap() = Some((title.to_owned(), items));
-        }
-        Ok(self.picks.lock().unwrap().pop_front().flatten())
+    async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+        unreachable!("/undo shows a page")
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        self.board.shown.lock().unwrap().push(page.clone());
+        Ok(Box::new(Up {
+            board: self.board.clone(),
+            page: Mutex::new(page),
+        }))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {

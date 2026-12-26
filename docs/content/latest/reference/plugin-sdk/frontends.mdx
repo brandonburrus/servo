@@ -189,12 +189,14 @@ What `read` returns are `PagePart` values. These are the ones a browser adds:
 
 | `PagePart` | What it is |
 |---|---|
-| `Heading { text, note, tone }` | What the parts after it are about, with a dimmed note beside it. |
+| `Heading { text, note, tone, counts }` | What the parts after it are about, with a dimmed note beside it. `counts` is a `LineCounts` of the lines added and removed under it. |
 | `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
 | `Command { text }`, `Output { text }` | A command line, and what it printed. |
 | `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
 | `Link { text, row, sheet }` | Leads to a row, a sheet, or both. |
 | `Record { seq, kind, clock, json }` | A log record, which the frontend lays out or shows as it is stored. |
+| `File { path, status, note, counts }` | A changed file: its `ChangeStatus`, what became of it in words, and its `LineCounts`. |
+| `Diff { path, diff }` | The changed lines of a file, as a `FileDiff`. The path says which language to color it as. |
 | `Fold { name, preview, size, new, open, parts }` | Parts that a person opens and closes. |
 
 `Registry::slash_command_with(command, options)` registers a command with a

@@ -382,7 +382,7 @@ fn only_empty_nested_repositories(stderr: &str) -> bool {
         })
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
@@ -478,7 +478,7 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
 
 mod compared;
 
-pub(crate) use compared::{Compared, Since};
+pub(crate) use compared::{Compared, Now, Since};
 
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]
