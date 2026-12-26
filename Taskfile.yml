@@ -119,22 +119,33 @@ tasks:
 
   test:native:
     desc: Run the platform-gated native sandbox and CLI containment tests
-    vars:
-      # One selection for every step. Cargo turns on features for all it is asked
-      # to build, so a different set each time compiles most of the workspace
-      # again, which CI does not cache. `mcp` is here for its fixture.
-      SELECTED: >-
-        -p servo-agent-plugin-sandbox -p servo-agent -p servo-agent-core
-        -p servo-agent-e2e -p servo-agent-plugin-mcp --locked
     cmds:
-      # The binaries the end-to-end tests drive, built with the tests. In their
-      # profile too: CI turns off the debug info of `dev` alone, and with two
-      # profiles that differ every crate is compiled once for each.
-      - cargo build {{.SELECTED}} --profile test --bins --examples --tests
-      - cargo nextest run {{.SELECTED}} --no-fail-fast --no-tests=pass -E 'package(servo-agent-plugin-sandbox)'
-      - cargo nextest run {{.SELECTED}} --no-fail-fast --no-tests=pass -E 'package(servo-agent) & test(/macos|agent::worktree/)'
+      - task: test:native:unit
+      - task: test:native:e2e
+
+  # In two parts, because the unit tests of core take as long to compile as all
+  # the rest, and CI runs the parts side by side. Each part has one selection for
+  # all its steps: Cargo turns on features for all it is asked to build, so a
+  # different set each time compiles most of the workspace again, which CI does
+  # not cache.
+  test:native:unit:
+    desc: Run the native sandbox tests, and the permission tests of core
+    vars:
+      SELECTED: -p servo-agent-plugin-sandbox -p servo-agent-core --lib --locked
+    cmds:
       # A command line is read before it runs, and the `bash` of macOS is an older one.
-      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-core) & test(/^permissions::tests::/)'
+      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-plugin-sandbox) | (package(servo-agent-core) & test(/^permissions::tests::/))'
+
+  test:native:e2e:
+    desc: Run the native tests of the CLI and the end-to-end containment tests
+    vars:
+      # `mcp` is here for its fixture.
+      SELECTED: -p servo-agent -p servo-agent-e2e -p servo-agent-plugin-mcp --locked
+    cmds:
+      # The binaries the end-to-end tests drive, built with the tests and in their
+      # profile: where `dev` and `test` differ, every crate is compiled for each.
+      - cargo build {{.SELECTED}} --profile test --bins --examples --tests
+      - cargo nextest run {{.SELECTED}} --no-fail-fast --no-tests=pass -E 'package(servo-agent) & test(/macos|agent::worktree/)'
       # The end-to-end containment tests need the real kernel and binary too:
       # escalation and when it must not ask, the mach-lookup allowlist, the refused
       # terminal write, a session in a worktree, read-only agents, the files permission

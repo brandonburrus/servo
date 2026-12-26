@@ -1,0 +1,344 @@
+---
+title: servo config
+description: "List, read, set, unset, and edit keys in the user config file, and override a key for one run with -c."
+order: 50
+---
+
+`servo config` reads and writes your user config file: `~/.servo/config.json`,
+or the path in `SERVO_CONFIG` (`SERVO_HOME` moves `~/.servo`). It validates the
+whole file before every write and says when a running `servo` picks the change
+up. It never writes a project `.servo.json`, and it reads one only with
+[`--resolved`](#values-in-force---resolved), which shows the values in force and
+what sets each one.
+
+## Synopsis
+
+```text
+servo config [ls] [--resolved] [--json]
+servo config get [--resolved] <key>
+servo config set <key> <value>
+servo config unset <key>
+servo config edit
+```
+
+Without a sub-command it lists the file, the same output as `servo config ls`.
+
+## Examples
+
+```sh
+servo config set tui.bash_verbosity output
+servo config set bash.default_timeout_s 300
+servo config set theme dark-high-contrast
+servo config set bash.env_strip '["AWS_PROFILE","GH_TOKEN"]'
+servo config set 'permissions.commands."git push"' ask
+servo config get tui.bash_verbosity
+servo config ls --resolved
+servo config unset tui.bash_verbosity
+EDITOR="code --wait" servo config edit
+servo -c tui.bash_verbosity=output run "explain the failing test"
+```
+
+## `servo config ls [--json]`
+
+Aliases: `list`. Prints every key the file sets in a `KEY` and `VALUE` table,
+sorted by key, with each value written as JSON:
+
+```text
+KEY                                               VALUE
+bash.default_timeout_s                            300
+providers.openai.models."gpt-4.1".context_window  1047576
+tui.bash_verbosity                                "output"
+```
+
+Each row is one leaf of the file; an empty block such as `"tui": {}` is one row
+whose value is `{}`. A file that sets nothing, or no file at all, prints one
+line saying the file sets nothing.
+
+`--json` prints one JSON object per line, not an array:
+
+```json
+{"key":"tui.bash_verbosity","value":"output"}
+```
+
+## `servo config get <key>`
+
+Prints the value the file sets at `<key>`: a string as raw text, anything else
+as compact JSON. A key that names a block prints the whole block.
+
+```sh
+$ servo config get tui.bash_verbosity
+output
+$ servo config get bash
+{"default_timeout_s":300}
+```
+
+When the file does not set the key, `get` prints nothing and exits 1, so a
+script can test the exit code. A key this build does not read exits 2, with a
+hint listing the keys its block accepts:
+
+```text
+Error: tui.bash_verbosty is not a key this build reads
+Hint: use one of: tui.bash_verbosity, tui.transcript_verbosity, tui.disabled, tui.hook_timeout_s
+```
+
+A first segment that is neither a core key nor an installed plugin id exits 2
+with a hint listing the plugins this build has.
+
+## Values in force: `--resolved`
+
+`servo config ls --resolved` lists every key that any layer sets in the folder
+you are in, with the value in force and its source:
+
+```text
+KEY                   SOURCE                                   VALUE
+bash.max_timeout_s    /work/app/.servo.json                    300
+mcp.servers.docs.url  /work/app/.servo.json (waits for trust)  "https://docs.example.com/mcp"
+model.default         $SERVO_MODEL                             "openai/gpt-5"
+tui.bash_verbosity    -c                                       "output"
+```
+
+A source is a file's path, an environment variable written as `$NAME`, or `-c`.
+The layers and their order are in
+[Layers and precedence](/reference/configuration/config-json/#layers-and-precedence).
+Defaults are not listed. Values are printed as the files hold them.
+
+What an untrusted project sets behind the
+[trust gate](/docs/customize/configuration-and-trust/#trust-a-project) is listed
+as `(waits for trust)`, with a hint on stderr to run `servo trust grant`. It is
+not in force.
+
+`--json` adds two fields to each object:
+
+```json
+{"key":"tui.bash_verbosity","source":"-c","value":"output","waits_for_trust":false}
+```
+
+`servo config get --resolved <key>` prints the value in force alone on stdout,
+and what set it on stderr. It exits 1 when no layer in force sets the key:
+
+```sh
+$ servo config get --resolved bash.max_timeout_s
+300
+Set by /work/app/.servo.json
+```
+
+Both forms take `-c` before `config`, so you can see what an override does:
+
+```sh
+servo -c tui.bash_verbosity=output config ls --resolved
+```
+
+Some keys are not decided by the nearest layer alone:
+
+- A permission entry shows the strictest value that any layer gives it.
+- An MCP server is listed whole from the file nearest the folder.
+- Hook handlers from every file run, so each file's handlers have their own row.
+- A list a project can only add to, such as `sandbox.read_deny`, shows the whole
+  list with the last file that added to it as the source.
+- `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply to the provider of the default
+  model, and are listed only when that provider can be found.
+
+## `servo config set <key> <value>`
+
+Sets `<key>` to `<value>`, then names the file it wrote and when the change
+applies:
+
+```text
+Set tui.bash_verbosity in /Users/you/.servo/config.json
+Applies: next session
+```
+
+The edit is a surgical JSONC edit: comments, trailing commas, key order, and the
+file's mode are kept. Missing blocks are created. A missing file is created with
+mode `0600`, in directories created with mode `0700`.
+
+The write is atomic, takes turns with other writers on the `.lock` file beside
+the config (the same lock `servo plugin enable|disable` uses), and keeps a
+symlinked config a link. A value starting with `-`, such as `-5`, is taken as
+the value, not an option.
+
+Before writing, Servo validates the whole resulting file as the next `servo`
+would read it: the schema, every value, and every plugin's settings. The user
+file is checked on its own, without project files or the `SERVO_*` variables, so
+a broken `.servo.json` or a bad `SERVO_MODEL` never stops you fixing your own
+file. A refusal exits 2, leaves the file untouched, and ends its hint with
+`nothing was written`:
+
+```text
+Error: /Users/you/.servo/config.json sets bash.default_timeout_s to a string, where a whole number is expected
+Hint: write bash.default_timeout_s as a whole number; nothing was written
+```
+
+Setting a key to the value it already holds reports that it already holds that
+value and writes nothing.
+
+Setting `<plugin>.disabled` to `true` or `false` is the same change as
+[`servo plugin disable` or `enable`](/reference/commands/plugin/), with the same
+refusals (for example, `the core plugin cannot be disabled`) and the same
+timing. Any other value for it is refused.
+
+## `servo config unset <key>`
+
+Removes `<key>` and keeps everything else as written. The block that held it
+stays, even when it is left empty. The result is validated and reported as `set`
+is:
+
+```text
+Removed tui.bash_verbosity in /Users/you/.servo/config.json
+Applies: next session
+```
+
+A key the file does not set prints `<key> was not set in <path>` and exits 0. A
+key this build does not read exits 2 when the file does not set it; one the file
+does set can still be removed, so a key an older build accepted is easy to
+clear. `unset <plugin>.disabled` is the same change as `servo plugin enable`.
+
+## `servo config edit`
+
+Opens a draft copy of the file in `$VISUAL`, or in `$EDITOR` when `VISUAL` is
+unset. An empty value counts as unset, and with neither set the command exits 2.
+The editor command runs through `sh`, so a value with arguments, such as
+`code --wait`, works. The draft sits beside the config and is readable only by
+you. A config that no longer parses can still be opened and fixed, and a missing
+file opens as an empty object.
+
+When the editor exits:
+
+| Outcome | Result |
+|---|---|
+| The editor exits nonzero | The config is untouched, the draft is removed, and the command exits 2: `the editor exited with status N; <path> was not changed`. |
+| The draft is unchanged | Prints `No changes to <path>` and exits 0. |
+| The draft fails validation, or the config changed while you edited | Refused with exit 2 and the config untouched. The draft is kept, and the hint names it: `your edit is kept in <dir>/config.edit-<pid>.json`. |
+| The draft is valid | The config is replaced, and the command prints `Wrote <path>` and one `Applies:` line per timing, naming the keys that changed. |
+
+```text
+Wrote /Users/you/.servo/config.json
+Applies: after /reload (bash.default_timeout_s)
+Applies: next session (tui.bash_verbosity, tui.transcript_verbosity)
+Applies: restart (telemetry.otlp.endpoint)
+```
+
+No lock is held while the editor is open; the write checks that the config is
+still the one the draft was made from.
+
+## Keys
+
+A key is a dot-separated path, such as `tui.bash_verbosity`. Its first segment
+is a core key (`model`, `providers`, `bash`, and the rest in
+[config.json](/reference/configuration/config-json/#top-level-keys)) or the id
+of an installed plugin. A key may name a whole block, such as `bash`.
+
+A segment that itself holds a dot, such as a model id, or a space, such as a
+permission entry, is written as a JSON string or in brackets. Both forms name the
+same key:
+
+```sh
+servo config get 'providers.openai.models."gpt-4.1".context_window'
+servo config get 'providers.openai.models[gpt-4.1].context_window'
+servo config get 'permissions.commands."git push"'
+```
+
+Single-quote the quoted form so the shell keeps the double quotes. Quote the
+bracketed form too in zsh, where `[...]` is a glob. `ls` prints the quoted form
+where a segment needs it.
+
+## Values
+
+`<value>` is JSON when it parses as JSON, and the text itself as a string
+otherwise:
+
+| You type | Stored as |
+|---|---|
+| `5000` | the number `5000` |
+| `true` | the boolean `true` |
+| `'["A","B"]'` | an array |
+| `'{"auto": true}'` | an object |
+| `output` | the string `"output"` |
+| `'"true"'` | the string `"true"` |
+
+To store a string that would parse as JSON, quote it as a JSON string, and
+single-quote that for the shell.
+
+## When a change applies
+
+A `servo` started after the write reads it straight away. The `Applies:` line
+says when a `servo` that is already running picks the change up:
+
+| `Applies:` | Keys |
+|---|---|
+| `after /reload` | `providers.*`, `sandbox.*`, `bash.*`, `budgets.*`, `permissions.*`, `model.summarizer`, `model.decision`, plugin settings and `<id>.hook_timeout_s`, and `<id>.disabled` for a plugin without a frontend |
+| `next session` | `model.default` (a running session keeps its model; `/model` switches it), `tui.bash_verbosity`, `tui.transcript_verbosity`, `tui.disabled`, `logging.*`, and `telemetry.otlp.include_content` |
+| `restart` | `telemetry.otlp.endpoint`, `telemetry.otlp.protocol`, `theme`, `trust.*`, and `experimental` |
+
+## One-run overrides with `-c`
+
+```text
+servo -c <key>=<value> [-c <key>=<value> ...] [command]
+```
+
+`-c` sets a config key for one invocation. It is a global option and goes before
+the command; bare `servo -c ...` opens the interactive session with the override
+in force:
+
+```sh
+servo -c tui.bash_verbosity=output run "explain the failing test"
+servo -c model.default=openai/gpt-5-mini
+```
+
+- It takes the same key and value syntax as `servo config set`, split at the
+  first `=` that is not inside a quoted or bracketed segment. It is repeatable;
+  overrides apply in the order given.
+- It applies to every config read in that session, including child sessions it
+  runs in-process and `/reload`. It is never written to a file, and the commands
+  a session runs do not inherit it.
+- It counts from the start of a session. When `servo -c ... -r` joins one that is running, it
+  changes nothing there, and a warning says so.
+- It sits above the environment and below the dedicated flags (`-m`/`--model`,
+  `--bash-verbosity`, `--effort` /`--thinking`, `--approve`, `--permissions`). A `-c` of a key
+  beats the environment variable for that key: `-c model.default=...` beats
+  `SERVO_MODEL`, `-c logging.level=...` beats `SERVO_LOG_LEVEL`, and
+  `-c providers.<name>.base_url=...` beats `SERVO_BASE_URL` for the resolved
+  provider. See
+  [Layers and precedence](/reference/configuration/config-json/#layers-and-precedence)
+  .
+- It may set user-only keys, because it is your own command line.
+- An invalid override is a usage error that names `-c` and exits 2:
+
+  ```text
+  Error: -c tui.bash_verbosity is loud, which is not a command level
+  Hint: use one of: description, command, output
+  ```
+
+- `servo -c ... config ...` without `--resolved`,
+  `servo -c ... mcp add|add-json|rm|enable|disable`, and
+  `servo -c ... plugin enable|disable` are refused with `-c does not apply to`
+  and their names. They read and write only the file, and a write is checked
+  against what the next plain `servo` would load, which an override would change.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success, including `unset` of a key the file does not set and an `edit` with no changes. |
+| `1` | `get` of a key the file does not set, or with `--resolved` a key no layer in force sets; stdout is empty. |
+| `2` | A usage error, a key this build does not read, a refused value or plugin toggle, a missing or failed editor, a refused edit, or a refusal under `SERVO_BASH`. |
+
+Errors print the standard `Error:` and `Hint:` pair.
+
+## From a bash tool call
+
+Under `SERVO_BASH`, every `servo config` sub-command and help page, and any
+`-c`, are refused with exit 2, and both are hidden from `servo --help`. The user
+config names endpoints and headers, and a write could widen the sandbox a
+command runs in, so only a person reads or changes it.
+
+The same list, get, set, and unset operations are available inside the TUI as
+[`/config`](/reference/slash-commands/config/).
+
+## Related
+
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [config.json](/reference/configuration/config-json/)
+- [Environment Variables](/reference/configuration/environment-variables/)
+- [Slash command `/config`](/reference/slash-commands/config/)
+- [servo plugin](/reference/commands/plugin/)
