@@ -1,46 +1,335 @@
-//! `servo provider test`: what a provider says about its models, with no session.
+//! `servo provider`: set providers up from a script, and test what one says about its
+//! models, with no session.
 //!
-//! This is the only command that asks a provider for its list, and `--probe` the
-//! only one that spends money to learn what a model rejects.
+//! `test --probe` is the only one that spends money. None prints a key, and none takes
+//! one as an argument, where another process could read it.
 
 use std::collections::BTreeMap;
 
 use servo_agent_core::{
-    Config, ConfigOverride, ConfiguredProviders, FactSource, KeySource, ModelListing, Part,
-    ProbeAnswer, ProbeOutcome, ProbeReport, ResolvedModel, model_list_is_public,
+    Config, ConfigOverride, ConfiguredProviders, FactSource, KeySource, KeyVerdict, ModelListing,
+    NewProvider, Part, Preset, ProbeAnswer, ProbeOutcome, ProbeReport, ProviderCheck,
+    ResolvedModel, model_list_is_public,
 };
-use servo_agent_sdk::{Error, ErrorKind, redacted_url};
+use servo_agent_sdk::{Error, redacted_url};
 
-use crate::app;
-use crate::args::{Fail, ProviderArgs};
+use crate::args::{Fail, ProviderAddArgs, ProviderArgs, ProviderKey};
 use crate::out::Out;
+use crate::providers::{Added, Adding};
 use crate::verbs::Verb;
+use crate::waits::Waits;
+use crate::{app, providers, style};
 
 pub(crate) fn run(
     args: ProviderArgs,
     verb: &Verb,
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
+    match args {
+        ProviderArgs::Test { name, probe } => test(&name, probe, verb, overrides),
+        ProviderArgs::Add(add) => run_add(add, verb, overrides),
+        ProviderArgs::Ls => ls(verb, overrides),
+        ProviderArgs::Show { name } => show(&name, verb, overrides),
+        ProviderArgs::Rm { name } => rm(&name, verb, overrides),
+    }
+}
+
+/// `servo provider add`: everything it needs is on the command line or in the
+/// environment, and nothing is written unless the provider answers.
+fn run_add(args: ProviderAddArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = app::sources_for(verb.needs, overrides)?;
+    let mut provider = providers::identify(&args.provider)?;
+    if let Some(name) = args.name {
+        provider.name = name;
+    } else if provider.preset.is_none() {
+        return Err(Fail::new(
+            "a provider added by its URL needs a name",
+            "give one with --name; models are then written as <name>/<model>",
+        ));
+    }
+    if provider.preset.is_none() && args.api.is_none() {
+        return Err(Fail::new(
+            "a provider added by its URL needs the API it speaks",
+            "give it with --api, such as --api chat_completions",
+        ));
+    }
+    provider.api = args.api;
+    provider.model = args.model;
+    provider.default = args.default;
+    let (_, plugins) = app::load(verb, &sources)?;
+    providers::refuse(&sources, &plugins, &provider)?;
+    let mut key = None;
+    let mut out = Out::stdout();
+    match args.key {
+        ProviderKey::Env(variable) => provider.api_key_env = Some(variable),
+        ProviderKey::Stdin => {
+            // Looked for first, so that nobody types a key that cannot be kept.
+            crate::secrets::store_of(&plugins)?;
+            key = Some(crate::secrets::read_secret(&format!(
+                "provider/{}",
+                provider.name
+            ))?);
+        }
+        ProviderKey::Found => provider.api_key_env = found_key(&provider, &sources.env)?,
+    }
+    let adding = Adding { provider, key };
+    let endpoint = adding.provider.endpoint()?;
+    let name = &adding.provider.name;
+    let check = if args.no_check {
+        None
+    } else {
+        let _waits = Waits::say(crate::plugins::statuses(&plugins));
+        let asked =
+            crate::runtime(verb.needs)?.block_on(providers::check(&sources, &plugins, &adding));
+        match asked {
+            Ok(check) => Some(check),
+            Err(error) => {
+                providers::unanswered(name, &endpoint.key, false, &error)?
+                    .hint_more("; nothing was written")
+                    .print();
+                return Ok(1);
+            }
+        }
+    };
+    let listing = check.as_ref().map(|check| &check.listing);
+    let added = providers::add(&sources, &plugins, &adding, listing)?;
+    out.text(style::stdout(said_of_add(&adding, &added, check.as_ref())))?;
+    Ok(0)
+}
+
+/// The variable to read the key from when the command line names none.
+fn found_key(
+    provider: &NewProvider,
+    env: &BTreeMap<String, String>,
+) -> Result<Option<String>, Fail> {
+    if provider.preset.is_some_and(Preset::is_local) {
+        return Ok(None);
+    }
+    let how = "name the variable that holds it with --key-env, or pass the key on stdin with \
+               --key-stdin";
+    let name = &provider.name;
+    match providers::variables_set(provider.preset, env).as_slice() {
+        [only] => Ok(Some((*only).to_owned())),
+        [] => {
+            let usual = provider
+                .preset
+                .map(|preset| format!(", and {} is not set", preset.key_env.join(" or ")))
+                .unwrap_or_default();
+            Err(Fail::new(format!("{name} needs a key{usual}"), how))
+        }
+        several => Err(Fail::new(
+            format!(
+                "{} are both set, and only one is used",
+                several.join(" and ")
+            ),
+            "choose one with --key-env",
+        )),
+    }
+}
+
+fn said_of_add(adding: &Adding, added: &Added, check: Option<&ProviderCheck>) -> String {
+    let provider = &adding.provider;
+    let name = &provider.name;
+    let mut text = format!(
+        "Added {name}, asked over {} at {}, in {}\n",
+        added.endpoint.api,
+        redacted_url(&added.endpoint.base_url),
+        added.path
+    );
+    text.push_str(&match &added.endpoint.key {
+        KeySource::Unneeded => String::new(),
+        KeySource::Env(variable) => format!("Its key is read from ${variable}\n"),
+        KeySource::Secret(secret) => format!("Its key is in the keychain as {secret}\n"),
+    });
+    if let Some(check) = check {
+        let listed = match check.listing.models() {
+            Some([_]) => "It lists 1 model".to_owned(),
+            Some(models) => format!("It lists {} models", models.len()),
+            None => "It has no list of models".to_owned(),
+        };
+        text.push_str(&listed);
+        text.push_str(match check.key {
+            KeyVerdict::Accepted => " and takes the key\n",
+            KeyVerdict::NoCredit => " and takes the key, but the account has no credit left\n",
+            KeyVerdict::NotChecked => {
+                ". It has no free way to check a key, so it was not checked\n"
+            }
+            KeyVerdict::Unneeded => "\n",
+        });
+    } else {
+        text.push_str("Neither the address nor the key was checked\n");
+    }
+    let named = provider.model.as_deref();
+    text.push_str(&match named {
+        Some(model) if provider.default => format!("New sessions start on {name}/{model}\n"),
+        Some(model) => format!("Use it with servo --model {name}/{model}\n"),
+        None => format!("Use it with servo --model {name}/<model>\n"),
+    });
+    if let (Some(model), Some(listing)) = (named, check.map(|check| &check.listing))
+        && listing.models().is_some()
+        && listing.model(model).is_none()
+    {
+        text.push_str(&format!(
+            "{model} is not in its list, so check the spelling\n"
+        ));
+    }
+    text
+}
+
+/// `servo provider ls`.
+fn ls(verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = app::sources_for(verb.needs, overrides)?;
+    let (setup, plugins) = app::load(verb, &sources)?;
+    let runtime = &setup.runtime;
+    let stored = providers::stored_names(&plugins);
+    let default = runtime.default_model().map(|model| &model.provider);
+    let rows: Vec<Vec<String>> = runtime
+        .named_providers()
+        .filter_map(|name| Some((name, runtime.provider_config(name)?)))
+        .map(|(name, provider)| {
+            let key =
+                providers::key_state(&provider.key_source(name), &sources.env, stored.as_deref());
+            let mut key_text = key.source;
+            if !key.state.is_empty() {
+                key_text.push_str(&format!(" ({})", key.state));
+            }
+            vec![
+                name.to_owned(),
+                providers::api_text(provider),
+                key_text,
+                match default {
+                    Some(default) if default == name => "default".to_owned(),
+                    _ => String::new(),
+                },
+            ]
+        })
+        .collect();
+    let mut out = Out::stdout();
+    if rows.is_empty() {
+        out.line("No provider is set up. Add one with servo provider add <preset|url>")?;
+        return Ok(0);
+    }
+    let headers = ["NAME", "API", "KEY", ""].map(str::to_owned).to_vec();
+    out.text(crate::table::render(headers, rows))?;
+    Ok(0)
+}
+
+/// `servo provider show`: what the config says of one, with no key and no login.
+fn show(name: &str, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = app::sources_for(verb.needs, overrides)?;
+    let (setup, plugins) = app::load(verb, &sources)?;
+    let provider = setup
+        .runtime
+        .provider_config(name)
+        .ok_or_else(|| unknown(name, setup.runtime.named_providers()))?;
+    let key = providers::key_state(
+        &provider.key_source(name),
+        &sources.env,
+        providers::stored_names(&plugins).as_deref(),
+    );
+    let mut rows = vec![("api", provider.api.clone())];
+    if let Some(preset) = provider.preset {
+        rows.insert(0, ("preset", format!("{} ({})", preset.name, preset.title)));
+        if preset.by_maker && !provider.api_stated {
+            rows[1].1 = "that of each model's maker".to_owned();
+        }
+    }
+    rows.extend(
+        provider
+            .api_by_model
+            .iter()
+            .map(|(glob, api)| ("api by model", format!("{glob} uses {api}"))),
+    );
+    rows.extend(
+        provider
+            .base_url
+            .iter()
+            .map(|url| ("address", redacted_url(url))),
+    );
+    rows.extend(
+        provider
+            .base_url_by_api
+            .iter()
+            .map(|(api, url)| ("address by api", format!("{api} at {}", redacted_url(url)))),
+    );
+    rows.push((
+        "key",
+        match key.state {
+            "" => key.source,
+            state => format!("{} ({state})", key.source),
+        },
+    ));
+    rows.push((
+        "caching",
+        provider.caching.map_or_else(
+            || "chosen by the api and model".to_owned(),
+            |mode| mode.as_str().to_owned(),
+        ),
+    ));
+    let default = setup
+        .runtime
+        .default_model()
+        .filter(|model| model.provider == name);
+    rows.extend(default.map(|model| ("default model", model.id.clone())));
+    if !provider.models.is_empty() {
+        let models: Vec<&str> = provider.models.keys().map(String::as_str).collect();
+        rows.push(("models set up", models.join(", ")));
+    }
+    let width = rows.iter().map(|(label, _)| label.len()).max().unwrap_or(0);
+    let mut text = format!("{}\n", crate::table::printable(name));
+    let mut last = "";
+    for (label, value) in rows {
+        let shown = if label == last { "" } else { label };
+        let value = crate::table::printable(&value);
+        text.push_str(&format!("  {shown:<width$}  {value}\n"));
+        last = label;
+    }
+    Out::stdout().text(text)?;
+    Ok(0)
+}
+
+/// `servo provider rm`.
+fn rm(name: &str, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
+    let sources = app::sources_for(verb.needs, overrides)?;
+    let (setup, plugins) = app::load(verb, &sources)?;
+    let removed = providers::remove(&sources, &setup.runtime, &plugins, name)?;
+    let mut text = format!("Removed {name} from {}\n", removed.path);
+    if let Some(secret) = removed.secret {
+        text.push_str(&format!("Removed its key {secret} from the keychain\n"));
+    }
+    Out::stdout().text(style::stdout(text))?;
+    Ok(0)
+}
+
+fn unknown<'n>(name: &str, known: impl Iterator<Item = &'n str>) -> Fail {
+    let known: Vec<&str> = known.collect();
+    Fail::new(
+        format!("provider {name} is not configured"),
+        if known.is_empty() {
+            "add one with servo provider add".to_owned()
+        } else {
+            format!("the configured ones are {}", known.join(", "))
+        },
+    )
+}
+
+/// `servo provider test`.
+fn test(name: &str, paid: bool, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
     let prepared =
         app::prepare_with_policy(None, None, None, verb.needs.policy()?, &overrides.into())?;
     let config = &prepared.config;
-    let name = args.name.as_str();
     if !config.providers.contains_key(name) {
-        let known: Vec<&str> = config.providers.keys().map(String::as_str).collect();
-        return Err(Fail::new(
-            format!("provider {name} is not configured"),
-            format!("the configured ones are {}", known.join(", ")),
-        ));
+        return Err(unknown(name, config.providers.keys().map(String::as_str)));
     }
     // Chosen first, so a probe that cannot run says so before anything is asked.
-    let probed = args.probe.then(|| probed_model(config, name)).transpose()?;
+    let probed = paid.then(|| probed_model(config, name)).transpose()?;
     let endpoint = config
         .provider_endpoint(name, &prepared.env)
         .map_err(app::fail_from)?;
-    let providers = prepared.providers();
+    let asked = prepared.providers();
     let mut out = Out::stdout();
     crate::runtime(verb.needs)?.block_on(async {
-        let listing = match providers.list_models(name).await {
+        let listing = match asked.list_models(name).await {
             Ok(listing) => listing,
             Err(error) => return failed(name, &endpoint.key, error),
         };
@@ -49,7 +338,7 @@ pub(crate) fn run(
             out.text(format!("\n{}", facts(config, &model, &listing)))?;
         }
         match probed {
-            Some(model) => probe(&providers, &model, &endpoint.key, &mut out).await,
+            Some(model) => probe(&asked, &model, &endpoint.key, &mut out).await,
             None => Ok(0),
         }
     })
@@ -58,39 +347,7 @@ pub(crate) fn run(
 /// Print why the provider could not be asked. A failure of the endpoint exits 1,
 /// because the command line was right, and anything else is a usage error.
 fn failed(name: &str, key: &KeySource, error: Error) -> Result<u8, Fail> {
-    let base_url = format!("providers.{name}.base_url");
-    let hint = match &error {
-        Error::Secret { problem, hint } => return Err(Fail::new(problem, hint)),
-        Error::Invalid(problem) => {
-            return Err(Fail::new(
-                problem,
-                format!("check providers.{name} in the config"),
-            ));
-        }
-        _ if error
-            .error_kind()
-            .is_some_and(|kind| kind.as_str() == ErrorKind::INVALID_KEY) =>
-        {
-            match key {
-                KeySource::Env(variable) => format!("check the key in ${variable}"),
-                KeySource::Secret(secret) => {
-                    format!("store a new key with servo secret set {secret}")
-                }
-            }
-        }
-        Error::Connect(_) | Error::Timeout(_) => {
-            format!("check the network, and {base_url} in the config")
-        }
-        Error::Status {
-            status: 429 | 500..,
-            ..
-        } => "try again later".to_owned(),
-        Error::Status { .. } => {
-            format!("check the base_url, api, and headers of providers.{name} in the config")
-        }
-        _ => format!("check {base_url} in the config"),
-    };
-    Fail::new(format!("{name} could not be asked: {error}"), hint).print();
+    providers::unanswered(name, key, true, &error)?.print();
     Ok(1)
 }
 

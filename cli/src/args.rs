@@ -544,13 +544,47 @@ pub(crate) struct PermissionsArgs {
     pub json: bool,
 }
 
-/// `servo provider test`: what an endpoint says about its models.
+/// `servo provider`: what to do with the providers the config names.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ProviderArgs {
-    /// The provider's name in the config.
-    pub name: String,
-    /// Also send paid requests to find out what a model rejects.
-    pub probe: bool,
+pub(crate) enum ProviderArgs {
+    Ls,
+    Show {
+        name: String,
+    },
+    Add(ProviderAddArgs),
+    Rm {
+        name: String,
+    },
+    /// Say what an endpoint says about its models.
+    Test {
+        name: String,
+        /// Also send paid requests to find out what a model rejects.
+        probe: bool,
+    },
+}
+
+/// The provider `servo provider add` sets up.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProviderAddArgs {
+    /// A preset's name, or a URL.
+    pub provider: String,
+    pub name: Option<String>,
+    pub api: Option<String>,
+    pub model: Option<String>,
+    /// Whether new sessions start on `model`.
+    pub default: bool,
+    pub key: ProviderKey,
+    pub no_check: bool,
+}
+
+/// Where the key of a new provider comes from. It is never an argument, which every
+/// process on the machine can read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProviderKey {
+    /// The variable its preset names, when just one of them is set.
+    Found,
+    Env(String),
+    Stdin,
 }
 
 /// `servo plugin`: what to ask about the plugins this build installs.
@@ -717,6 +751,10 @@ pub(crate) enum HelpTopic {
     Permissions,
     PermissionsCheck,
     Provider,
+    ProviderLs,
+    ProviderShow,
+    ProviderAdd,
+    ProviderRm,
     ProviderTest,
     Plugin,
     PluginLs,
@@ -1465,7 +1503,116 @@ pub(crate) fn provider_test(line: &mut Line<'_>) -> Result<Command, Fail> {
     let name = name
         .filter(|name| !name.is_empty())
         .ok_or_else(|| Fail::new("provider test needs a provider's name", example))?;
-    Ok(Command::Provider(ProviderArgs { name, probe }))
+    Ok(Command::Provider(ProviderArgs::Test { name, probe }))
+}
+
+/// `servo provider ls`.
+pub(crate) fn provider_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
+    match line.parser.next()? {
+        None => Ok(Command::Provider(ProviderArgs::Ls)),
+        Some(Short('h') | Long("help")) => Ok(Command::Help(line.verb.topic)),
+        Some(other) => Err(other.unexpected().into()),
+    }
+}
+
+/// `servo provider show|rm <name>`.
+pub(crate) fn provider_named(
+    line: &mut Line<'_>,
+    command: fn(String) -> ProviderArgs,
+) -> Result<Command, Fail> {
+    let hint = "servo provider ls lists them";
+    let mut name = None;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) if name.is_none() => {
+                name = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider's name has to be text", hint))?,
+                );
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(|| {
+        Fail::new(
+            format!("provider {} needs a provider's name", line.verb.name),
+            hint,
+        )
+    })?;
+    Ok(Command::Provider(command(name)))
+}
+
+/// `servo provider add <preset|url> [options]`.
+pub(crate) fn provider_add(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let example = "such as servo provider add anthropic; see servo provider add --help";
+    let mut provider = None;
+    let (mut name, mut api, mut model, mut key_env) = (None, None, None, None);
+    let (mut default, mut key_stdin, mut no_check) = (false, false, false);
+    while let Some(arg) = line.parser.next()? {
+        let (held, flag) = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("default") => {
+                default = true;
+                continue;
+            }
+            Long("key-stdin") => {
+                key_stdin = true;
+                continue;
+            }
+            Long("no-check") => {
+                no_check = true;
+                continue;
+            }
+            Long("name") => (&mut name, "--name"),
+            Long("api") => (&mut api, "--api"),
+            Long("model") | Short('m') => (&mut model, "--model"),
+            Long("key-env") => (&mut key_env, "--key-env"),
+            Value(value) if provider.is_none() => {
+                provider = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider has to be text", example))?,
+                );
+                continue;
+            }
+            Value(_) => return Err(Fail::new("provider add takes one provider", example)),
+            other => return Err(other.unexpected().into()),
+        };
+        let value = line.parser.value()?.into_string().ok();
+        let value = value.filter(|value| !value.trim().is_empty());
+        *held = Some(value.ok_or_else(|| Fail::new(format!("{flag} needs a value"), example))?);
+    }
+    let provider = provider
+        .filter(|provider: &String| !provider.trim().is_empty())
+        .ok_or_else(|| Fail::new("provider add needs a preset or a URL", example))?;
+    if default && model.is_none() {
+        return Err(Fail::new(
+            "--default needs the model new sessions start on",
+            "name it with --model",
+        ));
+    }
+    let key = match (key_env, key_stdin) {
+        (Some(_), true) => {
+            return Err(Fail::new(
+                "--key-env and --key-stdin cannot both say where the key is",
+                "keep one of them",
+            ));
+        }
+        (Some(variable), false) => ProviderKey::Env(variable),
+        (None, true) => ProviderKey::Stdin,
+        (None, false) => ProviderKey::Found,
+    };
+    Ok(Command::Provider(ProviderArgs::Add(ProviderAddArgs {
+        provider,
+        name,
+        api,
+        model,
+        default,
+        key,
+        no_check,
+    })))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -3285,7 +3432,7 @@ Commands:
   usage [options]        Report the tokens and cost stored sessions used
   storage [options]      Show what stored sessions take on disk, or free some of it
   permissions <cmd>      Say what would decide a command here
-  provider <cmd>         Check a model provider and what its models can do
+  provider <cmd>         Add, list, check, and remove model providers
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
@@ -4033,10 +4180,66 @@ Options:
 pub(crate) const PROVIDER_HELP: &str = "\
 Usage: servo provider <cmd>
 
-Model providers. Without a command, test one.
+Model providers. Without a command, list them.
 
 Sub-commands:
-  test <name> [options]    Ask a provider for its models and show what is known of yours
+  ls                            List the providers in your config (alias: list)
+  show <name>                   Show how one is set up, without its key
+  add <preset|url> [options]    Add one, after checking its key
+  rm <name>                     Remove one, and its stored key (aliases: remove, delete)
+  test <name> [options]         Ask one for its models and show what is known of yours
+";
+
+pub(crate) const PROVIDER_LS_HELP: &str = "\
+Usage: servo provider ls
+
+List the providers in your config: the API each is asked over, where its key comes
+from, and whether it is there. The one new sessions start on is marked `default`.
+Aliases: `list`.
+";
+
+pub(crate) const PROVIDER_SHOW_HELP: &str = "\
+Usage: servo provider show <name>
+
+Show how a provider is set up: its preset, API, address, where its key comes from,
+how its prompt cache is used, and the models your config sets up for it. The key is
+never printed.
+";
+
+pub(crate) const PROVIDER_ADD_HELP: &str = "\
+Usage: servo provider add <preset|url> [options]
+
+Add a provider to your config. A preset brings the API, the address, and the variable
+its key is usually in:
+
+  anthropic, openai, google, xai, deepseek, mistral, moonshot, zai, zai-coding,
+  minimax, groq, cerebras, openrouter, vercel, opencode
+  ollama, lmstudio, and llamacpp for a server on this machine, which needs no key
+
+For any other provider give its URL, with --name and --api.
+
+The provider is asked for its models first, which costs nothing. When it cannot be
+reached or refuses the key, nothing is written and the command exits 1. Nothing is
+ever asked on the terminal, except for the key with --key-stdin.
+
+Options:
+  --name <name>      What to call it (default: the preset's name)
+  --api <api>        The API it speaks: chat_completions, messages, responses,
+                     generate_content, or interactions
+  -m, --model <id>   A model of it to set up
+  --default          Start new sessions on that model
+  --key-env <var>    Read the key from this environment variable
+  --key-stdin        Read the key from stdin and keep it in the keychain
+  --no-check         Add it without asking it anything
+";
+
+pub(crate) const PROVIDER_RM_HELP: &str = "\
+Usage: servo provider rm <name>
+
+Remove a provider from your config, with everything set under it, and its key from the
+keychain when no other provider uses it. Refused while one of the models in `model`
+is served by it.
+Aliases: `remove`, `delete`.
 ";
 
 pub(crate) const PROVIDER_TEST_HELP: &str = "\

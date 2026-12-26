@@ -29,6 +29,7 @@ mod permissions_cmd;
 mod plan;
 mod plugins;
 mod provider_cmd;
+mod providers;
 mod refused;
 mod relay;
 mod run;
