@@ -15,6 +15,9 @@ Pass a level to set the override for the next turns:
   /effort high
 </Prompt>
 
+After `/effort` and a space, the [completion list](/reference/configuration/keybinds/#completion)
+offers the levels the model supports and marks the current one.
+
 The levels come from `capabilities.reasoning.efforts` in your config, else from the
 provider's saved model list, else from the models.dev catalog. A level that is not among
 them is refused with the supported levels named, and the session is left

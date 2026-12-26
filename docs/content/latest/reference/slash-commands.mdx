@@ -26,6 +26,7 @@ command available in your build, including commands added by plugins.
 | `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
+| `/diff [view]` | Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and how each one changed |
 | `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/voice` | Speak into the prompt field, or stop (from the [voice plugin](/reference/built-in-plugins/voice/)) |
 | `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
@@ -42,7 +43,7 @@ command available in your build, including commands added by plugins.
 | `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
 | `/changelog` | Show the release notes embedded in this build for the running version |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
-| `/help [command]` | List commands, or explain one by name, alias, or subcommand path |
+| `/help [command]` | Find a command, agent, or skill, or explain one command by name, alias, or subcommand path |
 | `/quit` | End the session and exit the terminal interface (`/exit` and `/q` also work) |
 
 The commands that act on the session, such as `/model`, `/config`, and `/reload`,
@@ -50,22 +51,34 @@ come from the [commands plugin](/reference/built-in-plugins/commands/).
 
 ## `/help` and `/quit`
 
-With no argument, `/help` lists every command registered in the current build,
-along with the arguments each one takes and any aliases. Ordinary commands sit
-under **Slash Commands**, followed by a **Shortcuts** section before **Skills**.
-Shortcuts show common prompt gestures and default keys in compact columns, such
-as `@` for file mentions, `!` for shell commands, and `Ctrl+E` to edit the
-prompt in your editor. Each shortcut is coloured by what it does, with `@` in
-blue, `!` in orange, `/` in cyan, and key chords in green with plain separators.
-`/keybinds` shows the current keys and lets you change them.
+With no argument, `/help` opens a screen that lists every command in the current
+build by topic, with the [agents](/reference/built-in-plugins/agents/) and
+[skills](#skills) you have set up after them. It runs nothing and sends nothing
+to the model.
 
-Each command is one line: a description that does not fit the terminal is cut
-with `…`, and a long argument hint is shown as `[cmd]`. Pass a command name, an
-alias, or a subcommand path to read only that command's help, for example
-`/help q` explains `/quit` and `/help jobs list` (or `/help /jobs list`)
-explains the `list` subcommand; that view spells the command's full usage. A
-command with subcommands lists them in a **Subcommands** table with each full
-spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
+| Key | Action |
+|---|---|
+| `Up`, `Down`, `j`, `k`, `Home`, `End` | Move through the list |
+| `Enter` or `Right` on a topic | Open the topic |
+| `Enter` on a command, skill, or agent | Close the screen and write it in the prompt, ready to finish and send |
+| `/` | Search names, aliases, subcommands, agents, skills, and help text |
+| `PageUp`, `PageDown` | Scroll the help of the selected row |
+| `Esc` or `Left` | Go back one step |
+| `Ctrl+C` | Close the screen |
+
+`Esc` on the list of topics closes the screen. Text that was already in the
+prompt stays there, after what `Enter` wrote. Choosing an agent writes
+`/agents start --agent <name>`, ready for the task.
+
+In a terminal under 110 columns wide, the screen shows one list at a time.
+`Enter` on a command then opens its help, and `Enter` again writes it in the
+prompt.
+
+Pass a command name, an alias, or a subcommand path to print only that command's
+help in the conversation. `/help q` explains `/quit`, and `/help jobs list` (or
+`/help /jobs list`) explains the `list` subcommand. A command with subcommands
+lists them in a **Subcommands** table with each full spelling, so `/help jobs`
+shows `list`, `logs`, and `kill`.
 
 `--help` or `-h` right after a command opens the same page without running it, as
 in `/new --help` or `/jobs kill -h`. Further along a line the two are ordinary
@@ -113,6 +126,7 @@ new surface.
 - [`/worktree`](/reference/slash-commands/worktree/)
 - [`/branch`](/reference/slash-commands/branch/)
 - [`/undo`](/reference/slash-commands/undo/)
+- [`/diff`](/reference/slash-commands/diff/)
 - [`/btw`](/reference/slash-commands/btw/)
 - [`/voice`](/reference/slash-commands/voice/)
 - [`/compact`](/reference/slash-commands/compact/)
@@ -138,12 +152,9 @@ it, `/<name>`. It sends the skill's instructions, followed by
 with the skill loaded. The transcript shows your line and a `Loaded 1 skill`
 row, not the skill's text.
 
-`/help` shows the skill's `argument-hint` after its name when it has one, and
-nothing when it does not. `/help <skill>` explains the skill itself: its scope,
-path, full argument hint, who may invoke it, and the reference files it
-carries, instead of repeating its description. `/help` lists skills in a table
-of their own under **Skills**, last at the bottom of the listing, and the list
-that opens as you type `/` marks each one with `[Skill]`.
+`/help` lists skills last, under **Skills**. `/help <skill>` prints the skill's
+scope, path, argument hint, who may invoke it, and the reference files it
+carries. The list that opens as you type `/` marks each skill with `[Skill]`.
 
 A skill also completes after a `/` that begins a later word in the prompt,
 where the list shows only skills and taking one replaces just that word.
@@ -156,8 +167,8 @@ command wins and a warning at startup says so.
 
 ## Plugin commands
 
-Plugins can register slash commands of their own. They appear in `/help`,
-complete from the prompt, and work the same way as built-in commands. Available
+Plugins can register slash commands of their own. They appear in `/help`, under
+**Other** when the plugin names no topic, complete from the prompt, and work the same way as built-in commands. Available
 commands depend on the plugins loaded in your build.
 
 ## Related

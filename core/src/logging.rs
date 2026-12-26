@@ -40,6 +40,9 @@ const ACTIVE_LOG: &str = "servo.log";
 const LOCK_FILE: &str = ".servo.log.lock";
 const ARCHIVE_PREFIX: &str = "servo.log.";
 const KEPT_ARCHIVES: usize = 6;
+/// The most that one file may hold, and the most that all archives may hold together:
+/// half of the 50 MiB that the log may take.
+const FILE_LIMIT: u64 = 25 * 1024 * 1024;
 const LOCK_WAIT: Duration = Duration::from_millis(100);
 /// How long the sink waits after a failed write before it tries again, doubled
 /// for each failure in a row up to [`RETRY_MAX`].
@@ -393,6 +396,7 @@ impl Sink {
 
         let today = local_date(at);
         let mut day = lock(&self.day);
+        let mut full = false;
         let prior = match fs::metadata(&self.active) {
             Ok(meta) if !meta.is_file() => {
                 return Err(std::io::Error::new(
@@ -400,14 +404,17 @@ impl Sink {
                     "local log active path is not a regular file",
                 ));
             }
-            Ok(meta) => match day.as_ref() {
-                Some(cached) if cached.inode == meta.ino() => Some(cached.day.clone()),
-                _ => meta.modified().ok().map(local_date),
-            },
+            Ok(meta) => {
+                full = meta.len() >= FILE_LIMIT;
+                match day.as_ref() {
+                    Some(cached) if cached.inode == meta.ino() => Some(cached.day.clone()),
+                    _ => meta.modified().ok().map(local_date),
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        if prior.as_deref().is_some_and(|old| old != today) {
+        if full || prior.as_deref().is_some_and(|old| old != today) {
             let old = prior.unwrap_or_else(|| today.clone());
             rotate(&self.active, &self.archive_for(&old))?;
         }
@@ -445,12 +452,17 @@ impl Sink {
             if let Some(day) = name.strip_prefix(ARCHIVE_PREFIX)
                 && valid_day(day)
             {
-                archives.push((day.to_owned(), entry.path()));
+                archives.push((day.to_owned(), entry.path(), entry.metadata()?.len()));
             }
         }
         archives.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, path) in archives.into_iter().skip(KEPT_ARCHIVES) {
-            fs::remove_file(path)?;
+        let mut bytes = 0;
+        for (kept, (_, path, len)) in archives.into_iter().enumerate() {
+            bytes += len;
+            // The newest is as large as one file may be, and a line more.
+            if kept >= KEPT_ARCHIVES || (kept > 0 && bytes > FILE_LIMIT) {
+                fs::remove_file(path)?;
+            }
         }
         Ok(())
     }
@@ -609,8 +621,15 @@ fn ensure_dir(path: &Path) -> std::io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
+/// Move the file at `active` to `archive`, after what is there. When both together are
+/// more than one file may hold, what was there goes.
 fn rotate(active: &Path, archive: &Path) -> std::io::Result<()> {
-    if !archive.exists() {
+    let there = match fs::metadata(archive) {
+        Ok(meta) => meta.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error),
+    };
+    if there == 0 || there + fs::metadata(active)?.len() > FILE_LIMIT {
         let source = File::open(active)?;
         source.set_permissions(fs::Permissions::from_mode(0o600))?;
         drop(source);

@@ -57,7 +57,9 @@ thinking that is not valid can fail the whole request, so each API has a rule fo
 | `chat_completions` | As `capabilities.reasoning.echo` says today |
 
 Everywhere else it is left out, and stays in the log and on screen. Switching back sends it
-again. Servo will say once per switch that earlier thinking is not being sent (`S554`).
+again. A switch that leaves any earlier thinking out commits one `session.warning` with code
+`thinking_omitted`, naming the model switched to, and says nothing when the new model takes all
+of it or there is none. Resuming on another model says the same once (`S554`).
 
 **Two kinds are never sent**, on any API: thinking from a reply that broke off before its
 signature arrived, and thinking from a reply in which redaction changed something, since it no
@@ -336,7 +338,7 @@ use. `chat_completions` does the same, by the words gateways copy from the APIs 
 | Area | Cases, for each API |
 |---|---|
 | Encoding | Recorded request bodies as snapshots; the same bytes after a resume; every block kind; several calls in one reply |
-| Thinking | Sent back unchanged; several blocks in a row; a switch and back; a reply that broke off or was redacted |
+| Thinking | Sent back unchanged; several blocks in a row; a switch and back; a reply that broke off or was redacted; a switch that leaves some out warns once, and one that keeps it all, or has none, does not; a resume on another model says the same |
 | Thinking on `messages` | Left out after each cause listed above, with older and newer blocks kept; a rejection recovers and the next request does too, also after a resume |
 | Thinking on Google | `context drop` in the middle of a turn; a call from another provider's model |
 | Developer messages | A finished job that opens a turn, an agent's result in the middle of one, and one left first by `context drop` |
