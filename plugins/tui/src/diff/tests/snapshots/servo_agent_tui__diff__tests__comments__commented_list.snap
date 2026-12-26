@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/diff/tests/comments.rs
+expression: surface.wide()
+---
+~/src/shop ⤷ fix/invoice-cents
+╭ Diff · 3 files · +8 -1 ───────────────────────────────────────────────────────────────────────── 2 comments not sent ╮
+│ Diff › Last turn › shop/totals.py                                                                                    │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Last turn  Uncommitted  Session  Branch                                                                              │
+│ Since you asked “Round discounts the same way”. Includes your own edits and jobs.                                    │
+│                                                                                                                      │
+│ ./                                    │ shop/totals.py  +4 -1                                                        │
+│ M logo.png                     binary │ Changed by  Round discounts once, at the end  14:02                          │
+│                                       │                                                                              │
+│ shop/                                 │    ⋯   def line_total(price, quantity, country):                             │
+│ M totals.py    2 comments    +4    -1 │   16   def invoice_total(lines, country):                                    │
+│                                       │   17       total = sum(lines)                                                │
+│ tests/                                │   18 -     return total.quantize(CENT, ROUND_HALF_UP)                        │
+│ A test_discount.py           +4       │        You  Why `s` & q!?                                                    │
+│                                       │   18 +     return total.quantize(CENT, ROUND_HALF_EVEN)                      │
+│ In an agent's own copy                │   19                                                                         │
+│ ◇ csv-export                 +3       │    ⋯                                                                         │
+│                                       │   40   def discount(total, percent):                                         │
+│                                       │   41 +     """Take a percentage off."""                                      │
+│                                       │   42 +     off = total * percent / 100                                       │
+│                                       │   43 +     return total - off                                                │
+│                                       │        You on 3 lines  Say what it is a percentage of, and refuse one over   │
+│                                       │                        100.                                                  │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                              Enter Open  Tab View  / Find  i Why it changed  s Send 2  Esc Close

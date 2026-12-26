@@ -3,33 +3,38 @@
 //! The first level is the list of files, with the one under the cursor beside it where
 //! the terminal has the room. Enter opens a file over the whole screen, or goes into the
 //! work of an agent that has its own copy of the project. Esc goes back a level and then
-//! closes. Nothing here changes a file.
+//! closes. A comment on the lines of an open file is the session's until it is sent, which
+//! puts it in the prompt. Nothing here changes a file.
 //!
 //! As with `/agents` the surface's loop goes on behind it: [`Screen`] is what is drawn and
 //! what a key does to it, and [`Watch`] is what the loop waits on for it. What the screen
 //! still needs is worked out from what it has ([`Screen::wants`]), so nothing that moves
 //! it has to ask.
 
+mod comments;
 mod draw;
 mod text;
 mod watch;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use jiff::tz::TimeZone;
-use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeView, ChangedFile, Error, Result};
+use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeStatus, ChangeView, ChangedFile, Error, Result};
 
 use crate::app::{App, notch, plain};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
+use comments::Writing;
 use text::{Body, Lines};
 use watch::Want;
 
-pub(crate) use draw::{Around, draw};
+pub(crate) use comments::Comments;
+pub(crate) use draw::draw;
 pub(crate) use watch::{News, Watch};
 
 /// The rows a notch of the wheel moves by.
@@ -43,6 +48,17 @@ const SLOW: u64 = 400;
 pub(crate) enum Outcome {
     Stay,
     Close,
+    /// Open a file in the person's editor.
+    Edit(At),
+    /// Show the command with this call id in `/inspect`.
+    Inspect(String),
+}
+
+/// A file on disk, and the line in it that the cursor is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct At {
+    pub(crate) file: PathBuf,
+    pub(crate) line: Option<u64>,
 }
 
 /// What has the keyboard, for the keys the status row teaches.
@@ -53,12 +69,22 @@ pub(crate) enum Mode {
     List {
         on: Option<&'static str>,
         tabs: bool,
+        /// Whether it is known which command changed the file under the cursor.
+        caused: bool,
         leave: &'static str,
     },
     /// What is looked for is being typed.
     Finding,
     /// One file, and whether it has lines.
-    Open { changes: bool },
+    Open {
+        changes: bool,
+        /// Whether several lines are being selected.
+        selecting: bool,
+        /// Whether the line under the cursor has a comment.
+        commented: bool,
+    },
+    /// A comment is being written.
+    Writing,
 }
 
 /// A line the screen said about what just happened.
@@ -103,6 +129,8 @@ struct Level {
     asking: bool,
     /// Whether it is wanted once more.
     again: bool,
+    /// Whether that is for the screen's own sake, so nothing is said of it.
+    quietly: bool,
     /// Whether the files are not as they were compared any more.
     stale: bool,
     /// When this was first waited for.
@@ -129,6 +157,15 @@ pub(crate) struct Screen {
     copies_asked: bool,
     /// Whether a file is open over the whole screen, and the row of it the cursor is on.
     open: Option<usize>,
+    /// The row of the open file that a selection of lines started on.
+    anchor: Option<usize>,
+    comments: Comments,
+    writing: Option<Writing>,
+    /// Whether the files of the comments are to be looked at, and whether they are.
+    check: bool,
+    checking: bool,
+    /// Whether the comments are to be sent once that is known.
+    sending: bool,
     /// The first row of the open file that was drawn.
     top: Cell<usize>,
     /// What is looked for, and whether it is still being typed.
@@ -235,6 +272,7 @@ impl Level {
             asked: HashSet::new(),
             asking: false,
             again: false,
+            quietly: false,
             stale: false,
             since_ms: now_ms,
             at: None,
@@ -273,8 +311,10 @@ impl Level {
 
 impl Screen {
     /// The screen over `app`, on `named` or else on the last turn.
-    pub(crate) fn new(app: &App, named: Option<ChangeView>) -> Self {
+    pub(crate) fn new(app: &mut App, named: Option<ChangeView>) -> Self {
+        app.close_diff();
         let now_ms = crate::agents::now_ms();
+        let comments = std::mem::take(&mut app.comments);
         Self {
             id: unique(),
             level: Level::new(named.clone().unwrap_or(ChangeView::Turn), now_ms),
@@ -285,6 +325,12 @@ impl Screen {
             copies: Vec::new(),
             copies_asked: false,
             open: None,
+            anchor: None,
+            check: !comments.is_empty(),
+            comments,
+            writing: None,
+            checking: false,
+            sending: false,
             top: Cell::new(0),
             find: String::new(),
             finding: false,
@@ -306,9 +352,14 @@ impl Screen {
         if self.finding {
             return Mode::Finding;
         }
+        if self.writing.is_some() {
+            return Mode::Writing;
+        }
         if self.open.is_some() {
             return Mode::Open {
                 changes: self.lines().is_some(),
+                selecting: self.anchor.is_some(),
+                commented: self.commented(),
             };
         }
         Mode::List {
@@ -318,6 +369,7 @@ impl Screen {
                 None => None,
             },
             tabs: self.outer.is_none() && self.views().len() > 1,
+            caused: self.cause().is_some(),
             leave: match &self.outer {
                 _ if !self.find.is_empty() => "Clear",
                 Some(outer) => match outer.view {
@@ -329,6 +381,11 @@ impl Screen {
                 None => "Close",
             },
         }
+    }
+
+    /// How many comments were not sent.
+    pub(crate) fn unsent(&self) -> usize {
+        self.comments.len()
     }
 
     fn views(&self) -> &[ChangeView] {
@@ -434,13 +491,20 @@ impl Screen {
 
     /// The next thing the screen needs and has not asked for.
     fn wants(&mut self) -> Option<Want> {
+        if self.check && !self.checking {
+            self.check = false;
+            self.checking = true;
+            return Some(Want::Check(self.comments.checks()));
+        }
         if !std::mem::replace(&mut self.views_asked, true) {
             return Some(Want::Views);
         }
         // Which view to open on is only known then.
         self.views.as_ref().filter(|views| !views.is_empty())?;
         let level = &mut self.level;
-        if (level.set.is_none() || level.again) && !level.asking {
+        // The lines that a comment is being written on stay where they are.
+        let again = level.again && self.writing.is_none();
+        if (level.set.is_none() || again) && !level.asking {
             level.asking = true;
             return Some(Want::Set {
                 level: level.token,
@@ -495,6 +559,10 @@ impl Screen {
         if self.finding && self.find_key(key) {
             return Outcome::Stay;
         }
+        if self.writing.is_some() {
+            self.write_key(keymap, key);
+            return Outcome::Stay;
+        }
         self.notice = None;
         if let Some(scroll) = keymap.scroll(key, Context::Diff) {
             self.scroll(scroll);
@@ -516,8 +584,14 @@ impl Screen {
             }
             Some(KeyAction::DiffRefresh) => {
                 self.level.again = true;
+                self.level.quietly = false;
                 self.copies_asked = false;
             }
+            Some(KeyAction::DiffSelect) => self.select(),
+            Some(KeyAction::DiffComment) => self.comment(),
+            Some(KeyAction::DiffSend) => self.send(),
+            Some(KeyAction::DiffEdit) => return self.edit(),
+            Some(KeyAction::DiffInspect) => return self.inspect(),
             Some(KeyAction::DiffClose) => return self.leave(),
             _ => {}
         }
@@ -557,7 +631,185 @@ impl Screen {
     pub(crate) fn paste(&mut self, text: &str) {
         if self.finding {
             self.find.push_str(&plain(text));
+        } else if let Some(writing) = &mut self.writing {
+            writing.paste(text);
         }
+    }
+
+    /// The agent whose own copy is shown, by its id.
+    fn agent(&self) -> Option<&str> {
+        match &self.level.view {
+            ChangeView::Agent { id } => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The rows of the open file that a key is for: the selected ones, or the cursor's.
+    fn selected(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        let line = self.lines()?.line_near(self.open?);
+        let anchor = self.anchor.unwrap_or(line);
+        Some(anchor.min(line)..=anchor.max(line))
+    }
+
+    /// Whether a key would go on with a comment and not start one.
+    fn commented(&self) -> bool {
+        let (Some(rows), Some((_, file)), Some(lines)) =
+            (self.selected(), self.file(), self.lines())
+        else {
+            return false;
+        };
+        self.comments
+            .placed(self.agent(), &file.path, lines)
+            .iter()
+            .any(|(row, _, _)| row == rows.end())
+    }
+
+    /// Start to select lines, or stop.
+    fn select(&mut self) {
+        if let Some(rows) = self.selected() {
+            self.anchor = match self.anchor {
+                Some(_) => None,
+                None => Some(*rows.end()),
+            };
+        }
+    }
+
+    /// Write about the selected lines.
+    fn comment(&mut self) {
+        if self.open.is_none() {
+            if self.file().is_some() {
+                self.say("Open the file first, then comment on a line");
+            }
+            return;
+        }
+        let (Some(rows), Some((_, file)), Some(lines)) =
+            (self.selected(), self.file(), self.lines())
+        else {
+            return self.say("There are no lines here to comment on");
+        };
+        let place = comments::Place {
+            agent: self
+                .agent()
+                .map(|id| (id.to_owned(), self.level.agent.clone().unwrap_or_default())),
+            path: file.path.clone(),
+            file: self.on_disk(file),
+        };
+        let writing = self.comments.write(place, lines, &rows);
+        // It is written under the last line, which the cursor goes to with it.
+        if self.anchor.is_some() {
+            self.anchor = Some(*rows.start());
+        }
+        self.open = Some(*rows.end());
+        self.writing = Some(writing);
+    }
+
+    /// A key while a comment is written.
+    fn write_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        let held = key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Enter => {
+                if let Some(writing) = self.writing.take() {
+                    self.comments.keep(writing);
+                }
+                self.anchor = None;
+            }
+            KeyCode::Esc => self.writing = None,
+            KeyCode::Char('c') if held => self.writing = None,
+            _ => {
+                if let Some(writing) = &mut self.writing {
+                    crate::sessions::edit(&mut writing.field, keymap, key);
+                }
+            }
+        }
+    }
+
+    /// Send the comments, once it is known whether their lines are still there.
+    fn send(&mut self) {
+        if self.comments.is_empty() {
+            return self.say("There are no comments to send");
+        }
+        self.sending = true;
+        self.check = true;
+    }
+
+    /// Take what the files of the comments have now. Says whether the comments are to go to
+    /// the prompt.
+    fn checked(&mut self, checked: Vec<comments::Checked>) -> bool {
+        self.checking = false;
+        self.comments.checked(checked);
+        // What was asked before the person sent them may have been answered before the last
+        // change.
+        self.sending && !self.check
+    }
+
+    /// Where the newer side of `file` is, when it can be opened.
+    fn on_disk(&self, file: &ChangedFile) -> Option<PathBuf> {
+        let root = self.level.files()?.root.as_ref()?;
+        (file.status != ChangeStatus::Deleted).then(|| root.join(&file.path))
+    }
+
+    /// Open the file under the cursor in the editor, at the cursor's line or else at the
+    /// first change.
+    fn edit(&mut self) -> Outcome {
+        let Some((_, file)) = self.file() else {
+            return Outcome::Stay;
+        };
+        if let Some(on_disk) = self.on_disk(file) {
+            let row = self.open.unwrap_or_else(|| self.first_change());
+            let line = self.lines().and_then(|lines| lines.newer(row));
+            return Outcome::Edit(At {
+                file: on_disk,
+                line,
+            });
+        }
+        self.say(match file.status {
+            ChangeStatus::Deleted => "A deleted file has nothing to open",
+            _ => "The folder this file was in is gone, so there is nothing to open",
+        });
+        Outcome::Stay
+    }
+
+    /// Compare the files once more after the editor had them, or say why it did not.
+    pub(crate) fn edited(&mut self, edited: std::result::Result<(), String>) {
+        match edited {
+            Ok(()) => {
+                self.level.again = true;
+                self.level.quietly = true;
+            }
+            Err(why) => self.fail(why),
+        }
+    }
+
+    /// The call that last changed the file under the cursor.
+    fn cause(&self) -> Option<&str> {
+        let (_, file) = self.file()?;
+        let causes = file.causes.as_ref()?;
+        causes.iter().rev().find_map(|cause| cause.call.as_deref())
+    }
+
+    fn inspect(&mut self) -> Outcome {
+        if let Some(call) = self.cause() {
+            return Outcome::Inspect(call.to_owned());
+        }
+        if self.file().is_some() {
+            self.say("No command is known to have changed this file");
+        }
+        Outcome::Stay
+    }
+
+    #[cfg(test)]
+    pub(crate) fn said(&self) -> &str {
+        self.notice.as_ref().map_or("", |notice| &notice.text)
+    }
+
+    /// Say what a command that was run from here said, which is under the screen.
+    pub(crate) fn told(&mut self, text: &str, failed: bool) {
+        self.notice = Some(Notice {
+            text: plain(text),
+            failed,
+        });
     }
 
     /// Go into what the cursor is on.
@@ -580,6 +832,7 @@ impl Screen {
     /// Show the file under the cursor over the whole screen, at its first change.
     fn open_file(&mut self) {
         self.top.set(0);
+        self.anchor = None;
         self.open = Some(self.first_change());
     }
 
@@ -591,7 +844,7 @@ impl Screen {
 
     /// Go back a level, or say that there is none.
     fn leave(&mut self) -> Outcome {
-        if self.open.take().is_some() {
+        if self.anchor.take().is_some() || self.open.take().is_some() {
             return Outcome::Stay;
         }
         if !self.find.is_empty() {
@@ -802,20 +1055,31 @@ impl Screen {
     }
 
     fn compared(&mut self, set: Result<ChangeSet>) {
-        let again = std::mem::take(&mut self.level.again);
         self.level.asking = false;
+        // It was asked for before the comment was begun, and is once more after it.
+        if self.writing.is_some() {
+            self.level.again = true;
+            return;
+        }
+        let again = std::mem::take(&mut self.level.again);
+        let quietly = std::mem::take(&mut self.level.quietly);
         match set {
             Ok(set) => {
                 let unchanged = self.level.files().is_some_and(|before| same(before, &set));
                 if again && unchanged {
                     self.level.stale = false;
+                    if quietly {
+                        return;
+                    }
                     self.say("Nothing has changed since");
                     return;
                 }
                 let open = self.file().map(|(_, file)| file.path.clone());
                 let line = self.open.and_then(|row| self.number(row));
                 self.level.take(Arc::new(set));
-                if again {
+                self.anchor = None;
+                self.check |= !self.comments.is_empty();
+                if again && !quietly {
                     self.say("Showing the files as they are now");
                 }
                 if self.open.is_none() {
@@ -885,6 +1149,12 @@ pub(crate) fn heard(app: &mut App, news: News) -> bool {
         return false;
     };
     let shown = screen.level.token;
+    if let News::Checked(checked) = news {
+        if screen.checked(checked) {
+            app.send_comments();
+        }
+        return true;
+    }
     match news {
         News::Views(views) => screen.viewed(views.unwrap_or_default()),
         News::Set { level, set } if level == shown => screen.compared(set),
@@ -906,6 +1176,26 @@ pub(crate) fn heard(app: &mut App, news: News) -> bool {
 }
 
 impl App {
+    /// Take the screen down. What was commented on it and not sent is kept.
+    pub(crate) fn close_diff(&mut self) {
+        if let Some(screen) = self.diff.take() {
+            self.comments = screen.comments;
+        }
+    }
+
+    /// Close the screen and put the comments in the prompt, as text that was pasted: a line
+    /// of code in them names no file and runs no command.
+    fn send_comments(&mut self) {
+        self.close_diff();
+        let message = std::mem::take(&mut self.comments).message();
+        self.stop_dictation();
+        let before = &self.input.text()[..self.input.cursor()];
+        if !before.is_empty() && !before.ends_with('\n') {
+            self.input.insert("\n");
+        }
+        self.input.paste(&message);
+    }
+
     /// What waits for an answer behind the screen, in a few words.
     pub(crate) fn asks_behind(&self) -> Option<String> {
         if let Some(approval) = &self.approval {

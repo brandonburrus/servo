@@ -10,6 +10,8 @@ use servo_agent_sdk::{
     AgentState, ChangeCause, ChangeStatus, DiffLine, FileDiff, Hunk, LineSide, SessionHandle,
 };
 
+mod comments;
+
 use super::*;
 use crate::agents::fake::{Compared, FakeTree, agent};
 use crate::app::Action;
@@ -53,7 +55,7 @@ impl Surface {
     }
 
     fn open(&mut self, view: Option<ChangeView>) {
-        let mut screen = Screen::new(&self.app, view);
+        let mut screen = Screen::new(&mut self.app, view);
         screen.now_ms = NOW;
         screen.zone = TimeZone::UTC;
         screen.level.since_ms = NOW;
@@ -411,7 +413,8 @@ async fn brackets_go_from_change_to_change_and_say_when_there_is_no_other() {
         "the file has the screen: {frame}"
     );
     assert!(
-        frame.contains("[ ] Change  ← → File  Esc Back to files"),
+        frame
+            .contains("[ ] Change  ← → File  e Editor  Space Select  c Comment  Esc Back to files"),
         "{frame}"
     );
     surface.press(KeyCode::Char('[')).await;

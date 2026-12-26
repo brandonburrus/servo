@@ -1,28 +1,28 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
 ~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
- ╭ btw: why is the sky blue?  Esc close · ↑↓ scroll ─────────────────────────╮
- │ Why the sky is blue                                                       │
- │                                                                           │
- │ Sunlight is every colour at once, and the air scatters the short blue     │
- │ wavelengths far more than the long red ones, so the whole sky glows blue. │
- │                                                                           │
- │ • step 1: the light is scattered again                                    │
- │ • step 2: the light is scattered again                                    │
- │ • step 3: the light is scattered again                                    │
- │ • step 4: the light is scattered again                                    │
- │ • step 5: the light is scattered again                                    │
- │ • step 6: the light is scattered again                                    │
- │ • step 7: the light is scattered again                                    │
- │ • step 8: the light is scattered again                                    │
- │ • step 9: the light is scattered again                                    │
- │ • step 10: the light is scattered again                                   │
- ╰─────────────────────────────────────────────────────────────── 1–15 of 19 ╯
-
+                              ╭────────────────────────────────────────────────╮
+ ◆ what is a mutex            │ Side question                         just now │
+                              │ ────────────────────────────────────────────── │
+ ● A mutex is a lock that one │ why is the sky blue?                           │
+                              │                                                │
+ ◆ and a semaphore            │ Why the sky is blue                            │
+                              │                                                │
+                              │ Sunlight is every colour at once, and the air  │
+                              │ scatters the short blue wavelengths far more   │
+                              │ than the long red ones, so the whole sky glows │
+                              │ blue.                                          │
+                              │                                                │
+                              │ • step 1: the light is scattered again         │
+                              │ • step 2: the light is scattered again         │
+                              │ • step 3: the light is scattered again         │
+                              │ • step 4: the light is scattered again         │
+                              │ • step 5: the light is scattered again         │
+                              ╰──────────────────────────────────── 1–14 of 23 ╯
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                                                        Esc Close
+claude-sonnet-5                    ↑↓ Scroll  c Copy  p Put in prompt  Esc Close

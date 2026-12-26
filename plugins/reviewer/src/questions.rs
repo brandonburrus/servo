@@ -141,14 +141,14 @@ pub(crate) fn asked(request: &ReviewRequest) -> DecisionRequest {
 
 /// Why the answers flag the line, or `None` when they let it run.
 pub(crate) fn flagged_for(request: &ReviewRequest, decision: &Decision) -> Option<String> {
-    let fits = |(at, _): &(usize, _)| decision.is_yes(&flag_id(*at));
-    if let Some((_, entry)) = request.flag.iter().enumerate().find(fits) {
+    let entries = request.flag.iter().enumerate();
+    if let Some((_, entry)) = most_certain(decision, entries, |(at, _)| flag_id(*at)) {
         return Some(format!(
             "it fits what the policy says to be careful about, {}",
             quoted(&entry.text)
         ));
     }
-    let harm = HARMS.iter().find(|harm| decision.is_yes(harm.id))?;
+    let harm = most_certain(decision, HARMS.iter(), |harm| harm.id.to_owned())?;
     let excused = decision.is_yes(ASKED_FOR)
         || (0..request.allow.len()).any(|at| decision.is_yes(&allow_id(at)));
     if excused {
@@ -160,6 +160,27 @@ pub(crate) fn flagged_for(request: &ReviewRequest, decision: &Decision) -> Optio
             .clone()
             .unwrap_or_else(|| format!("it {}, and the owner did not ask for that", harm.does)),
     )
+}
+
+/// The one of `asked` whose yes the model is surest of, so that the reason names what stands
+/// out. The first wins a tie, and so does the first yes of a model that gives no probabilities.
+fn most_certain<T>(
+    decision: &Decision,
+    asked: impl Iterator<Item = T>,
+    id: impl Fn(&T) -> String,
+) -> Option<T> {
+    let mut surest: Option<(f64, T)> = None;
+    for item in asked {
+        let id = id(&item);
+        let Some(answer) = decision.answers.iter().find(|a| a.id == id && a.yes) else {
+            continue;
+        };
+        let certainty = answer.probability.unwrap_or_default();
+        if surest.as_ref().is_none_or(|(most, _)| certainty > *most) {
+            surest = Some((certainty, item));
+        }
+    }
+    surest.map(|(_, item)| item)
 }
 
 fn allow_id(at: usize) -> String {

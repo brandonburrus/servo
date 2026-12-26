@@ -64,6 +64,8 @@ pub(crate) struct Compared {
 pub(crate) struct Difference {
     pub(crate) files: Vec<ChangedFile>,
     pub(crate) from: From,
+    /// The checkout that has them. `None` for an agent whose worktree is gone.
+    pub(crate) root: Option<PathBuf>,
 }
 
 /// What the files are compared with.
@@ -140,11 +142,13 @@ impl Compared {
             return Ok(Difference {
                 files: self.compare(&own, None, &self.checkout)?,
                 from: From::Nothing,
+                root: Some(self.checkout.root.clone()),
             });
         };
         Ok(Difference {
             files: self.compare(&own, Some(head), &self.checkout)?,
             from: From::Commit(subject.to_owned()),
+            root: Some(self.checkout.root.clone()),
         })
     }
 
@@ -199,6 +203,7 @@ impl Compared {
                 branch: self.checkout.branch().map(str::to_owned),
                 default: default.to_owned(),
             },
+            root: Some(self.checkout.root.clone()),
         })
     }
 
@@ -239,6 +244,7 @@ impl Compared {
             from: From::Agent {
                 there: there.is_some(),
             },
+            root: there.map(|copy| copy.root),
         })
     }
 

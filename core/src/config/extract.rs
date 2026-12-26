@@ -32,7 +32,7 @@ use super::{
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
     SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig, by_glob,
+    TuiConfig, TuiStart, by_glob,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -256,6 +256,15 @@ pub(super) fn routing_from(
 }
 
 /// An object whose values are all strings, empty when it is absent.
+/// The strings of `list`, which the schema has checked holds nothing else.
+pub(super) fn strings(list: &Value) -> Vec<String> {
+    let items = list.as_array().into_iter().flatten();
+    items
+        .filter_map(Value::as_str)
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
 fn string_map(
     value: &Value,
     field: &str,
@@ -673,7 +682,9 @@ fn extract_model(
         &apis,
     )?;
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
+    let backup = profile.get("backup").map(strings);
     Ok(ModelProfile {
+        backup,
         default_reasoning_effort,
         capabilities,
         context_window,
@@ -1571,6 +1582,22 @@ fn extract_tui(
         && let Some(tinted) = bool_field(block, "diff_tint", origins, &key("tui.diff_tint"))?
     {
         tui.diff_tint = tinted;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(start) = string_field(block, "start", origins, &key("tui.start"))?
+    {
+        tui.start = match start.as_str() {
+            "new" => TuiStart::New,
+            "sessions" => TuiStart::Sessions,
+            other => {
+                return Err(located(
+                    origins,
+                    &key("tui.start"),
+                    format!("tui.start is {other}, which it cannot be"),
+                    "set tui.start to new or sessions",
+                ));
+            }
+        };
     }
     Ok(tui)
 }

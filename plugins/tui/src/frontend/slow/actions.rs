@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{AgentState, Dictation, FrontendServices, Recording, Result};
 
 use super::command::DONE;
@@ -11,6 +11,7 @@ use super::desk::Desk;
 use super::host::Call;
 use crate::agents::fake::agent;
 use crate::app::Action;
+use crate::clipboard::Copied;
 
 /// The test that keeps what `action` asks for stuck. An action added without a row, and a
 /// row without its test, do not compile.
@@ -19,12 +20,12 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::Send(_) => a_prompt_does_not_hold_the_surface,
     Action::Steer(_) => a_steer_does_not_hold_the_surface,
     Action::Shell(_) => a_shell_command_does_not_hold_the_surface,
-    Action::Slash(_) => a_command_does_not_hold_the_surface,
+    Action::Slash(_) | Action::Inspect(_) => a_command_does_not_hold_the_surface,
     Action::InlineSkills { .. } => a_skill_named_in_a_prompt_does_not_hold_the_surface,
     Action::Cancel => cancelling_a_command_does_not_hold_the_surface,
     // The terminal is the editor's while it runs, so this is the one that has to hold the
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
-    Action::Edit => || (),
+    Action::Edit | Action::Open(_) => || (),
     Action::Interrupt => an_interrupt_does_not_hold_the_surface,
     Action::Dictate => a_recording_that_says_nothing_does_not_hold_the_surface,
     Action::Quit => leaving_does_not_hold_the_surface,
@@ -36,6 +37,7 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::ForceStop => stopping_jobs_does_not_hold_the_surface,
     Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
     Action::Queue(_) => a_message_that_waits_does_not_hold_the_surface,
+    Action::Copy(_) => a_copy_does_not_hold_the_surface,
     Action::ShowSessions => the_list_of_sessions_does_not_hold_the_surface,
     Action::Sessions(_) => what_is_asked_of_a_session_does_not_hold_the_surface,
 };
@@ -278,6 +280,22 @@ async fn a_message_that_waits_does_not_hold_the_surface() {
     desk.press(KeyCode::Esc);
     desk.settles().await;
     desk.keeps_what_was_typed();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    let (copied, copying) = tokio::sync::oneshot::channel();
+    *desk.shared.copying.lock().unwrap() =
+        Some(async move { copying.await.expect("the test copies") }.boxed());
+    desk.shared.app().float("/btw why");
+    desk.shared.app().landed(Ok("because".to_owned()));
+    desk.press(KeyCode::Char('c'));
+    desk.press(KeyCode::Esc);
+    desk.stays_up("a stuck clipboard").await;
+
+    copied.send(Ok(Copied::Tool("pbcopy"))).unwrap();
+    desk.lands_once("Copied the answer").await;
 }
 
 /// The screen is up and searches, though neither list has come.
