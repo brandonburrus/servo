@@ -445,6 +445,7 @@ impl Shown {
                     text: heading.to_owned(),
                     note: (!when.is_empty()).then(|| when.clone()),
                     tone,
+                    counts: None,
                 },
             ];
             let why = review.reason.as_deref().map(plain).unwrap_or_default();
@@ -695,6 +696,7 @@ fn verdict_heading(verdict: PermissionVerdict) -> PagePart {
         text: group(verdict).to_owned(),
         note: None,
         tone: mark(verdict).tone,
+        counts: None,
     }
 }
 

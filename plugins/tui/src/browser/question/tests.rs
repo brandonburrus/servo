@@ -3,6 +3,8 @@ use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{PageField, PagePreview};
 
+use servo_agent_sdk::PagePart;
+
 use super::*;
 
 fn palette() -> Palette {
@@ -242,10 +244,10 @@ fn a_preview_follows_what_is_typed() {
     };
     let (text, says) = asked(desk.question.wants());
     assert!(matches!(desk.press(KeyCode::Char('b')), Said::Ask(asks) if asks.is_empty()));
-    let next = desk.question.previewed(text, says);
+    let next = desk.question.previewed(text, Read::of(says));
     desk.place("a would run");
     let (text, says) = asked(next);
-    assert!(desk.question.previewed(text, says).is_empty());
+    assert!(desk.question.previewed(text, Read::of(says)).is_empty());
     desk.place("ab would run");
 }
 
