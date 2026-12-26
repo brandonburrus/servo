@@ -5,6 +5,8 @@
 //! flags are generated from the tool's input schema so it does not have to quote
 //! JSON inside a shell.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Number, Value};
 
 use crate::error::McpError;
@@ -103,8 +105,9 @@ pub(crate) fn flags(schema: &Map<String, Value>) -> Vec<Flag> {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
         return Vec::new();
     };
+    let properties: BTreeMap<&String, &Value> = properties.iter().collect();
     properties
-        .iter()
+        .into_iter()
         .filter(|(name, _)| name.as_str() != "json")
         .filter_map(|(name, property)| {
             let property = property.as_object()?;

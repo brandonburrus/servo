@@ -199,6 +199,8 @@ fn convert(value: JsonValue<'_>) -> Result<Value, String> {
             for (key, value) in properties {
                 map.insert(key.into_owned(), convert(value)?);
             }
+            // What is listed from a config, such as its rules, is listed by name.
+            map.sort_keys();
             Value::Object(map)
         }
     })
@@ -866,6 +868,7 @@ fn merge_at(
                     }
                 }
             }
+            base.sort_keys();
         }
         (base, layer) => {
             remove_origins(origins, prefix);

@@ -2296,7 +2296,7 @@ async fn turns(
                     }
                 }
             }
-            Ran::End(closing) => return closing,
+            Ran::End(closing) => return *closing,
             Ran::Gone(reason) => {
                 // Every handle went while the turn ran, so there is no one to
                 // report the ending to and nothing to run next. The reason is the
@@ -2339,7 +2339,7 @@ enum Ran {
     Turn(TurnReason),
     /// A close arrived while it ran, so the session ends instead of running the
     /// turn that follows.
-    End(Closing),
+    End(Box<Closing>),
     /// Every handle was dropped while it ran: there is no one left to take the
     /// turn that follows, and no one to ask for the ending either. It carries the
     /// reason it ended on, which is the interrupted turn's and not the last one's.
@@ -2494,12 +2494,12 @@ async fn run(
             if let Some(reply) = answer {
                 let _ = reply.send(Err(error.clone()));
             }
-            return Ran::End(Closing {
+            return Ran::End(Box::new(Closing {
                 reason: EndReason::Error,
                 answer: None,
                 ack: owed(mailbox.deferred),
                 failure: Some(error),
-            });
+            }));
         }
     };
     let truncated = session.last_reply_truncated();
@@ -2587,12 +2587,12 @@ async fn run(
         let _ = reply.send(answer);
     }
     if interrupted {
-        return Ran::End(Closing {
+        return Ran::End(Box::new(Closing {
             reason: EndReason::Interrupted,
             answer: None,
             ack: None,
             failure: None,
-        });
+        }));
     }
     if left {
         return Ran::Gone(reason);
@@ -2784,7 +2784,7 @@ enum Served {
     Continue,
     /// The session ends, and the caller that asked for it is owed the result of
     /// the teardown.
-    End(Closing),
+    End(Box<Closing>),
     /// Every handle went while a command ran for a person, so nobody is left to
     /// report an ending to.
     Gone,
@@ -2796,7 +2796,7 @@ impl Served {
     fn ending(self, last: TurnReason) -> Option<Closing> {
         match self {
             Self::Continue => None,
-            Self::End(closing) => Some(closing),
+            Self::End(closing) => Some(*closing),
             Self::Gone => Some(Closing {
                 reason: end_reason(last),
                 answer: None,
@@ -2995,12 +2995,12 @@ async fn finish_idle(
         return Served::Gone;
     }
     if unlogged {
-        return Served::End(Closing {
+        return Served::End(Box::new(Closing {
             reason: EndReason::Error,
             answer: None,
             ack: None,
             failure: None,
-        });
+        }));
     }
     // The calls that had to wait are answered in the order they arrived. One of
     // them can be an idle call, swept in with the rest as this one ended, so they
@@ -3103,12 +3103,12 @@ async fn serve(
             reason,
             answer,
             reply,
-        } => Served::End(Closing {
+        } => Served::End(Box::new(Closing {
             reason,
             answer,
             ack: Some(reply),
             failure: None,
-        }),
+        })),
     }
 }
 

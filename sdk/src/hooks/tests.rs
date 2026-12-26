@@ -335,13 +335,13 @@ fn configured_payloads_are_pinned_on_the_wire() {
             p.branch = Some("feature".to_owned());
         }),
         payload(HookPoint::PreModelSwitch, &|p| {
-            p.from = Some(serde_json::json!({"provider": "anthropic", "model": "old"}));
-            p.to = Some(serde_json::json!({"provider": "anthropic", "model": "new"}));
+            p.from = Some(serde_json::json!({"model": "old", "provider": "anthropic"}));
+            p.to = Some(serde_json::json!({"model": "new", "provider": "anthropic"}));
             p.reasoning_changed = Some(true);
         }),
         payload(HookPoint::PostModelSwitch, &|p| {
-            p.from = Some(serde_json::json!({"provider": "anthropic", "model": "old"}));
-            p.to = Some(serde_json::json!({"provider": "anthropic", "model": "new"}));
+            p.from = Some(serde_json::json!({"model": "old", "provider": "anthropic"}));
+            p.to = Some(serde_json::json!({"model": "new", "provider": "anthropic"}));
             p.reasoning_changed = Some(false);
         }),
         payload(HookPoint::McpElicitation, &|p| {

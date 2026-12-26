@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::Plugin;
+use servo_agent_sdk::json::sorted;
 
 use super::super::SCHEMA_URL;
 use super::{
@@ -39,7 +40,7 @@ pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
             properties.insert(manifest.id.into_owned(), block);
         }
     }
-    json!({
+    sorted(json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "$id": SCHEMA_URL,
         "title": "Servo configuration",
@@ -52,7 +53,7 @@ pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
         "properties": properties,
         // A plugin this build does not ship.
         "additionalProperties": block_schema("The block of the plugin with this id.", None),
-    })
+    }))
 }
 
 /// A plugin's block: the keys the host owns, beside the plugin's own.

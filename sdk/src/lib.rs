@@ -71,6 +71,7 @@ mod hooks;
 pub mod host;
 #[cfg(feature = "plugin")]
 mod inspection;
+pub mod json;
 #[cfg(feature = "plugin")]
 mod library;
 #[cfg(feature = "plugin")]

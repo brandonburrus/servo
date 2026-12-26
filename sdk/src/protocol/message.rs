@@ -62,9 +62,10 @@ pub enum ContentPart {
 pub struct ProviderOpaque(Value);
 
 impl ProviderOpaque {
+    /// Hold `value` with its keys sorted, because the hash of a reply covers it.
     #[must_use]
     pub fn new(value: Value) -> Self {
-        Self(value)
+        Self(crate::json::sorted(value))
     }
 
     #[must_use]
@@ -955,7 +956,7 @@ impl CacheTtl {
 /// The whole request the model answers, in servo's own shape.
 ///
 /// `params` holds provider knobs (temperature, reasoning effort) and is the only
-/// open-ended field, so it stays a sorted map to keep encoding deterministic.
+/// open-ended field, so its keys are written sorted to keep encoding deterministic.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -963,6 +964,7 @@ pub struct ModelRequest {
     pub system_prompt: String,
     pub messages: Vec<Message>,
     pub tools: Vec<ToolDefinition>,
+    #[serde(serialize_with = "crate::json::serialize_sorted")]
     pub params: Map<String, Value>,
     /// The effort this request asks for, when the model supports effort
     /// control. Absent means the model's own default or no control at all.

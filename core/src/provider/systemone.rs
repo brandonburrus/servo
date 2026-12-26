@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     DecisionFactory, DecisionModel, DecisionRequest, EndpointSecrets, Error, Probabilities,
     ProviderEndpoint, Result, Usage,
@@ -117,7 +118,7 @@ impl SystemOne {
         body.insert("model".to_owned(), json!(self.model));
         body.insert("state".to_owned(), json!(state));
         body.insert("questions".to_owned(), Value::Object(questions));
-        serde_json::to_vec(&body)
+        serde_json::to_vec(&sorted(Value::Object(body)))
             .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))
     }
 }
