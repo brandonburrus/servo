@@ -6250,6 +6250,8 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_for("run without the sandbox, allowed by you");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
     let mut resumed = Surface::start_with(
