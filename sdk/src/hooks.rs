@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, NoticeKind, OutputAnnotation,
-    SessionId, SessionInfo, SessionView, StopKind, TurnId,
+    SessionId, SessionInfo, SessionView, StopKind, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,7 @@ use crate::Result;
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
 use crate::spend::Spending;
+use crate::storage::StorageRoom;
 use crate::warning::Warning;
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
@@ -275,6 +276,12 @@ impl SessionState {
         *lock(&self.cells.redactor) = redactor.map(Scrubber);
     }
 
+    /// Say who answers what a plugin may do about the files it keeps of this session.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_storage(&self, storage: StorageFn) {
+        *lock(&self.cells.storage) = Some(Storage(storage));
+    }
+
     /// Replace every fact a hook reads about the session.
     ///
     /// The host publishes one consistent view at start, on a model switch, and
@@ -386,6 +393,21 @@ impl SessionCtx {
         lock(&self.state.session_dir)
             .as_ref()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
+    }
+
+    /// What this plugin may do about the files it lists as [`Extra`](crate::Extra)s and
+    /// keeps for this session.
+    ///
+    /// Ask before writing more of them. After [`StorageRoom::Trim`], drop the oldest and
+    /// ask again, also when there was nothing to drop: the host then makes room elsewhere,
+    /// or says to stop. An open session is one that only its plugins can drop files from.
+    ///
+    /// It measures files on the disk, so call it where blocking is fine and not in an
+    /// async task. A host that sets no limit always answers [`StorageRoom::Free`].
+    #[must_use]
+    pub fn storage(&self) -> StorageRoom {
+        let storage = lock(&self.state.storage).clone();
+        storage.map_or(StorageRoom::Free, |storage| (storage.0)(&self.plugin))
     }
 
     /// The session the hooks run in, as a command running there would hold it.
@@ -555,6 +577,8 @@ struct StateMap {
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.
     ending: AtomicBool,
+    /// How much more a plugin may store.
+    storage: Mutex<Option<Storage>>,
 }
 
 impl StateMap {
@@ -575,6 +599,19 @@ pub type NoticeFn = Arc<dyn Fn(NoticeKind, &str) + Send + Sync>;
 
 /// How the host scrubs one piece of text of what the session must not record.
 pub type RedactFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// How the host answers what the plugin with this id may do about the files it keeps.
+pub type StorageFn = Arc<dyn Fn(&str) -> StorageRoom + Send + Sync>;
+
+/// The host's answer about storage, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Storage(StorageFn);
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Storage")
+    }
+}
 
 /// The host's scrubber, which has no useful `Debug` of its own.
 #[derive(Clone)]
@@ -1049,6 +1086,21 @@ impl TurnStartInput {
     }
 }
 
+/// A turn has ended, whatever it ended as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TurnEndInput {
+    pub turn: TurnId,
+    pub reason: TurnReason,
+}
+
+impl TurnEndInput {
+    #[must_use]
+    pub fn new(turn: TurnId, reason: TurnReason) -> Self {
+        Self { turn, reason }
+    }
+}
+
 /// The input about to be committed as a user message: the one that opens the
 /// turn, or one steered into it while it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1263,6 +1315,14 @@ impl TurnStartAnswer {
             hint: Some(hint.into()),
         }
     }
+}
+
+/// One answer at [`HookPoint::TurnEnd`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TurnEndAnswer {
+    /// Carry on.
+    Continue,
 }
 
 /// One answer at [`HookPoint::UserMessage`].
@@ -1489,6 +1549,18 @@ pub trait TurnStartHook: Send + Sync + 'static {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer>;
 }
 
+/// A hook told that a turn ended, once its end is in the log. The next turn waits for it.
+#[async_trait]
+pub trait TurnEndHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    async fn call(&self, input: TurnEndInput, ctx: &SessionCtx) -> Result<TurnEndAnswer>;
+}
+
 /// A hook asked before a user message is committed.
 #[async_trait]
 pub trait UserMessageHook: Send + Sync + 'static {
@@ -1584,6 +1656,7 @@ enum HookKind {
     SessionStart(Arc<dyn SessionStartHook>),
     SessionEnd(Arc<dyn SessionEndHook>),
     TurnStart(Arc<dyn TurnStartHook>),
+    TurnEnd(Arc<dyn TurnEndHook>),
     UserMessage(Arc<dyn UserMessageHook>),
     ModelRequest(Arc<dyn ModelRequestHook>),
     ModelResponse(Arc<dyn ModelResponseHook>),
@@ -1642,6 +1715,7 @@ registered_points! {
     SessionStartHook, SessionStart, session_start, session_start_hook, SessionStart;
     SessionEndHook, SessionEnd, session_end, session_end_hook, SessionEnd;
     TurnStartHook, TurnStart, turn_start, turn_start_hook, TurnStart;
+    TurnEndHook, TurnEnd, turn_end, turn_end_hook, TurnEnd;
     UserMessageHook, UserMessage, user_message, user_message_hook, UserMessage;
     ModelRequestHook, ModelRequest, model_request, model_request_hook, ModelRequest;
     ModelResponseHook, ModelResponse, model_response, model_response_hook, ModelResponse;

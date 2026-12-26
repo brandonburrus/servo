@@ -9091,11 +9091,22 @@ fn enter_runs_typed_arguments_and_takes_a_row_only_once_it_was_moved_to() {
         Action::Slash("/resume fix".to_owned())
     );
 
-    let mut app = listing();
-    pressed(&mut app, KeyCode::Down);
-    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
-    assert_eq!(app.input.text(), "/resume 01BBB");
-    assert!(app.list().is_none(), "nothing is left to choose");
+    // No row is marked before one is moved to, so the first key marks the nearest end.
+    assert!(!listing().list().expect("a list").marked);
+    for (keys, taken) in [
+        (vec![KeyCode::Down], "/resume 01AAA"),
+        (vec![KeyCode::Down, KeyCode::Down], "/resume 01BBB"),
+        (vec![KeyCode::Up], "/resume 01BBB"),
+    ] {
+        let mut app = listing();
+        for key in keys {
+            pressed(&mut app, key);
+        }
+        assert!(app.list().expect("a list").marked);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), taken);
+        assert!(app.list().is_none(), "nothing is left to choose");
+    }
 
     let mut app = listing();
     pressed(&mut app, KeyCode::Tab);

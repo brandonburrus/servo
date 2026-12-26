@@ -455,11 +455,10 @@ fn a_commands_answer_is_listed_under_the_line_that_asked_and_taken_in_place_of_i
 }
 
 #[test]
-fn there_is_no_list_without_something_typed_and_something_left_to_choose() {
+fn there_is_no_list_without_a_space_after_the_name_and_something_left_to_choose() {
     let offered = offered("help", &["jobs", "jobs logs"]);
     for line in [
         "/help",
-        "/help ",
         "/help jobs",
         "/other jobs l",
         "/help jobs\nmore",
@@ -468,12 +467,15 @@ fn there_is_no_list_without_something_typed_and_something_left_to_choose() {
         assert_eq!(Menu::arguments(&offered, line), None, "{line:?}");
     }
     assert_eq!(Menu::arguments(&Offered::default(), "/help j"), None);
+    let all = Menu::arguments(&offered, "/help ").expect("a list");
+    assert_eq!(all.rows.len(), 2, "all of it before anything is typed");
 }
 
 #[test]
 fn a_line_past_its_commands_name_gives_the_name_and_what_follows() {
     assert_eq!(arguments_of("/resume  fix it"), Some(("resume", "fix it")));
-    for line in ["/resume", "/resume   ", "resume fix", "/a b\nc"] {
+    assert_eq!(arguments_of("/resume   "), Some(("resume", "")));
+    for line in ["/resume", "resume fix", "/a b\nc"] {
         assert_eq!(arguments_of(line), None, "{line:?}");
     }
 }

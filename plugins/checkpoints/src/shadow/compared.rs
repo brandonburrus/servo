@@ -1,0 +1,269 @@
+//! What changed since the last turn, or the session, started.
+//!
+//! These states have refs of their own, which the history a person can undo to does not
+//! push out: a turn with more commands than `max_history` is still compared whole.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+
+use servo_agent_sdk::changes::git::{self as compare, Problem};
+use servo_agent_sdk::{ChangeCause, ChangedFile, FileDiff};
+
+use super::{Kind, Row, Shadow, io_refusal, unix_now};
+use crate::git::Refusal;
+
+/// The files before the session's first turn.
+const SESSION_REF: &str = "refs/servo/session";
+
+/// The files when the last turn started, and when it ended.
+const TURN_START_REF: &str = "refs/servo/turn-start";
+const TURN_END_REF: &str = "refs/servo/turn-end";
+
+/// The file in the plugin's directory that has the first line of what the last turn was
+/// asked.
+const PROMPT: &str = "turn-prompt";
+
+/// From when until now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Since {
+    Turn,
+    Session,
+}
+
+/// The files that differ since a state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Compared {
+    pub(crate) files: Vec<ChangedFile>,
+    /// Whether they are compared with the files as the turn left them, and not with the
+    /// files now.
+    pub(crate) ended: bool,
+}
+
+fn refused(problem: Problem<Refusal>) -> Refusal {
+    match problem {
+        Problem::Git(refusal) => refusal,
+        Problem::Unreadable(what) => Refusal::new(what),
+        _ => Refusal::new("git could not compare the files"),
+    }
+}
+
+impl Shadow {
+    /// Keep the files as they are at the start of a turn, with what it was asked. `None`
+    /// when nobody here asked it anything. The files that are too large to be kept.
+    pub(crate) fn turn_started(&self, prompt: Option<&str>) -> Result<Vec<String>, Refusal> {
+        let _guard = self.guard();
+        // One line about a comparison, which reads without it.
+        let _ = self.asked(prompt);
+        let too_large = self.sync()?;
+        let tree = self.capture()?;
+        let commit = self.commit(&tree, None, "turn\n", unix_now())?;
+        let mut commands = format!("update {TURN_START_REF} {commit}\n");
+        if self.state(TURN_END_REF)?.is_some() {
+            commands.push_str(&format!("delete {TURN_END_REF}\n"));
+        }
+        if self.state(SESSION_REF)?.is_none() {
+            commands.push_str(&format!("create {SESSION_REF} {commit}\n"));
+        }
+        // What a person edits before the first command is then a change of its own.
+        if self.head()?.is_none() {
+            commands.push_str(&format!("create {} {commit}\n", super::HEAD_REF));
+        }
+        self.update_refs(&commands)?;
+        Ok(too_large)
+    }
+
+    /// Forget the last turn when there is no room to keep the start of the next, which
+    /// would otherwise be compared with it.
+    pub(crate) fn turn_not_kept(&self) -> Result<(), Refusal> {
+        let _guard = self.guard();
+        let mut commands = String::new();
+        for name in [TURN_START_REF, TURN_END_REF] {
+            if self.state(name)?.is_some() {
+                commands.push_str(&format!("delete {name}\n"));
+            }
+        }
+        self.update_refs(&commands)
+    }
+
+    /// Whether a turn was kept at all, so that one that is missing had no room.
+    pub(crate) fn kept_a_turn(&self) -> Result<bool, Refusal> {
+        let _guard = self.guard();
+        Ok(self.state(SESSION_REF)?.is_some())
+    }
+
+    /// Keep the files as they are at the end of the turn that started last. The files that
+    /// are too large to be kept.
+    pub(crate) fn turn_ended(&self) -> Result<Vec<String>, Refusal> {
+        let _guard = self.guard();
+        if self.state(TURN_START_REF)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let too_large = self.sync()?;
+        let tree = self.capture()?;
+        let commit = self.commit(&tree, None, "turn\n", unix_now())?;
+        self.update_refs(&format!("update {TURN_END_REF} {commit}\n"))?;
+        Ok(too_large)
+    }
+
+    fn asked(&self, prompt: Option<&str>) -> Result<(), Refusal> {
+        let file = self.plugin_dir.join(PROMPT);
+        let kept = match prompt {
+            Some(prompt) => fs::write(&file, prompt),
+            None => fs::remove_file(&file).or_else(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            }),
+        };
+        kept.map_err(|error| io_refusal("write", &file, &error))
+    }
+
+    /// The first line of what the last turn was asked.
+    pub(crate) fn prompt(&self) -> Option<String> {
+        fs::read_to_string(self.plugin_dir.join(PROMPT)).ok()
+    }
+
+    /// The files that differ since then. `None` when there was no such moment yet.
+    pub(crate) fn compare(&self, since: Since) -> Result<Option<Compared>, Refusal> {
+        let _guard = self.guard();
+        self.sync()?;
+        let start = match since {
+            Since::Turn => TURN_START_REF,
+            Since::Session => SESSION_REF,
+        };
+        let Some(start) = self.state(start)? else {
+            return Ok(None);
+        };
+        let end = match since {
+            Since::Turn => self.state(TURN_END_REF)?,
+            Since::Session => None,
+        };
+        let ended = end.is_some();
+        // A rule that ignores a file since then did not change the file.
+        let start = self.without_ignored(&start)?;
+        let end = match end {
+            Some(end) => self.without_ignored(&end)?,
+            None => self.capture()?,
+        };
+        let files = compare::files(
+            |args, stdin| self.repo.output(args, stdin)?.bytes(),
+            &start,
+            &end,
+        )
+        .map_err(refused)?;
+        Ok(Some(Compared { files, ended }))
+    }
+
+    /// How one of the files that [`compare`](Self::compare) found differs.
+    pub(crate) fn hunks(&self, file: &ChangedFile) -> Result<FileDiff, Refusal> {
+        let _guard = self.guard();
+        compare::hunks(|args, stdin| self.repo.output(args, stdin)?.bytes(), file).map_err(refused)
+    }
+
+    /// What changed each of `paths` in this session, oldest first. `None` for one that no
+    /// row holds when rows were dropped, since one of those may have, and for one that
+    /// changed since the last row of a session that is `busy`: the command that runs may
+    /// have, and it has no row until it ends.
+    pub(crate) fn causes(
+        &self,
+        paths: &[String],
+        busy: bool,
+    ) -> Result<Vec<Option<Vec<ChangeCause>>>, Refusal> {
+        let mut rows = self.rows()?;
+        rows.reverse();
+        // The first row since the owner's latest message can stay when the ones after it
+        // were dropped. What it changed may have been changed again by those, so only the
+        // rows after the last gap can tell.
+        let gap = rows
+            .windows(2)
+            .rposition(|pair| pair[1].seq != pair[0].seq + 1);
+        rows.drain(..gap.map_or(0, |at| at + 1));
+        let whole = rows.first().is_none_or(|row| row.seq == 1)
+            && !super::history_was_removed(&self.plugin_dir);
+        let _guard = self.guard();
+        let mut found: HashMap<String, Vec<ChangeCause>> = HashMap::new();
+        for (row, changed) in rows.iter().zip(self.changed_by(&rows)?) {
+            let label = match row.kind {
+                Kind::Outside => String::new(),
+                _ => row.label.clone(),
+            };
+            let at_ms = u64::try_from(row.at).unwrap_or_default() * 1000;
+            for path in changed {
+                let cause = ChangeCause::new(label.clone(), at_ms, row.call.clone());
+                found.entry(path).or_default().push(cause);
+            }
+        }
+        let mut unsaid = HashSet::new();
+        // What was edited since the last command has no row until the next one.
+        self.sync()?;
+        if let Some(head) = self.head()? {
+            let now = self.capture()?;
+            let at_ms = u64::try_from(unix_now()).unwrap_or_default() * 1000;
+            for change in self.changes(&head.tree, &now)? {
+                if busy {
+                    unsaid.insert(change.path);
+                    continue;
+                }
+                let cause = ChangeCause::new("", at_ms, None);
+                found.entry(change.path).or_default().push(cause);
+            }
+        }
+        Ok(paths
+            .iter()
+            .map(|path| match found.get(path) {
+                _ if unsaid.contains(path) => None,
+                Some(causes) => Some(causes.clone()),
+                None => whole.then(Vec::new),
+            })
+            .collect())
+    }
+
+    /// The paths each of `rows` changed, from one run of git for all of them.
+    fn changed_by(&self, rows: &[Row]) -> Result<Vec<Vec<String>>, Refusal> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each line has a commit and what to compare it with.
+        let asked: String = rows
+            .iter()
+            .map(|row| format!("{} {}\n", row.after, row.before))
+            .collect();
+        let args = [
+            "diff-tree",
+            "--stdin",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--always",
+        ];
+        let printed = self.repo.output(&args, asked.as_bytes())?.bytes()?;
+        let mut changed = vec![Vec::new(); rows.len()];
+        // The commit stands before its paths, in a field of its own.
+        let mut at = None;
+        for field in printed
+            .split(|byte| *byte == 0)
+            .filter(|field| !field.is_empty())
+        {
+            let next = at.map_or(0, |at: usize| at + 1);
+            if rows
+                .get(next)
+                .is_some_and(|row| field.trim_ascii_end() == row.after.as_bytes())
+            {
+                at = Some(next);
+            } else if let Some(at) = at {
+                changed[at].push(String::from_utf8_lossy(field).into_owned());
+            }
+        }
+        Ok(changed)
+    }
+
+    /// The tree of the state that `name` refers to.
+    fn state(&self, name: &str) -> Result<Option<String>, Refusal> {
+        let tree = self
+            .repo
+            .run(&["for-each-ref", "--format=%(tree)", name])?
+            .trim()
+            .to_owned();
+        Ok((!tree.is_empty()).then_some(tree))
+    }
+}

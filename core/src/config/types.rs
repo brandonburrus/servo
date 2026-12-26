@@ -800,7 +800,7 @@ impl Default for SandboxConfig {
 /// The one key core reads for a surface, and it reads it because the setting has
 /// to reach both surfaces from one place: what `servo run` prints and what the
 /// TUI draws are the same block at the same level.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuiConfig {
     /// `description`, `command`, or `output`.
     pub bash_verbosity: CommandLevel,
@@ -811,6 +811,9 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
+    /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
+    /// reads.
+    pub diff_tint: bool,
     /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
     pub notifications: Notifications,
@@ -820,6 +823,21 @@ pub struct TuiConfig {
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            bash_verbosity: CommandLevel::default(),
+            transcript_verbosity: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            notifications: Notifications::default(),
+            notify_detached: NotifyDetached::default(),
+            theme: Theme::default(),
+        }
+    }
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal
@@ -1138,6 +1156,9 @@ impl OnAskDetached {
 pub struct StorageConfig {
     /// The most that all of them may take together, in bytes. `None` is no limit.
     pub limit: Option<u64>,
+    /// The most that the extras of one session and its agents may take while it is open.
+    /// `None` is no limit.
+    pub session_limit: Option<u64>,
     /// What a pass does over the limit.
     pub over_limit: OverLimit,
     /// The kinds that may be removed, in the order they go, each once. Which kinds there
@@ -1152,6 +1173,7 @@ impl Default for StorageConfig {
     fn default() -> Self {
         Self {
             limit: Some(16 * 1024 * 1024 * 1024),
+            session_limit: Some(1024 * 1024 * 1024),
             over_limit: OverLimit::Trim,
             trim: ["checkpoints", "outputs", "jobs"]
                 .map(str::to_owned)
