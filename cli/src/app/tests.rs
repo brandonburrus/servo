@@ -1053,9 +1053,14 @@ fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
     prepared.config.endpoint.api = "house".to_owned();
     let fail = prepared.provider().err().expect("no encoder for it");
     assert_eq!(fail.to_string(), "this build has no provider for house");
+    // The api of decision models holds no conversation, so it is not offered here.
+    let talking: Vec<&str> = servo_agent_core::AVAILABLE_APIS
+        .iter()
+        .copied()
+        .filter(|api| *api != servo_agent_core::SYSTEMONE_API)
+        .collect();
     assert!(
-        fail.message()
-            .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),
+        fail.message().contains(&talking.join(", ")),
         "{}",
         fail.message()
     );

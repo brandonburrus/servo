@@ -61,11 +61,11 @@ async fn only_a_persons_screens_are_counted() {
     one.until(counts(1)).await;
 
     let mut preview = Raw::over(host.accept());
-    let hello = serde_json::json!({"protocol": 1, "version": "x", "client": "preview"});
+    let hello = serde_json::json!({"protocol": 2, "version": "x", "client": "preview"});
     preview.call(1, "hello", hello).await;
     // One of another protocol cannot be a screen of this session.
     let mut stranger = Raw::over(host.accept());
-    let hello = serde_json::json!({"protocol": 2, "version": "x", "client": "surface"});
+    let hello = serde_json::json!({"protocol": 1, "version": "x", "client": "surface"});
     stranger.call(1, "hello", hello).await;
     let mut other = host.join().await;
     other.until(counts(2)).await;

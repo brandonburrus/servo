@@ -64,6 +64,10 @@ pub const PROVIDER_API: &str = "fixture_api";
 /// The executor id this fixture registers as a `sandbox.mode`.
 pub const EXECUTOR_ID: &str = "fixture_mode";
 
+/// An executor that says it confines commands and does not, so that what depends on a
+/// sandbox can be tested on every platform.
+pub const CONFINED_EXECUTOR_ID: &str = "fixture_confined";
+
 /// The context policy id this fixture registers.
 pub const POLICY_ID: &str = "fixture_policy";
 
@@ -107,7 +111,8 @@ impl Plugin for Fixture {
         registry.slash_command(Arc::new(Slow));
         registry.prompt(Arc::new(Rules));
         registry.provider(Arc::new(FixtureProviderFactory));
-        registry.executor(Arc::new(FixtureExecutorFactory));
+        registry.executor(Arc::new(FixtureExecutorFactory { confined: false }));
+        registry.executor(Arc::new(FixtureExecutorFactory { confined: true }));
         registry.context_policy(Arc::new(FixturePolicy));
         registry.hook_model_request(Arc::new(Gate));
         if let Some(program) = external_program() {
@@ -177,11 +182,23 @@ impl Provider for FixtureProvider {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct FixtureExecutorFactory;
+struct FixtureExecutorFactory {
+    confined: bool,
+}
+
+impl FixtureExecutorFactory {
+    const fn name(self) -> &'static str {
+        if self.confined {
+            CONFINED_EXECUTOR_ID
+        } else {
+            EXECUTOR_ID
+        }
+    }
+}
 
 impl ExecutorFactory for FixtureExecutorFactory {
     fn id(&self) -> &str {
-        EXECUTOR_ID
+        self.name()
     }
 
     fn availability(&self) -> servo_agent_sdk::Result<()> {
@@ -192,8 +209,8 @@ impl ExecutorFactory for FixtureExecutorFactory {
         #[cfg(unix)]
         {
             Ok(Arc::new(servo_agent_sdk::ProcessExecutor::new(
-                EXECUTOR_ID,
-                ExecutorInfo::new(false, "fixture executor"),
+                self.name(),
+                ExecutorInfo::new(self.confined, "fixture executor"),
             )))
         }
         #[cfg(not(unix))]

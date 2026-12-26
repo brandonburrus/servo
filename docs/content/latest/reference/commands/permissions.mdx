@@ -1,6 +1,6 @@
 ---
 title: servo permissions
-description: "Say whether this folder's permission rules would allow, ask about, or deny a command, without running it."
+description: "Say whether this folder's permission rules would allow, review, ask about, or deny a command, without running it."
 order: 45
 ---
 
@@ -11,7 +11,7 @@ and starts no session.
 ## Synopsis
 
 ```text
-servo permissions [check] <command> [--mode all|manual] [--json]
+servo permissions [check] <command> [--mode all|auto|manual] [--json]
 ```
 
 Quote the whole command, so your shell passes it as one argument.
@@ -28,17 +28,23 @@ allow    cargo test  mode all
 ask      git push    entry "git push*" (/Users/you/.servo/config.json)
 ```
 
-The first line is the verdict for the whole command: `allow`, `ask`, `deny`, or
-`unreadable` when Servo cannot read it and would ask. The table has a row for
+The first line is the verdict for the whole command: `allow`, `review`, `ask`,
+`deny`, or `unreadable` when Servo cannot read it and would hold it back.
+`review` means that `auto` mode would give the command to the reviewing model. It
+makes no request, so it does not say what the reviewer would answer. The table has a row for
 each command in it, each file a rule is about, and each file it redirects to.
 
 | `BECAUSE` | Meaning |
 |---|---|
 | `entry "<glob>" (<file>)` | That entry matched, from that file or `-c`. |
 | `mode <mode> (<file>)` | No entry matched, and the permission mode decided. |
-| `it only reads, or only touches the session` | `manual` runs it without asking. |
+| `it only reads, or only touches the session` | `manual` and `auto` run it at once. |
 
-`--mode` decides in `all` or `manual` mode over the one your config sets. A
+When a command only edits files of the project, a line below the table says that
+[`auto` runs it without a review](/docs/use/sandbox-and-permissions/#edits-that-skip-the-review)
+if a restore point can take it back. Whether one can is known only in a session.
+
+`--mode` decides in `all`, `auto`, or `manual` mode over the one your config sets. A
 project you have not trusted still tightens the rules, as it does in a session:
 its `ask` and `deny` entries count.
 

@@ -4109,6 +4109,7 @@ pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 mod queue;
+mod reviewing;
 pub(crate) mod vim;
 
 use vim::Field;

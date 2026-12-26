@@ -1,0 +1,113 @@
+---
+title: Command Review
+description: "SDK types for the auto permission mode: Reviewer, Decider, decision APIs, and UndoCheck."
+order: 65
+---
+
+A plugin can replace the reviewer of the `auto`
+[permission mode](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest), add
+an API for decision models, or say whether an edit can be taken back.
+
+## Reviewer
+
+```rust
+#[async_trait]
+pub trait Reviewer: Send + Sync {
+    async fn review(&self, request: &ReviewRequest, decider: &dyn Decider) -> Result<Review>;
+}
+```
+
+Register one with `Registry::reviewer`. Only one can be enabled, so a build that adds
+its own turns the built-in `reviewer` plugin off. The host calls it for a line no entry
+settles, then refuses the line, asks the owner, or runs it. An error counts as a failed
+review, and the owner is asked.
+
+`ReviewRequest` holds everything a reviewer may see, redacted and trimmed to fit:
+
+| Field | Holds |
+|---|---|
+| `line`, `parts` | The line without comments, and the parts that nothing else decided. |
+| `said` | What was said, oldest first, each a `Said` with a `Speaker`: `Owner`, `OwnerAnswer`, or `Model`. |
+| `facts` | What Servo knows about the line, a sentence each. |
+| `place` | A `ReviewPlace`: the project, folder, branch, sandbox, and reachable hosts. |
+| `allow`, `flag` | The owner's policy. A `FlagEntry` says whether a project file added it. |
+| `earlier` | Earlier commands, oldest first, and whether each ran. Empty at `minimal`. |
+| `scripts` | The text of scripts the line runs, at `scripts` only. |
+| `refused` | Commands the owner said no to since their last message. |
+| `left_out` | What did not fit, a sentence each. |
+
+`Review::new(flagged, reason, decision, wording)` is the result. `reason` completes the
+sentence "The reviewer flagged this:". `wording` is the version of the questions, which
+`permission.reviewed` records.
+
+## Decider
+
+```rust
+#[async_trait]
+pub trait Decider: Send + Sync {
+    async fn decide(&self, request: DecisionRequest) -> Result<Decision>;
+}
+```
+
+The host passes a `Decider` to each review. It asks the configured model and hides
+which kind that is. `DecisionRequest` takes a purpose, instructions, the content, and a
+list of `Question` values. An `Ok` holds an `Answer` for every question, and
+`Decision::is_yes(id)` reads one.
+
+Two marks on a question change how it is asked:
+
+- `excusing()` says that a yes excuses something. A decision model then has to be surer
+  of it.
+- `from_project()` says that a project file supplied the text. An ordinary model gets
+  such questions in a request of their own.
+
+Use `REVIEW_PURPOSE` as the purpose. Its requests count toward limits on tokens and
+cost, and not as requests of the session.
+
+## Decision APIs
+
+```rust
+pub trait DecisionFactory: Send + Sync {
+    fn api(&self) -> &str;
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn DecisionModel>>;
+}
+
+#[async_trait]
+pub trait DecisionModel: Send + Sync {
+    async fn prepare(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn decide(
+        &self,
+        request: &DecisionRequest,
+        cancel: CancellationToken,
+    ) -> Result<Probabilities>;
+}
+```
+
+`Registry::decision_provider` adds an API that `providers.*.api` can name, for models
+that answer questions with probabilities. `core` registers `systemone`. Return one
+probability from 0 to 1 for each question, by its id, and the usage. Do not retry,
+because the host does, and stop promptly when `cancel` fires.
+
+## UndoCheck
+
+```rust
+#[async_trait]
+pub trait UndoCheck: Send + Sync {
+    async fn can_undo(&self, paths: &[PathBuf], ctx: &SessionCtx) -> bool;
+}
+```
+
+`Registry::undo_check` adds one. The host asks before it lets a plain edit run without
+a review, and every registered check has to agree. Say yes only when the newest restore
+point holds each path as it is now and a later one would hold what is written there.
+The host waits 50 ms, and takes no answer for a no. The `checkpoints` plugin registers
+one.
+
+## Related
+
+- [Reviewer plugin](/reference/built-in-plugins/reviewer/)
+- [Registration](/reference/plugin-sdk/registration/#registry)
+- [Providers](/reference/plugin-sdk/providers/)
+- [Plugin SDK](/reference/plugin-sdk/)

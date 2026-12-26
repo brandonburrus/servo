@@ -147,7 +147,7 @@ kind, as in `"matcher": "^command\\.permission$"`.
 | | `command.permission` | `sandbox.escalation` |
 |---|---|---|
 | Asks | Whether a line may run, before it starts | Whether a command the sandbox refused is run again |
-| Fires when | An `ask` entry, the `manual` mode, a line that cannot be read, or a stop at a guarded file needs an answer. Never for a line an entry denies. | The command failed and the sandbox refused something. |
+| Fires when | An `ask` entry, the `manual` mode, the reviewer in `auto` mode, a line that cannot be read, or a stop at a guarded file needs an answer. Never for a line an entry denies. | The command failed and the sandbox refused something. |
 | `detail` | The [`permission.requested`](/reference/servo-events/#permissions) record, with the `line` and its parsed `items` | The denials and exit code |
 | `allow` | Runs the line once. Counts only from a handler in your user config or `-c`; from a project's handler the question goes to the owner. | Grants only the offered capability once, never an unsandboxed run. Falls through when nothing is offered. |
 | Recorded as | `permission.resolved` with `by: "hook"` | `approval.resolved` with `by: "hook"` |

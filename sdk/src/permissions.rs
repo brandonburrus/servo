@@ -10,7 +10,10 @@ mod path_glob;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{PermissionAccess, PermissionMode, PermissionPattern, PermissionVerdict};
+use crate::protocol::{
+    PermissionAccess, PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer,
+    ReviewContext, ReviewResult,
+};
 
 pub use command_glob::CommandGlob;
 pub use path_glob::{PathGlob, PathMatcher, PathPlaces};
@@ -186,6 +189,93 @@ pub struct PermissionReport {
     /// Whether the sandbox also holds the file rules while a command runs.
     /// Without it they are checked only where a command names a path.
     pub files_enforced: bool,
+    /// The model that reviews commands in `auto`, whichever mode the session is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<ReviewerReport>,
+}
+
+/// The model that reviews commands, and what it goes by.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReviewerReport {
+    /// As `provider/model`.
+    pub model: String,
+    /// The setting that chose it, such as `model.permissions`.
+    pub chosen_by: String,
+    /// Why it cannot be used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    pub context: ReviewContext,
+    /// The probability from which a decision model's answer counts as a yes, written
+    /// as a number. Absent for an ordinary model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag_above: Option<String>,
+    /// The config sets that number. Otherwise it is an estimate that nobody measured.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flag_above_set: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<PolicyEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flag: Vec<PolicyEntry>,
+    /// The last reviews, newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<ReviewedLine>,
+}
+
+/// One entry of the policy a reviewer goes by, in the owner's words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PolicyEntry {
+    pub text: String,
+    /// The file that holds it, or `-c`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl PolicyEntry {
+    #[must_use]
+    pub fn new(text: impl Into<String>, source: Option<String>) -> Self {
+        Self {
+            text: text.into(),
+            source,
+        }
+    }
+}
+
+/// One review that was made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReviewedLine {
+    pub line: String,
+    pub result: ReviewResult,
+    /// Why it was flagged, or what went wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<ReviewAnswer>,
+}
+
+/// The probabilities in it are never NaN.
+impl Eq for ReviewedLine {}
+
+impl ReviewedLine {
+    #[must_use]
+    pub fn new(
+        line: impl Into<String>,
+        result: ReviewResult,
+        reason: Option<String>,
+        answers: Vec<ReviewAnswer>,
+    ) -> Self {
+        Self {
+            line: line.into(),
+            result,
+            reason,
+            answers,
+        }
+    }
 }
 
 #[cfg(test)]

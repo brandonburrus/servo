@@ -54,7 +54,8 @@ use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
     FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
     PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
-    ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
+    ReasoningEffort, ReviewContext, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    redacted_url,
 };
 
 use crate::trust::{
@@ -106,6 +107,8 @@ mod capability_tests;
 
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod reviewer_tests;
 
 #[cfg(test)]
 mod tests;

@@ -80,7 +80,9 @@ command's output, not as approval. Interrupting the turn cancels the question.
 
 **A command needs your permission.** An entry in your config or the `manual` mode
 can make Servo ask before a command starts. Nothing on the line runs until you
-answer, and a refusal reaches the model as that command's result.
+answer, and a refusal reaches the model as that command's result. In the `auto` mode
+a second model reviews the command first, and a risky one is refused before you are
+asked.
 
 **The sandbox refuses a command.** When the sandbox blocks part of a command, Servo can
 ask you to approve running it once. An approved rerun still produces one result
