@@ -1,0 +1,39 @@
+---
+title: servo voice
+description: "Remove the model that voice input downloaded, and the program that runs it."
+order: 46
+---
+
+`servo voice` manages what [voice input](/docs/use/voice/) downloaded. To record,
+use [`/voice`](/reference/slash-commands/voice/) in a session.
+
+## Synopsis
+
+```text
+servo voice rm
+```
+
+`remove` and `delete` are aliases of `rm`. Without a subcommand it prints its help.
+
+## `servo voice rm`
+
+Deletes everything in `~/.servo/models/voice/`: the English and multilingual
+models, the program that runs them, and any download that was cut off. It does not
+ask first, because `/voice` can download them again.
+
+```text
+Removed the voice model, 722 MB. /voice downloads it again.
+```
+
+With nothing downloaded it says so and exits `0`. It works while the `voice`
+plugin is off.
+
+| Exit | When |
+|---|---|
+| `0` | The files were removed, or there were none. |
+| `2` | A download is running, a file could not be deleted, or this build has no voice input. |
+
+## Agent access
+
+`servo voice` is refused from a `bash` call in a session, with exit `2`, and left
+out of the help shown there.

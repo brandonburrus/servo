@@ -1,0 +1,116 @@
+---
+title: Context Files
+description: "Give the model your repository's conventions through AGENTS.md, nested files, and scoped rules."
+order: 23
+---
+
+A repository usually already says how work in it should be done: build command,
+test suite, naming rules, areas to leave alone. Those instructions live in
+context files such as `AGENTS.md`, and tools keep scoped rules in files of
+their own.
+
+Servo reads them for you. The model starts a session with the repository's main
+conventions, then picks up the rest when a command reaches the part of the code
+they describe, so you do not paste instructions into every prompt.
+
+## Three kinds of file
+
+### Whole-repository files
+
+These live at the top of the workspace: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
+`CONTEXT.md`, and `.github/copilot-instructions.md`. Each one that exists reaches
+the model on every turn.
+
+A `CLAUDE.md` that is a symlink to `AGENTS.md` counts once. Two files with the
+same text also count once, so copying a file into a second name does not double
+its cost.
+
+### Nested files
+
+The same names inside subdirectories work the same way, without spending context
+on parts of the repository the session may never touch. Servo tells the model
+these files exist, then shows one when a command touches its directory.
+
+If you run `cat services/billing/handler.rs`, the model also sees
+`services/billing/AGENTS.md`, once, right when it becomes relevant.
+
+### Scoped rules
+
+Rule files attach an instruction to a kind of file or a situation. Servo reads
+two formats from the directories you already use:
+
+- Cursor-style `*.mdc` files under `.cursor/rules`. Front matter says whether a
+  rule always applies, applies to files matching `globs`, is described for the
+  model to load when relevant, or is manual.
+- Copilot-style `*.instructions.md` files under `.github/instructions`. The
+  `applyTo` pattern says which files they cover.
+
+Always-on rules reach the model at the start. Pattern-scoped rules attach like
+nested files the first time a command touches a matching path. Described and
+manual rules are listed by path, so the model can read one when it applies.
+
+## When a file reaches the model
+
+- When a session starts, whole-repository files and always-on rules are already
+  available.
+- When a command touches a directory, its nested files and matching rules are
+  added once to the end of that command's output.
+- Servo works out which paths a command touches by reading its text, including
+  quotes, `cd`, `-C dir`, redirections, and globs. It is a good guess, not a
+  guarantee. If a file you expected did not attach, run a command that names its
+  directory, such as `ls sub/`, and it attaches.
+- Each file is shown once. A resumed session does not repeat what its history
+  already shows. If that output later drops out of context, the file attaches
+  again the next time it is touched.
+
+## Size limits and scope
+
+Each file is cut at `max_context_read_tokens` (default 3500) or
+`max_context_read_lines` (default 200), whichever comes first. A cut file ends
+with a footer naming it and the lines it showed, so the model knows where to
+read the rest.
+
+Servo reads nothing outside the workspace, and configured paths must be relative
+paths inside it. Context files load even before you
+[trust the project](/docs/customize/configuration-and-trust/#trust-a-project),
+because they are repository text the model could already read with `cat`. Trust
+gates configuration; an untrusted project cannot change the `context_files`
+settings below.
+
+## Change what is loaded
+
+Set the `context_files` block in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "context_files": {
+    "files": ["AGENTS.md", "docs/RULES.md"],
+    "read_nested": false,
+    "max_context_read_tokens": 800,
+    "rule_files": { "directories": [".cursor/rules", "rules"] },
+    "instruction_files": { "enabled": false }
+  }
+}
+```
+
+A `files` list replaces the default one. `read_nested: false` stops attaching
+nested files. Each rule format can be turned off or pointed at other
+directories. `context_files.disabled: true` removes context loading from the
+session entirely.
+
+The [context files reference](/reference/built-in-plugins/context-files/) lists
+every option and default.
+
+## Recap
+
+- `AGENTS.md` and the other top-level context files reach the model every turn.
+- Nested files and pattern-scoped rules attach once, when a command touches
+  their directory or a matching file.
+- Each file is read once and capped at 3500 tokens or 200 lines by default.
+- Change file names, nesting, rules, or limits in the `context_files` block.
+
+## Next
+
+- [Skills](/docs/customize/skills/)
+- [Context Files plugin reference](/reference/built-in-plugins/context-files/)
+- [Configuration and Trust](/docs/customize/configuration-and-trust/)
