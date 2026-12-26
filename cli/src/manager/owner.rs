@@ -188,6 +188,17 @@ impl Manager {
         self.registered(session, |registered| registered.closer.log_failure())?
     }
 
+    /// Remove the worktree of `session`, which has just closed, if it is a fork that did
+    /// nothing in it.
+    pub(super) async fn tidy(&self, session: &Arc<dyn SessionHandle>) {
+        let Some(store) = super::store_of(session) else {
+            return;
+        };
+        let (id, given) = (session.id(), self.given().clone());
+        let tidied = move || crate::forks::tidy(&store, &id, &given);
+        let _ = tokio::task::spawn_blocking(tidied).await;
+    }
+
     /// Close `session`, with the checked answer of its run when it has one, and say
     /// apart what did not stop and what was not written.
     pub(crate) async fn end(
@@ -203,6 +214,7 @@ impl Manager {
         let closer = registered.closer;
         let closed = closer.close_with(reason, answer).await;
         let stopping = closed.err().filter(|error| !closer.is_log_failure(error));
+        self.tidy(session).await;
         (stopping, closer.log_failure())
     }
 

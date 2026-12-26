@@ -241,7 +241,8 @@ Files that git ignores are not copied. If the project keeps its dependencies in 
 folder, for example `node_modules`, install them again in the fork.
 
 To keep what the fork did, commit it there and merge its branch, as with any other
-branch. `servo worktree rm` removes a worktree you are done with.
+branch. `servo worktree rm` removes a worktree you are done with. A worktree that nothing
+was done in goes by itself when the fork closes, and comes back if you resume the fork.
 
 Add `--here` to work in the original's folder instead. Servo also does that when it
 cannot make a worktree, for example outside a git repository, and tells you why. Two

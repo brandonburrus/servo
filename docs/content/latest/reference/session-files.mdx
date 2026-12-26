@@ -142,7 +142,8 @@ the last record copied).
 | `files` | `now`: a copy of the source's files as they were when the fork was made. `here`: none of its own, because it works in `source`. |
 
 A fork with a worktree also has a `session.moved` record, whose `to` is its folder.
-The ref `refs/servo/forks/<session>/start` in the repository keeps the starting commit.
+The ref `refs/servo/forks/<session>/start` in the repository keeps the starting commit,
+from which a removed worktree is made again.
 Forks made by earlier versions of Servo have no `workspace`.
 
 Every other record keeps its `seq` and `ts`, except that

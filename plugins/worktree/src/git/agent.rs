@@ -591,7 +591,7 @@ impl Kept {
 /// As many refs of one session as are gone through, since each takes a git command or two.
 const MOST_KEPT: usize = 500;
 
-/// Let go of what the agents of `sessions`, which are being deleted, started from in the
+/// Let go of what `sessions`, which are being deleted, and their agents started from in the
 /// repository `source` is in, and say which refs are left. `refs` can write to the
 /// repository's refs.
 ///
@@ -607,8 +607,10 @@ const MOST_KEPT: usize = 500;
 pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec<Kept>, Refusal> {
     let repo = Repo::at(source)?;
     let mut kept = Vec::new();
-    for session in sessions {
-        let folder = format!("{STARTS}/{session}/");
+    let folders = sessions
+        .iter()
+        .flat_map(|session| [STARTS, FORKS].map(|starts| format!("{starts}/{session}/")));
+    for folder in folders {
         let held = repo.git(&[
             "for-each-ref",
             &format!("--count={}", MOST_KEPT + 1),
@@ -897,6 +899,13 @@ impl<'a> Tree<'a> {
         }))
     }
 
+    /// The same, made at `place` when it has to be, wherever new ones go now.
+    #[must_use]
+    pub fn at(mut self, place: &Path) -> Self {
+        self.place = Some(place.to_path_buf());
+        self
+    }
+
     /// Where the worktree is, when it is there with all its files.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
@@ -924,8 +933,14 @@ impl<'a> Tree<'a> {
         }
         if self.taken {
             return Err(Refusal::hinted(
-                format!("{branch} is not this agent's branch any more"),
-                "delete or rename that branch, or start a new agent",
+                match self.fork {
+                    None => format!("{branch} is not this agent's branch any more"),
+                    Some(_) => format!("{branch} is not this fork's branch any more"),
+                },
+                match self.fork {
+                    None => "delete or rename that branch, or start a new agent",
+                    Some(_) => "delete or rename that branch, or fork the session again",
+                },
             ));
         }
         let place = self
@@ -934,10 +949,14 @@ impl<'a> Tree<'a> {
             .ok_or_else(|| Refusal::new("there is no folder to make a worktree in"))?;
         if self.tip().is_none() {
             let reference = format!("refs/heads/{branch}");
+            let made = self.fork.map_or(MADE, |_| MADE_FOR_FORK);
             // The last word says that it must not exist.
-            let make = ["update-ref", "--create-reflog", "-m", MADE, &reference];
+            let make = ["update-ref", "--create-reflog", "-m", made, &reference];
             self.repo
                 .write(&[&make[..], &[&self.held.start, ""]].concat(), refs)?;
+            if self.fork.is_some() {
+                self.repo.git(&["config", &marker(branch), branch])?;
+            }
         }
         if self.records.is_symlink() {
             return Err(Refusal::new(format!(
@@ -1108,10 +1127,79 @@ impl<'a> Tree<'a> {
         Ok(left)
     }
 
+    /// Remove the worktree of a fork that nothing was done in, with its branch, and say
+    /// whether it went. What the fork started from stays. `files` can read the worktree.
+    ///
+    /// It stays when anything in it is not what it started as, or is a file git ignores that
+    /// is not in a folder ignored as a whole, since the owner may have put it there.
+    ///
+    /// # Errors
+    ///
+    /// git refused. What is there stays.
+    pub fn end_unused(&self, run: Sandboxes<'_>) -> Result<bool, Refusal> {
+        let Some(path) = self.path() else {
+            return Ok(false);
+        };
+        if self.tip().as_deref() != Some(self.held.start.as_str())
+            || !self.is_untouched(path, run.files)?
+            || has_ignored_file(path)?
+        {
+            return Ok(false);
+        }
+        self.take_down(path)?;
+        self.drop_fork_branch(run.refs);
+        Ok(true)
+    }
+
+    /// Whether the checkout at `path` is on its branch with the files of that branch.
+    fn is_untouched(&self, path: &Path, files: Sandbox<'_>) -> Result<bool, Refusal> {
+        let Some(checkout) = Checkout::detect(path).filter(|checkout| checkout.root == path) else {
+            return Ok(false);
+        };
+        if unfinished(&checkout).is_some() || checkout.branch() != Some(self.held.branch.as_str()) {
+            return Ok(false);
+        }
+        let repo = Repo::at(path)?;
+        // A file git was told not to look at says nothing of its changes, and a repository
+        // inside this one says nothing of its commits.
+        let known = repo.git(&["ls-files", "--stage", "-v", "-z"])?;
+        let told = known.split_terminator('\0').all(|entry| {
+            entry.starts_with("H ")
+                && !(entry.starts_with("H 160000 ")
+                    && entry
+                        .split_once('\t')
+                        .is_some_and(|(_, name)| path.join(name).join(".git").exists()))
+        });
+        if !told {
+            return Ok(false);
+        }
+        let status = repo.line(&["status", "--porcelain", "--untracked-files=normal"]);
+        let line = format!(
+            "export GIT_OPTIONAL_LOCKS=0 && changed=$({status}) && \
+             if [ -z \"$changed\" ]; then echo {SAME}; fi"
+        );
+        let printed = files(&line).map_err(|printed| Refusal::new(reason(&printed)))?;
+        // Warnings come before it.
+        Ok(printed.lines().last() == Some(SAME))
+    }
+
+    /// Delete the branch of a fork, and what marks it, unless somebody has it checked out.
+    fn drop_fork_branch(&self, refs: Sandbox<'_>) {
+        self.repo.drop_branch(&self.held.branch, refs);
+        if self.tip().is_none() {
+            let _ = self
+                .repo
+                .git(&["config", "--unset-all", &marker(&self.held.branch)]);
+        }
+    }
+
     /// Take back what [`start`] made, for an agent or a fork that was not started after all.
     /// `refs` can write to the repository's refs.
     pub fn forget(&self, refs: Sandbox<'_>) {
-        self.repo.drop_branch(&self.held.branch, refs);
+        match self.fork {
+            None => self.repo.drop_branch(&self.held.branch, refs),
+            Some(_) => self.drop_fork_branch(refs),
+        }
         let pattern = match self.fork {
             None => format!("{STARTS}/*/{}", leaf(self.held)),
             Some(session) => format!("{FORKS}/{session}/"),

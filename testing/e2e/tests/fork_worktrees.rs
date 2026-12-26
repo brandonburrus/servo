@@ -263,3 +263,181 @@ fn a_model_cannot_fork_a_session() {
     }
     assert_eq!(work.logs().len(), 1);
 }
+
+/// A repository whose ignore rules name a file and a folder, and a session in it.
+fn forkable(mock: &Mock) -> (Workspace, String) {
+    let work = Workspace::repo();
+    work.write(".gitignore", "secret\ntarget/\n");
+    work.git(&["add", ".gitignore"]);
+    work.git(&["commit", "--quiet", "-m", "ignore"]);
+    work.succeeds(mock, &["run", "start"]);
+    let source = work.session_of("start");
+    (work, source)
+}
+
+/// Whether the repository of `work` has a branch of that name.
+fn has_branch(work: &Workspace, name: &str) -> bool {
+    !work.git(&["branch", "--list", name]).is_empty()
+}
+
+/// Closing a fork nothing was done in takes its worktree and branch, and a resume makes both
+/// again with the files it started with. Build output does not keep it.
+#[test]
+fn a_worktree_nothing_was_done_in_goes_and_comes_back() {
+    let mock = Mock::start(vec![
+        to("start", says("done")),
+        to("only look", runs("mkdir target && touch target/built; pwd")),
+        to("only look", says("looked")),
+        to("look again", runs("pwd; cat README; ls")),
+        to("look again", says("looked")),
+    ]);
+    let (work, source) = forkable(&mock);
+    work.write("README", "uncommitted\n");
+    let forked = fork(&work, &mock, &[&source]);
+    let worktree = forked.worktree();
+    let resume = format!("-r={}", forked.id());
+
+    work.succeeds(&mock, &["run", &resume, "only look"]);
+    assert!(!worktree.exists(), "nothing was done in it");
+    assert!(!has_branch(&work, forked.branch()));
+    let kept = format!("refs/servo/forks/{}/start", forked.id());
+    work.git(&["rev-parse", "--verify", &kept]);
+
+    work.write("README", "changed since\n");
+    work.succeeds(&mock, &["run", &resume, "look again"]);
+    let result = printed(&mock, "look again");
+    assert!(result.contains(&worktree.display().to_string()), "{result}");
+    assert!(result.contains("uncommitted"), "{result}");
+    assert!(!result.contains("target"), "{result}");
+    assert!(!worktree.exists(), "nor was anything this time");
+    assert_eq!(work.git(&["worktree", "list"]).lines().count(), 1);
+}
+
+/// Anything the owner could miss keeps the worktree.
+#[test]
+fn a_worktree_with_something_in_it_stays() {
+    for (what, command) in [
+        ("a new file", "echo x > new"),
+        ("a changed file", "echo x > README"),
+        ("a staged file", "echo x > new && git add new"),
+        ("an ignored file", "echo x > secret"),
+        (
+            "a change git is told to pass over",
+            "git update-index --assume-unchanged README && echo x > README",
+        ),
+        (
+            "a commit",
+            "echo x > new && git add new && git -c user.name=a -c user.email=a@b commit -qm new",
+        ),
+    ] {
+        let mock = Mock::start(vec![
+            to("start", says("done")),
+            to("work", runs(command)),
+            to("work", says("worked")),
+        ]);
+        let (work, source) = forkable(&mock);
+        let forked = fork(&work, &mock, &[&source]);
+        let resume = format!("-r={}", forked.id());
+        work.succeeds(&mock, &["run", &resume, "work"]);
+        assert!(forked.worktree().exists(), "{what}");
+        assert!(has_branch(&work, forked.branch()), "{what}");
+    }
+}
+
+/// A worktree stays while another session works in it, or was forked from there.
+#[test]
+fn a_worktree_another_session_needs_stays() {
+    let mock = Mock::start(vec![
+        to("start", says("done")),
+        to("look", says("looked")),
+        to("look too", says("looked")),
+    ]);
+    let (work, source) = forkable(&mock);
+    let first = fork(&work, &mock, &[&source]);
+    let second = fork(&work, &mock, &[first.id()]);
+    let resume = |forked: &Forked, task: &str| {
+        let resume = format!("-r={}", forked.id());
+        work.succeeds(&mock, &["run", &resume, task]);
+    };
+    resume(&first, "look");
+    assert!(first.worktree().exists(), "the second was forked from it");
+    resume(&second, "look too");
+    assert!(!second.worktree().exists());
+    assert!(first.worktree().exists());
+}
+
+/// Removed by the owner, a worktree is made again from its branch, or from what the fork
+/// started with. It is not when the branch is in use somewhere else, which is named.
+#[test]
+fn a_removed_worktree_is_made_again_on_a_resume() {
+    let mock = Mock::start(vec![
+        to("start", says("done")),
+        to(
+            "work",
+            runs(
+                "echo x > new && git add new && git -c user.name=a -c user.email=a@b commit -qm n",
+            ),
+        ),
+        to("work", says("worked")),
+        to("go on", runs("ls")),
+        to("go on", says("went on")),
+        to("from the start", runs("ls")),
+        to("from the start", says("started")),
+    ]);
+    let (work, source) = forkable(&mock);
+    let forked = fork(&work, &mock, &[&source]);
+    let (worktree, branch) = (forked.worktree(), forked.branch());
+    let resume = format!("-r={}", forked.id());
+    work.succeeds(&mock, &["run", &resume, "work"]);
+    let place = worktree.to_str().expect("utf8");
+
+    work.git(&["worktree", "remove", "--force", place]);
+    let elsewhere = work.home.join("elsewhere");
+    let there = elsewhere.to_str().expect("utf8");
+    work.git(&["worktree", "add", "--quiet", there, branch]);
+    let refused = work.servo(&mock, &["run", &resume, "go on"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(stderr(&refused).contains(there), "{refused:?}");
+    work.git(&["worktree", "remove", "--force", there]);
+
+    work.succeeds(&mock, &["run", &resume, "go on"]);
+    assert!(printed(&mock, "go on").contains("new"));
+    assert!(worktree.join("new").is_file(), "it has work, so it stays");
+
+    work.git(&["worktree", "remove", "--force", place]);
+    work.git(&["branch", "-D", branch]);
+    work.succeeds(&mock, &["run", &resume, "from the start"]);
+    assert!(!printed(&mock, "from the start").contains("new"));
+}
+
+/// In a terminal, `/fork` goes to the copy, and leaving it unused takes its worktree. One
+/// whose Servo was killed goes the next time the fork is closed.
+#[test]
+fn an_unused_worktree_goes_when_its_host_ends_and_after_a_crash() {
+    let mock = Mock::start(vec![
+        to("start", says("done")),
+        to("held", never()),
+        to("look", says("looked")),
+    ]);
+    let (work, source) = forkable(&mock);
+    work.succeeds(&mock, &["trust", "grant"]);
+    let made = work.home.join("worktrees/project/agents");
+    let count = || std::fs::read_dir(&made).map_or(0, Iterator::count);
+
+    let mut terminal = work.terminal(&mock, &["-r", &source]);
+    terminal.enter("/fork");
+    terminal.wait_for("on branch agents/");
+    assert_eq!(count(), 1);
+    terminal.enter("/quit");
+    terminal.wait_to_end();
+    wait_until("the worktree to go", || count() == 0);
+
+    let forked = fork(&work, &mock, &[&source]);
+    let resume = format!("-r={}", forked.id());
+    let killed = work.spawn(&mock, &["run", &resume, "held"]);
+    wait_until("the fork to work", || mock.received() == 2);
+    killed.kill();
+    assert!(forked.worktree().exists());
+    work.succeeds(&mock, &["run", &resume, "look"]);
+    assert!(!forked.worktree().exists());
+}
