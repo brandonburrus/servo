@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
+  such as the `/model` picker, cover the need. `M11` no longer requires it.
 - [`/fork take`](tech/fork-worktrees.md#the-pages) shows what is new in a fork, line by line, and takes it with `t`, also
   from a fork that is open in another process, through `session.take`. `/fork` asks on a page which files a fork starts
   with. This finishes `S564`. The owner approved the mock and the SDK names. `F8` keeps `S840`, its performance targets.
@@ -447,7 +449,7 @@
   fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
   `--on-ask wait` needs `--detach`.
 - Five terminal features have a design the owner approved; nothing is built.
-  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
   a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
