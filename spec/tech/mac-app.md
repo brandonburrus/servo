@@ -173,6 +173,16 @@ question for it, then the [guided setup](provider-setup.md) when no model is con
 says what is next, and a setup that is closed unfinished comes back to this page. The trust question
 has no button on `Return`. While the app reads the shell's environment, below, it says so.
 
+*Proposed*, how these pages work:
+
+- **`Folder`, `Trust`, `Provider`, and `Model`** stand at the top as breadcrumbs, and each one behind the owner can be
+  opened again. A step that is not needed is left out, such as the provider when one is configured.
+- **The first page also has `New project…` and `Just chat`**, which need no trust question.
+- **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
+- **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
+  checks it with a request that costs nothing, and lists the models that the provider answers with.
+- **It ends at the field for a new session**, with the folder and the model chosen.
+
 ## The conversation
 
 - **The newest 200 blocks are shown first**, and older ones load as the owner scrolls up. The view
@@ -321,7 +331,7 @@ once, and one that waits for the next session says so.
 | Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
-| Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | Yes |
+| Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | Yes, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
 | Permissions | The mode, its reviewer, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | Only lower |
@@ -371,6 +381,8 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
   terminal would show, and `Yes, once` is not offered. With previews on, the command is in the
   notification, which the terminal's never are. That is a change to
   [visibility](visibility.md#notifications) for this app only.
+- *Proposed*: **the answers are in the notification's `Options` menu**, where macOS puts more than one. A question shows its
+  choices there with `Something else…`, which opens a field in the notification, as `Reply…` does.
 - **An answer that comes too late**, because the question was answered elsewhere or the turn was
   stopped, changes nothing, and the app says so.
 
@@ -378,6 +390,9 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 
 - **The menu bar item** shows how many sessions need the owner, and a mark while any works. Its menu
   lists those sessions, and opens one with a click. It can be turned off.
+- *Proposed*, the item is the cog of Servo's logo: plain when nothing works, with a dot while a session does, and with
+  a number when sessions need the owner. The menu has `Needs you`, with what each session asks, then `Working`, then
+  `New session`, `Quick window`, `Open Servo`, `Settings…`, and `Quit Servo`.
 - **A shortcut that works in every app** opens a small window. The owner chooses it the first time,
   because every likely default belongs to macOS, VoiceOver, or another app.
 - **The quick window always says where a line will go**: a new session in the folder used last, or a
@@ -385,6 +400,9 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
   also opens the session. When something is in the way, such as a folder that is not trusted or no
   model, it stays open with the text and says what to do. A session that waits for an approval
   offers `Open` there, and cannot be approved from it.
+- *Proposed*: **the list has the sessions that need the owner or work**, then a new session in each workspace or in
+  `Chats`. The shortcut is recorded in the quick window itself, which the menu opens before there is one. A shortcut that
+  macOS uses is refused with the reason, and the settings can change it later.
 - **The app stays in the menu bar** when its last window closes, so both go on working. A setting
   changes that, and another starts it at login. Neither is on by itself.
 
@@ -506,8 +524,8 @@ meet the scrolling target before the rest is built on it.
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |
 | Being asked | Each kind; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
-| Quick window | From a full-screen app; no shortcut chosen; a new session and an old one; an untrusted folder; a session that waits for an approval |
-| First start | No provider, no folder, both; setup closed halfway; from the disk image |
+| Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |
+| First start | No provider, no folder, both; a new project; only a chat; a key from the shell, a pasted one, a wrong one; setup closed halfway; from the disk image |
 | Carrying Servo | No other `servo`, an older one, a newer one; the link; a login shell that hangs, prints, or fails |
 | Release | Both processors; a notarized app opened on a Mac that never saw it; an update from the version before; an update with a wrong signature is refused |
 | Access | Everything by keyboard; VoiceOver; larger text; more contrast; reduced motion; light and dark |

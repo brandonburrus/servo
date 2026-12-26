@@ -11,6 +11,9 @@
   its own in `.servo.json`, in the first release. After their review of the canvas a session's row has its pull request at the left and its status at
   the right, Markdown is drawn in full, and color is on icons and states only. Proposed for it: `workspaces.create`,
   `workspaces.pulls`, `scope` in `config.set`, `model.effort`, and `mermaid` drawn by its own library (`S879`).
+- Proposed for the [Mac app](tech/mac-app.md#outside-the-window), with the canvas: where a notification keeps its answers, the three
+  looks and the menu of the menu bar item, the quick window's list and its shortcut, and the steps of the first start. A
+  project cannot set the backup model, which stays the owner's.
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
