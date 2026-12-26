@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- A session can be deleted for good (`S283`, [session library](tech/session-library.md#deleting)) with `servo session rm`,
+  `/sessions rm`, and `Delete` in the list of `Ctrl+K`, which completes the session library (`F23`). Decided while building it:
+  what changed since the question is asked about again, and a worktree stays while a `worktree_remove` hook is configured.
 - A session can be exported and archived (`S60`, `S61`, [session library](tech/session-library.md#exporting)), from the shell, with
   `/sessions export|archive|unarchive`, and from the list of `Ctrl+K` in `/sessions`, which keeps a session's files too. Decided
   while building it: an export takes secrets out again, so one that was learned after the session ran is not in it.
