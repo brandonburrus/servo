@@ -581,7 +581,7 @@ the contrast each holds are in [DESIGN](../DESIGN.md#themes).
 ## Config keys by roadmap feature
 
 Named-shell limits (`F34`), provider and executor selection (`S129`),
-the local provider (`F98`), agent-definition discovery (`S464`), and plugin registration
+agent-definition discovery (`S464`), and plugin registration
 (`F47`) introduce no additional config keys. Skill discovery (`F49`/`S305`) adds only the
 `skills` plugin entry's `global_dirs` and `project_dirs`. Model-managed context (`F10`) adds
 the user-only `providers.<name>.models.<id>.context_window`; compaction (`F11`, `F140`) adds `compaction.auto`, `compaction.auto_threshold_percent`, and `compaction.strategy` and reads `SERVO_MODELS_DEV_URL` (empty turns the catalog fetch off). Budgets (`F12`) add the user-only `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, and the `budgeting` entry's `limits` and `predictive_stopping`, which its manifest declares narrowable so a trusted project may only keep or tighten them. Automatic pricing (`F118`) adds the user-only `providers.<name>.caching.read_per_mtok` and `write_per_mtok`, on a provider and under a model, and makes `SERVO_MODELS_DEV_URL` the source of prices as well as windows. `F37` stores trust decisions bound to each project's content digest in

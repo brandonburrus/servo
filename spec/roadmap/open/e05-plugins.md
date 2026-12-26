@@ -11,9 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e05-plugins.md](../delivered/e05-plugins.md)
 
-- [ ] **F98 — Local model provider plugin (proposed)** (M11) (P2)
-  - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
-  - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
 - [ ] **F53 — External subprocess host** (M19) (P3) (after `F37`, `F81`)
   - [ ] **S142** — Initialize external plugins over JSON-RPC stdio and validate manifests, commands, prompts, and hooks.
   - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.

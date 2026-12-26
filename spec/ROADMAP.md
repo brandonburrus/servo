@@ -53,8 +53,8 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
   necessarily planned for the next milestone.
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
-  `S345` (folded into `S331`); `F63`, `F96`, `F99`, `S174`,
-  `S315` to `S317`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
+  `S345` (folded into `S331`); `F63`, `F96`, `F98`, `F99`, `S174`,
+  `S315` to `S317`, `S321`, `S322`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
   `F54` and `S464`); `F69` (folded into `F66`); and `F30`, `F70`, `S83`, `S190`, `S191`, and `S249` to `S251` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
@@ -112,7 +112,6 @@ Every open feature, by priority, with deferred ones last:
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
 | [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `F87`, `F92` |
-| [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M11 |  |
 | [F103](roadmap/open/e02-cli.md) | Provider management | P2 | M11 | `F13`, `F89`, `F9`, `F126` |
 | [F127](roadmap/open/e01-core.md) | Backup model | P2 | M11 | `F103` |
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
@@ -184,7 +183,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [7](roadmap/open/e03-tui.md) | [20](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

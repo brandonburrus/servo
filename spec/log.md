@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Dropped the local model provider plugin (`F98`). [Presets](tech/provider-setup.md#local) for Ollama, LM Studio, and
+  llama.cpp cover it, over the APIs that core already speaks.
 - [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
   that the session needs them, failed, or is done, with its own notification or the bell. The
   [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
