@@ -280,6 +280,18 @@ impl SessionStore {
         Ok(crate::events::newest_page(self.committed(id)?, limit))
     }
 
+    /// The page of about `limit` events of a session around the one numbered `seq`, read as
+    /// [`SessionStore::committed`] reads them.
+    pub fn around(
+        &self,
+        id: &SessionId,
+        seq: u64,
+        limit: usize,
+    ) -> Result<HistoryPage, StoreError> {
+        let events = self.committed(id)?;
+        Ok(crate::events::around_page(events, seq, limit))
+    }
+
     /// The sessions a session started as children, in the order its log names
     /// them.
     ///

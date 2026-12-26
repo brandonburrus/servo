@@ -96,3 +96,67 @@ fn nothing_found_is_said_to_a_person_and_not_in_json() {
         assert_eq!(shown, said);
     }
 }
+
+/// Each kind of line and where it is go along to a surface.
+#[test]
+fn a_surface_is_told_of_the_lines() {
+    let told = told(found());
+    assert_eq!((told.meta.id.as_str(), told.more), ("01A", 4));
+    let lines: Vec<_> = told
+        .matches
+        .iter()
+        .map(|line| (line.session.as_str(), line.seq, line.kind))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("01A", 0, FoundKind::Title),
+            ("01A", 7, FoundKind::Prompt),
+            ("01B", 7, FoundKind::Command)
+        ]
+    );
+}
+
+/// What a surface gets for `query` in a home with one session that says "needle", of `project`.
+fn streams(query: &SessionQuery, project: &Path, stop: bool) -> Vec<SearchItem> {
+    let home = tempfile::tempdir().expect("temp dir");
+    let dir = home.path().join("sessions").join("01A");
+    std::fs::create_dir_all(&dir).expect("a session");
+    let mut meta = meta("01A", Some("A needle"), "2026-12-19T10:33:00.000Z");
+    meta.cwd = project.display().to_string();
+    let meta = serde_json::to_vec(&meta).expect("it serializes");
+    std::fs::write(dir.join("meta.json"), meta).expect("its summary");
+    let event = r#"{"schema_version":1,"seq":1,"ts":"2026-12-19T10:33:00.000Z","type":"user.message","msg_id":"m1","content":[{"type":"text","text":"Find the needle"}]}"#;
+    std::fs::write(dir.join("events.jsonl"), format!("{event}\n")).expect("its log");
+    let items = std::cell::RefCell::new(Vec::new());
+    let store = SessionStore::new(home.path());
+    stream(&store, query, &AtomicBool::new(stop), |item| {
+        items.borrow_mut().push(item.expect("it is read"));
+        true
+    });
+    items.into_inner()
+}
+
+#[test]
+fn a_surface_gets_what_is_found_in_the_project_it_asks_for() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let other = tempfile::tempdir().expect("temp dir");
+    let query = SessionQuery::new("needle");
+    let found = streams(&query, folder.path(), false);
+    let [SearchItem::Found(found)] = &found[..] else {
+        panic!("one session: {found:?}");
+    };
+    assert_eq!(found.meta.id.as_str(), "01A");
+
+    let within = |dir: &Path| query.clone().with_project(Some(dir.to_path_buf()));
+    assert_eq!(
+        streams(&within(folder.path()), folder.path(), false).len(),
+        1
+    );
+    assert!(streams(&within(other.path()), folder.path(), false).is_empty());
+    assert!(streams(&SessionQuery::new("  "), folder.path(), false).is_empty());
+    assert!(
+        streams(&query, folder.path(), true).is_empty(),
+        "it was ended"
+    );
+}
