@@ -2134,7 +2134,7 @@ async fn each_session_keeps_what_was_not_sent_in_it() {
 
     desk.writes("for the second");
     desk.lists().await;
-    desk.writes("docs");
+    desk.writes("/docs");
     desk.opens(&first);
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.list_is_gone().await;
@@ -2195,7 +2195,7 @@ async fn a_project_that_is_not_trusted_is_asked_about_over_the_list() {
         desk.press(KeyCode::Enter, KeyModifiers::NONE);
     };
     desk.lists().await;
-    desk.writes("docs");
+    desk.writes("/docs");
     ask(&desk);
     desk.shows("Trust this project?").await;
     desk.host.answered.comes_to(Ok(StartupAnswer::stop()));
@@ -2245,7 +2245,7 @@ async fn a_start_at_the_list_opens_the_session_that_is_picked() {
     desk.shows("another servo has it").await;
 
     *desk.host.elsewhere.lock().expect("not poisoned") = Some(question());
-    desk.writes("docs");
+    desk.writes("/docs");
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.shows("Trust this project?").await;
     desk.host.answered.comes_to(Ok(StartupAnswer::stop()));

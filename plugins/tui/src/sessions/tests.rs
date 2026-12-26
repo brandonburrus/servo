@@ -89,6 +89,15 @@ impl Surface {
         }
     }
 
+    /// Search for `text`, whether or not something was searched for before.
+    fn finds(&mut self, text: &str) {
+        if self.screen().searching {
+            self.press(KeyCode::Esc);
+        }
+        self.press(KeyCode::Char('/'));
+        self.types(text);
+    }
+
     fn types(&mut self, text: &str) {
         for ch in text.chars() {
             self.press(KeyCode::Char(ch));
@@ -310,15 +319,53 @@ async fn the_cursor_begins_at_the_first_session_that_is_not_the_open_one() {
     assert!(surface.app.sessions.is_none(), "it is on screen already");
 }
 
+/// The list has the keyboard, so a letter moves in it or does nothing until `/`.
+#[tokio::test(start_paused = true)]
+async fn letters_move_in_the_list_until_a_search_begins() {
+    let mut surface = Surface::over(a_day()).await;
+    surface.types("jjk");
+    assert_eq!(surface.picked(), "long");
+    surface.types("theme");
+    surface.app.paste("theme");
+    assert_eq!(surface.ids().len(), 8, "nothing is searched for");
+    assert_eq!(surface.picked(), "long");
+
+    surface.press(KeyCode::Char('/'));
+    assert_eq!(surface.screen().mode(), Mode::Search { any: true });
+    let frame = surface.frame(80, 24);
+    assert!(
+        frame.contains("Title or folder") && frame.contains("Esc Back"),
+        "{frame}"
+    );
+    surface.types("docs/jk");
+    assert_eq!(surface.ids(), Vec::<&str>::new(), "they are text now");
+    for _ in 0..3 {
+        surface.press(KeyCode::Backspace);
+    }
+    assert_eq!(surface.picked(), "old");
+
+    // Back at the whole list, on what was found.
+    surface.press(KeyCode::Esc);
+    assert_eq!(surface.ids().len(), 8);
+    assert_eq!(surface.picked(), "old");
+    surface.types("k");
+    assert_eq!(surface.picked(), "new");
+    surface.press(KeyCode::Char('/'));
+    surface.press(KeyCode::Esc);
+    assert_eq!(surface.picked(), "new", "nothing was searched for");
+    surface.press(KeyCode::Esc);
+    assert!(surface.app.sessions.is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_is_typed_searches_titles_and_folders() {
     let mut surface = Surface::over(a_day()).await;
-    surface.types("API rate");
+    surface.finds("API rate");
     assert_eq!(surface.ids(), ["long"]);
     surface.ctrl('c');
     assert_eq!(surface.ids().len(), 8, "the search is cleared first");
 
-    surface.types("invoice");
+    surface.finds("invoice");
     let frame = surface.frame(80, 24);
     assert!(
         frame.contains("No session has that in its title or folder"),
@@ -350,7 +397,7 @@ async fn what_is_typed_searches_titles_and_folders() {
 #[tokio::test(start_paused = true)]
 async fn a_long_search_shows_the_part_with_the_caret() {
     let mut surface = Surface::over(a_day()).await;
-    surface.types(&format!("{}the end", "x".repeat(200)));
+    surface.finds(&format!("{}the end", "x".repeat(200)));
     let frame = surface.frame(60, 20);
     assert!(frame.contains("the end"), "{frame}");
 }
@@ -393,7 +440,7 @@ async fn one_that_runs_is_opened_without_its_folder_and_a_saved_one_with_it() {
     screen.refuse("another servo has it");
     let frame = surface.frame(80, 24);
     assert!(frame.contains("another servo has it"), "{frame}");
-    surface.types("theme");
+    surface.finds("theme");
     let chosen = surface.press(KeyCode::Enter).expect("one is opened");
     assert_eq!(chosen.dir.as_deref(), Some(Path::new(HERE)));
 }
@@ -440,16 +487,17 @@ async fn a_running_session_is_stopped_once_that_is_confirmed() {
 #[tokio::test(start_paused = true)]
 async fn what_cannot_be_stopped_says_why() {
     let mut surface = Surface::over(a_day()).await;
-    surface.types("theme");
+    surface.finds("theme");
     surface.ctrl('x');
     let frame = surface.frame(80, 24);
     assert!(frame.contains("Theme colors is not running"), "{frame}");
     surface.ctrl('c');
-    surface.types("screen");
+    surface.finds("screen");
     surface.ctrl('x');
     let frame = surface.frame(80, 24);
     assert!(frame.contains("/quit ends it"), "{frame}");
     surface.ctrl('c');
+    surface.chord(KeyCode::Home, KeyModifiers::CONTROL);
     surface.library.refuses("it did not answer");
     surface.ctrl('x');
     surface.press(KeyCode::Enter);
@@ -461,7 +509,7 @@ async fn what_cannot_be_stopped_says_why() {
 #[tokio::test(start_paused = true)]
 async fn a_session_that_finished_can_be_marked_as_seen() {
     let mut surface = Surface::over(a_day()).await;
-    surface.types("flaky");
+    surface.finds("flaky");
     surface.does("Mark as seen");
     for _ in 0..4 {
         surface.turn().await;
@@ -470,7 +518,7 @@ async fn a_session_that_finished_can_be_marked_as_seen() {
     assert_eq!(surface.ids(), Vec::<&str>::new(), "it is another project's");
 
     surface.ctrl('c');
-    surface.types("bump");
+    surface.finds("bump");
     surface.library.refuses("the disk is full");
     surface.does("Mark as seen");
     surface
@@ -481,7 +529,7 @@ async fn a_session_that_finished_can_be_marked_as_seen() {
 #[tokio::test(start_paused = true)]
 async fn a_session_is_renamed() {
     let mut surface = Surface::over(a_day()).await;
-    surface.types("theme");
+    surface.finds("theme");
     surface.does("Rename");
     let frame = surface.frame(80, 24);
     assert!(frame.contains("Rename Theme colors"), "{frame}");
@@ -515,13 +563,13 @@ async fn the_other_actions_are_those_that_fit_the_session() {
     let mut surface = Surface::over(a_day()).await;
     let acts = |surface: &Surface| surface.screen().acts();
     assert_eq!(acts(&surface), [Act::Stop, Act::Rename, Act::Scope]);
-    surface.types("screen");
+    surface.finds("screen");
     assert_eq!(acts(&surface), [Act::Rename, Act::Scope]);
     surface.ctrl('c');
-    surface.types("flaky");
+    surface.finds("flaky");
     assert_eq!(acts(&surface), [Act::Seen, Act::Rename, Act::Scope]);
     surface.ctrl('c');
-    surface.types("nothing like it");
+    surface.finds("nothing like it");
     assert_eq!(acts(&surface), [Act::Scope]);
     surface.ctrl('c');
 

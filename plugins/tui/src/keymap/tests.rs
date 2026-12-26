@@ -541,6 +541,25 @@ fn only_a_key_that_reads_back_as_itself_can_be_bound() {
 }
 
 #[test]
+fn a_letter_held_with_ctrl_is_another_key_in_the_list_of_sessions() {
+    assert!(Context::Sessions.binds_characters());
+    let keys = Keymap::standard();
+    let none = KeyModifiers::NONE;
+    let ctrl = KeyModifiers::CONTROL;
+    for (letter, held, action) in [
+        ('k', none, Some(KeyAction::SessionsPrevious)),
+        ('k', ctrl, Some(KeyAction::SessionsMore)),
+        ('j', ctrl, None),
+        ('/', none, Some(KeyAction::SessionsSearch)),
+        ('/', KeyModifiers::SHIFT, Some(KeyAction::SessionsSearch)),
+        ('x', none, None),
+    ] {
+        let key = press(KeyCode::Char(letter), held);
+        assert_eq!(keys.sessions(&key), action, "{letter} {held:?}");
+    }
+}
+
+#[test]
 fn the_list_of_agents_is_a_context_that_stands_alone() {
     assert_eq!(Context::from_id("agents"), Some(Context::Agents));
     assert!(Context::Agents.binds_characters());

@@ -20,7 +20,7 @@ use servo_agent_sdk::{Ended, Error, PickItem, Result, RunningSession, SessionId,
 
 use crate::app::{notch, plain};
 use crate::input::Input;
-use crate::keymap::{Context, KeyAction, Keymap};
+use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
 use crate::picker::{self, Picker};
 
@@ -60,6 +60,8 @@ pub(crate) enum Outcome {
 pub(crate) enum Mode {
     /// The list, and whether there is a session in it to act on.
     List { any: bool },
+    /// The search, and whether it has found a session.
+    Search { any: bool },
     /// The question whether to stop a session.
     Confirm,
     /// The list of everything else that can be done.
@@ -129,6 +131,8 @@ pub(crate) struct Screen {
     running: Option<Vec<RunningSession>>,
     stored: Option<Stored>,
     search: Input,
+    /// Whether what is typed goes to the search. The search is empty otherwise.
+    searching: bool,
     /// Whether the stored sessions of every project are listed.
     everywhere: bool,
     /// What the list shows now, in its order.
@@ -154,6 +158,7 @@ impl Screen {
             running: None,
             stored: None,
             search: Input::default(),
+            searching: false,
             everywhere: false,
             rows: Vec::new(),
             picked: 0,
@@ -172,10 +177,10 @@ impl Screen {
     }
 
     pub(crate) fn mode(&self) -> Mode {
+        let any = self.selected().is_some();
         match &self.over {
-            None => Mode::List {
-                any: self.selected().is_some(),
-            },
+            None if self.searching => Mode::Search { any },
+            None => Mode::List { any },
             Some(Over::Confirm { .. }) => Mode::Confirm,
             Some(Over::More { .. }) => Mode::More,
             Some(Over::Rename { .. }) => Mode::Rename,
@@ -225,11 +230,7 @@ impl Screen {
             // Over a session it is only waited for. At a start, whoever goes back is not
             // taken to the one that opens.
             Some(Over::Opening(_)) => match keymap.sessions(key) {
-                Some(KeyAction::SessionsClose | KeyAction::SessionsClear)
-                    if self.current.is_none() =>
-                {
-                    Outcome::Close
-                }
+                Some(KeyAction::SessionsClose) if self.current.is_none() => Outcome::Close,
                 _ => Outcome::Stay,
             },
             Some(Over::Confirm { id, title }) => {
@@ -249,7 +250,7 @@ impl Screen {
                         self.say(said);
                         Outcome::Ask(ask)
                     }
-                    Some(KeyAction::SessionsClose | KeyAction::SessionsClear) => {
+                    Some(KeyAction::SessionsClose) => {
                         self.over = None;
                         Outcome::Stay
                     }
@@ -276,7 +277,7 @@ impl Screen {
             }
             Some(Over::Rename { id, name, .. }) => {
                 match keymap.sessions(key) {
-                    Some(KeyAction::SessionsClose | KeyAction::SessionsClear) => self.over = None,
+                    Some(KeyAction::SessionsClose) => self.over = None,
                     Some(KeyAction::SessionsOpen) => {
                         let ask = Ask::Rename {
                             id: id.clone(),
@@ -296,13 +297,16 @@ impl Screen {
     }
 
     fn key_list(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
-        match keymap.sessions(key) {
-            Some(KeyAction::SessionsClose) => return Outcome::Close,
-            Some(KeyAction::SessionsClear) if self.search.is_empty() => return Outcome::Close,
-            Some(KeyAction::SessionsClear) => {
-                self.search.clear();
-                self.searched();
+        // A letter moves in the list, and is text in the search.
+        let typed = self.searching && Key::of(key).is_typing();
+        match keymap.sessions(key).filter(|_| !typed) {
+            Some(KeyAction::SessionsClose) => {
+                if !self.searching {
+                    return Outcome::Close;
+                }
+                self.ends_search();
             }
+            Some(KeyAction::SessionsSearch) => self.searching = true,
             Some(KeyAction::SessionsPrevious) => self.step(false),
             Some(KeyAction::SessionsNext) => self.step(true),
             Some(KeyAction::SessionsOpen) => return self.open(),
@@ -317,6 +321,9 @@ impl Screen {
                     };
                     window.scroll(self.rows.len(), self.room.get(), scroll);
                     self.goes_to(window.picked);
+                    return Outcome::Stay;
+                }
+                if !self.searching {
                     return Outcome::Stay;
                 }
                 let before = self.search.edits();
@@ -342,6 +349,16 @@ impl Screen {
     fn goes_to(&mut self, row: usize) {
         self.moved = true;
         self.picked = row;
+    }
+
+    /// Go back to the whole list, with the cursor on the session it is on now.
+    fn ends_search(&mut self) {
+        self.searching = false;
+        if !self.search.is_empty() {
+            self.search.clear();
+            self.moved = self.selected().is_some();
+            self.arrange();
+        }
     }
 
     /// What was found for other words is another list, with its own first row.
@@ -441,10 +458,11 @@ impl Screen {
         // A field of one line.
         let text = text.lines().collect::<Vec<_>>().join(" ");
         match &mut self.over {
-            None => {
+            None if self.searching => {
                 self.search.insert(&text);
                 self.searched();
             }
+            None => {}
             Some(Over::Rename { name, .. }) => name.insert(&text),
             Some(_) => {}
         }

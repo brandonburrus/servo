@@ -5,7 +5,7 @@ expression: "surface.frame(100, 28)"
 ~/src/servo ⤷ main
 ╭ Sessions ────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                  │
-│ Type to search                                                                                   │
+│ / to search                                                                                      │
 │                                                                                                  │
 │ Needs you                                                                                        │
 │ ? Billing export      Run git push origin main?                                               4m │

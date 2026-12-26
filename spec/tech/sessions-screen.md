@@ -17,7 +17,7 @@ Sessions run without a terminal, so the owner needs one place that says what is 
 them, and what is done. `/sessions` is that place, and it is where
 [searching](session-library.md#finding-a-session), starting, and switching happen.
 
-**Typing filters by title and folder at first**, over the sessions of the list that `Tab` chose. The
+**A search filters by title and folder at first**, over the sessions of the list that `Tab` chose. The
 session library (`F23`) comes after this screen and widens the same field to everything said in a
 session, archived ones included.
 
@@ -28,7 +28,7 @@ The owner approved the commands, flags, keys, and config keys below, those of th
 ```
 ╭ Sessions ────────────────────────────────────────────────────────────────╮
 │                                                                          │
-│ Type to search                                                           │
+│ / to search                                                              │
 │                                                                          │
 │ Needs you                                                                │
 │ ? Billing export           Run `git push origin main`?                4m │
@@ -86,8 +86,7 @@ The bottom row names `→` and `Ctrl+N` once those parts are built.
 | The shell | `servo session` on a terminal. In a pipe, and from a `bash` call, it lists sessions as today |
 | Plain `servo` | A new session. The line that says what else runs names this screen: `4 other sessions are running, 1 needs you: /sessions` |
 
-`Esc` goes back to the session it was opened from, or to the shell. `Ctrl+C` clears the search
-first, and then does the same.
+`Esc` and `Ctrl+C` go back to the session it was opened from, or to the shell.
 
 `servo -s` takes only [`--cwd`](starting-sessions.md#--cwd), which says whose project comes first, and
 `-c`. Without a terminal it exits `2` and names `servo session ls`, and from a `bash` call it is refused.
@@ -98,6 +97,13 @@ start a session. `/resume` stays as a second name for `/sessions`. Words after e
 ID or title at once. An action such as
 [`keep`](storage.md#everything-else) is taken first, so a session with that title is opened from
 the screen.
+
+### Moving and searching
+
+**The list has the keyboard when the screen opens.** The arrows, or `j` and `k`, move in it, and
+`/` begins a search. In a search every plain character is text, and the other keys do what they do in
+the list, so `Enter` opens what was found. `Esc` or `Ctrl+C` ends the search and
+shows the whole list again, with the cursor on the same session.
 
 ## Opening and switching
 
@@ -121,7 +127,8 @@ ends by itself after 10 minutes, and one that was never used ends at once and le
 
 **Planned** (`S583`).
 
-`→` at the end of the search text shows the selected session in place of the list.
+`→` shows the selected session in place of the list. In a search it does so at
+the end of the text.
 
 ```
 ╭ Billing export ──────────────────────────────────────────────────────────╮
@@ -200,8 +207,8 @@ and a time limit does not run out on a question that is on the screen.
   keep, and [delete](session-library.md#deleting) sessions add their own entries. What does not fit the
   session's state is left out.
 
-Letters go to the search field, so only a few keys act. They are a `sessions` context in the keybinds
-file.
+The keys are a `sessions` context in the keybinds file, where a plain letter can be bound. The actions
+keep a `Ctrl` key by default, so that they work in a search too.
 
 ## How it knows
 
@@ -267,6 +274,7 @@ End-to-end tests cover each way in, the trust question, and switching with unsen
 |---|---|
 | One screen replaces `/resume` | Finding, watching, and switching are one task |
 | Running sessions of every project are shown | One that needs the owner must not hide in another project |
+| `/` begins a search, and typing does not | Owner's choice. Going through the list is what the screen is for |
 | Switching never asks | Nothing is lost, since the session goes on |
 | Commands can be approved from the list | Owner's choice. The box is never shortened, and never takes a key meant for something else |
 | Looking at a session changes nothing | Moving through a list must not answer, stop, or keep anything |

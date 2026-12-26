@@ -286,9 +286,11 @@ async fn the_list_of_sessions_does_not_hold_the_surface() {
     let desk = Desk::open().await;
     desk.gates.hold(Call::Library);
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('g'));
+    desk.press(KeyCode::Char('/'));
     desk.stays_up_during(Call::Library).await;
 
     desk.gates.let_go(Call::Library);
+    desk.press(KeyCode::Esc);
     desk.press(KeyCode::Esc);
     desk.until("the session", |desk| desk.shared.app().sessions.is_none())
         .await;
@@ -303,6 +305,7 @@ async fn what_is_asked_of_a_session_does_not_hold_the_surface() {
     desk.chord(KeyModifiers::CONTROL, KeyCode::Char('x'));
     desk.shows("Stop Rate limiter?").await;
     desk.press(KeyCode::Enter);
+    desk.press(KeyCode::Char('/'));
     desk.stays_up_during(Call::StopSession).await;
     desk.gates.let_go(Call::StopSession);
     desk.shows("Rate limiter was stopped").await;

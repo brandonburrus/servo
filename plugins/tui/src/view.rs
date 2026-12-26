@@ -1142,6 +1142,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
             ],
+            Mode::Search { any } => vec![
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
             Mode::Confirm => vec![
                 hint(KeyAction::SessionsOpen, "Stop"),
                 hint(KeyAction::SessionsClose, "Keep"),

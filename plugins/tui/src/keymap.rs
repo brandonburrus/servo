@@ -111,11 +111,11 @@ impl Context {
 
     /// Whether a plain character can be bound here. Everywhere the person types or
     /// answers a line, a letter is text: only a box with nothing to type into can
-    /// give one a meaning.
+    /// give one a meaning, and the list of sessions while nothing is searched in it.
     pub(crate) fn binds_characters(self) -> bool {
         matches!(
             self,
-            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents
+            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents | Self::Sessions
         )
     }
 }
@@ -224,14 +224,14 @@ actions! {
     AgentsOpen, Agents, "open", "Open agent", ["enter"], true;
     AgentsStop, Agents, "stop", "Stop agent", ["x"], false;
     AgentsClose, Agents, "close", "Close", ["esc", "ctrl+c"], true;
-    SessionsPrevious, Sessions, "previous", "Previous session", ["up"], false;
-    SessionsNext, Sessions, "next", "Next session", ["down"], false;
+    SessionsPrevious, Sessions, "previous", "Previous session", ["up", "k"], false;
+    SessionsNext, Sessions, "next", "Next session", ["down", "j"], false;
     SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
+    SessionsSearch, Sessions, "search", "Search", ["/"], false;
     SessionsScope, Sessions, "scope", "This project or all", ["tab"], false;
     SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
     SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
-    SessionsClear, Sessions, "clear", "Clear search", ["ctrl+c"], true;
-    SessionsClose, Sessions, "close", "Close", ["esc"], true;
+    SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;
 }
 
 impl KeyAction {
@@ -779,8 +779,8 @@ impl Keymap {
         self.find_weaker(&[Context::Agents], Key::of(event), false)
     }
 
-    /// What a key does to the list of sessions: exactly the key, since what is typed is the
-    /// search and what is held with an arrow scrolls. `Esc` goes back however it is held.
+    /// What a key does to the list of sessions: exactly the key, since what is held
+    /// with a letter or an arrow makes it another one. `Esc` goes back however it is held.
     pub(crate) fn sessions(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.exact_or_bare(Context::Sessions, event, &[KeyCode::Esc])
     }

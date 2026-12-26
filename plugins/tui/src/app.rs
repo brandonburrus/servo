@@ -3786,10 +3786,10 @@ impl App {
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen
+            | KeyAction::SessionsSearch
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
             | KeyAction::SessionsMore
-            | KeyAction::SessionsClear
             | KeyAction::SessionsClose => {}
         }
         Action::None

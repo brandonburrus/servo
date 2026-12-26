@@ -57,7 +57,7 @@ fn a_person_goes_from_one_session_to_another_and_finds_what_they_wrote() {
         &mut terminal,
         &[LIST, "Running", "Open in this terminal", "say something"],
     );
-    terminal.type_at("something");
+    terminal.type_at("/something");
     terminal.wait_until_gone("Open in this terminal");
     terminal.type_at("\r");
     terminal.wait_for("An answer.");
@@ -114,7 +114,7 @@ fn what_ended_with_nobody_there_waits_in_the_list_until_it_is_opened() {
     terminal.wait_for("The export is ready.");
     assert!(home.hosts().is_empty(), "looking starts nothing");
 
-    terminal.type_at("export");
+    terminal.type_at("/export");
     terminal.wait_until_gone("break it");
     terminal.type_at("\r");
     terminal.wait_until_ready();

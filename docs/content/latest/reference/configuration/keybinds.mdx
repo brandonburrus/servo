@@ -419,19 +419,22 @@ mention, reach the agent as you typed them.
 
 ## Sessions
 
-The list that [`/sessions`](/reference/slash-commands/sessions/) and `servo -s` open. What you
-type goes to the search field.
+The list that [`/sessions`](/reference/slash-commands/sessions/) and `servo -s` open. A
+plain letter can be a key there, as in the list of agents.
 
 | Key | Action |
 |---|---|
-| `Up` / `Down` | Move between sessions, wrapping at the ends. |
+| `Up` / `Down` or `k` / `j` | Move between sessions, wrapping at the ends. |
 | `Enter` | Go to the session. |
+| `/` | Search by title and folder. |
 | `Tab` | List the saved sessions of every project, or only of this one. |
 | `Ctrl+X` | Stop the session. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it running. |
 | `Ctrl+K` | List the other things you can do with the session, in a [picker](#picker). |
-| `Esc` | Close the list. |
-| `Ctrl+C` | Clear the search, or close the list when there is nothing to clear. |
+| `Esc` / `Ctrl+C` | Close the list. |
 | [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a page, or a page, or to either end. |
+
+In a search, a plain character is text, and the other keys work as in the list. `Enter` goes to the
+selected session, and `Esc` or `Ctrl+C` ends the search.
 
 The new name you give a session is edited like the [prompt](#prompt). `Enter` saves it, and `Esc`
 keeps the old one.
@@ -769,14 +772,14 @@ The list `/sessions` opens.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
-| `previous` | `up` | | Move to the session above. |
-| `next` | `down` | | Move to the session below. |
+| `previous` | `up`, `k` | | Move to the session above. |
+| `next` | `down`, `j` | | Move to the session below. |
 | `open` | `enter` | Fixed | Go to the session, confirm stopping it, or save its new name. |
+| `search` | `/` | | Search by title and folder. |
 | `scope` | `tab` | | List the saved sessions of every project, or only of this one. |
 | `stop` | `ctrl+x` | | Ask whether to stop the session. |
 | `more` | `ctrl+k` | | List what else can be done with the session. |
-| `clear` | `ctrl+c` | Fixed | Clear the search, or close the list when there is nothing to clear. |
-| `close` | `esc` | Fixed | Close the list, or go back to it. |
+| `close` | `esc`, `ctrl+c` | Fixed | Close the list, or go back to it. |
 
 ### Rules
 
@@ -786,9 +789,10 @@ The list `/sessions` opens.
   action holds in the same group of contexts cannot be given to another action.
 - **Text keys.** A plain character (including `space`, or a character held with
   only `shift`) types text wherever you write or answer a line, so you cannot
-  bind one in `prompt`, `transcript`, `completion`, `approval`, `question`,
-  or `sessions`. Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, `force_stop`, and `agents`, where nothing is typed.
+  bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
+  Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
+  `aside`, `force_stop`, and `agents`, where nothing is typed, and in `sessions`,
+  where they are text during a search.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
   approval question, the answer box, the owner question, the force-stop

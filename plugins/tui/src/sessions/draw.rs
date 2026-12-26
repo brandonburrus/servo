@@ -11,7 +11,7 @@ use super::rows::{Group, Mark, Row};
 use super::{Over, Screen, range};
 use crate::app::shorten;
 use crate::input::Input;
-use crate::keymap::Keymap;
+use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
@@ -59,11 +59,11 @@ pub(crate) fn draw(
     if let Some(Over::Rename { was, name, .. }) = &screen.over {
         return Some(draw_rename(frame, area, was, name, palette));
     }
-    let caret = draw_list(frame, area, screen, palette);
+    let caret = draw_list(frame, area, screen, palette, keymap);
     if let Some(Over::More { picker, .. }) = &screen.over {
         picker::draw(frame, area, picker, palette, keymap);
     }
-    screen.over.is_none().then_some(caret)
+    caret.filter(|_| screen.over.is_none())
 }
 
 fn plain_row(width: usize, text: &str, role: Role, palette: &Palette) -> Line<'static> {
@@ -110,7 +110,14 @@ fn draw_rename(
     Position::new(area.x + 2 + caret, area.y + 2)
 }
 
-fn draw_list(frame: &mut Frame<'_>, area: Rect, screen: &Screen, palette: &Palette) -> Position {
+/// Draw the list, and give the caret of the search while it has the keyboard.
+fn draw_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    screen: &Screen,
+    palette: &Palette,
+    keymap: &Keymap,
+) -> Option<Position> {
     let (width, height) = (area.width as usize, area.height as usize);
     let airy = area.height >= AIRY;
     let blank = || plain_row(width, "", Role::Dim, palette);
@@ -119,7 +126,12 @@ fn draw_list(frame: &mut Frame<'_>, area: Rect, screen: &Screen, palette: &Palet
         lines.push(blank());
     }
     let caret_row = area.y + lines.len() as u16;
-    let (search, caret) = field_row(width, &screen.search, "Type to search", palette);
+    let empty = match (screen.searching, keymap.first(KeyAction::SessionsSearch)) {
+        (true, _) => "Title or folder".to_owned(),
+        (false, Some(key)) => format!("{} to search", key.spelled()),
+        (false, None) => String::new(),
+    };
+    let (search, caret) = field_row(width, &screen.search, &empty, palette);
     lines.push(search);
     if airy {
         lines.push(blank());
@@ -159,7 +171,8 @@ fn draw_list(frame: &mut Frame<'_>, area: Rect, screen: &Screen, palette: &Palet
     lines.extend(said);
     lines.push(list::bottom(width, edge(screen, &shown), palette));
     frame.render_widget(Paragraph::new(lines), area);
-    Position::new(area.x + 2 + caret, caret_row)
+    let caret = Position::new(area.x + 2 + caret, caret_row);
+    screen.searching.then_some(caret)
 }
 
 /// The lines of the whole list: the groups that have a session, each under its name.
