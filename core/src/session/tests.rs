@@ -25,6 +25,7 @@ use super::{
 
 mod backup;
 mod cache_key;
+mod every_api;
 mod thinking;
 
 /// A spill that could not be written leaves `output_path` empty while the text
