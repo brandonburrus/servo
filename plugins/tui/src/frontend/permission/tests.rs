@@ -147,7 +147,6 @@ async fn attended<'a>(
         diff: crate::diff::Watch::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
-        reading: super::super::Reading::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),

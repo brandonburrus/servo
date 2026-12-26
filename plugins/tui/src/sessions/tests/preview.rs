@@ -1,6 +1,6 @@
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AssistantBlock, Attachment, CallId, CommittedPayload, Escalation,
-    Event, FinishReason, MsgId, PermissionAnswer, PermissionCause, PermissionId, PermissionItem,
+    ApprovalDecision, ApprovalId, AssistantBlock, CallId, CommittedPayload, Escalation, Event,
+    FinishReason, MsgId, PermissionAnswer, PermissionCause, PermissionId, PermissionItem,
     PermissionMode, PermissionVerdict, SubmitWhileRunning, TurnId, Usage,
 };
 
@@ -275,42 +275,6 @@ async fn what_is_half_written_stays_with_its_session() {
     surface.app.sessions = None;
     let kept = surface.shared.drafts().take(&id).expect("it is kept");
     assert_eq!(kept.text(), "half a mess");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_file_of_the_unsent_message_goes_with_it_from_here() {
-    let tree = talking();
-    let mut surface = Surface::at(&tree).await;
-    surface.press(KeyCode::Esc);
-    let mut unsent = crate::input::Input::default();
-    unsent.attach(Attachment::new("shot.png", b"\x89PNG\r\n\x1a\n".to_vec()));
-    let id = SessionId::new("long");
-    surface.shared.drafts().keep(&id, unsent);
-    surface.shows("long").await;
-    assert_eq!(surface.written(), "[Image: shot.png] ");
-
-    surface.types("why?");
-    surface.press(KeyCode::Enter);
-    surface.turn().await;
-    assert_eq!(*tree.files.lock().expect("not poisoned"), ["shot.png"]);
-    assert_eq!(surface.written(), "");
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_image_is_attached_only_where_the_session_is_open() {
-    let tree = talking();
-    let mut surface = Surface::at(&tree).await;
-    surface.types("look");
-    surface.ctrl('v');
-    let frame = surface.draws();
-    assert!(
-        frame.contains("Open the session to attach an image"),
-        "{frame}"
-    );
-    assert_eq!(surface.written(), "look");
-    surface.press(KeyCode::Enter);
-    surface.turn().await;
-    assert_eq!(*tree.took.lock().expect("not poisoned"), ["look"]);
 }
 
 #[tokio::test(start_paused = true)]

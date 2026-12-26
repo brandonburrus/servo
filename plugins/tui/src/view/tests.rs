@@ -182,7 +182,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         preview: None,
-        queued: queued.iter().map(|line| line.as_str().into()).collect(),
+        queued: queued.iter().map(String::as_str).collect(),
         steering: Vec::new(),
         unsent: Vec::new(),
         files: 0,
@@ -1238,7 +1238,7 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
     let queued = vec!["then update the docs".to_owned()];
     let status = Status::Executing;
     let view = View {
-        steering: steering.iter().map(|line| line.as_str().into()).collect(),
+        steering: steering.iter().map(String::as_str).collect(),
         ..queued_view(&blocks, &status, &queued)
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -1281,8 +1281,8 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
     let unsent = ["fix the parser", "then the docs", "and the changelog"];
     let queued = vec!["update the lockfile".to_owned()];
     let view = View {
-        unsent: unsent.map(Docked::from).to_vec(),
-        steering: vec!["use the v2 api".into()],
+        unsent: unsent.to_vec(),
+        steering: vec!["use the v2 api"],
         ..queued_view(&blocks, &Status::Executing, &queued)
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -1296,7 +1296,7 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
 
     // The label is what a narrow row keeps.
     let narrow = View {
-        unsent: vec!["a line that is longer than the row it is drawn on".into()],
+        unsent: vec!["a line that is longer than the row it is drawn on"],
         ..queued_view(&blocks, &Status::Idle, &[])
     };
     let drawn = drawn_at(&narrow, 30, 16);
@@ -1452,7 +1452,7 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
     let queued = vec!["then update the docs".to_owned()];
     let status = Status::Executing;
     let view = View {
-        steering: steering.iter().map(|line| line.as_str().into()).collect(),
+        steering: steering.iter().map(String::as_str).collect(),
         ..queued_view(&blocks, &status, &queued)
     };
     let frame = probe_at(&view, 64, 16);
@@ -7392,12 +7392,12 @@ fn the_keybinds_screen_over_a_painted_page_leaves_no_hole_in_it() {
 fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
     let blocks = vec![turn("run the tests")];
     let status = Status::Idle;
-    let editor = screen("", 27);
+    let editor = screen("", 26);
     let view = View {
         keybinds: Some(&editor),
         ..view(&blocks, &status)
     };
-    let drawn = drawn_at(&view, 80, 27);
+    let drawn = drawn_at(&view, 80, 26);
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(
         rows[1].starts_with('╭') && rows[1].contains("Keybinds"),

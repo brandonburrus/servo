@@ -9410,35 +9410,6 @@ async fn a_wav_is_recorded_as_audio_and_its_bytes_ride_the_request() {
     assert_eq!(provider.asked()[0].media.get(&blob_of(WAV)), Some(WAV));
 }
 
-/// Files are a message without a word beside them. A part that says nothing is not sent, since
-/// a provider may refuse one, but a message always has a part.
-#[tokio::test]
-async fn a_message_of_files_alone_has_no_part_for_the_text() {
-    let cwd = std::env::temp_dir();
-    for (text, files, sent) in [
-        ("", 1, 1),
-        (" \n", 1, 1),
-        ("what is this", 1, 2),
-        ("", 0, 1),
-    ] {
-        let keeps = Keeps::default();
-        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
-        let captures = Arc::new(Captures::default());
-        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
-        let files = vec![crate::Attachment::new("memo.wav", WAV.to_vec()); files];
-        let cancel = CancellationToken::new();
-        let turn = session.send_with(text, files, &cancel);
-        turn.await.expect("it is taken");
-        let logged = committed(&keeps)
-            .into_iter()
-            .find_map(|event| match event.payload {
-                crate::session::EventPayload::UserMessage { content, .. } => Some(content.len()),
-                _ => None,
-            });
-        assert_eq!(logged, Some(sent), "{text:?}");
-    }
-}
-
 /// A model declared to take text only gets the refusal and hint images and
 /// PDFs get; one that declares audio takes the file.
 #[tokio::test]

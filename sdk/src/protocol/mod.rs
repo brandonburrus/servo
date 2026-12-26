@@ -84,7 +84,7 @@ pub use plugin_host::{
 };
 pub use prompt::PromptEnv;
 pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
-pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
+pub use queue::{QueueId, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{OnAsk, RunTerms};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkedFrom, ModelRole, SessionMeta, SessionStatus,

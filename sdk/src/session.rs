@@ -336,16 +336,6 @@ pub trait SessionRef: Send + Sync {
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
     }
-    /// The paths that a file a person attaches may not be read from: the protected paths
-    /// and the resolved `sandbox.read_deny`, whether or not a sandbox runs.
-    ///
-    /// A denied folder stands for everything below it. A surface that reads a file for a
-    /// person, from a pasted path say, checks the file it opened against these. `None`
-    /// when the handle cannot say, and then only a file inside the session's own folder
-    /// may be read.
-    fn read_denied(&self) -> Option<Vec<PathBuf>> {
-        None
-    }
 
     /// How this session answers approval requests, when the handle can say.
     fn approval_report(&self) -> Option<ApprovalReport> {

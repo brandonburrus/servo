@@ -34,9 +34,8 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |
 | `Ctrl+G` | Open the [list of sessions](#sessions). The draft stays. |
 | `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
-| `Ctrl+V` | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
@@ -708,7 +707,6 @@ changed: naming it in the file is a warning.
 | `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
-| `attach_clipboard` | `ctrl+v` | | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
 | `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |
 | `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |

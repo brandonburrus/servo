@@ -1374,7 +1374,6 @@ impl SessionRefresher for CliRefresher {
         let own = self.permissions.own;
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
-        let read_denied = prepared.attachment_read_denied();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
@@ -1399,7 +1398,6 @@ impl SessionRefresher for CliRefresher {
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
-            hosting.set_read_denied(read_denied);
             // An agent is judged by this from its next request on.
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);

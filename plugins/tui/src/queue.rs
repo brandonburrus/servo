@@ -13,18 +13,15 @@
 //!
 //! A line that the session took is kept until a turn reads it ([`taken`]).
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use servo_agent_sdk::{
-    Delivery, QueueId, QueuedFile, QueuedInput, TurnId, TurnReason, UnsentInput, Withdrawal,
-    display_safe,
+    Delivery, QueueId, QueuedInput, TurnId, TurnReason, UnsentInput, Withdrawal, display_safe,
 };
 
 use crate::app::{accepted, skill_turns};
 use crate::held::Line;
-use crate::input::{Draft, label};
 use taken::{Taken, TakenLine};
 
 mod taken;
@@ -69,81 +66,6 @@ pub(crate) struct Found {
     pub(crate) unsent: bool,
 }
 
-/// What the dock shows for a message.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Labelled {
-    text: String,
-    /// Where the labels of its files are in `text`, in order.
-    labels: Vec<Range<usize>>,
-}
-
-impl Labelled {
-    fn push(&mut self, text: &str) {
-        self.text.push_str(&display_safe(text));
-    }
-
-    fn push_label(&mut self, label: &str) {
-        let from = self.text.len();
-        self.push(label);
-        self.labels.push(from..self.text.len());
-    }
-
-    /// A line as it was typed, with its labels where they were.
-    fn typed(draft: &Draft) -> Self {
-        let mut shown = Self::default();
-        let mut at = 0;
-        for placed in &draft.placed {
-            shown.push(&draft.text[at..placed.range.start]);
-            shown.push_label(&draft.text[placed.range.clone()]);
-            at = placed.range.end;
-        }
-        shown.push(&draft.text[at..]);
-        shown
-    }
-
-    /// A message that says `text`, whose files have no place in it: they go first, as they do
-    /// to the model. A command made it of `line`, when there is one: what it said is not what
-    /// anybody typed.
-    fn sent(line: Option<&str>, text: &str, files: &[QueuedFile]) -> Self {
-        let mut shown = Self::default();
-        let mut labels: Vec<String> = Vec::with_capacity(files.len());
-        for file in files {
-            let kind = (!file.kind.is_empty()).then_some(&*file.kind);
-            let label = label(kind, &file.name, |it| {
-                labels.iter().any(|known| known == it)
-            });
-            if !shown.labels.is_empty() {
-                shown.push(" ");
-            }
-            shown.push_label(&label);
-            labels.push(label);
-        }
-        let words = line.unwrap_or(text);
-        if shown.labels.is_empty() {
-            shown.push(words);
-        } else if !words.trim().is_empty() {
-            shown.push(" ");
-            shown.push(words);
-        }
-        shown
-    }
-
-    pub(crate) fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub(crate) fn labels(&self) -> &[Range<usize>] {
-        &self.labels
-    }
-}
-
-#[cfg(test)]
-impl PartialEq<str> for Labelled {
-    fn eq(&self, text: &str) -> bool {
-        self.text == text
-    }
-}
-
 /// A message that the session lists.
 #[derive(Debug)]
 struct Waiting {
@@ -151,22 +73,14 @@ struct Waiting {
     /// The line that a command made it of.
     line: Option<String>,
     /// What is shown for it.
-    shown: Labelled,
+    shown: String,
 }
 
 impl Waiting {
-    /// `typed` is what is shown for the line that was typed here for it.
-    fn of(input: QueuedInput, line: Option<&String>, typed: Option<&Labelled>) -> Self {
+    fn of(input: QueuedInput, line: Option<&String>) -> Self {
         let line = line.cloned().or_else(|| ran(&input.text));
         Self {
-            shown: match typed {
-                Some(typed) => typed.clone(),
-                None => Labelled::sent(
-                    line.as_deref(),
-                    &input.text,
-                    &listed(&input.files, &input.attachments),
-                ),
-            },
+            shown: shown(line.as_deref(), &input.text, &input.attachments),
             line,
             input,
         }
@@ -191,18 +105,14 @@ struct Unsent {
     /// The line that a command made it of.
     line: Option<String>,
     /// What is shown for it.
-    shown: Labelled,
+    shown: String,
 }
 
 impl Unsent {
     fn of(input: UnsentInput) -> Self {
         let line = ran(&input.text);
         Self {
-            shown: Labelled::sent(
-                line.as_deref(),
-                &input.text,
-                &listed(&input.files, &input.attachments),
-            ),
+            shown: shown(line.as_deref(), &input.text, &input.attachments),
             line,
             input,
         }
@@ -226,8 +136,8 @@ struct Sent {
     ticket: Ticket,
     /// As it was typed, to be given back.
     line: Line,
-    /// What is shown for it, also once the session lists it.
-    shown: Labelled,
+    /// What is shown for it, which is what the session lists for it later.
+    shown: String,
     /// What the session was sent for it, which for a command is not what was typed.
     says: String,
     /// Whether files go with it that only the session has.
@@ -274,9 +184,6 @@ pub(crate) struct Queue {
     mine: HashSet<QueueId>,
     /// The typed lines that stand for messages a command sent, by message.
     lines: HashMap<QueueId, String>,
-    /// What is shown for the messages that were typed here with files on them, which the
-    /// session lists without saying where in the line they were.
-    placed: HashMap<QueueId, Labelled>,
     /// What left the list since a turn last began, whose turns are not those of a line
     /// from here.
     left: Vec<Waiting>,
@@ -301,7 +208,6 @@ impl Queue {
         }
         let is_listed = |id: &QueueId| queue.iter().any(|waits| waits.id == *id);
         self.lines.retain(|id, _| is_listed(id));
-        self.placed.retain(|id, _| is_listed(id));
         self.mine.retain(is_listed);
         self.taken.listed(&queue);
         let gone = before
@@ -310,8 +216,7 @@ impl Queue {
         self.left.extend(gone);
         let waits = |input: QueuedInput| {
             let line = self.lines.get(&input.id);
-            let typed = self.placed.get(&input.id);
-            Waiting::of(input, line, typed)
+            Waiting::of(input, line)
         };
         self.waiting = queue.into_iter().map(waits).collect();
     }
@@ -331,8 +236,6 @@ impl Queue {
         let line = sent.line.draft.words();
         if sent.says != line {
             self.lines.insert(waits.id.clone(), line);
-        } else if !sent.shown.labels.is_empty() && sent.says == waits.text {
-            self.placed.insert(waits.id.clone(), sent.shown.clone());
         }
         sent.met = Some(waits.id.clone());
         match sent.turn.clone() {
@@ -380,9 +283,6 @@ impl Queue {
         if let Some(sent) = self.sent.last_mut() {
             sent.unsent = Some(found.id.clone());
             sent.has_files = found.files > 0;
-            if let Some(left) = self.unsent.iter().find(|left| left.input.id == found.id) {
-                sent.shown = left.shown.clone();
-            }
         }
         ticket
     }
@@ -399,9 +299,11 @@ impl Queue {
         }
         let ticket = Ticket(self.tickets);
         self.tickets += 1;
+        let files = line.draft.attached().into_iter();
+        let files: Vec<String> = files.map(|file| file.name().to_owned()).collect();
         self.sent.push(Sent {
             ticket,
-            shown: Labelled::typed(&line.draft),
+            shown: shown(None, &line.draft.words(), &files),
             line,
             says,
             has_files: false,
@@ -574,9 +476,9 @@ impl Queue {
     }
 
     /// What waits for a turn of its own, the next to run first.
-    pub(crate) fn queued(&self) -> Vec<&Labelled> {
+    pub(crate) fn queued(&self) -> Vec<&str> {
         let listed = self.waiting.iter().filter(|waits| !self.steers(waits));
-        let listed = listed.map(|waits| &waits.shown);
+        let listed = listed.map(|waits| waits.shown.as_str());
         let on_the_way = |front: bool| {
             self.on_the_way(false)
                 .filter(move |sent| sent.front == front)
@@ -590,9 +492,9 @@ impl Queue {
 
     /// What waits for a person to send it, the oldest first, but for the message that is
     /// `open`. No turn is owed for it.
-    pub(crate) fn unsent(&self, open: Option<&QueueId>) -> Vec<&Labelled> {
+    pub(crate) fn unsent(&self, open: Option<&QueueId>) -> Vec<&str> {
         let left = self.undecided(open);
-        left.map(|left| &left.shown).collect()
+        left.map(|left| left.shown.as_str()).collect()
     }
 
     fn undecided(&self, open: Option<&QueueId>) -> impl Iterator<Item = &Unsent> {
@@ -629,10 +531,10 @@ impl Queue {
     }
 
     /// What the running turn reads at its next round, the oldest first.
-    pub(crate) fn steering(&self) -> Vec<&Labelled> {
+    pub(crate) fn steering(&self) -> Vec<&str> {
         let listed = self.waiting.iter().filter(|waits| self.steers(waits));
         listed
-            .map(|waits| &waits.shown)
+            .map(|waits| waits.shown.as_str())
             .chain(self.on_the_way(true).map(Sent::shown))
             .collect()
     }
@@ -657,22 +559,13 @@ impl Sent {
         }
     }
 
-    fn shown(&self) -> &Labelled {
+    fn shown(&self) -> &str {
         &self.shown
     }
 
     /// Whether it is shown as one that `turn` is to read.
     fn steers(&self, turn: &TurnId) -> bool {
         self.steering && self.hidden.is_none() && self.turn.as_ref() == Some(turn)
-    }
-}
-
-/// The files of a message in the list. A host that is older than this terminal says only what
-/// they are called.
-fn listed<'a>(files: &'a [QueuedFile], names: &[String]) -> Cow<'a, [QueuedFile]> {
-    match files.is_empty() {
-        true => names.iter().map(QueuedFile::new).collect(),
-        false => files.into(),
     }
 }
 
@@ -686,6 +579,17 @@ fn ran(text: &str) -> Option<String> {
     let arguments = text.rsplit_once("\n\nARGUMENTS: ");
     let words = names.chain(arguments.map(|(_, arguments)| arguments.to_owned()));
     Some(words.collect::<Vec<_>>().join(" "))
+}
+
+/// What is shown for a message that says `text` and carries `files`, or that a command made
+/// of `line`: what it said is not what anybody typed.
+fn shown(line: Option<&str>, text: &str, files: &[String]) -> String {
+    let shown = line.unwrap_or(text);
+    let shown = match shown.trim().is_empty() {
+        true => files.join(", "),
+        false => shown.to_owned(),
+    };
+    display_safe(&shown).into_owned()
 }
 
 #[cfg(test)]

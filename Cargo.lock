@@ -4176,7 +4176,6 @@ dependencies = [
  "insta",
  "jiff",
  "jsonc-parser",
- "nix 0.32.0",
  "pulldown-cmark",
  "ratatui",
  "serde",

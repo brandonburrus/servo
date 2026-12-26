@@ -536,7 +536,7 @@ async fn text_from_elsewhere_is_sent_as_that() {
 }
 
 #[tokio::test]
-async fn files_go_with_a_message_and_come_back_to_the_surface_that_sent_them() {
+async fn files_go_with_a_message_and_do_not_come_back() {
     let host = Host::start();
     let (session, _left) = joined(&host).await;
     let picture = || Attachment::new("a.png", PNG.to_vec());
@@ -547,68 +547,11 @@ async fn files_go_with_a_message_and_come_back_to_the_surface_that_sent_them() {
     assert!(format!("{content:?}").contains("a.png"), "{content:?}");
 
     session.send(look("later")).await.expect("it is queued");
-    // The same bytes by another name.
-    let renamed = vec![Attachment::new("b.png", PNG.to_vec())];
-    let other = Input::new("last").with_attachments(renamed);
-    session.send(other.clone()).await.expect("it is queued");
     let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
-    let queued = watched.moment.queue;
-    let [file] = &queued[0].files[..] else {
-        panic!("it has one file: {queued:?}");
-    };
-    assert_eq!((&*file.name, &*file.kind), ("a.png", "image/png"));
-    assert_eq!(file.bytes, PNG.len() as u64);
-
-    // Another surface was never given the bytes.
-    let (elsewhere, _left) = joined(&host).await;
-    invalid(elsewhere.take_queued(&queued[0].id).await, "a.png");
+    let queued = &watched.moment.queue[0];
+    invalid(session.take_queued(&queued.id).await, "a.png");
     let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
-    assert_eq!(watched.moment.queue.len(), 2, "it still waits");
-
-    let taken = session.take_queued(&queued[0].id).await;
-    assert_eq!(taken.expect("nobody read it"), look("later"));
-    let taken = session.take_queued(&queued[1].id).await;
-    assert_eq!(taken.expect("nobody read it"), other);
-    session.send(look("later")).await.expect("it is queued");
-}
-
-/// The surface reads what a person attaches, and only the host knows what it may not.
-#[tokio::test]
-async fn a_surface_knows_which_paths_no_file_is_attached_from() {
-    let host = Host::start();
-    let (session, _left) = joined(&host).await;
-    let denied = session.read_denied().expect("the host says");
-    assert_eq!(denied, [host.cwd.join("secrets")]);
-}
-
-/// The host holds a file until a message names it, so one whose message never goes is let
-/// go of: when the host refuses the next file, and when the send is given up halfway.
-#[tokio::test]
-async fn the_files_of_a_message_that_never_goes_are_let_go_of() {
-    for refused in [true, false] {
-        let (mut host, session) = Scripted::join().await;
-        let picture = |name: &str| Attachment::new(name, PNG.to_vec());
-        let look = Input::new("look").with_attachments(vec![picture("a.png"), picture("b.png")]);
-        let sending = {
-            let session = Arc::clone(&session);
-            tokio::spawn(async move { session.send(look).await.map(drop) })
-        };
-        let first = host.asked("attachment").await;
-        let staged = serde_json::json!({"attachment_id": "file_1", "name": "a.png"});
-        host.answer(&first, staged).await;
-        let second = host.asked("attachment").await;
-        if refused {
-            let error = serde_json::json!({"code": -32602, "message": "b.png is no picture"});
-            let refusal = serde_json::json!({"jsonrpc": "2.0", "id": second["id"], "error": error});
-            host.say(&[refusal]).await;
-            let sent = soon("it is refused", sending).await.unwrap();
-            sent.expect_err("the host took neither");
-        } else {
-            sending.abort();
-        }
-        let released = host.asked("attachment.release").await;
-        assert_eq!(released["params"]["attachment_id"], "file_1", "{refused}");
-    }
+    assert_eq!(watched.moment.queue.len(), 1, "it still waits");
 }
 
 /// The host would keep the files before the one that it refuses, and nothing says that they

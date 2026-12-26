@@ -188,7 +188,7 @@ async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> R
 }
 
 /// The first line of what a tool that failed said, as `: line`, or nothing.
-pub(crate) async fn explanation(stderr: Option<&mut tokio::process::ChildStderr>) -> String {
+async fn explanation(stderr: Option<&mut tokio::process::ChildStderr>) -> String {
     use tokio::io::AsyncReadExt;
     let Some(stderr) = stderr else {
         return String::new();
