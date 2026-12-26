@@ -667,12 +667,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   with `/<name>` and a space when one does not follow, and a typed mid-prompt
   `/name` that matches a skill, exact or by alias, is drawn `ACCENT` in the
   field.
-- **An argument row is what the command offers.** Past a command's name, once
-  something is typed, the list is headed `╭─ Arguments ─╮` and each row shows the
+- **An argument row is what the command offers.** From the space after a
+  command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
   and its detail at the right. A label takes up to two thirds of the row. `Tab`
   takes a row. `Enter` runs the line as typed until a row has been moved to,
-  because what was typed may be what was meant. The list is gone when the command
+  because what was typed may be what was meant, so no row is drawn as selected
+  before that and the first `Down` selects the first one. The list is gone when the command
   offers nothing and when the line already holds a row whole.
 
 ### The reply's state mark and its thought
@@ -1158,25 +1159,28 @@ the line already ran once and was stopped at a guarded file.
   the conversation. It is exactly the band it is given, so a short terminal gives
   up list rows and the message line and the bottom edge stay where they are; a
   terminal too small for the box draws none.
-- **No field caret.** The box's own caret sits on the search line while the screen
-  listens for text, and is gone while it waits for a key or an answer.
-- **The first row is the search.** `Search ` in `DIM`, then what is typed in
-  `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 57` (the rows matching, of all of them) is held against
-  the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
-  binding matches that`.
-- **One row per action, in the order of the table** (the order the status row
-  teaches: field, transcript, completion list, picker, approval, aside box,
-  question box, force-stop question, list of agents), never the order the code branches. Four
-  cells, left to right: the keys, the context, the label,
-  and `Fixed` against the right edge on an action that cannot move. The keys are
+- **No field caret.** The box's own caret sits on the search line during a search,
+  and there is none in the list or while it waits for a key or an answer.
+- **The search line comes first**, with a blank row above and below it in a box of 14
+  rows or more. It says `/ to search` in `FAINT` until a search begins, then
+  `Key, action, or context` in `FAINT` until something is typed, then what is typed in
+  `PROSE`. Once something is typed, `N of 57` (the rows matching, of all of them) is
+  held against the right edge in `FAINT`. A search nothing matches is one `FAINT` row,
+  `No binding matches that`.
+- **The actions are grouped by where they work**, each group under its name in `DIM`
+  (`Prompt`, `Transcript`, `Completion list`, `Picker`, `Approval question`,
+  `Owner question`, `Answer box`, `Force-stop question`, `Agents`), with a blank row
+  between two groups in a box of 14 rows or more. The rows are in the order of the
+  table, never the order the code branches, and a group that a search leaves empty has
+  no heading. Three cells, left to right: the keys, the label, and `Fixed` against the
+  right edge on an action that cannot move. The keys are
   spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: each key
   cap in `KEY` green with the `+` in `PROSE`, and `no key` in `FAINT` when the
-  action has none. The context is `DIM`, the label `PROSE`, or `ACCENT` on a row
-  whose keys differ from the defaults, and `Fixed` is `FAINT`. The keys and context columns are as wide as their widest cell over every
-  row, not the rows on screen, so the columns do not move as the list scrolls; on a
+  action has none. The label is `PROSE`, or `ACCENT` on a row
+  whose keys differ from the defaults, and `Fixed` is `FAINT`. The keys column is as wide as its widest cell over every
+  row, not the rows on screen, so it does not move as the list scrolls; on a
   narrow terminal the columns give way for the label, which keeps at least ten cells:
-  the context goes first, then `Fixed`, and only then are the keys cut with `…`, so
+  `Fixed` goes first, and only then are the keys cut with `…`, so
   a row never leaves the box.
 - **The selection is the completion list's and the picker's**, from the same code
   (`list::row`): `#2f293a` fill and a bright left edge, plain right edge, so a choice
@@ -1193,13 +1197,14 @@ the line already ran once and was stopped at a guarded file.
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
   then `of` and the total: rows 1 to 17 of 57), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
-  `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
+  `Ctrl+R Reset`, `Esc Close`, which is `Esc Back` in a search; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.
-- **Keys:** typing or pasting narrows the list and Backspace widens it, Up and Down
-  move and wrap, PageUp and PageDown move by a box, Home and End jump to the ends,
-  Enter starts a rebind, Ctrl+R resets the row, Esc or Ctrl+C closes. These are the
-  screen's own and are not bindings: typing is the search, so a letter cannot also
-  be a command, and the keys cannot be moved from the file. The wheel moves the
+- **Keys:** the list has the keyboard when the screen opens, as in the sessions screen.
+  Up and Down, or `k` and `j`, move and wrap, PageUp and PageDown move by a box, Home and
+  End jump to the ends, Enter starts a rebind, Ctrl+R resets the row, `/` begins a search,
+  and Esc or Ctrl+C closes. In a search every plain character is text and the other keys do
+  the same, except that Esc or Ctrl+C goes back to the whole list, on the row that was
+  found. These are the screen's own keys and cannot be moved from the file. The wheel moves the
   cursor a row a notch while the screen is browsing.
 - **`ACCENT` here means a person's own.** It marks the label of a row whose keys
   are not the defaults and nothing else on the screen; every key cap stays `KEY`.

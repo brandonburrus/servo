@@ -34,7 +34,13 @@ fn probed(listed: Option<ListedModel>, rejections: Rejections, cataloged: Value)
         .expect("saves");
     let catalog = json!({"p": {"models": {"m": cataloged}}}).to_string();
     let catalog = ModelCatalog::from_catalog(&catalog, 1).expect("a catalog");
-    known(&catalog, &listings, "p", Some(&endpoint), "m")
+    known(
+        &catalog,
+        &listings,
+        ("p", &ProviderConfig::default()),
+        Some(&endpoint),
+        "m",
+    )
 }
 
 fn listed() -> ListedModel {

@@ -651,7 +651,8 @@ fn key_spans(keys: &[Key], room: usize, palette: &Palette) -> Vec<Span<'static>>
     fit_spans(spans, room, prose)
 }
 
-fn fit_spans(spans: Vec<Span<'static>>, room: usize, tail: Style) -> Vec<Span<'static>> {
+/// `spans` cut to `room` cells, with a mark in `tail` where they were cut.
+pub(crate) fn fit_spans(spans: Vec<Span<'static>>, room: usize, tail: Style) -> Vec<Span<'static>> {
     let total: usize = spans.iter().map(|span| list::cells(&span.content)).sum();
     if total <= room {
         return spans;
@@ -922,7 +923,7 @@ impl Columns {
 }
 
 /// The end of `text` that fits in `room` cells, with a mark where the front was cut.
-fn tail_fit(text: &str, room: usize) -> String {
+pub(crate) fn tail_fit(text: &str, room: usize) -> String {
     if list::cells(text) <= room {
         return text.to_owned();
     }

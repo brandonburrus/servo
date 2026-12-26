@@ -72,6 +72,8 @@ mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
 #[cfg(feature = "plugin")]
+mod offers;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -85,6 +87,8 @@ mod process;
 mod prompt;
 #[cfg(feature = "plugin")]
 mod provider;
+#[cfg(feature = "plugin")]
+mod providers;
 #[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
@@ -212,6 +216,10 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, split_mentions};
+#[cfg(feature = "plugin")]
+pub use offers::{
+    ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
+};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
@@ -251,6 +259,11 @@ pub use protocol::*;
 pub use provider::{
     EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
     redacted_url,
+};
+#[cfg(feature = "plugin")]
+pub use providers::{
+    ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
 };
 #[cfg(feature = "plugin")]
 pub use review::{

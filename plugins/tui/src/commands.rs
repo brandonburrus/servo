@@ -106,7 +106,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 30] = [
+const LISTED: [&str; 31] = [
     "new",
     "resume",
     "fork",
@@ -115,6 +115,7 @@ const LISTED: [&str; 30] = [
     "copy",
     "model",
     "effort",
+    "provider",
     "mcp",
     "worktree",
     "branch",

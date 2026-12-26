@@ -1087,21 +1087,36 @@
         "additionalProperties": false,
         "properties": {
           "api": {
-            "default": "chat_completions",
-            "description": "The encoder that speaks this endpoint's dialect.",
+            "description": "The encoder that speaks this endpoint's dialect. Default: What the built-in provider prefers, else `chat_completions`.",
             "type": "string"
+          },
+          "api_by_model": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The API of the models a pattern matches, over `api`. `*` is any run of characters, `/` included, and the pattern with the most other characters wins.",
+            "type": "object"
           },
           "api_key_env": {
             "description": "The environment variable holding the key.",
             "type": "string"
           },
           "api_key_secret": {
-            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too.",
+            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too, and no key for a built-in provider on this machine.",
             "type": "string"
           },
           "base_url": {
-            "description": "The endpoint root, including its API prefix.",
+            "description": "The endpoint root, including its API prefix. Default: The built-in provider's, when `preset` names one.",
             "type": "string"
+          },
+          "base_url_by_api": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The endpoint root of one API, for a provider that serves each at its own.",
+            "type": "object"
           },
           "caching": {
             "additionalProperties": false,
@@ -1429,6 +1444,10 @@
             },
             "description": "Per-model profiles keyed by model id.",
             "type": "object"
+          },
+          "preset": {
+            "description": "The built-in provider this entry takes its API, address, and caching from. Any key beside it wins. `servo provider add` lists the names. Default: The built-in provider at `base_url`, when `api` is unset too and Servo has one there.",
+            "type": "string"
           },
           "pricing": {
             "additionalProperties": false,
