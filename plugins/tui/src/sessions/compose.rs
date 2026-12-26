@@ -40,6 +40,9 @@ impl Starting {
     }
 }
 
+/// The words for an image, which only a session attaches.
+const ATTACH: &str = "Start the session first, and open it to attach an image";
+
 /// What a keypress did here.
 pub(super) enum Did {
     Stay,
@@ -121,6 +124,7 @@ impl Compose {
             Some(KeyAction::SubmitAlternate) => self.submit(key, true),
             Some(KeyAction::Cancel | KeyAction::Interrupt) => Did::Back,
             _ if goes_back(keymap, key) => Did::Back,
+            Some(KeyAction::AttachClipboard) => Did::Refuse(ATTACH.to_owned()),
             // What else a key of the prompt does is about a session.
             Some(
                 KeyAction::Newline

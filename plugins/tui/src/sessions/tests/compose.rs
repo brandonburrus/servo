@@ -149,6 +149,17 @@ async fn what_is_written_waits_until_the_person_comes_back() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_image_waits_for_the_session() {
+    let mut surface = Surface::over(a_day()).await;
+    surface.ctrl('n');
+    surface.types("look");
+    surface.ctrl('v');
+    let frame = surface.frame(80, 24);
+    assert!(frame.contains("Start the session first"), "{frame}");
+    assert!(frame.contains("│ look"), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_command_is_no_task() {
     let mut surface = Surface::over(a_day()).await;
     for line in ["/new", "!ls"] {

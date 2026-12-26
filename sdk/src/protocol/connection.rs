@@ -150,6 +150,7 @@ methods! {
         DropQueued => "queue.drop" -> EmptyResult,
         SendUnsent => "queue.send" -> Sent,
         Attach => "attachment" -> StagedFile,
+        ReleaseAttachment => "attachment.release" -> EmptyResult,
         Interrupt => "interrupt" -> EmptyResult,
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
@@ -741,6 +742,15 @@ pub struct StagedFile {
     pub attachment_id: AttachmentId,
     /// The name as the session keeps it.
     pub name: String,
+    /// Its media type, read from its first bytes.
+    #[serde(default)]
+    pub kind: String,
+    /// How large it is.
+    #[serde(default)]
+    pub bytes: u64,
+    /// The hash of its bytes, in lower-case hex.
+    #[serde(default)]
+    pub sha256: String,
 }
 
 impl StagedFile {
@@ -749,7 +759,32 @@ impl StagedFile {
         Self {
             attachment_id,
             name: name.into(),
+            kind: String::new(),
+            bytes: 0,
+            sha256: String::new(),
         }
+    }
+
+    with_fields!(
+        with_kind => kind: String,
+        with_bytes => bytes: u64,
+        with_sha256 => sha256: String,
+    );
+}
+
+/// Let go of an uploaded file that no message will name. One the host no longer holds
+/// changes nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReleaseAttachment {
+    pub attachment_id: AttachmentId,
+}
+
+impl ReleaseAttachment {
+    #[must_use]
+    pub fn new(attachment_id: AttachmentId) -> Self {
+        Self { attachment_id }
     }
 }
 
@@ -1318,6 +1353,10 @@ pub struct SessionState {
     /// The branch checked out in `cwd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The paths that a file a person attaches may not be read from. Nothing when the host
+    /// cannot say, and then only files inside `cwd` may be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_denied: Option<Vec<PathBuf>>,
 }
 
 impl SessionState {
@@ -1328,6 +1367,7 @@ impl SessionState {
             cwd: None,
             title: None,
             branch: None,
+            read_denied: None,
         }
     }
 
@@ -1335,6 +1375,7 @@ impl SessionState {
         with_cwd => cwd: Option<PathBuf>,
         with_title => title: Option<String>,
         with_branch => branch: Option<String>,
+        with_read_denied => read_denied: Option<Vec<PathBuf>>,
     );
 }
 
