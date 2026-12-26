@@ -214,6 +214,8 @@ pub(crate) struct Pager {
     question: Option<Question>,
     /// Whether the command is at something the person did here, which is one at a time.
     acting: bool,
+    /// How many things the command was given to do.
+    begun: usize,
 }
 
 impl Pager {
@@ -276,6 +278,7 @@ impl Pager {
             wrapped: RefCell::new(None),
             question: None,
             acting: false,
+            begun: 0,
         }
     }
 
@@ -292,6 +295,7 @@ impl Pager {
         *self = Self {
             question: self.question.take(),
             acting: self.acting,
+            begun: self.begun,
             scroll: self.scroll,
             ..Self::new(page, height)
         };
@@ -310,9 +314,10 @@ impl Pager {
         self.question.as_mut()
     }
 
-    /// The command is done with what the person did, and takes the next thing.
-    pub(crate) fn ready(&mut self) {
-        self.acting = false;
+    /// The command is done with the `taken` things the person did, and takes the next. It
+    /// may not have heard of the last one yet, which is then what it does first.
+    pub(crate) fn ready(&mut self, taken: usize) {
+        self.acting = self.begun != taken;
         if self.question.as_ref().is_some_and(Question::is_answered) {
             self.question = None;
         }
@@ -378,10 +383,11 @@ impl Pager {
 
     /// Have the command do `act`, unless it is still at another.
     fn begin(&mut self, act: PageAct) -> Control {
-        match std::mem::replace(&mut self.acting, true) {
-            true => Control::Stay,
-            false => Control::Act(act),
+        if std::mem::replace(&mut self.acting, true) {
+            return Control::Stay;
         }
+        self.begun += 1;
+        Control::Act(act)
     }
 
     /// Take a click at a cell of the screen.

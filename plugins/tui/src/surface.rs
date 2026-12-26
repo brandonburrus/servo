@@ -1162,9 +1162,12 @@ impl FrontendServices for Shared {
         Ok(())
     }
 
-    /// Show the page and go on. It counts as looked at, like one that was closed.
+    /// Show the page and go on. One that nothing can be done on counts as looked at, like
+    /// one that was closed. The command says itself what came of any other.
     async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
-        seen::printed();
+        if !page::has_actions(&page) {
+            seen::printed();
+        }
         Ok(Box::new(page::Up::open(
             self.board.clone(),
             page,
