@@ -11,6 +11,7 @@ mod effort;
 mod fork;
 mod inspect;
 mod model;
+mod names;
 mod permissions;
 mod plugin;
 mod provider;

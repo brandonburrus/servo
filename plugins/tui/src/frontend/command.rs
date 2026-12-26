@@ -551,7 +551,14 @@ impl Attended<'_> {
             self.session.reasoning().effort,
         );
         let mut app = self.shared.app();
-        let shown = |app: &App| (app.model.clone(), app.effort.clone(), app.mode_label());
+        let shown = |app: &App| {
+            (
+                app.model.clone(),
+                app.effort.clone(),
+                app.mode,
+                app.project_mode,
+            )
+        };
         let before = shown(&app);
         if !model.is_empty() {
             app.model = model;
@@ -657,8 +664,8 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
     }
 }
 
-/// Put a `/name` line where a typed line goes, unless its command keeps it off the
-/// screen. Either way it is there to recall.
+/// Keep a `/name` line to recall, and to be shown where a typed line goes as soon as its
+/// command says something, unless the command keeps it off the screen.
 fn echo(shared: &Shared, line: &str) {
     let (name, args) = route(line);
     // A line that names no command is shown, so the refusal under it has
@@ -666,13 +673,8 @@ fn echo(shared: &Shared, line: &str) {
     let shown = shared.find(&name).is_none_or(|command| command.echoed())
         || commands::help_path(&shared.slash_docs(), &name, args).is_some();
     let mut app = shared.app();
-    if shown {
-        app.slashed(line);
-    } else {
-        app.recall(line);
-    }
-    let row = shown.then(|| app.blocks.end() - 1);
-    app.begin_command(row);
+    app.recall(line);
+    app.begin_command(shown.then(|| line.to_owned()));
 }
 
 /// A command a plugin supplied, run with a panic caught rather than unwound.

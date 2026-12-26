@@ -503,13 +503,13 @@ fn drawn(app: &mut App) -> String {
 }
 
 #[test]
-fn the_status_row_names_the_mode_after_the_effort() {
+fn the_status_row_names_the_mode_first() {
     let mut app = app();
     app.effort = Some("high".to_owned());
     let last = |app: &mut App| drawn(app).lines().last().unwrap_or_default().to_owned();
-    assert!(last(&mut app).starts_with("a/model  High  INSERT"));
+    assert!(last(&mut app).starts_with(" INSERT  a/model  High"));
     esc(&mut app);
-    assert!(last(&mut app).starts_with("a/model  High  NORMAL"));
+    assert!(last(&mut app).starts_with(" NORMAL  a/model  High"));
     app.edit_as(EditingMode::Default);
     assert!(!last(&mut app).contains("NORMAL"));
 }

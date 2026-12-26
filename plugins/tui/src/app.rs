@@ -21,7 +21,6 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity, TurnOutcome,
 };
-use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -30,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::dictation::Dictating;
+use crate::figures::Lines;
 use crate::files::Files;
 use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
@@ -148,6 +148,42 @@ impl Attachment {
     }
 }
 
+/// How a turn ended, and what it took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TurnEnd {
+    pub(crate) id: TurnId,
+    pub(crate) reason: TurnReason,
+    /// Absent when the log does not say when it began.
+    pub(crate) took: Option<Duration>,
+    /// When it ended, in the time of the log.
+    pub(crate) at: Option<i64>,
+    /// What it cost with everything its agents did, in the units of
+    /// [`COST_UNITS_PER_USD`](servo_agent_sdk::COST_UNITS_PER_USD). Known only of a turn that
+    /// ran while the session was open here, and with a model that has a price.
+    pub(crate) cost: Option<u64>,
+    /// Absent when it changed nothing, and of a turn that ran before the session was opened
+    /// here.
+    pub(crate) lines: Option<Lines>,
+}
+
+impl TurnEnd {
+    /// Say how long it took, now that it is known when it began.
+    pub(super) fn began(&mut self, began: Option<i64>) {
+        let took = self
+            .at
+            .zip(began)
+            .map(|(at, began)| at.saturating_sub(began));
+        self.took = took
+            .and_then(|took| u64::try_from(took).ok())
+            .map(Duration::from_millis);
+    }
+}
+
+/// The rows of the terminal that a completion list leaves to the lines around it: the title
+/// line, one row of the conversation, the line over the prompt field, the field with its
+/// edges, the two lines under it, and the top edge of the list.
+const AROUND_LIST: u16 = 9;
+
 /// One piece of the transcript.
 pub(crate) enum Block {
     /// What the person asked for, and what became of it.
@@ -190,12 +226,9 @@ pub(crate) enum Block {
         /// and one that has just begun can hold the same number, and only one of them
         /// is something to show as happening.
         thinking: bool,
-        /// The tokens the model spent thinking, when the endpoint reported them.
-        ///
-        /// Part of the reply's output count, never added to it. Absent when the
-        /// endpoint said nothing, which the line reads the same as zero.
-        reasoning_tokens: Option<u64>,
     },
+    /// How a turn ended.
+    Turn(TurnEnd),
     /// A command, its tail, and how it ended.
     Tool(Tool),
     /// A skill the person loaded with its slash command.
@@ -1376,6 +1409,29 @@ pub(crate) struct App {
     checkout: Option<PathBuf>,
     /// The tones every mark is drawn from.
     pub(crate) palette: Palette,
+    /// How the surface looks, as config sets it.
+    pub(crate) look: crate::look::Look,
+    /// What the session says of itself, for the title line and the status line.
+    pub(crate) about: crate::readout::About,
+    /// How full its context is.
+    pub(crate) context: Option<crate::readout::ContextUse>,
+    /// What was spent and what changed, for the title row.
+    pub(crate) figures: crate::figures::Figures,
+    /// What the programs of the two lines printed.
+    pub(crate) printed: crate::readout::script::Printed,
+    /// The cells that a line had on the last draw.
+    pub(crate) line_width: u16,
+    /// The rows of the terminal on the last draw.
+    pub(crate) screen_height: u16,
+    /// Whether the view was moved past the end of the transcript, which it still follows.
+    pub(crate) past_end: bool,
+    /// The number of the last row there is, on the last draw.
+    pub(crate) furthest: usize,
+    /// What an empty prompt asks.
+    pub(crate) nudges: crate::tips::Nudges,
+    pub(crate) tips: crate::tips::Tips,
+    /// How many sessions that no terminal shows wait for the person.
+    pub(crate) sessions_waiting: usize,
     /// The live status a plugin reports, ready to show above the prompt.
     ///
     /// Sampled from the installed statuses on every draw rather than held by the
@@ -1629,6 +1685,18 @@ impl App {
             branch: branch(),
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
+            look: Default::default(),
+            about: Default::default(),
+            context: None,
+            figures: Default::default(),
+            printed: Default::default(),
+            line_width: 0,
+            screen_height: 0,
+            past_end: false,
+            furthest: 0,
+            nudges: crate::tips::Nudges::now(),
+            tips: Default::default(),
+            sessions_waiting: 0,
             plugin_status: None,
             dictation: None,
             dictation_note: None,
@@ -1758,6 +1826,9 @@ impl App {
         self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
         self.closed = from.closed;
+        self.keep_lines(from);
+        self.carry_tips(from);
+        self.sessions_waiting = from.sessions_waiting;
         // Whoever is asked whether to leave is asked still.
         self.leave = from.leave;
         self.leaving = from.leaving.take();
@@ -1930,6 +2001,9 @@ impl App {
     /// What the mention that is being typed has of its path, for the surface to ask the
     /// session what finishes it. A command, a shell line, and what was pasted have none.
     pub(crate) fn naming(&self) -> Option<String> {
+        if self.look.max_completions == 0 {
+            return None;
+        }
         let text = self.input.text();
         if text.starts_with(['/', '!']) {
             return None;
@@ -1937,6 +2011,11 @@ impl App {
         let mention = crate::menu::mention_at(text, self.input.cursor())?;
         let typed = self.input.typed_at(mention.range.start);
         typed.then_some(mention.query)
+    }
+
+    /// The folder the session works in.
+    pub(crate) fn folder(&self) -> Option<PathBuf> {
+        self.checkout.clone()
     }
 
     /// Read the title row's branch again, from `dir` when the session can name
@@ -2033,6 +2112,9 @@ impl App {
         self.window = settled.window;
         self.follow = settled.follow;
         self.viewport = settled.height;
+        self.line_width = settled.line;
+        self.screen_height = settled.screen;
+        self.furthest = settled.furthest;
         self.command = settled.command;
         self.near_first(settled.near_first);
         if settled.follow {
@@ -2178,6 +2260,7 @@ impl App {
         self.frozen = None;
         self.frozen_high = 0;
         self.unseen = 0;
+        self.past_end = false;
         // Ctrl+End is a fresh follow, not the anchor left by the last draw.
         self.scroll = 0;
     }
@@ -2189,19 +2272,28 @@ impl App {
     /// landing there is what starts the view following again. Says whether there is
     /// something to draw.
     fn scroll_by(&mut self, up: bool, rows: usize) -> bool {
-        if rows == 0 || (!up && self.follow) {
+        if rows == 0 {
             return false;
         }
         let before = (self.scroll, self.follow);
         let again = self.scrolls(up);
-        if up {
-            let from = if self.follow {
-                self.scroll.min(self.bottom)
-            } else {
-                self.scroll
+        if self.follow {
+            // Past the end the view still follows, from the row it was moved to: what
+            // arrives fills the rows under it.
+            let from = match self.past_end {
+                true => self.scroll.max(self.bottom),
+                // A block that folded can have left the view lower than that.
+                false => self.scroll.min(self.bottom),
             };
-            self.follow = false;
-            self.scroll = from.saturating_sub(rows);
+            self.scroll = match up {
+                true => from.saturating_sub(rows),
+                false => from.saturating_add(rows).min(self.furthest).max(from),
+            };
+            // Coming back to the end from past it, or going no further, still follows.
+            self.follow = !up || (self.past_end && self.scroll >= self.bottom);
+            self.past_end = self.scroll > self.bottom;
+        } else if up {
+            self.scroll = self.scroll.saturating_sub(rows);
         } else {
             self.scroll = self.scroll.saturating_add(rows);
         }
@@ -2700,12 +2792,24 @@ impl App {
         }
     }
 
-    /// A command begins, whose line is the block at `line` when it is shown.
-    pub(crate) fn begin_command(&mut self, line: Option<usize>) {
+    /// A command begins, whose `line` is shown once it says something. One that only opens
+    /// a view leaves nothing in the transcript.
+    pub(crate) fn begin_command(&mut self, line: Option<String>) {
         self.own = Own {
-            line,
-            said: Vec::new(),
+            held: line,
+            ..Own::default()
         };
+    }
+
+    /// Show the line of the running command, if that is still to be done, and answer it.
+    fn show_command(&mut self) -> Option<String> {
+        let line = self.own.held.take()?;
+        // Only the name is one: what follows are its arguments, which load no skill of
+        // their own.
+        let marks = self.command_name(&line);
+        self.own.line = Some(self.blocks.end());
+        self.push_line(&line, marks);
+        Some(line)
     }
 
     /// The session is about to be placed, and has said nothing of that yet.
@@ -2715,10 +2819,18 @@ impl App {
 
     /// Do `say` for the running command, whose own the blocks that it adds are.
     pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
+        let held = self.show_command();
         let from = self.blocks.end();
         let out = say(self);
         let to = self.blocks.end();
         self.own.said.extend(from..to);
+        if from >= to
+            && let Some(line) = held
+            && let Some(at) = self.own.line.take()
+        {
+            self.remove_block(at);
+            self.own.held = Some(line);
+        }
         out
     }
 
@@ -2737,6 +2849,7 @@ impl App {
 
     /// The running command failed: its line says so too, when it is shown.
     pub(crate) fn command_failed(&mut self, problem: impl Into<String>, hint: impl Into<String>) {
+        self.show_command();
         let line = self.own.line.or_else(|| self.last_line());
         self.unmark(line);
         self.by_command(|app| app.report(problem, hint));
@@ -3015,15 +3128,12 @@ impl App {
         self.history.push(line).ok();
     }
 
-    /// The line that ran a command, echoed where a typed line goes.
-    ///
-    /// It is remembered for recall and counted as nothing else: a command is not a
-    /// turn, so the queue the status line counts never sees it.
+    /// The line of a command that says something at once.
+    #[cfg(test)]
     pub(crate) fn slashed(&mut self, line: &str) {
-        // Only the name is one: what follows are its arguments, which load no skill of
-        // their own.
-        let marks = self.command_name(line);
-        self.shows(line, marks);
+        self.recall(line);
+        self.begin_command(Some(line.to_owned()));
+        self.show_command();
     }
 
     /// A line that names skills, shown as it is sent. The files it names come under it once
@@ -3035,6 +3145,10 @@ impl App {
     /// Keep `line` for recall and show it, marked where `marks` are.
     fn shows(&mut self, line: &str, marks: Vec<Range<usize>>) {
         self.recall(line);
+        self.push_line(line, marks);
+    }
+
+    fn push_line(&mut self, line: &str, marks: Vec<Range<usize>>) {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
@@ -3585,6 +3699,16 @@ impl App {
         if self.input.normal() == Some(true) {
             return None;
         }
+        let most = match self.screen_height {
+            0 => self.look.max_completions,
+            height => self
+                .look
+                .max_completions
+                .min(usize::from(height.saturating_sub(AROUND_LIST)).max(1)),
+        };
+        if self.look.max_completions == 0 {
+            return None;
+        }
         let menu = Menu::of(
             &self.candidates,
             &self.files,
@@ -3594,7 +3718,7 @@ impl App {
         .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
         // A word read from the text can run into a placeholder, which is one
         // character: what a row replaces stops at its edge.
-        let mut menu = menu;
+        let mut menu = menu.of_at_most(most);
         menu.range = self.input.outside(menu.range.clone());
         if menu.source == Source::Commands && self.surfaces.is_none() {
             menu.rows.retain(|row| row.name != crate::commands::DETACH);
@@ -3617,7 +3741,8 @@ impl App {
     /// The command and its arguments as typed, for the surface to ask the
     /// command about. A pasted line names no command.
     pub(crate) fn completing(&self) -> Option<(&str, &str)> {
-        crate::menu::arguments_of(self.input.text()).filter(|_| self.input.typed_at(0))
+        crate::menu::arguments_of(self.input.text())
+            .filter(|_| self.look.max_completions > 0 && self.input.typed_at(0))
     }
 
     /// Whether a row of the list has been moved to since the line last changed.
@@ -3774,6 +3899,7 @@ impl App {
     }
 
     fn do_key(&mut self, action: KeyAction) -> Action {
+        self.tips.pressed(action);
         match action {
             KeyAction::Newline => self.input.insert("\n"),
             // The alternate submit: with a turn running, the other of steering and

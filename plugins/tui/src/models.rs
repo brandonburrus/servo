@@ -145,6 +145,15 @@ fn name(provider: &ProviderOffers, model: &OfferedModel) -> String {
     format!("{}/{}", provider.name, model.id)
 }
 
+/// What the row of `model` reads: its ID when another one of the provider has its name.
+fn called<'a>(provider: &ProviderOffers, model: &'a OfferedModel) -> &'a str {
+    let shared = |other: &OfferedModel| other.id != model.id && other.called() == model.called();
+    match provider.models.iter().any(shared) {
+        true => &model.id,
+        false => model.called(),
+    }
+}
+
 impl Models {
     pub(crate) fn open(keymap: Arc<Keymap>, offers: ModelOffers, height: u16) -> Self {
         let mut screen = Self {
@@ -279,6 +288,19 @@ impl Models {
         }
     }
 
+    /// What the model in use reads.
+    fn in_use(&self) -> String {
+        let current = &self.offers.current;
+        let of = |provider: &ProviderOffers| {
+            let model = |model: &&OfferedModel| name(provider, model) == *current;
+            let model = provider.models.iter().find(model)?;
+            let called = called(provider, model);
+            (called != model.id).then(|| called.to_owned())
+        };
+        let found = self.offers.providers.iter().find_map(of);
+        found.unwrap_or_else(|| current.clone())
+    }
+
     fn words(&self) -> Vec<String> {
         self.query
             .to_lowercase()
@@ -305,7 +327,8 @@ impl Models {
                     .models
                     .iter()
                     .filter(|model| {
-                        let name = name(provider, model).to_lowercase();
+                        let (id, by) = (name(provider, model), provider.called());
+                        let name = format!("{id} {by} {}", model.called()).to_lowercase();
                         usable && words.iter().all(|word| name.contains(word))
                     })
                     .collect();
@@ -660,13 +683,13 @@ impl Models {
             Some(Row::More(provider, hidden)) => {
                 let title = match hidden {
                     0 => "Show fewer".to_owned(),
-                    hidden => format!("{hidden} more from {}", provider.name),
+                    hidden => format!("{hidden} more from {}", provider.called()),
                 };
                 return vec![said(&title, prose), said("A search finds these too.", dim)];
             }
             Some(Row::Problem(provider, problem)) => {
                 return vec![
-                    said(&provider.name, prose),
+                    said(provider.called(), prose),
                     said(problem, palette.style(Role::Alert)),
                     said(&way_out(&provider.state), dim),
                 ];
@@ -675,7 +698,14 @@ impl Models {
         };
         let full = name(provider, model);
         let in_use = full == self.offers.current;
-        let mut title = vec![Span::styled(full.clone(), prose)];
+        let mut title = match model.called() == model.id {
+            true => vec![Span::styled(full.clone(), prose)],
+            // With what a config or a flag names it by.
+            false => vec![
+                Span::styled(model.called().to_owned(), prose),
+                Span::styled(format!("  {full}"), dim),
+            ],
+        };
         if in_use {
             title.push(Span::styled("  ● In use", palette.style(Role::User)));
         }
@@ -871,10 +901,10 @@ fn cost_of_reading(price: OfferedPrice) -> String {
 }
 
 /// `id` with the parts the search found marked.
-fn marked(id: &str, room: usize, words: &[String], palette: &Palette) -> Vec<Span<'static>> {
-    let shown = list::fit(id, room);
+fn marked(name: &str, room: usize, words: &[String], palette: &Palette) -> Vec<Span<'static>> {
+    let shown = list::fit(name, room);
     let prose = palette.style(Role::Prose);
-    // Ids are ASCII. In one that is not, a place found in the lowered text may not be one
+    // Names are ASCII as a rule. In one that is not, a place found in the lowered text may not be one
     // in the text itself, so nothing is marked.
     if !shown.trim_end_matches('…').is_ascii() {
         return vec![Span::styled(shown, prose)];
@@ -932,7 +962,7 @@ pub(crate) fn draw(
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(height);
     let (title, right) = match &screen.step {
         Some(step) => (step.as_str(), screen.said.clone().unwrap_or_default()),
-        None => ("Models", format!("In use: {}", screen.offers.current)),
+        None => ("Models", format!("In use: {}", screen.in_use())),
     };
     let title = list::fit(title, width.saturating_sub(5));
     let right = list::fit(&right, width.saturating_sub(list::cells(&title) + 7));
@@ -985,9 +1015,9 @@ pub(crate) fn draw(
             Row::Blank => (Vec::new(), Vec::new()),
             Row::Group(provider, note) => {
                 let note = screen.note(provider, note);
-                let room = inner.saturating_sub(list::cells(&provider.name) + list::GAP);
+                let room = inner.saturating_sub(list::cells(provider.called()) + list::GAP);
                 (
-                    vec![Span::styled(list::fit(&provider.name, inner), dim)],
+                    vec![Span::styled(list::fit(provider.called(), inner), dim)],
                     vec![Span::styled(list::fit(note, room), faint)],
                 )
             }
@@ -1028,8 +1058,8 @@ pub(crate) fn draw(
                 let room = inner.saturating_sub(2 + list::GAP + list::cells(&right));
                 let mut left = vec![mark];
                 left.extend(match model.unusable {
-                    Some(_) => vec![Span::styled(list::fit(&model.id, room), dim)],
-                    None => marked(&model.id, room, &words, palette),
+                    Some(_) => vec![Span::styled(list::fit(called(provider, model), room), dim)],
+                    None => marked(called(provider, model), room, &words, palette),
                 });
                 (left, vec![Span::styled(right, dim)])
             }

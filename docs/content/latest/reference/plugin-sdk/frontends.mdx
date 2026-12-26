@@ -43,7 +43,8 @@ pub trait SlashCommand: Send + Sync + 'static {
 `echoed` says whether the line that ran the command is shown in the
 conversation, where a typed line goes. A command whose answer is kept out of the
 conversation returns `false`, as `/btw` does, so nothing of it is left on
-screen. The line is still kept for recall.
+screen. With `true`, the terminal interface shows the line together with the first
+thing the command leaves in the conversation, and not at all when it leaves nothing. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
 for a frontend that lists them. `args` is that text, and is empty when only the
@@ -343,6 +344,7 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn dictations(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn Dictation>>>;
+    fn model_names(&self, cwd: &Path) -> ModelNames;
 }
 ```
 
@@ -403,7 +405,7 @@ everything about the project that a session needs:
 #[non_exhaustive]
 pub enum StartupStep {
     Ask(StartupQuestion),
-    Ready(StartupAnswer),
+    Ready(Box<StartupAnswer>),
 }
 ```
 
@@ -437,7 +439,8 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, `notifications`, `thinking`,
+`max_width`, `tips`, `max_completions`, and `rows`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
@@ -447,6 +450,15 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
 Its `notice(payload)` returns the `OwnerNotice` that a `session.attention` event is worth to
 them, or `None`. `OwnerNotices` keeps notices five seconds apart, and `OwnerNotice::heading`
 makes a title safe to show. The frontend decides whether the person is away.
+
+`Rows` is the [title line and the status line](/reference/configuration/config-json/#title-line-and-status-line):
+a `Row` for each, which is `Parts` with three lists of entries or one `Script`. An entry is a
+`RowTemplate`, checked when config was read, or a `RowScript`.
+
+`model_names` returns what to call the models and providers of a workspace's config. It reads
+files, so call it beside the loop. `ModelNames::text("anthropic/claude-opus-5-6")` is `Opus 5.6`, or
+`Anthropic / Opus 5.6` when another usable model has that name, and an ID it does not know comes back as
+it is. `OfferedModel::called` and `ProviderOffers::called` do the same for a list of models.
 
 ### Worktrees
 

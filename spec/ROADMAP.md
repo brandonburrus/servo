@@ -119,6 +119,7 @@ Every open feature, by priority, with deferred ones last:
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
 | [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M12 |  |
+| [F185](roadmap/open/e03-tui.md) | A calmer main view | P2 | M12 |  |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M13 |  |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M13 |  |
@@ -127,7 +128,6 @@ Every open feature, by priority, with deferred ones last:
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
-| [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
 | [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
 | [F178](roadmap/open/e05-plugins.md) | Agent mentions | P3 | M12 | `F54`, `S229` |
 | [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
@@ -182,7 +182,7 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [7](roadmap/open/e01-core.md) | [27](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [18](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [7](roadmap/open/e03-tui.md) | [21](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [7](roadmap/open/e03-tui.md) | [22](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |

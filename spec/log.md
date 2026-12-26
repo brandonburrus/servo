@@ -2,6 +2,12 @@
 
 ## 2026-12-26
 
+- The main view of the terminal is a [column](DESIGN.md#layout) of at most 120 cells with a margin (`F185`), from a mock that the
+  owner approved over four rounds. The [title line and the status line](tech/title-and-status-rows.md) are templates or a
+  program of the owner's (`F155`, [ADR-0106](adr/0106-lines-are-templates.md)), which replaces the component names approved on
+  2026-12-24 and never built. Models are called by a [display name](tech/config.md#display-names), what needs the person has the
+  [attention line](DESIGN.md#the-attention-line), a running thought takes one row, a turn closes with how long it took, and an
+  empty conversation has a [tip](DESIGN.md#tips). The reply preview and the token counts leave the two lines.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted

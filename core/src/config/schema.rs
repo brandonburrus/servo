@@ -163,6 +163,10 @@ pub(super) enum Form {
     SignedInteger,
     /// `"text"`, `"json_object"`, or a `json_schema` object.
     ResponseFormat,
+    /// A number of columns, or `"full"`.
+    Width,
+    /// A list of templates and programs.
+    RowEntries,
 }
 
 /// The `reasoning.echo` tokens, held to the extractor's by a test.
@@ -370,6 +374,16 @@ const MODEL_PROFILE: Node = Node::Object(&[
         Node::String,
     ),
     entry(
+        "display_name",
+        UserOnly,
+        Reload,
+        doc(
+            Text("The model's own name, when Servo knows it, else its ID"),
+            "What Servo calls the model where a person reads it, such as the status line.",
+        ),
+        Node::String,
+    ),
+    entry(
         "context_window",
         UserOnly,
         Reload,
@@ -419,6 +433,17 @@ const PROVIDER: Node = Node::Object(&[
             ),
             "The built-in provider this entry takes its API, address, and caching from. \
              Any key beside it wins. `servo provider add` lists the names.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "display_name",
+        UserOnly,
+        Reload,
+        doc(
+            Text("The provider's own name, when Servo knows it"),
+            "What Servo calls the provider where a person reads it. Commands, flags, and this \
+             file keep its name here.",
         ),
         Node::String,
     ),
@@ -555,6 +580,85 @@ static PLUGIN: Entry = entry(
     ]),
 );
 
+/// The keys of a line: three lists, or the program that prints all of it.
+const fn row_line(left: &'static str, right: &'static str) -> [Entry; 8] {
+    [
+        entry(
+            "left",
+            Project,
+            Reload,
+            doc(
+                Json(left),
+                "Templates at the left edge, such as `\"{model}\"`, or programs.",
+            ),
+            Node::Any(Form::RowEntries),
+        ),
+        entry(
+            "center",
+            Project,
+            Reload,
+            doc(Json("[]"), "Templates in the middle, or programs."),
+            Node::Any(Form::RowEntries),
+        ),
+        entry(
+            "right",
+            Project,
+            Reload,
+            doc(Json(right), "Templates at the right edge, or programs."),
+            Node::Any(Form::RowEntries),
+        ),
+        entry(
+            "command",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "The absolute path of a program that prints the whole line, in place of the \
+                 three lists.",
+            ),
+            Node::String,
+        ),
+        entry(
+            "args",
+            UserOnly,
+            Reload,
+            doc(Unset, "The arguments of that program."),
+            Node::Strings,
+        ),
+        entry(
+            "refresh_s",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "The fewest seconds between two runs, 1 to 3600. 5 when left out.",
+            ),
+            Node::Integer,
+        ),
+        entry(
+            "every_s",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "Run it again after this many seconds though nothing it reads has changed, 1 to \
+                 3600.",
+            ),
+            Node::Integer,
+        ),
+        entry(
+            "timeout_s",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "The seconds after which a run is stopped, 1 to 30. 2 when left out.",
+            ),
+            Node::Integer,
+        ),
+    ]
+}
+
 const TUI: Node = Node::Object(&[
     entry(
         "bash_verbosity",
@@ -617,6 +721,83 @@ const TUI: Node = Node::Object(&[
              the terminal has full color. Read when a session opens.",
         ),
         Node::Bool,
+    ),
+    entry(
+        "thinking_verbosity",
+        Project,
+        Reload,
+        doc(
+            Json(r#""line""#),
+            "How much of a thought shows while the model has it. `line` keeps to one row and \
+             shows the start of the thought's newest line; `block` shows the thought as it \
+             arrives, in at most half the height of the terminal.",
+        ),
+        Node::OneOf(&["line", "block"]),
+    ),
+    entry(
+        "max_width",
+        UserOnly,
+        Reload,
+        doc(
+            Json("120"),
+            "The most columns the conversation takes, 60 or more. In a wider terminal it sits \
+             in the middle. `\"full\"` takes the whole width. A screen that a command opens, \
+             such as `/diff`, always takes the whole width.",
+        ),
+        Node::Any(Form::Width),
+    ),
+    entry(
+        "tips",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether a new session shows a tip above the prompt until the first message.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "max_completions",
+        UserOnly,
+        Reload,
+        doc(
+            Json("8"),
+            "The most options the list over the prompt shows at once while you type a command, \
+             a skill, or a file, up to 32. The rest scroll. `0` turns the list off.",
+        ),
+        Node::Integer,
+    ),
+    entry(
+        "components",
+        Project,
+        Reload,
+        doc(
+            Unset,
+            "What the title line and the status line show. A project may arrange values, and \
+             only user config may name a program.",
+        ),
+        Node::Object(&[
+            entry(
+                "titleline",
+                Project,
+                Reload,
+                doc(Unset, "The first row of the terminal."),
+                Node::Object(&row_line(
+                    r#"["{cwd} {branch}"]"#,
+                    r#"["{context.percent} context", "{cost}"]"#,
+                )),
+            ),
+            entry(
+                "statusline",
+                Project,
+                Reload,
+                doc(Unset, "The last row of the terminal."),
+                Node::Object(&row_line(
+                    r#"["{vim}", "{model}", "{effort}"]"#,
+                    r#"["{hints}"]"#,
+                )),
+            ),
+        ]),
     ),
     entry(
         "notifications",
@@ -2005,11 +2186,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                  ($SERVO_HOME/keybinds.json when set), not in config.json",
             ),
             "commands" => Some("renamed to tui.bash_verbosity; remove the old tui.commands key"),
-            "components" => Some(
-                "components are set in tui.components.titleline and \
-                 tui.components.statusline, each with left, center, and right segment \
-                 arrays; the old title_left/status_left keys are gone",
-            ),
             "title_left" | "status_left" => Some(
                 "this key was replaced by tui.components.titleline / \
                  tui.components.statusline, each with left, center, and right arrays",

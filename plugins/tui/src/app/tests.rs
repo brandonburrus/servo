@@ -1777,6 +1777,9 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -1926,6 +1929,9 @@ fn what_a_command_says_is_a_new_revision() {
             frozen: None,
             unseen: 0,
             high: 0,
+            line: 0,
+            screen: 0,
+            furthest: 0,
             force_stop_shown: false,
             answer_top: None,
         });
@@ -2207,6 +2213,9 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -2265,25 +2274,6 @@ fn a_call_the_thought_led_to_ends_the_thought() {
     assert!(app.thinking.is_none(), "the call closes the window");
     let thought = thought_of(&app).expect("the thought keeps its window");
     assert!(thought >= Duration::from_secs(12), "{thought:?}");
-}
-
-/// The row that previews the reply previews the call when the round has no
-/// words in it yet, because that is the round where the model looks stalled.
-#[test]
-fn the_status_previews_the_call_when_there_is_no_text_yet() {
-    let mut app = app();
-    app.apply(event(CommittedPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::new("t1"),
-    }));
-    assert_eq!(app.preview(), None);
-    app.apply(fragment(0, Some("c1"), r#"{"command": "cargo test"}"#));
-    assert_eq!(app.preview().as_deref(), Some("cargo test"));
-    app.apply(delta("Running them."));
-    assert_eq!(
-        app.preview().as_deref(),
-        Some("Running them."),
-        "the words are what the row previews once there are any"
-    );
 }
 
 #[test]
@@ -3108,6 +3098,9 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -3128,6 +3121,9 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -3152,6 +3148,9 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -3191,6 +3190,9 @@ fn a_wheel_notch_moves_two_rows() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -3241,6 +3243,9 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -4064,6 +4069,9 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -5398,6 +5406,9 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -5777,7 +5788,6 @@ fn opening_a_reply_or_command_closes_the_other_one() {
             running: false,
             thought: Some(Duration::from_secs(1)),
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(tool("ls")),
     ]
@@ -5827,7 +5837,6 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             running: false,
             thought: Some(Duration::from_secs(1)),
             thinking: false,
-            reasoning_tokens: None,
         }))
         .collect();
     app.blocks = blocks.into();
@@ -5844,6 +5853,9 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             frozen: app.frozen.clone(),
             unseen: app.unseen,
             high: app.frozen_high,
+            line: 0,
+            screen: 0,
+            furthest: 0,
             force_stop_shown: false,
             answer_top: None,
         };
@@ -5992,6 +6004,13 @@ fn condensed_units_group_only_working_blocks() {
     );
 }
 
+/// The last unit that is a group.
+fn last_group(app: &App) -> Unit {
+    let units = units(app.blocks.all(), app.transcript);
+    let group = |unit: &Unit| matches!(unit, Unit::Group { .. });
+    units.into_iter().rfind(group).expect("a group")
+}
+
 /// The newest live action of the turn in flight stays normal; settled
 /// thoughts and its predecessors fold into the summary. Once the turn ends
 /// the group folds whole, and a turn started after it does not steal the old
@@ -6001,36 +6020,28 @@ fn only_the_turn_in_flight_has_a_current_action() {
     let mut app = condensed();
     app.apply(turn_started("t1"));
     app.apply(reply_event(Some("think"), "", Some(1_200)));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "a settled thought folds at once rather than staying current"
     );
     app.apply(started("c1"));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "the thought folded when the command arrived"
     );
     app.apply(finished("c1", Some(0), "ok\n"));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         1,
         "the settled command is still the current action of the turn"
     );
     app.apply(turn_finished("t1"));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
@@ -6038,22 +6049,18 @@ fn only_the_turn_in_flight_has_a_current_action() {
     );
 
     app.apply(turn_started("t2"));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         2,
         "the prior turn is history before the next action arrives"
     );
     app.apply(started("c2"));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_normal_start(app.blocks.all(), app.status.busy(), app.turn_start, unit),
-        2,
-        "the new action is current; the prior group is its summary"
+        3,
+        "the new action is current, after the line that ended the turn"
     );
 }
 
@@ -6163,11 +6170,10 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
     ));
 }
 
-/// A response's reasoning count lands on both the status line's usage and
-/// the reply it belongs to, and a later response with no split clears it
-/// rather than leaving the previous attempt's count behind.
+/// A response's reasoning count lands on the usage, and a later response with no split
+/// clears it rather than leaving the previous attempt's count behind.
 #[test]
-fn a_response_records_its_reasoning_tokens_on_the_usage_and_the_reply() {
+fn a_response_records_its_reasoning_tokens_on_the_usage() {
     let mut app = condensed();
     app.apply(turn_started("t1"));
     app.apply(reply_event_with_tokens(
@@ -6177,24 +6183,9 @@ fn a_response_records_its_reasoning_tokens_on_the_usage_and_the_reply() {
         Some(120),
     ));
     assert_eq!(app.usage.expect("usage").reasoning_tokens, Some(120));
-    assert!(matches!(
-        app.blocks.first(),
-        Some(Block::Reply {
-            reasoning_tokens: Some(120),
-            ..
-        })
-    ));
 
     app.apply(reply_event_with_tokens(None, "retried", None, None));
     assert_eq!(app.usage.expect("usage").reasoning_tokens, None);
-    assert_eq!(app.blocks.len(), 2);
-    assert!(matches!(
-        app.blocks.last(),
-        Some(Block::Reply {
-            reasoning_tokens: None,
-            ..
-        })
-    ));
 }
 
 #[test]
@@ -6220,9 +6211,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     ));
     app.apply(finished("call_q", Some(0), "both answers\n"));
     app.apply(turn_finished("t1"));
-    let unit = *units(app.blocks.all(), app.transcript)
-        .last()
-        .expect("a unit");
+    let unit = last_group(&app);
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
@@ -6559,7 +6548,7 @@ fn a_failed_request_is_said_once() {
         assert!(
             matches!(
                 &app.blocks[..],
-                [Block::Failure { problem, .. }]
+                [Block::Failure { problem, .. }, Block::Turn(_)]
                     if problem == "the model failed: HTTP 429: usage limit reached"
             ),
             "one failure and nothing else, not {} blocks",
@@ -6641,55 +6630,6 @@ fn frame_of(app: &App) -> String {
         .join("\n")
 }
 
-/// The thought line names what the thought cost when the endpoint said, and
-/// the title row carries the same count beside the output it is part of.
-#[test]
-fn a_thought_that_reports_its_tokens_says_how_many() {
-    let mut app = titled_app();
-    app.apply(thought_event(Some(420)));
-    let frame = frame_of(&app);
-    assert!(frame.contains("Thought for 1.5s, 420 tokens"), "{frame}");
-    assert!(
-        frame.contains("820 in · 1.2k out · 420 reasoning"),
-        "{frame}"
-    );
-}
-
-/// A count of one is a token, and a long count abbreviates the way the
-/// readout's own counts do.
-#[test]
-fn the_token_count_agrees_with_its_number() {
-    let mut one = titled_app();
-    one.apply(thought_event(Some(1)));
-    let frame = frame_of(&one);
-    assert!(frame.contains("Thought for 1.5s, 1 token\n"), "{frame}");
-    assert!(frame.contains("out · 1 reasoning"), "{frame}");
-
-    let mut many = titled_app();
-    many.apply(thought_event(Some(1_234)));
-    let frame = frame_of(&many);
-    assert!(frame.contains("Thought for 1.5s, 1.2k tokens"), "{frame}");
-    assert!(frame.contains("out · 1.2k reasoning"), "{frame}");
-}
-
-/// An endpoint that reports nothing, and one that reports zero, leave both
-/// lines as they were: a zero is not a thought that cost something.
-#[test]
-fn a_thought_with_no_token_count_leaves_both_lines_as_they_were() {
-    for reported in [None, Some(0)] {
-        let mut app = titled_app();
-        app.apply(thought_event(reported));
-        let frame = frame_of(&app);
-        assert!(
-            frame.contains("Thought for 1.5s\n"),
-            "{reported:?}: {frame}"
-        );
-        assert!(!frame.contains("token"), "{reported:?}: {frame}");
-        assert!(!frame.contains("reasoning"), "{reported:?}: {frame}");
-        assert!(frame.contains("820 in · 1.2k out"), "{reported:?}: {frame}");
-    }
-}
-
 /// A resumed session is drawn from the log, and the log carries the same
 /// response the live surface saw, so the two cannot read differently.
 #[test]
@@ -6701,48 +6641,8 @@ fn a_resumed_session_draws_the_same_thought_line_as_the_live_one() {
     resumed.replay([thought_event(Some(420))], &[]);
 
     let drawn = frame_of(&resumed);
-    assert!(drawn.contains("Thought for 1.5s, 420 tokens"), "{drawn}");
+    assert!(drawn.contains("Thought for 1.5s\n"), "{drawn}");
     assert_eq!(drawn, frame_of(&live));
-}
-
-/// The condensed summary is a list of parts, and a count of tokens is not a
-/// part: `Thought for 1.5s, 420 tokens and ran 1 command` would read as three.
-#[test]
-fn a_folded_group_summary_does_not_carry_the_tokens() {
-    let mut app = condensed();
-    app.cwd = "~/src".to_owned();
-    let mut thought = reply_event(Some("think"), "", Some(1_500));
-    if let StreamItem::Event { event, .. } = &mut thought
-        && let EventPayload::ModelResponse { usage, .. } = &mut event.payload
-    {
-        usage.reasoning_tokens = Some(420);
-    }
-    app.apply(thought);
-    app.apply(started("c1"));
-    app.apply(finished("c1", Some(0), "ok\n"));
-    app.apply(turn_finished("t1"));
-    let frame = frame_of(&app);
-    assert!(
-        frame.contains("Thought for 1.5s and ran 1 command"),
-        "{frame}"
-    );
-    assert!(!frame.contains("420 tokens"), "{frame}");
-    assert!(
-        frame.contains("420 reasoning"),
-        "the readout still carries them: {frame}"
-    );
-}
-
-/// While a question hides the timers, a settled thought loses its duration and
-/// keeps its token count, which is not a clock.
-#[test]
-fn a_hidden_timer_keeps_the_token_count_on_the_thought_line() {
-    let mut app = titled_app();
-    app.apply(thought_event(Some(420)));
-    app.apply(owner_question("q1", "Name?"));
-    let frame = frame_of(&app);
-    assert!(frame.contains("Thought, 420 tokens"), "{frame}");
-    assert!(!frame.contains("Thought for"), "{frame}");
 }
 
 /// A retry redoes the thought, so the count the attempt before it reported
@@ -6757,7 +6657,6 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
             running: true,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
-            reasoning_tokens: Some(420),
         },
         Block::Warning {
             message: "a block after the reply keeps it from being removed".to_owned(),
@@ -6775,14 +6674,7 @@ fn a_retry_takes_back_the_tokens_the_thought_spent() {
         retry_in_ms: 1,
         message: None,
     }));
-    assert!(matches!(
-        &app.blocks[0],
-        Block::Reply {
-            thought: None,
-            reasoning_tokens: None,
-            ..
-        }
-    ));
+    assert!(matches!(&app.blocks[0], Block::Reply { thought: None, .. }));
 }
 
 /// An app whose keys are the defaults with `file` laid over them.
@@ -7244,6 +7136,9 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     });
@@ -7266,6 +7161,9 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: true,
         answer_top: None,
     });
@@ -7480,6 +7378,9 @@ fn ask(app: &mut App, question: StreamItem) {
 /// Put the box that is up on the screen, and let the reader find nothing left to read.
 fn shown(app: &mut App) {
     app.settle(crate::view::Settled {
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: app.force_stop,
         ..crate::view::Settled::default()
     });
@@ -7589,6 +7490,9 @@ fn an_enter_typed_ahead_of_the_force_stop_question_does_not_confirm_it() {
     app.set_background_jobs(1);
     pressed(&mut app, KeyCode::Esc);
     app.settle(crate::view::Settled {
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: true,
         ..crate::view::Settled::default()
     });
@@ -8311,7 +8215,7 @@ fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
     assert!(!folded.contains("pong"), "{folded}");
 
     let (_, stays) = summary(AgentState::Failed);
-    assert!(stays.contains("Ran 1 command"), "{stays}");
+    assert!(stays.contains("◌ listing"), "{stays}");
     assert!(stays.contains("ping agent failed"), "{stays}");
 }
 
@@ -8832,6 +8736,9 @@ fn answering(app: &mut App) {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: Some(15),
     });

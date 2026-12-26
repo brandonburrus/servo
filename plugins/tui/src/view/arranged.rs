@@ -1,0 +1,436 @@
+//! Where the main view puts things, and what each of its lines says when.
+
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use servo_agent_sdk::protocol::{MsgId, TransientPayload, TurnReason};
+use servo_agent_sdk::{
+    CommittedPayload, ContentPart, Event, Presentation, ReqId, Row, RowEntry, RowTemplate, Rows,
+    StreamItem, ThinkingVerbosity, TurnId,
+};
+
+use super::{Settled, View, draw};
+use crate::app::{App, Block, TurnEnd};
+use crate::figures::Lines;
+use crate::history::History;
+use crate::menu::Candidate;
+
+fn surface(presentation: &Presentation) -> App {
+    let mut app = App::new("a/model".to_owned(), History::at(None));
+    app.present(presentation);
+    app.cwd = "~/src/servo".to_owned();
+    app.branch = None;
+    app
+}
+
+fn plain() -> App {
+    surface(&Presentation::default())
+}
+
+/// The rows of one frame, which the app is told of as the loop does.
+fn frame(app: &mut App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+    let mut settled = Settled::default();
+    terminal
+        .draw(|frame| settled = draw(frame, &View::from(&*app)))
+        .expect("the frame renders");
+    app.settle(settled);
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+            row.trim_end().to_owned()
+        })
+        .collect()
+}
+
+fn item(event: Event) -> StreamItem {
+    StreamItem::Event {
+        event: Box::new(event),
+        queued_at_unix_us: None,
+    }
+}
+
+fn send(app: &mut App, second: u32, payload: CommittedPayload) {
+    let at = format!("1970-01-01T00:{:02}:{:02}.000Z", second / 60, second % 60);
+    app.apply(item(Event::committed(1, at, payload)));
+}
+
+fn begins(app: &mut App, second: u32, id: &str, asks: &str) {
+    let turn_id = TurnId::from(id.to_owned());
+    send(app, second, CommittedPayload::TurnStarted { turn_id });
+    app.apply(asked(asks));
+}
+
+/// A message, with nothing said of its turn.
+fn asked(text: &str) -> StreamItem {
+    item(Event::committed(
+        1,
+        "1970-01-01T00:00:00.000Z",
+        CommittedPayload::UserMessage {
+            typed: None,
+            msg_id: MsgId::from(text.to_owned()),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            steered: false,
+            queue_id: None,
+        },
+    ))
+}
+
+fn ends(app: &mut App, second: u32, id: &str, reason: TurnReason) {
+    let finished = CommittedPayload::TurnFinished {
+        turn_id: TurnId::from(id.to_owned()),
+        reason,
+        stopped_by: None,
+    };
+    send(app, second, finished);
+}
+
+fn thinks(app: &mut App, words: &str) {
+    app.apply(item(Event::transient(TransientPayload::ModelDelta {
+        req_id: ReqId::from("r".to_owned()),
+        block: None,
+        reasoning: Some(words.to_owned()),
+        text: None,
+        tool_call_delta: None,
+        opaque: None,
+    })));
+}
+
+fn row_with<'a>(rows: &'a [String], words: &str) -> &'a str {
+    rows.iter()
+        .find(|row| row.contains(words))
+        .unwrap_or_else(|| panic!("never {words}: {rows:#?}"))
+}
+
+fn templates(sources: &[&str]) -> Vec<RowEntry> {
+    sources
+        .iter()
+        .map(|source| RowEntry::Template(RowTemplate::parse(source).expect("a template")))
+        .collect()
+}
+
+/// The conversation has a margin and at most 120 columns, in the middle of the rest.
+#[test]
+fn a_wide_terminal_leaves_room_beside_the_conversation() {
+    let mut app = plain();
+    app.apply(asked("a question"));
+    let field = |rows: &[String]| {
+        let edge = row_with(rows, "╭").to_owned();
+        let from = edge.chars().take_while(|cell| *cell == ' ').count();
+        (from, edge.chars().count())
+    };
+    assert_eq!(field(&frame(&mut app, 160, 20)), (21, 139));
+    assert_eq!(field(&frame(&mut app, 120, 20)), (1, 119));
+    assert_eq!(field(&frame(&mut app, 80, 20)), (1, 79));
+    let rows = frame(&mut app, 160, 20);
+    assert!(
+        rows[0].starts_with(&format!("{}~/src", " ".repeat(21))),
+        "{}",
+        rows[0]
+    );
+    assert!(row_with(&rows, "◆").starts_with(&format!("{}◆", " ".repeat(21))));
+
+    app.look.max_width = None;
+    assert_eq!(field(&frame(&mut app, 160, 20)), (1, 159));
+}
+
+/// A line that config arranges gives up what is in the middle first, then the right from
+/// its start, then the left from its end.
+#[test]
+fn a_line_with_too_little_room_keeps_its_ends() {
+    let rows = Rows::default().with_titleline(Row::Parts {
+        left: templates(&["left one", "left two"]),
+        center: templates(&["center"]),
+        right: templates(&["right one", "right two"]),
+    });
+    let mut app = surface(&Presentation::default().with_rows(rows));
+    let mut title = |width| frame(&mut app, width, 12)[0].trim().to_owned();
+    let all = title(80);
+    for piece in ["left one  left two", "center", "right one  right two"] {
+        assert!(all.contains(piece), "{all}");
+    }
+    let without_center = title(44);
+    assert!(!without_center.contains("center"), "{without_center}");
+    assert!(without_center.contains("right one"), "{without_center}");
+    let less = title(34);
+    assert!(
+        !less.contains("right one") && less.contains("right two"),
+        "{less}"
+    );
+    assert_eq!(title(20), "left one  left two");
+    assert_eq!(title(14), "left one");
+}
+
+fn over(reason: TurnReason) -> TurnEnd {
+    TurnEnd {
+        id: TurnId::from("t".to_owned()),
+        reason,
+        took: Some(Duration::from_secs(72)),
+        at: None,
+        cost: None,
+        lines: None,
+    }
+}
+
+#[test]
+fn a_turn_says_how_it_ended_what_it_cost_and_what_it_changed() {
+    let mut app = plain();
+    let said = |app: &mut App, ended: TurnEnd| {
+        app.push_block(Block::Turn(ended));
+        let rows = frame(app, 80, 40);
+        let last = rows
+            .iter()
+            .rfind(|row| [" ✓", " ■", " ✗"].iter().any(|mark| row.starts_with(mark)));
+        last.expect("a line for the turn").trim().to_owned()
+    };
+    let full = TurnEnd {
+        cost: Some(40_000_000_000),
+        lines: Some(Lines {
+            added: 18,
+            removed: 4,
+            files: 2,
+        }),
+        ..over(TurnReason::Completed)
+    };
+    assert_eq!(
+        said(&mut app, full),
+        "✓ Completed in 1m 12s   $0.04   +18 −4"
+    );
+    assert_eq!(
+        said(&mut app, over(TurnReason::Completed)),
+        "✓ Completed in 1m 12s"
+    );
+    assert_eq!(
+        said(&mut app, over(TurnReason::Interrupted)),
+        "■ Stopped after 1m 12s"
+    );
+    assert_eq!(
+        said(&mut app, over(TurnReason::Error)),
+        "✗ Failed after 1m 12s"
+    );
+    let unknown = TurnEnd {
+        took: None,
+        ..over(TurnReason::Completed)
+    };
+    assert_eq!(said(&mut app, unknown), "✓ Completed");
+}
+
+/// The next message stands apart from the turn before it.
+#[test]
+fn a_turn_that_ended_leaves_two_empty_rows() {
+    let mut app = plain();
+    begins(&mut app, 0, "one", "first");
+    ends(&mut app, 21, "one", TurnReason::Completed);
+    begins(&mut app, 30, "two", "second");
+    let rows = frame(&mut app, 80, 24);
+    let at = rows.iter().position(|row| row.contains("Completed in 21s"));
+    let at = at.expect("the first turn ended");
+    assert_eq!(rows[at + 1..=at + 3], ["", "", " ◆ second"], "{rows:#?}");
+}
+
+/// Only the start of the newest line is shown, so the row stands still while a line goes on.
+#[test]
+fn a_thought_is_one_row_by_default() {
+    let mut app = plain();
+    begins(&mut app, 0, "one", "why?");
+    thinks(
+        &mut app,
+        "First I read the parser.\n\nThen the **tests**, which say ",
+    );
+    let rows = frame(&mut app, 60, 24);
+    let row = row_with(&rows, "Thinking…").to_owned();
+    assert_eq!(row, " ◌ Thinking… Then the tests, which say");
+    thinks(
+        &mut app,
+        &"that much more is wrong with it than I thought ".repeat(3),
+    );
+    let rows = frame(&mut app, 60, 24);
+    let row = row_with(&rows, "Thinking…");
+    assert!(
+        row.starts_with(" ◌ Thinking… Then the tests, which say that"),
+        "{row}"
+    );
+    assert!((50..=59).contains(&row.chars().count()), "{row}");
+    assert!(!rows.iter().any(|row| row.contains("read the parser")));
+
+    app.look.thinking = ThinkingVerbosity::Block;
+    let rows = frame(&mut app, 60, 24);
+    assert_eq!(
+        row_with(&rows, "Thinking…").trim_end_matches("0ms").trim(),
+        "◌ Thinking…"
+    );
+    row_with(&rows, "is wrong with it");
+}
+
+fn wheel(app: &mut App, kind: MouseEventKind) {
+    app.wheel(&MouseEvent {
+        kind,
+        column: 5,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+/// The rows of the conversation in a frame, without the title and what is under it.
+fn conversation(rows: &[String]) -> Vec<&str> {
+    let end = rows
+        .iter()
+        .position(|row| row.contains('╭'))
+        .expect("a field");
+    rows[1..end - 1].iter().map(String::as_str).collect()
+}
+
+/// Scrolling down goes on past the end until one row is left, and what arrives fills the
+/// room under it.
+#[test]
+fn a_person_can_scroll_past_the_end() {
+    let mut app = plain();
+    for line in 0..40 {
+        app.apply(asked(&format!("message {line}")));
+    }
+    let end = frame(&mut app, 80, 24);
+    for _ in 0..60 {
+        wheel(&mut app, MouseEventKind::ScrollDown);
+        frame(&mut app, 80, 24);
+    }
+    let rows = frame(&mut app, 80, 24);
+    let left: Vec<_> = conversation(&rows)
+        .into_iter()
+        .filter(|row| !row.is_empty() && !row.contains('↑') && !row.contains('⋯'))
+        .collect();
+    assert_eq!(left, [" ◆ message 39"], "{rows:#?}");
+    assert!(app.follow, "nothing here is behind");
+
+    app.apply(asked("one more"));
+    let rows = frame(&mut app, 80, 24);
+    row_with(&rows, "message 39");
+    row_with(&rows, "one more");
+    assert!(
+        !rows.iter().any(|row| row.contains("message 38")),
+        "{rows:#?}"
+    );
+
+    wheel(&mut app, MouseEventKind::ScrollUp);
+    frame(&mut app, 80, 24);
+    assert!(app.follow, "still at the end");
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+    let rows = frame(&mut app, 80, 24);
+    assert!(
+        rows.iter().any(|row| row.contains("message 38")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        conversation(&rows)
+            .iter()
+            .filter(|row| row.contains("message"))
+            .count(),
+        conversation(&end)
+            .iter()
+            .filter(|row| row.contains("message"))
+            .count()
+            - 1,
+        "the last rows fill it again"
+    );
+}
+
+/// A conversation shorter than the screen moves up the same way.
+#[test]
+fn a_short_conversation_scrolls_up_too() {
+    let mut app = plain();
+    app.apply(asked("alone"));
+    app.apply(asked("and another"));
+    frame(&mut app, 80, 24);
+    for _ in 0..9 {
+        wheel(&mut app, MouseEventKind::ScrollDown);
+        frame(&mut app, 80, 24);
+    }
+    let rows = frame(&mut app, 80, 24);
+    assert!(rows[2].contains("and another"), "{rows:#?}");
+}
+
+#[test]
+fn what_needs_the_person_is_said_over_the_status_line() {
+    let mut app = plain();
+    let above = |app: &mut App| frame(app, 100, 20)[18].trim().to_owned();
+    assert_eq!(above(&mut app), "");
+    app.sessions_waiting = 1;
+    assert!(above(&mut app).starts_with("1 session needs you  "));
+    app.sessions_waiting = 2;
+    assert!(above(&mut app).starts_with("2 sessions need you  "));
+}
+
+#[test]
+fn a_recording_is_shown_on_the_edge_of_the_prompt() {
+    let mut app = plain();
+    app.begin_dictation(None);
+    let rows = frame(&mut app, 80, 20);
+    let edge = row_with(&rows, "╭");
+    assert!(edge.ends_with(" ─╮"), "{edge}");
+    assert!(edge.contains("Recording"), "{edge}");
+}
+
+#[test]
+fn a_completion_list_shows_as_many_as_config_says() {
+    let mut app = plain();
+    app.candidates = (0..40)
+        .map(|at| Candidate {
+            name: format!("command-{at:02}"),
+            ..Candidate::default()
+        })
+        .collect();
+    app.input.insert("/");
+    let offered = |app: &mut App, height| {
+        // How tall the terminal is comes with the frame before.
+        frame(app, 80, height);
+        let rows = frame(app, 80, height);
+        rows.iter().filter(|row| row.contains("/command-")).count()
+    };
+    assert_eq!(offered(&mut app, 40), 8);
+    app.look.max_completions = 20;
+    assert_eq!(offered(&mut app, 40), 20);
+    assert_eq!(offered(&mut app, 16), 7, "the field and one row stay");
+    app.look.max_completions = 0;
+    assert_eq!(offered(&mut app, 40), 0);
+    assert!(
+        app.list().is_none(),
+        "Tab and the arrows are not taken either"
+    );
+}
+
+/// The mode is off the lines by default, so the key that changes it answers in words.
+#[test]
+fn a_changed_permission_mode_is_said_once() {
+    let mut app = plain();
+    for mode in [
+        servo_agent_sdk::PermissionMode::Manual,
+        servo_agent_sdk::PermissionMode::Auto,
+    ] {
+        app.mode = mode;
+        app.say_mode();
+    }
+    let rows = frame(&mut app, 80, 20);
+    let said: Vec<_> = rows
+        .iter()
+        .filter(|row| row.contains("Permission mode"))
+        .collect();
+    assert_eq!(said, [" ✦ Permission mode: auto"]);
+}
+
+#[test]
+fn an_empty_conversation_shows_a_tip_that_leaves_with_the_first_message() {
+    let mut app = plain();
+    app.candidates = vec![Candidate {
+        name: "help".to_owned(),
+        ..Candidate::default()
+    }];
+    app.choose_tip();
+    row_with(&frame(&mut app, 80, 20), "  ⟡ Tip: ");
+    app.apply(asked("a question"));
+    let rows = frame(&mut app, 80, 20);
+    assert!(!rows.iter().any(|row| row.contains("Tip:")), "{rows:#?}");
+}

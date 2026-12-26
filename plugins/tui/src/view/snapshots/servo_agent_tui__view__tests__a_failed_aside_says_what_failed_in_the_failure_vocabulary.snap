@@ -2,7 +2,7 @@
 source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+ ~/src/servo ⤷ agents/tui-visual-design
 
  ◆ what is a mutex
 
@@ -21,8 +21,8 @@ expression: "drawn_at(&view, 80, 24)"
 
 
 
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                              → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ run the tests                                                            → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                                                        Esc Close
+ Sonnet 5                                                             Esc Close

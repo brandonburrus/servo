@@ -154,3 +154,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F180 — Help screen** (P1) (after `F147`) ([spec](../../tech/surfaces.md#help-screen), [screen](../../../plugins/tui/src/help.rs), [E2E](../../../testing/e2e/tests/tui.rs))
   - [x] **S839** — Open `/help` as a screen of commands by topic, with each one's help beside it, a search over everything, and Enter writing the command in the prompt.
   - [x] **S822** — Let a command name its topic and add a section to `/help`, and list the agents a person set up. ([agents](../../../plugins/agents/src/help.rs))
+- [x] **F155 — Configurable title line and status line** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
+  - [x] **S706** — Lay out the title line and the status line from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of templates such as `{context.percent} context`.
+  - [x] **S707** — Give templates the session, its title and models, the context, the sandbox, the jobs and agents, the permission mode, and the vim mode, each empty when there is nothing to show.
+  - [x] **S708** — Run a program as an entry, given the same values as environment variables, run when they change or on a timer and never while a frame is drawn, and show the one line it prints with its colors mapped to the theme.
+  - [x] **S709** — Hand a whole line to one program with `command`, and refuse that beside the lists.
+  - [x] **S710** — Let a project arrange templates, and refuse an entry that names a program anywhere but in user config.

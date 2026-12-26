@@ -145,6 +145,7 @@ async fn attended<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         diff: crate::diff::Watch::default(),
+        upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         reading: super::super::Reading::default(),
@@ -586,7 +587,7 @@ async fn an_owner_allows_one_call_for_the_session_and_refuses_the_next() {
     .await;
     assert!(asked.contains("Run this command?"), "{asked}");
     assert!(asked.contains("Asked by permission mode manual"), "{asked}");
-    assert!(asked.contains("Manual permissions"), "{asked}");
+    assert_eq!(attended.shared.app().mode, PermissionMode::Manual);
 
     fake.commit(ask("2", "git push origin main"));
     let mut keys = vec![KeyCode::Tab];

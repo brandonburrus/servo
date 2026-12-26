@@ -34,6 +34,7 @@ use crate::input::Input;
 use crate::input::vim::Hands;
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::list;
+use crate::look::Look;
 use crate::pager::{columns_for, joined};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
@@ -120,6 +121,7 @@ pub(crate) struct Screen {
     room: Cell<usize>,
     commands: CommandLevel,
     transcript: TranscriptVerbosity,
+    look: Look,
 }
 
 /// Now, in milliseconds since the Unix epoch, which is the clock agents are timed on.
@@ -145,6 +147,7 @@ impl Screen {
             room: Cell::new(1),
             commands: app.commands,
             transcript: app.transcript,
+            look: app.look.clone(),
         }
     }
 
@@ -284,6 +287,7 @@ impl Screen {
         app.edit_with(self.hands.clone());
         app.commands = self.commands;
         app.transcript = self.transcript;
+        app.look = self.look.clone();
         self.opened = Some(Opened {
             id: agent.id.clone(),
             app: Box::new(app),

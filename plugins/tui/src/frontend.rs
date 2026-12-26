@@ -51,6 +51,7 @@ use crate::opening::{self, Ended, Ready, Taken};
 use crate::pictures;
 use crate::queue::Ticket;
 use crate::surface::{Shared, Signals, terminal_error};
+use crate::tips::Tips;
 use crate::trace;
 use attaching::Reading;
 use command::Running;
@@ -169,8 +170,10 @@ impl Interactive {
             }
         };
         trace::install();
+        let mut blank = opening::blank(&start, keymap, History::load());
+        blank.tips = Tips::at(history::home().map(|home| home.join("tips")));
         let shared = Arc::new(Shared::new(
-            opening::blank(&start, keymap, History::load()),
+            blank,
             screen,
             terminal,
             keys,
@@ -283,6 +286,7 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         diff: crate::diff::Watch::default(),
+        upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         reading: Reading::default(),
@@ -341,6 +345,8 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the open `/diff` screen is waiting on.
     diff: crate::diff::Watch,
+    /// What the screen shows of the session that no event says.
+    upkeep: crate::upkeep::Upkeep,
     /// What the open `/sessions` screen is waiting on.
     choosing: crate::sessions::Watch,
     /// What the command on the line is being asked about its arguments.
@@ -406,6 +412,7 @@ impl Attended<'_> {
             self.follow_files();
             self.follow_reads();
             if self.dirty {
+                self.shared.app().choose_tip();
                 self.shared.draw()?;
                 self.dirty = false;
                 self.resized = false;
@@ -419,6 +426,11 @@ impl Attended<'_> {
             }
             self.agents.follow(&self.shared.app(), self.session);
             self.diff.follow(&mut self.shared.app(), self.session);
+            self.upkeep.follow(
+                &mut self.shared.app(),
+                self.session,
+                self.caps.surfaces.as_ref(),
+            );
             let library = self.shared.library();
             self.arrived |= self
                 .choosing
@@ -459,7 +471,10 @@ impl Attended<'_> {
                     // tick schedules that draw so a drag's resize reports
                     // become one frame.
                     Some(Input::Resize(_, height)) => {
-                        self.shared.app().resize_modal(height);
+                        let mut app = self.shared.app();
+                        app.resize_modal(height);
+                        app.screen_height = height;
+                        drop(app);
                         self.resized = true;
                     }
                     // The stream is over: there is no key left to route, and a
@@ -498,9 +513,12 @@ impl Attended<'_> {
                 offered = self.files.landed(), if self.files.is_waiting() => {
                     self.dirty |= self.shared.app().files.offer(offered);
                 }
-                lines = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
-                    for line in lines {
-                        self.shared.app().feedback(line);
+                told = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
+                    let mut app = self.shared.app();
+                    self.dirty |= std::mem::replace(&mut app.sessions_waiting, told.waiting)
+                        != told.waiting;
+                    for line in told.lines {
+                        app.feedback(line);
                         self.dirty = true;
                     }
                 }
@@ -515,6 +533,9 @@ impl Attended<'_> {
                 }
                 news = self.diff.next() => {
                     self.arrived |= crate::diff::heard(&mut self.shared.app(), news);
+                }
+                news = self.upkeep.next() => {
+                    self.arrived |= self.upkeep.heard(&mut self.shared.app(), news);
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
@@ -706,6 +727,11 @@ impl Attended<'_> {
     fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
         let refresh = touches_reasoning(&item);
         let mode = permission::touches_mode(&item);
+        let reloaded = matches!(
+            &item,
+            StreamItem::Event { event, .. }
+                if matches!(event.payload, EventPayload::SessionReloaded { .. })
+        );
         self.notify_of(&item);
         let changed = self.shared.fold(item);
         if refresh {
@@ -713,6 +739,11 @@ impl Attended<'_> {
         }
         if mode {
             self.refresh_permissions();
+        }
+        if reloaded {
+            let mut app = self.shared.app();
+            let workspace = app.workspace.clone();
+            apply_presentation(&mut app, self.caps.surfaces.as_deref(), &workspace);
         }
         self.arrived |= changed || refresh || mode;
     }
@@ -1740,7 +1771,8 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
 /// Says whether a count shown changed.
 fn refresh_background(shared: &Shared, session: &dyn SessionHandle) -> bool {
     let beside = Beside::of(session);
-    beside.show(&mut shared.app())
+    let mut app = shared.app();
+    beside.show(&mut app) | crate::upkeep::refresh_about(&mut app, session)
 }
 
 /// What goes on beside the conversation of a session.
@@ -1784,12 +1816,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
     let presentation = surfaces.map_or_else(Default::default, |surfaces| {
         surfaces.presentation(workspace)
     });
-    app.commands = presentation.commands;
-    app.transcript = presentation.transcript;
-    app.submit_while_running = presentation.submit_while_running;
-    app.edit_as(presentation.editing_mode);
-    app.diff_tint = presentation.diff_tint;
-    app.notifications = presentation.notifications;
+    app.present(&presentation);
 }
 
 /// The name and the arguments of a `/name args` line.

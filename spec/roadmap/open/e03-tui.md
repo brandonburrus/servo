@@ -35,12 +35,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
 - [ ] **F115 — Diff review (proposed)** (M16) (P3) (after `F125`)
   - [ ] **S296** — Provide a basic file-by-file diff review with accept and reject decisions, not an inline editor.
-- [ ] **F155 — Configurable title and status rows** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
-  - [ ] **S706** — Lay out the title row and the status row from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of named components, with today's rows as the default.
-  - [ ] **S707** — Add the `title`, `session`, `context`, `sandbox`, `jobs`, and `mode` components, each drawing nothing when it has nothing to show.
-  - [ ] **S708** — Run a program as a component, given the session's state as JSON, run when that changes or on a timer and never while a frame is drawn, and show the one line it prints with its colours mapped to the theme.
-  - [ ] **S709** — Hand a whole row to one program with `command`, and refuse that beside the lists.
-  - [ ] **S710** — Let a trusted project arrange built-in components, and refuse an entry that names a program anywhere but in user config.
+- [ ] **F185 — A calmer main view** (M12) (P2) ([design](../../DESIGN.md#layout))
+  - [x] **S854** — Keep one cell clear at both edges and hold the conversation to `tui.max_width` columns in the middle of the terminal, 120 by default, with every screen a command opens at the full width.
+  - [x] **S855** — Call models and providers by a display name wherever a person reads one, from the config, the catalog, or the ID, with the provider's before it only when two usable models read the same.
+  - [x] **S856** — Say what needs the person on a line of its own above the status line, and that the microphone is on at the field's edge.
+  - [x] **S857** — Close a turn with how it ended and how long it took, name the one command of a folded line, keep the question of a long answer in view, and show a running thought on one row unless `tui.thinking_verbosity` is `block`.
+  - [x] **S858** — Draw a short list in the place of the prompt field, scroll past the end until one row is left, and size the completion list with `tui.max_completions`.
+  - [x] **S859** — Show a tip in an empty conversation, from first steps to advanced ones and each once, unless `tui.tips` is off, and vary what an empty prompt asks with the time of day.
+  - [ ] **S860** — Add the cost and the changed lines of a turn to its closing row (after `S552`).
+  - [ ] **S861** — Put the `/btw` sidebar beside the conversation on a terminal of 130 columns or more.
 - [ ] **F125 — Agent visibility** (M10) (P1) (after `F54`, `F136`) ([spec](../../tech/visibility.md))
   - [x] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, and an agent's own worktree, file by file, without changing anything.
   - [ ] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.

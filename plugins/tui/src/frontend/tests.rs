@@ -940,7 +940,7 @@ impl servo_agent_sdk::SessionControl for Where {
             .lock()
             .expect("the record is not poisoned")
             .take()
-            .unwrap_or_else(|| Ok(StartupStep::Ready(StartupAnswer::proceed())))
+            .unwrap_or_else(|| Ok(StartupStep::ready(StartupAnswer::proceed())))
     }
 
     async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
@@ -958,6 +958,7 @@ impl SessionSurfaces for Where {
         self.presentation
             .lock()
             .expect("the record is not poisoned")
+            .clone()
             .unwrap_or_default()
     }
 
@@ -2357,7 +2358,7 @@ async fn a_project_that_cannot_be_settled_ends_the_surface_with_that_error() {
 
 #[tokio::test]
 async fn a_project_that_settles_as_a_stop_ends_the_surface_without_a_session() {
-    let manager = Where::starting(Ok(StartupStep::Ready(StartupAnswer::stop())));
+    let manager = Where::starting(Ok(StartupStep::ready(StartupAnswer::stop())));
 
     assert_eq!(run_on(&manager).await, Ok(0));
     assert!(manager.created().is_empty(), "no session was opened");
@@ -2820,6 +2821,7 @@ pub(super) fn attended_on<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         diff: crate::diff::Watch::default(),
+        upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         reading: super::Reading::default(),

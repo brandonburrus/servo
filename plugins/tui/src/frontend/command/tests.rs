@@ -201,8 +201,16 @@ fn a_command_line_is_echoed_unless_its_command_keeps_it_off_the_screen() {
 
     echo(&shared, "/unseen what was that");
     assert!(shared.app().blocks.is_empty(), "nothing is shown");
-    echo(&shared, "/seen");
-    echo(&shared, "/nonesuch");
+    for line in ["/seen", "/nonesuch"] {
+        echo(&shared, line);
+        assert!(shared.app().blocks.iter().all(|block| match block {
+            Block::User { text, .. } => text != line,
+            _ => true,
+        }));
+        // A line stands over what its command says, and one that says nothing has none.
+        shared.app().by_command(|_| {});
+        shared.app().said("It said this.");
+    }
 
     let shown: Vec<String> = shared
         .app()
@@ -697,7 +705,7 @@ async fn a_list_takes_no_row_for_the_rest_of_a_line_being_written() {
     milliseconds(100).await;
     desk.writes(" it");
     settled().await;
-    assert_eq!(texts(&desk.shared), ["/does"], "nothing was chosen");
+    assert!(texts(&desk.shared).is_empty(), "nothing was chosen");
     // The command waits for an answer, and the runtime for the command.
     desk.signals.raise();
     let _ = within(desk.ends()).await;

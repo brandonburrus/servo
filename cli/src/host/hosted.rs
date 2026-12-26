@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::host::HostState;
 use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
-    Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, ModelNames, Opened,
+    Placed, Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
     SessionControl, SessionHandle, SessionId, SessionLibrary as _, SessionRef as _,
     SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
     Warning,
@@ -370,6 +371,14 @@ impl SessionControl for Hosted {
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         told.look(hosts, looked_at.as_ref())
     }
+
+    async fn waiting(&self) -> usize {
+        let hosts = self.hosts.all().await.unwrap_or_default();
+        hosts
+            .iter()
+            .filter(|host| host.surfaces == 0 && host.state == HostState::NeedsYou)
+            .count()
+    }
 }
 
 /// What the plugins of the session's host contribute, beside what the terminal's own do for
@@ -379,6 +388,10 @@ impl SessionSurfaces for Hosted {
     /// The terminal reads the same files as the host.
     fn presentation(&self, cwd: &Path) -> Presentation {
         self.manager.presentation(cwd)
+    }
+
+    fn model_names(&self, cwd: &Path) -> ModelNames {
+        self.manager.model_names(cwd)
     }
 
     /// A name that both have is the terminal's own.

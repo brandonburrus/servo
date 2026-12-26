@@ -21,8 +21,8 @@ use servo_agent_core::{
     ShellSettings, Sources, TuiConfig, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::{
-    AuditSink, BuildInfo, CommittedPayload, HostContext, NetworkDenial, ProjectApproval, PromptEnv,
-    SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
+    AuditSink, BuildInfo, CommittedPayload, HostContext, ModelNames, NetworkDenial,
+    ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
 };
 
 /// What the command line says about every config read of this process, which the
@@ -503,6 +503,22 @@ pub(crate) fn tui_at_policy(
 ) -> TuiConfig {
     sources_at(cwd, policy, overrides)
         .map_or_else(|_| TuiConfig::default(), |sources| tui_of(&sources))
+}
+
+/// What to call each model and provider that a config there can name. Nothing is named
+/// when it cannot be read, and then every ID is shown as it is.
+pub(crate) fn names_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    overrides: &Given,
+) -> ModelNames {
+    let Ok((sources, _, plugins)) = load_at(cwd, policy, Load::Listing, overrides) else {
+        return ModelNames::default();
+    };
+    servo_agent_core::load(&sources, None).map_or_else(
+        |_| ModelNames::default(),
+        |config| config.display_names(&sources.env, plugins.secret_store().as_deref()),
+    )
 }
 
 fn tui_of(sources: &Sources) -> TuiConfig {

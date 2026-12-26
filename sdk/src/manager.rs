@@ -24,11 +24,12 @@ use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
     CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
-    TranscriptVerbosity,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
 };
+use crate::rows::Rows;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::Theme;
@@ -494,7 +495,7 @@ impl ListFilter {
 /// A resumed session runs where it was stored, so its surface reads the
 /// presentation settings of that workspace rather than those of the directory the
 /// resume was typed in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Presentation {
@@ -513,6 +514,37 @@ pub struct Presentation {
     /// had this says nothing of it.
     #[serde(default)]
     pub notifications: Notifications,
+    /// How much of a thought the surface shows while the model has it.
+    #[serde(default)]
+    pub thinking: ThinkingVerbosity,
+    /// The most columns the conversation takes, or `None` for all there are.
+    #[serde(default = "widest")]
+    pub max_width: Option<u16>,
+    /// Whether an empty conversation shows a tip.
+    #[serde(default = "with_tips")]
+    pub tips: bool,
+    /// The most options a completion list shows at once, or 0 for no list.
+    #[serde(default = "most_completions")]
+    pub max_completions: u8,
+    /// What the title line and the status line show. It never leaves the process: it can
+    /// name programs to run, and a surface runs only those of the config it read itself.
+    #[serde(skip)]
+    pub rows: Rows,
+}
+
+/// The most columns the conversation takes until config says otherwise.
+fn widest() -> Option<u16> {
+    Some(120)
+}
+
+/// The options a completion list shows until config says otherwise.
+fn most_completions() -> u8 {
+    8
+}
+
+/// What a peer that does not know the setting shows.
+fn with_tips() -> bool {
+    true
 }
 
 /// What a peer that does not know the setting draws.
@@ -529,6 +561,11 @@ impl Default for Presentation {
             editing_mode: EditingMode::default(),
             diff_tint: true,
             notifications: Notifications::default(),
+            thinking: ThinkingVerbosity::default(),
+            max_width: widest(),
+            tips: true,
+            max_completions: most_completions(),
+            rows: Rows::default(),
         }
     }
 }
@@ -541,6 +578,11 @@ impl Presentation {
         with_editing_mode => editing_mode: EditingMode,
         with_diff_tint => diff_tint: bool,
         with_notifications => notifications: Notifications,
+        with_thinking => thinking: ThinkingVerbosity,
+        with_max_width => max_width: Option<u16>,
+        with_tips => tips: bool,
+        with_max_completions => max_completions: u8,
+        with_rows => rows: Rows,
     );
 }
 
@@ -552,7 +594,15 @@ pub enum StartupStep {
     /// [`SessionControl::answer_startup`], and open no session before it has answered.
     Ask(StartupQuestion),
     /// There is nothing to ask: go on as this says.
-    Ready(StartupAnswer),
+    Ready(Box<StartupAnswer>),
+}
+
+impl StartupStep {
+    /// Nothing to ask, and `answer` to go on with.
+    #[must_use]
+    pub fn ready(answer: StartupAnswer) -> Self {
+        Self::Ready(Box::new(answer))
+    }
 }
 
 /// A question the manager needs a frontend to ask before it can open a session.
@@ -805,7 +855,7 @@ pub trait SessionControl: Send + Sync + 'static {
     /// until then the host answers for the directory the process was started in, even
     /// when the session to bring back is stored elsewhere.
     async fn startup(&self) -> Result<StartupStep> {
-        Ok(StartupStep::Ready(StartupAnswer::proceed()))
+        Ok(StartupStep::ready(StartupAnswer::proceed()))
     }
     /// Record the answer to the question [`SessionControl::startup`] asked and reload
     /// whatever the decision changes.
@@ -824,7 +874,7 @@ pub trait SessionControl: Send + Sync + 'static {
     /// The default has nothing to ask.
     async fn startup_in(&self, dir: &Path) -> Result<StartupStep> {
         let _ = dir;
-        Ok(StartupStep::Ready(StartupAnswer::proceed()))
+        Ok(StartupStep::ready(StartupAnswer::proceed()))
     }
     /// Where a session this manager created belongs, asked before its first
     /// prompt is sent.
@@ -857,6 +907,14 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn news(&self) -> Vec<String> {
         Vec::new()
     }
+    /// How many of the sessions that no surface shows wait for their owner now, for a
+    /// permission or an answer.
+    ///
+    /// Unlike [`news`](Self::news) it says how things stand and not what happened. A
+    /// frontend asks as often. The default is of a manager that knows of none.
+    async fn waiting(&self) -> usize {
+        0
+    }
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
@@ -868,6 +926,15 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn presentation(&self, cwd: &Path) -> Presentation {
         let _ = cwd;
         Presentation::default()
+    }
+    /// What to call each model and provider that the config of the workspace at `cwd`
+    /// can name.
+    ///
+    /// It reads files, so a frontend asks beside its loop. The default knows no names,
+    /// and then every ID is shown as it is.
+    fn model_names(&self, cwd: &Path) -> crate::ModelNames {
+        let _ = cwd;
+        crate::ModelNames::default()
     }
     /// The slash commands of the plugins an open session loaded.
     ///

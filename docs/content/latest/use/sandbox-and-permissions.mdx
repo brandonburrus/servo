@@ -244,7 +244,7 @@ flags in a row, and from the tenth flag on. Your next message starts the count a
 Handing a refused command to an agent does not get around any of this.
 
 When the reviewer gives no answer within 30 seconds, or its answer cannot be read,
-Servo asks you about the command. After three failures in a row the status row says
+Servo asks you about the command. After three failures in a row the line under the prompt says
 that the reviewer is not answering.
 
 ### Edits that skip the review
@@ -435,7 +435,7 @@ A command that would ask makes the agent wait for you, while your other agents g
 With `"git push": "ask"`, an agent that wants to push asks in the session you have open,
 with its number, its name, and the folder it works in.
 
-The question never opens over something you are typing. The status row says how many
+The question never opens over something you are typing. The line under the prompt says how many
 agents need permission, and the question opens once the prompt is empty. To answer
 sooner, press `Ctrl+Y`. What you typed is still there afterwards.
 

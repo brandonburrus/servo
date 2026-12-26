@@ -79,6 +79,7 @@ mod manager;
 mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
+mod names;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
@@ -103,6 +104,8 @@ pub mod redaction;
 pub mod resume;
 #[cfg(feature = "plugin")]
 mod review;
+#[cfg(feature = "plugin")]
+mod rows;
 #[cfg(feature = "plugin")]
 mod sandbox;
 #[cfg(feature = "schema")]
@@ -205,7 +208,7 @@ pub use frontend::{
     FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession, Page,
     PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -241,6 +244,8 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, split_mentions};
+#[cfg(feature = "plugin")]
+pub use names::ModelNames;
 #[cfg(feature = "plugin")]
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
@@ -297,6 +302,10 @@ pub use review::{
     Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
     FlagEntry, OwnerRefusal, Probabilities, Question, REVIEW_PURPOSE, Review, ReviewPlace,
     ReviewRequest, ReviewedScript, Reviewer, Said, Speaker, UndoCheck,
+};
+pub use rows::{
+    ROW_ENV_PREFIX, Row, RowEntry, RowPart, RowScript, RowTemplate, RowTemplateError, RowValue,
+    Rows,
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{

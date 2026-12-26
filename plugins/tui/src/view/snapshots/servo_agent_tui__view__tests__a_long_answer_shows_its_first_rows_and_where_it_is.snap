@@ -1,8 +1,8 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+ ~/src/servo ⤷ agents/tui-visual-design
  ╭ btw: why is the sky blue?  Esc close · ↑↓ scroll ─────────────────────────╮
  │ Why the sky is blue                                                       │
  │                                                                           │
@@ -21,8 +21,8 @@ expression: "drawn_at(&view, 80, 24)"
  │ • step 10: the light is scattered again                                   │
  ╰─────────────────────────────────────────────────────────────── 1–15 of 19 ╯
 
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                              → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ run the tests                                                            → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                                                        Esc Close
+ Sonnet 5                                                             Esc Close
