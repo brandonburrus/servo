@@ -178,6 +178,7 @@ fn a_misspelled_key_is_flagged_in_every_known_block() {
         "checkpoints",
         "jobs",
         "btw",
+        "commands",
         "context_files",
         "context_files/rule_files",
         "skills",

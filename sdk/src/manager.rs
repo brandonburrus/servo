@@ -19,9 +19,11 @@ use crate::admin::{
     ThemeList,
 };
 use crate::attachment::Attachment;
+use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
+    CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
@@ -501,6 +503,8 @@ pub struct Presentation {
     pub transcript: TranscriptVerbosity,
     /// What a line sent while a turn runs does by default.
     pub submit_while_running: SubmitWhileRunning,
+    /// How keys edit the line in the prompt field.
+    pub editing_mode: EditingMode,
 }
 
 impl Presentation {
@@ -508,6 +512,7 @@ impl Presentation {
         with_commands => commands: CommandLevel,
         with_transcript => transcript: TranscriptVerbosity,
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
+        with_editing_mode => editing_mode: EditingMode,
     );
 }
 
@@ -572,6 +577,8 @@ pub struct StartupAnswer {
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     /// The live statuses the surface should poll, when they changed.
     pub statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    /// The sources of spoken text the surface should listen through, when they changed.
+    pub dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// How the surface should present a workspace's session, when it changed.
     pub presentation: Option<Presentation>,
 }
@@ -587,6 +594,7 @@ impl fmt::Debug for StartupAnswer {
                 &self.prompt_adornments.as_ref().map(Vec::len),
             )
             .field("statuses", &self.statuses.as_ref().map(Vec::len))
+            .field("dictations", &self.dictations.as_ref().map(Vec::len))
             .field("presentation", &self.presentation)
             .finish()
     }
@@ -602,6 +610,7 @@ impl StartupAnswer {
             commands: None,
             prompt_adornments: None,
             statuses: None,
+            dictations: None,
             presentation: None,
         }
     }
@@ -615,6 +624,7 @@ impl StartupAnswer {
             commands: None,
             prompt_adornments: None,
             statuses: None,
+            dictations: None,
             presentation: None,
         }
     }
@@ -624,6 +634,7 @@ impl StartupAnswer {
         with_commands => commands: Option<Vec<Arc<SlashCommandEntry>>>,
         with_prompt_adornments => prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
         with_statuses => statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+        with_dictations => dictations: Option<Vec<Arc<dyn Dictation>>>,
         with_presentation => presentation: Option<Presentation>,
     );
 }
@@ -721,10 +732,19 @@ pub trait Sessions: Send + Sync + 'static {
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
-    /// calls this for the session it is replacing, after the replacement is open.
+    /// calls this for the session it is replacing, after the replacement is open, or
+    /// [`leave`](Self::leave) for one that goes on without it.
     /// Closing a handle that was already closed does nothing, so a command may
     /// close the session it leaves before the surface that shows it does.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Take the surface away from a session nobody asked to end: its terminal closed, or
+    /// it failed.
+    ///
+    /// A session that can go on without its surface does. One that cannot is closed with
+    /// `reason`, which is the default.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.close(session, reason).await
+    }
 }
 
 /// The optional lifecycle hooks a manager may add to a session.
@@ -785,6 +805,16 @@ pub trait SessionControl: Send + Sync + 'static {
         let _ = id;
         Ok(None)
     }
+    /// What the sessions that no surface shows have to tell their owner: that one needs
+    /// them, stopped with an error, or has finished, each as a line to put on screen.
+    ///
+    /// Only what has happened since it was last asked, so the first answer is empty. A
+    /// frontend asks every few seconds, beside its loop, and shows each line once. The
+    /// answer of a call that is dropped may be lost. The default is of a manager whose
+    /// sessions all end with their surface, which has nothing to tell.
+    async fn news(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
@@ -830,6 +860,13 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        let _ = session;
+        None
+    }
+    /// The sources of spoken text of the plugins an open session loaded.
+    ///
+    /// `None` leaves the frontend's as they are.
+    fn dictations(&self, session: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn Dictation>>> {
         let _ = session;
         None
     }

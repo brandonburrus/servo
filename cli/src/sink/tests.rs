@@ -27,7 +27,7 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
     Writer {
         mode,
         stream: true,
-        context: context(),
+        context: Some(context()),
         out_ink: Ink::of(Palette::none()),
         err_ink: Ink::of(Palette::none()),
         out: Vec::new(),
@@ -106,6 +106,7 @@ fn printed(text: &str) -> Event {
         CommittedPayload::ToolFinished {
             call_id: "call_1".into(),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, text.to_owned())
                 .with_exit_code(Some(0))
@@ -237,7 +238,7 @@ fn an_answer_is_drawn_after_the_output_queued_before_it() {
             commands: CommandLevel::Output,
         },
         stream: true,
-        context: context(),
+        context: Some(context()),
         out_ink: Ink::of(Palette::none()),
         err_ink: Ink::of(Palette::none()),
         out: Slow(log.clone(), Duration::from_millis(20)),
@@ -538,6 +539,7 @@ fn failed_command() -> Event {
         CommittedPayload::ToolFinished {
             call_id: "call_1".into(),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(
                 1,
@@ -1434,7 +1436,7 @@ fn a_line_of_the_log_that_was_not_written_is_remembered() {
         let mut writer = Writer {
             mode,
             stream: true,
-            context: context(),
+            context: Some(context()),
             out_ink: Ink::of(Palette::none()),
             err_ink: Ink::of(Palette::none()),
             out: Gone,
@@ -1488,4 +1490,25 @@ fn a_run_with_a_schema_says_no_piece_of_a_reply() {
     };
     assert!(!posted(true));
     assert!(posted(false));
+}
+
+#[test]
+fn a_command_in_a_named_shell_says_which() {
+    let mut out = writer(Mode::Human {
+        quiet: false,
+        commands: CommandLevel::Command,
+    });
+    out.event(&Event::committed(
+        5,
+        "2026-01-01T00:00:00Z",
+        CommittedPayload::ToolStarted {
+            call_id: "call_1".into(),
+            description: "Run the tests".to_owned(),
+            command: "cd api\npytest".to_owned(),
+            timeout_s: 30,
+            shell: Some("py".to_owned()),
+        },
+    ));
+    let text = String::from_utf8(out.out).expect("the block is text");
+    assert!(text.contains("> [py] cd api\n> pytest\n"), "{text:?}");
 }

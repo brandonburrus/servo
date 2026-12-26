@@ -17,7 +17,8 @@ use crate::warning::Warning;
 use crate::{
     AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalBy, CommandGlob, PathGlob,
     PermissionAnswer, PermissionDecision, PermissionEntry, PermissionId, PermissionItem,
-    PermissionKind, PermissionMode, PermissionModeSource, PermissionReport, PermissionVerdict,
+    PermissionKind, PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport,
+    PermissionVerdict, ProjectMode,
 };
 use crate::{
     AssistantBlock, BlobRef, ChildHandle, CommittedPayload, ContentPart, Event, FinishReason,
@@ -26,11 +27,12 @@ use crate::{
     TurnReason, Usage,
 };
 use crate::{
-    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
-    Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionSurfaces, Sessions,
-    Spawned, StreamItem, TurnOutcome,
+    ChildSpec, CreateOpts, EndReason, Error, EventStream, HistoryPage, ListFilter, Listing,
+    ModelInfo, Moment, Opened, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle,
+    SessionSurfaces, Sessions, Spawned, StreamItem, TurnOutcome, WatchFrom, Watched,
 };
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, StreamExt};
 use tokio::sync::{Notify, broadcast};
 
@@ -43,6 +45,13 @@ fn now_unix_us() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
         .unwrap_or_default()
+}
+
+/// The newest `limit` of `events` that come before the one numbered `before`.
+fn page_before(events: &[Event], before: u64, limit: usize) -> HistoryPage {
+    let end = events.partition_point(|event| event.seq().is_some_and(|seq| seq < before));
+    let start = end.saturating_sub(limit);
+    HistoryPage::new(events[start..end].to_vec(), start > 0)
 }
 
 /// Folds committed events into the snapshot [`FakeSession::snapshot`] returns.
@@ -103,7 +112,7 @@ struct Permissions {
     report: PermissionReport,
     /// The mode the project asks for. A report names it only while the session is
     /// on another.
-    project_mode: Option<(PermissionMode, String)>,
+    project_mode: Option<ProjectMode>,
     /// The questions asked and not answered.
     pending: Vec<PendingPermission>,
     resolved: Vec<(PermissionId, PermissionAnswer)>,
@@ -151,6 +160,32 @@ impl Permissions {
             .map_or(Ok(()), |message| Err(Error::Other(message)))
     }
 
+    /// Refuse an answer that the question named `id` cannot take.
+    fn check(&self, id: &PermissionId, answer: &PermissionAnswer) -> Result<()> {
+        self.refused()?;
+        let Some(asked) = self.pending.iter().find(|asked| asked.id == *id) else {
+            return Err(Error::Invalid(format!("no permission {id} is pending")));
+        };
+        let refuse = |why: &str| Err(Error::Invalid(format!("permission {id} {why}")));
+        let (PermissionAnswer::Session(patterns) | PermissionAnswer::Always(patterns)) = answer
+        else {
+            return Ok(());
+        };
+        if !asked.memorable || patterns.is_empty() {
+            return refuse("can only be refused or allowed once");
+        }
+        if matches!(answer, PermissionAnswer::Always(_)) && !asked.always {
+            return refuse("would not be settled by an allow entry");
+        }
+        for pattern in patterns {
+            match pattern.kind {
+                PermissionKind::Command => CommandGlob::parse(&pattern.pattern).map(|_| ())?,
+                PermissionKind::File => PathGlob::parse(&pattern.pattern).map(|_| ())?,
+            }
+        }
+        Ok(())
+    }
+
     /// Take `answer` to the question named `id`, and give back what the log then
     /// holds.
     fn resolve(
@@ -158,11 +193,7 @@ impl Permissions {
         id: &PermissionId,
         answer: PermissionAnswer,
     ) -> Result<Vec<CommittedPayload>> {
-        self.refused()?;
-        let Some(asked) = self.pending.iter().find(|asked| asked.id == *id) else {
-            return Err(Error::Invalid(format!("no permission {id} is pending")));
-        };
-        let refuse = |why: &str| Err(Error::Invalid(format!("permission {id} {why}")));
+        self.check(id, &answer)?;
         let (decision, reason, patterns) = match &answer {
             PermissionAnswer::Deny { reason } => {
                 (PermissionDecision::Deny, reason.clone(), &[][..])
@@ -173,23 +204,6 @@ impl Permissions {
             }
             PermissionAnswer::Always(patterns) => (PermissionDecision::Always, None, &patterns[..]),
         };
-        if matches!(
-            decision,
-            PermissionDecision::Session | PermissionDecision::Always
-        ) {
-            if !asked.memorable || patterns.is_empty() {
-                return refuse("can only be refused or allowed once");
-            }
-            if decision == PermissionDecision::Always && !asked.always {
-                return refuse("would not be settled by an allow entry");
-            }
-            for pattern in patterns {
-                match pattern.kind {
-                    PermissionKind::Command => CommandGlob::parse(&pattern.pattern).map(|_| ())?,
-                    PermissionKind::File => PathGlob::parse(&pattern.pattern).map(|_| ())?,
-                }
-            }
-        }
         let mut recorded = vec![CommittedPayload::PermissionResolved {
             permission_id: id.clone(),
             answer: decision,
@@ -1028,6 +1042,7 @@ impl SessionDriver for FakeSession {
                 text: input.to_owned(),
             }],
             steered: false,
+            queue_id: None,
         });
         self.commit(CommittedPayload::TurnStarted {
             turn_id: turn_id.clone(),
@@ -1144,6 +1159,35 @@ impl SessionDriver for FakeSession {
         Ok(stream::iter(replay).chain(rest).boxed())
     }
 
+    /// The log and the stream are a real session's. Nothing is under way and nothing waits:
+    /// it does not keep what it broadcast and has not committed.
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        let events = Self::lock(&self.events).clone();
+        let position = events.iter().rev().find_map(Event::seq).unwrap_or(0);
+        let page = match from {
+            WatchFrom::Newest(limit) => page_before(&events, u64::MAX, limit),
+            WatchFrom::After(seq) if seq > position => {
+                return Err(Error::Invalid(format!(
+                    "the session's last event is {position}, which is before {seq}"
+                )));
+            }
+            WatchFrom::After(seq) => {
+                let after = events
+                    .iter()
+                    .filter(|event| event.seq() > Some(seq))
+                    .count();
+                page_before(&events, u64::MAX, after)
+            }
+        };
+        // What is committed from here on is read back from the log if the stream is late.
+        let stream = self.subscribe(Some(position)).await?;
+        Ok(Watched::new(Moment::new(page, position), stream))
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        Ok(page_before(&Self::lock(&self.events), before, limit))
+    }
+
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         let mut events = Self::lock(&self.events);
         // A session nothing has happened to yet still has a log with the event
@@ -1158,7 +1202,7 @@ impl SessionDriver for FakeSession {
         report.project_mode = permissions
             .project_mode
             .clone()
-            .filter(|(mode, _)| *mode != report.mode);
+            .filter(|project| project.mode != report.mode);
         Ok(report)
     }
 
@@ -1195,6 +1239,23 @@ impl SessionDriver for FakeSession {
             self.commit(payload);
         }
         Ok(())
+    }
+
+    /// Answers once `write` is done. A real session has settled the question by then: what
+    /// is resolved here says how the write went.
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        let always = PermissionAnswer::Always(patterns.clone());
+        Self::lock(&self.permissions).check(permission_id, &always)?;
+        let answer = match write.await {
+            Ok(()) => always,
+            Err(_) => PermissionAnswer::Session(patterns),
+        };
+        self.resolve_permission(permission_id, answer).await
     }
 
     async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {

@@ -5,7 +5,7 @@
 //! flags, its stream, its lines, and its exit code.
 
 use std::future::Future;
-use std::io::{Read, Write};
+use std::io::{IsTerminal as _, Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,28 +13,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
-use servo_agent_core::{ConfigOverride, Inherited, LastReply, TuiConfig};
+use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
-use servo_agent_sdk::{Reaped, Warning};
-use servo_agent_sdk::{StopKind, StoppedBy};
+use servo_agent_sdk::{Reaped, SessionSurfaces as _, Warning};
+use servo_agent_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
-use crate::answer::AnswerSchema;
-use crate::app;
-use crate::args::{Access, Fail, RunArgs, Task};
-use crate::assemble::{self, StartPermissions};
+use crate::answer::{AnswerSchema, SchemaSource};
+use crate::app::{self, Given};
+use crate::args::{Access, Fail, Resume, RunArgs, Task};
+use crate::assemble::{self, First, OpenError, StartPermissions};
 use crate::manager::{Manager, Unopened};
+use crate::plugins;
 use crate::relay::RelaySink;
+use crate::sessions;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
 use crate::table::printable_json;
 use crate::verbs::{Load, Owner, Verb};
+use crate::waits::Waits;
+
+mod detached;
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -46,15 +51,26 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
     flag.unwrap_or(tui.bash_verbosity)
 }
 
-/// Run one task and return the exit code it earned. `unsaved` is left with the session
-/// the caller has to delete, once nothing holds it any more.
+/// What a run leaves for its caller to delete, once nothing holds it any more.
+#[derive(Debug, Default)]
+pub(crate) struct Left {
+    /// The session of a run that was not to be saved, with what its config was read under.
+    pub(crate) unsaved: Option<(SessionId, Given)>,
+    /// The copy `--fork` made, until the run has opened it.
+    pub(crate) fork: Option<SessionId>,
+}
+
+/// Run one task and return the exit code it earned.
 pub(crate) async fn run(
     args: RunArgs,
     access: Access,
     verb: &Verb,
-    overrides: Vec<ConfigOverride>,
-    unsaved: &mut Option<SessionId>,
+    mut given: Given,
+    left: &mut Left,
 ) -> Result<u8, Fail> {
+    if args.detach {
+        return detached::run(args, access, verb, given, left).await;
+    }
     let RunArgs {
         task,
         json,
@@ -62,23 +78,34 @@ pub(crate) async fn run(
         quiet,
         commands,
         agent,
-        mut model,
-        mut effort,
+        model,
+        effort,
         resume,
         approve,
         permissions,
-        end_on_ask,
+        on_ask,
         worktree,
         attach,
+        from,
         output_schema,
         limits,
         max_time,
         no_session,
+        name,
+        detach: _,
+        base,
+        fork,
+        read_only,
+        simple,
+        trust,
+        // Settings of this run, which `given` has.
+        allow: _,
+        deny: _,
     } = args;
     // Before the store is touched: a run that may not start leaves nothing behind.
     let permissions = StartPermissions {
         mode: permissions,
-        end_on_ask,
+        on_ask,
         nested: access == Access::AgentBash,
         parent: caller_permissions(access, permissions, |name| std::env::var_os(name))?,
     };
@@ -96,9 +123,20 @@ pub(crate) async fn run(
     // wait. A task that is empty or cannot be read fails the run, so reading it
     // after the command is settled is also what leaves that command settled when
     // the task itself ends the run.
-    let mut opening = assemble::opening_without_blocking(resume, None)
-        .await
-        .map_err(crate::assemble::OpenError::into_fail)?;
+    let resume = match resume {
+        Some(target) if fork => Some(forked(&target, left)?),
+        resume => resume,
+    };
+    let mut opening = match assemble::opening_without_blocking(resume.clone(), None).await {
+        Ok(opening) => opening,
+        Err(OpenError::Locked(held)) => {
+            return Err(match &resume {
+                Some(resume) => sessions::resuming::refused(resume, held, access),
+                None => held,
+            });
+        }
+        Err(error) => return Err(error.into_fail()),
+    };
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
     // What the reconciliation could not settle is a command that may still be
@@ -107,36 +145,40 @@ pub(crate) async fn run(
         warn(&warning);
     }
     let resuming = opening.locked.is_some();
-    let task = read_task(task)?;
+    if simple {
+        style::say(style::stderr(plugins::SIMPLE_NOTICE));
+    }
+    let stored = opening.locked.as_ref().and_then(LockedDir::cwd);
+    let stored = stored.as_deref().map(Path::new);
+    if trust {
+        given.trust = Some(trusted_for_this_run(stored)?);
+    }
+    let from_stdin = output_schema == Some(SchemaSource::Stdin);
+    let task = read_text(task, "task", !from_stdin)?;
     let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
     let policy = verb.needs.policy()?;
-    let mut worktree = worktree;
-    let run_as = match &agent {
-        Some(name) => {
-            let mut spec = definition(name, model.take(), policy, &overrides)?;
-            // A resumed session keeps the directory it was started in.
-            spec.worktree &= !resuming;
-            worktree = defined_worktree(&spec, worktree, access)?;
-            model = spec.model.take();
-            effort = effort.or(spec.effort.take());
-            // A flag stands in for the definition's limit of the same kind, as it does
-            // for an agent. The others stay.
-            for (flag, defined) in [
-                (limits.requests, &mut spec.limits.requests),
-                (limits.tokens, &mut spec.limits.tokens),
-                (limits.cost_micros, &mut spec.limits.cost_micros),
-            ] {
-                if flag.is_some() {
-                    *defined = None;
-                }
-            }
-            Some(spec)
-        }
-        None => None,
+    let mut chosen = Chosen {
+        model,
+        effort,
+        worktree,
+        limits,
+        read_only,
     };
+    let run_as = agent
+        .map(|name| {
+            let spec = definition(&name, chosen.model.take(), stored, policy, &given)?;
+            chosen.following(spec, resuming, access)
+        })
+        .transpose()?;
+    let Chosen {
+        model,
+        effort,
+        worktree,
+        ..
+    } = chosen;
 
     // What the session says waits in the relay until there is a writer, which
     // its own config styles.
@@ -155,10 +197,16 @@ pub(crate) async fn run(
     if let Some(policy) = approve {
         open = open.with_approval(policy);
     }
-    let manager = Manager::new(policy, overrides)
+    let manager = Manager::new(policy, given.clone())
         .placing_at_once()
-        .running_as(run_as)
-        .permitting(permissions);
+        .starting_with(First {
+            permissions,
+            read_only,
+            name,
+            base,
+            run_as: run_as.map(Arc::new),
+            ..First::default()
+        });
     let opened = if resuming {
         // A resumed session keeps its workspace, and its model unless `-m` asks
         // for another.
@@ -172,25 +220,24 @@ pub(crate) async fn run(
     }
     .map_err(Unopened::into_fail)?;
     let session = opened.session;
-    *unsaved = no_session.then(|| session.id());
+    left.unsaved = no_session.then(|| (session.id(), given));
+    left.fork = None;
     let (hint, tui) = manager
         .style(&session)
         .expect("the manager just opened this session");
     style::adopt(&tui.theme);
+    let _waits = Waits::say(manager.statuses(&session).unwrap_or_default());
 
     if !quiet {
         for line in &opened.notes {
-            eprintln!("{}", style::stderr(line));
+            style::say(style::stderr(line));
         }
     }
     for warning in &opened.warnings {
         warn(warning);
     }
     for warning in &opened.shadowed {
-        eprintln!(
-            "{}",
-            style::stderr(format_args!("servo: {}", warning.message))
-        );
+        style::say(style::stderr(format_args!("servo: {}", warning.message)));
     }
     let mode = if json {
         Mode::Jsonl
@@ -238,13 +285,15 @@ pub(crate) async fn run(
         draws: !json && schema.is_none(),
         saved: !no_session,
     };
-    let waiting = || background.as_ref().is_some_and(|b| b.has_more_to_say());
+    let waiting = || background.is_some() && !session.standing().finished;
     let clock = max_time
         .as_ref()
         .map(|limit| Clock::start(limit.after, cancel.clone()));
     let mut finished = conversation
         .hold(
-            Input::new(task).with_attachments(attachments),
+            Input::new(task)
+                .with_attachments(attachments)
+                .with_from(from),
             &mut hears,
             waiting,
         )
@@ -258,15 +307,15 @@ pub(crate) async fn run(
         finished.code = LIMITED;
         finished.reason = EndReason::Interrupted;
         for line in time_lines(&limit.typed, !no_session) {
-            eprintln!("{line}");
+            style::say(line);
         }
     }
     let result = match &schema {
         Some(schema) if finished.code == 0 => {
             let reply = manager.last_reply(&session);
-            let result = checked(schema, &reply, &sink);
+            let result = checked(schema, &reply, sink.cut_short());
             for line in misfit_lines(&result, json) {
-                eprintln!("{line}");
+                style::say(line);
             }
             if !result.valid {
                 finished.code = MISFIT;
@@ -294,13 +343,10 @@ pub(crate) async fn run(
             }
         }
         Some(_) if finished.code == 1 && sink.schema_refused() => {
-            eprintln!(
-                "{}",
-                style::hint(
-                    "the endpoint did not take the --output-schema; leave out what it names, \
-                     or choose another model with -m"
-                )
-            );
+            style::say(style::hint(
+                "the endpoint did not take the --output-schema; leave out what it names, \
+                     or choose another model with -m",
+            ));
             finished.code = 2;
             None
         }
@@ -310,17 +356,14 @@ pub(crate) async fn run(
         background.set_wake_listener(None);
     }
     for line in refused_lines(&sink.refused()) {
-        eprintln!("{line}");
+        style::say(line);
     }
     for agent in session.agents().await.unwrap_or_default() {
         if agent.state.is_live() && !agent.id.contains('.') {
-            eprintln!(
-                "{}",
-                style::stderr(format_args!(
-                    "servo: agent {} ({}) was still working and is stopped",
-                    agent.id, agent.label
-                ))
-            );
+            style::say(style::stderr(format_args!(
+                "servo: agent {} ({}) was still working and is stopped",
+                agent.id, agent.label
+            )));
         }
     }
     // The session is over either way, so `session.end` hooks run on both paths: a
@@ -343,6 +386,44 @@ pub(crate) async fn run(
         finished.named && log_failure.is_some(),
         finished.code,
     ))
+}
+
+/// The copy of the session `target` names that a `--fork` goes on in. It is `left` until the
+/// run has opened it.
+fn forked(target: &Resume, left: &mut Left) -> Result<Resume, Fail> {
+    let named = match target {
+        Resume::Latest => None,
+        Resume::Id(id) => Some(id.as_str()),
+    };
+    let copy = sessions::fork_to_resume(named)?;
+    left.fork = Some(copy.clone());
+    Ok(Resume::Id(copy.to_string()))
+}
+
+/// The project of `dir`, or else of this directory, trusted as it is now, and the line that
+/// says so. Nothing of it is stored.
+fn trusted_for_this_run(dir: Option<&Path>) -> Result<RunTrust, Fail> {
+    let here;
+    let dir = match dir {
+        Some(dir) => dir,
+        None => {
+            here = std::env::current_dir().map_err(|error| {
+                Fail::new(
+                    format!("the working directory could not be read: {error}"),
+                    "run servo from a directory that exists",
+                )
+            })?;
+            &here
+        }
+    };
+    let content =
+        ProjectContent::resolve(dir).map_err(|error| Fail::new(error.problem(), error.hint()))?;
+    let trust = RunTrust::of(content);
+    style::say(style::stderr(format_args!(
+        "servo: {} is trusted for this run",
+        trust.root()
+    )));
+    Ok(trust)
 }
 
 /// What the session whose command started this run allows it, when one did.
@@ -411,11 +492,8 @@ fn refused_lines(refused: &[String]) -> Vec<String> {
 }
 
 /// A line the run has to say about itself, apart from what the session says.
-fn warn(warning: &Warning) {
-    eprintln!(
-        "{}",
-        style::stderr(format_args!("warning: {}", warning.message))
-    );
+pub(crate) fn warn(warning: &Warning) {
+    style::say(style::stderr(format_args!("warning: {}", warning.message)));
 }
 
 /// Where a fresh run asks to work, given its flags and who started it: a checkout
@@ -428,24 +506,64 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
     }
 }
 
+/// What the command line chose, which an agent definition fills in where that says nothing.
+struct Chosen {
+    model: Option<String>,
+    effort: Option<ReasoningEffort>,
+    worktree: WorktreeChoice,
+    limits: SpendLimits,
+    read_only: bool,
+}
+
+impl Chosen {
+    /// What is left of the definition `spec` without what was chosen over it.
+    fn following(
+        &mut self,
+        mut spec: ChildSpec,
+        resuming: bool,
+        access: Access,
+    ) -> Result<ChildSpec, Fail> {
+        // The person asked for it, and is warned where nothing holds the session to it.
+        spec.allow_unenforced_read_only |= self.read_only;
+        // A resumed session keeps the directory it was started in.
+        spec.worktree &= !resuming;
+        self.worktree = defined_worktree(&spec, std::mem::take(&mut self.worktree), access)?;
+        self.model = spec.model.take();
+        self.effort = self.effort.take().or(spec.effort.take());
+        // A flag stands in for the definition's limit of the same kind, as it does for an
+        // agent. The others stay.
+        for (flag, defined) in [
+            (self.limits.requests, &mut spec.limits.requests),
+            (self.limits.tokens, &mut spec.limits.tokens),
+            (self.limits.cost_micros, &mut spec.limits.cost_micros),
+        ] {
+            if flag.is_some() {
+                *defined = None;
+            }
+        }
+        Ok(spec)
+    }
+}
+
 /// What `servo run --agent` says while nothing reads definitions.
 const DEFINITIONS: Owner = Owner {
     id: servo_agent_plugin_agents::PLUGIN_ID,
     off: Some("the agents plugin is disabled, so no agent definitions are read"),
 };
 
-/// The agent definition `name` as this directory has it. `model` is the one the
+/// The agent definition `name` as `dir`, or else this directory, has it. `model` is the one the
 /// command line named, which wins.
 ///
 /// The session reads the config again, so such a run walks the project twice. Each read
 /// is trusted on its own walk: a config written between them was never judged.
-fn definition(
+pub(crate) fn definition(
     name: &str,
     model: Option<String>,
+    dir: Option<&Path>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<ChildSpec, Fail> {
-    let (sources, setup, plugins) = app::load_at(None, policy, Load::Listing, overrides)?;
+    let (sources, setup, plugins) = app::load_at(dir, policy, Load::Listing, overrides)?;
     app::require_plugin(&plugins, Some(DEFINITIONS))?;
     let config = servo_agent_core::plugin_config(
         &setup.plugins,
@@ -462,7 +580,7 @@ fn definition(
 }
 
 /// Where a run that follows `spec` works, when the command line asked for `choice`.
-fn defined_worktree(
+pub(crate) fn defined_worktree(
     spec: &ChildSpec,
     choice: WorktreeChoice,
     access: Access,
@@ -568,7 +686,7 @@ impl Conversation<'_> {
                 print_answer(&turn.text, self.sink);
             }
             for line in stop_lines(turn.reason, turn.stopped_by.as_ref(), self.saved) {
-                eprintln!("{line}");
+                style::say(line);
             }
             finished = Finished {
                 code: exit_code(turn.reason, turn.stopped_by.as_ref()),
@@ -625,7 +743,7 @@ impl Conversation<'_> {
             .unwrap_or_else(|| "the turn failed".to_owned());
         let failure = self.manager.log_failure(self.session);
         for line in failure_lines(self.sink.told(), failure.as_ref(), &error) {
-            eprintln!("{line}");
+            style::say(line);
         }
         // `failure_lines` names the log whenever it has a failure to name.
         Finished {
@@ -955,7 +1073,7 @@ pub(crate) fn torn_log_warning(dropped: u64) -> Option<Warning> {
 }
 
 /// The files `--attach` named, each read whole and checked.
-fn read_attachments(paths: &[PathBuf]) -> Result<Vec<Attachment>, Fail> {
+pub(crate) fn read_attachments(paths: &[PathBuf]) -> Result<Vec<Attachment>, Fail> {
     paths.iter().map(|path| read_attachment(path)).collect()
 }
 
@@ -1020,23 +1138,36 @@ pub(crate) fn check_declared_parts(
         if !profile.accepts(part) {
             return Err(Fail::new(
                 profile.part_refusal_problem(provider, model, part),
-                profile.part_refusal_hint(),
+                profile.part_refusal_hint(part),
             ));
         }
     }
     Ok(())
 }
 
-/// The task text, from the arguments or from stdin.
-fn read_task(task: Task) -> Result<String, Fail> {
-    let text = match task {
+/// The text of a task or a message, whichever `what` says, from the arguments or from stdin.
+/// `piped` is whether what is piped in beside one in the arguments goes with it.
+pub(crate) fn read_text(given: Task, what: &str, piped: bool) -> Result<String, Fail> {
+    let text = match given {
         Task::Missing => {
             return Err(Fail::new(
                 "run needs a task",
                 "pass the task, or - to read it from stdin",
             ));
         }
-        Task::Text(text) => text,
+        Task::Text(text) => {
+            if text.trim().is_empty() {
+                return Err(empty(what));
+            }
+            let stdin = std::io::stdin();
+            if !piped || stdin.is_terminal() {
+                return Ok(text);
+            }
+            return Ok(match read_piped(stdin, STILL_READING)? {
+                Some(input) => with_piped(&text, &input),
+                None => text,
+            });
+        }
         Task::Stdin => {
             let mut text = String::new();
             std::io::stdin()
@@ -1044,19 +1175,69 @@ fn read_task(task: Task) -> Result<String, Fail> {
                 .map_err(|error| {
                     Fail::new(
                         format!("stdin could not be read: {error}"),
-                        "pass the task as an argument instead",
+                        format!("pass the {what} as an argument instead"),
                     )
                 })?;
             text
         }
     };
     if text.trim().is_empty() {
-        return Err(Fail::new(
-            "the task is empty",
-            "pass a task, or - to read it from stdin",
-        ));
+        return Err(empty(what));
     }
     Ok(text)
+}
+
+fn empty(what: &str) -> Fail {
+    Fail::new(
+        format!("the {what} is empty"),
+        format!("pass a {what}, or - to read it from stdin"),
+    )
+}
+
+/// The most that can be piped in beside a task.
+const LARGEST_INPUT: usize = 1024 * 1024;
+
+/// How long the pipe is read before the person is told what is waited for.
+const STILL_READING: Duration = Duration::from_secs(2);
+
+/// All of `input`, or `None` when there is nothing in it. It is read until whoever writes
+/// to it closes it, which is said once after `patience`.
+fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fail> {
+    const HINT: &str = "write it to a file and name the file in the task, or attach an image, \
+                        a PDF, or audio with --attach";
+    let (done, waits) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        // A sender that is gone has read everything.
+        if waits.recv_timeout(patience) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            style::say(style::stderr(
+                "servo: reading standard input until it closes; pass </dev/null if nothing \
+                     is piped in",
+            ));
+        }
+    });
+    let mut bytes = Vec::new();
+    let read = input.take(LARGEST_INPUT as u64 + 1).read_to_end(&mut bytes);
+    drop(done);
+    read.map_err(|error| {
+        Fail::new(
+            format!("stdin could not be read: {error}"),
+            "pass </dev/null when nothing is piped in",
+        )
+    })?;
+    if bytes.len() > LARGEST_INPUT {
+        return Err(Fail::new("the piped input is over 1 MiB", HINT));
+    }
+    let text = String::from_utf8(bytes)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+        .ok_or_else(|| Fail::new("the piped input is not text", HINT))?;
+    Ok((!text.trim().is_empty()).then_some(text))
+}
+
+/// The task with what was piped in after it, marked as what it is.
+fn with_piped(task: &str, input: &str) -> String {
+    let input = input.strip_suffix('\n').unwrap_or(input);
+    format!("{task}\n\n<stdin>\n{input}\n</stdin>")
 }
 
 /// The final assistant text, on stdout, where a script can read it.
@@ -1078,16 +1259,20 @@ fn print_answer(answer: &str, sink: &StreamSink) {
 }
 
 /// The exit code of a run whose answer does not fit its schema.
-const MISFIT: u8 = 6;
+pub(crate) const MISFIT: u8 = 6;
 
 /// Check the run's answer. A reply that was refused or cut off is no answer, whatever its
 /// text happens to parse as, and neither is one that had a secret: what is left of it is
 /// not what the model answered.
-fn checked(schema: &AnswerSchema, reply: &LastReply, sink: &StreamSink) -> AnswerResult {
+pub(crate) fn checked(
+    schema: &AnswerSchema,
+    reply: &LastReply,
+    cut_short: Option<&str>,
+) -> AnswerResult {
     let secret = reply
         .redacted
         .then_some("it has a secret, which Servo does not print");
-    let checked = match sink.cut_short().or(secret) {
+    let checked = match cut_short.or(secret) {
         Some(why) => Err(vec![AnswerError::new("", why)]),
         None => schema.check(&reply.text),
     };
@@ -1127,10 +1312,9 @@ fn delivered(written: Result<(), String>) -> u8 {
     match written {
         Ok(()) => 0,
         Err(why) => {
-            eprintln!(
-                "{}",
-                style::error(format_args!("the answer could not be written: {why}"))
-            );
+            style::say(style::error(format_args!(
+                "the answer could not be written: {why}"
+            )));
             1
         }
     }
@@ -1138,7 +1322,7 @@ fn delivered(written: Result<(), String>) -> u8 {
 
 /// What to say about an answer that does not fit: why, then the answer itself, unless
 /// the log on stdout has it.
-fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
+pub(crate) fn misfit_lines(result: &AnswerResult, json: bool) -> Vec<String> {
     if result.valid {
         return Vec::new();
     }
@@ -1188,14 +1372,14 @@ fn report_teardown_failure(
         && !named
     {
         for line in log_failure_lines(failure) {
-            eprintln!("{line}");
+            style::say(line);
         }
     }
     // A command that would not stop is the log missing a `command.finished`, and
     // it is said whether or not a write was already named: it is the other way a
     // run can end with a record that is short.
     if let Some(error) = stopping {
-        eprintln!("{}", style::error(error));
+        style::say(style::error(error));
     }
     // A failure outranks only a clean exit. `max` leaves the more specific codes
     // alone: an interrupt (3) or a limit stop (4) still says why the run ended,
@@ -1213,7 +1397,7 @@ fn report_teardown_failure(
 /// resuming, so a script has to tell it from a clean finish. A hook fault is a
 /// failure, `1`. A command that needed permission, under `--on-ask fail`, is `5`:
 /// a script fixes it by allowing the command. Any other stop ended the turn on purpose and exits `0`.
-fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
+pub(crate) fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
     match reason {
         TurnReason::Completed => 0,
         TurnReason::Stopped => match stopped_by.and_then(|stop| stop.kind.as_ref()) {
@@ -1239,7 +1423,11 @@ const RESUME: &str = "resume the session with servo run -r";
 /// lines themselves rather than something prefixed to them.
 ///
 /// A session that is not `saved` cannot be resumed, whatever the advice was written for.
-fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>, saved: bool) -> Vec<String> {
+pub(crate) fn stop_lines(
+    reason: TurnReason,
+    stopped_by: Option<&StoppedBy>,
+    saved: bool,
+) -> Vec<String> {
     let Some(stop) = stopped_by.filter(|_| reason == TurnReason::Stopped) else {
         return Vec::new();
     };
@@ -1398,4 +1586,4 @@ pub(crate) async fn exit_on_signal() {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -10,6 +10,8 @@ use servo_agent_sdk::{
     ToolCall, ToolDefinition, WireRequest,
 };
 
+use crate::provider::run_together;
+
 /// What opens a developer message. The API has only `user` and `model`, and
 /// without this line the model would take the text for the person's.
 const DEVELOPER_PREFIX: &str =
@@ -247,6 +249,12 @@ impl Conversation {
             // The API has no field for who of several people spoke.
             Message::User { content, .. } => {
                 for part in content {
+                    self.said.extend(wire_part(part, req)?);
+                }
+            }
+            // The lines Servo puts around the words are one text with them.
+            Message::Outside { content, .. } => {
+                for part in &run_together(content) {
                     self.said.extend(wire_part(part, req)?);
                 }
             }

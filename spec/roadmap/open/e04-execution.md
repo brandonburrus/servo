@@ -11,11 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e04-execution.md](../delivered/e04-execution.md)
 
-- [ ] **F34 — Named shells** (M12) (P2) (after `F31`) ([ADR-0060](../../adr/0060-named-shells-are-saved-state.md), [spec](../../tech/named-shells.md))
-  - [ ] **S95** — Keep the folder and exported variables between commands that name the same `shell`, each in a fresh process.
-  - [ ] **S96** — Keep at most eight shells in memory, and say in the result when a command's state was not saved, a shell is new, or one was replaced.
-  - [ ] **S97** — Hold the sandbox, withheld variables, and permission rules in a named shell, and apply the read-only list only when no changed variable could alter what runs.
-  - [ ] **S444** — Record named-shell latency against the documented target.
 - [ ] **F134 — Interactive programs (deferred)**
   - [ ] **S565** — Let the model type into a running program, such as a debugger, a database prompt, or `ssh`, once it is decided what a permission means for typed text.
 - [ ] **F39 — Linux containment** (M21) (P5) (after `F31`, `S129`)

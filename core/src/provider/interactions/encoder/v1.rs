@@ -10,6 +10,8 @@ use servo_agent_sdk::{
     WireRequest,
 };
 
+use crate::provider::run_together;
+
 /// What opens a developer message. The API's own step for one is taken by a few
 /// models and never beside tool results, so it is user text, and without this line
 /// the model would take it for the person's.
@@ -197,6 +199,10 @@ impl Conversation {
         match message {
             // The API has no field for who of several people spoke.
             Message::User { content, .. } => self.said.extend(wire_parts(content, req)?),
+            // The lines Servo puts around the words are one text with them.
+            Message::Outside { content, .. } => {
+                self.said.extend(wire_parts(&run_together(content), req)?);
+            }
             Message::Developer { content } => {
                 self.said
                     .extend(text_part(&format!("{DEVELOPER_PREFIX}\n\n{content}")));

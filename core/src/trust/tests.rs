@@ -1071,6 +1071,79 @@ fn a_lock_that_cannot_be_opened_refuses_the_grant() {
     assert!(!store.path().exists());
 }
 
+/// A process that never lets go costs one change, which says what to do about it. What the
+/// store holds is read without the lock.
+#[test]
+fn a_trust_lock_that_is_never_let_go_of_is_named_after_a_while() {
+    use crate::durable::tests::{hold, in_time};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let project = repo();
+    let trusted = content(project.path());
+    assert!(store.grant(&trusted).expect("a first grant"));
+    let home = store.path().parent().expect("a parent").to_path_buf();
+    let lock = home.join(format!("{TRUST_FILE}.lock"));
+    let _held = hold(&lock);
+
+    let asked = store.clone();
+    let limit = Duration::from_millis(50);
+    let refused = in_time(move || asked.lock_in(&home, limit).map(drop));
+
+    let error = refused.expect_err("still held");
+    assert_eq!(
+        error.problem(),
+        format!(
+            "could not take the trust store lock {}: another process does not let go of it",
+            lock.display()
+        )
+    );
+    assert_eq!(
+        error.hint(),
+        "end the process that lsof shows for the lock, and try again"
+    );
+    assert!(
+        lock.exists(),
+        "a lock is never removed from under its holder"
+    );
+    assert_eq!(store.grants().expect("a listing").len(), 1);
+}
+
+#[test]
+fn a_grant_gives_up_on_its_lock_after_ten_seconds() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let home = store.path().parent().expect("a parent").to_path_buf();
+    fs::create_dir_all(&home).expect("servo's home");
+    let _held = crate::durable::tests::hold(&home.join(format!("{TRUST_FILE}.lock")));
+    let project = repo();
+    let (asked, wanted) = (store.clone(), content(project.path()));
+    let refused = crate::durable::tests::given_up(move || asked.grant(&wanted));
+    assert!(refused.problem().contains("trust store lock"), "{refused}");
+    assert!(store.grants().expect("a listing").is_empty());
+}
+
+#[test]
+fn a_grant_waits_for_the_other_writer_and_keeps_what_it_wrote() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = store(dir.path());
+    let (first, second) = (repo(), repo());
+    store.grant(&content(first.path())).expect("a first grant");
+    let written = fs::read(store.path()).expect("the store");
+    fs::remove_file(store.path()).expect("nothing yet");
+    let home = store.path().parent().expect("a parent");
+    let held = crate::durable::tests::hold(&home.join(format!("{TRUST_FILE}.lock")));
+
+    let (waits, wanted) = (store.clone(), content(second.path()));
+    let grant = thread::spawn(move || waits.grant(&wanted));
+    thread::sleep(Duration::from_millis(100));
+    assert!(!grant.is_finished(), "the grant did not wait for the lock");
+    fs::write(store.path(), written).expect("the other writer");
+    drop(held);
+
+    assert!(grant.join().expect("joins").expect("granted"));
+    assert_eq!(store.grants().expect("a listing").len(), 2);
+}
+
 #[test]
 fn a_working_directory_that_does_not_exist_has_no_root_to_trust() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -2412,4 +2485,78 @@ fn a_large_project_is_walked_as_before() {
         define(project.path(), &format!("{number}/below/SKILL.md"), "skill");
     }
     assert_eq!(walked_as_before(project.path()).len(), 70);
+}
+
+/// The standing `run` gives the content of `path`, with `store` as it is.
+fn standing_under(store: &TrustStore, path: &std::path::Path, run: &RunTrust) -> Standing {
+    store
+        .review_for(content(path), &ProjectWalk::default(), Some(run))
+        .expect("a review")
+        .standing()
+        .clone()
+}
+
+#[test]
+fn a_run_trusts_the_content_it_started_with_and_stores_nothing() {
+    let project = repo();
+    define(project.path(), ".servo.json", "{}");
+    let home = tempfile::tempdir().expect("home");
+    let store = store(home.path());
+    let run = RunTrust::of(content(project.path()));
+
+    assert_eq!(
+        standing_under(&store, project.path(), &run),
+        Standing::ForThisRun
+    );
+    assert!(
+        !home.path().join("trust.json").exists(),
+        "nothing is written"
+    );
+    assert!(
+        matches!(
+            store
+                .review(content(project.path()))
+                .expect("a review")
+                .standing(),
+            Standing::Untrusted(_)
+        ),
+        "the next start asks as before"
+    );
+
+    define(project.path(), ".servo.json", r#"{"session": {}}"#);
+    assert!(
+        matches!(
+            standing_under(&store, project.path(), &run),
+            Standing::Untrusted(_)
+        ),
+        "a project that changed is not what was trusted"
+    );
+}
+
+#[test]
+fn a_run_trusts_a_worktree_of_the_project_while_its_trust_files_are_the_same() {
+    let base = tempfile::tempdir().expect("base");
+    let main = base.path().join("main");
+    std::fs::create_dir_all(main.join(".git")).expect("a repository");
+    define(&main, ".servo.json", "{}");
+    define(&main, "SKILL.md", "from a worktree");
+    let tree = base.path().join("tree");
+    linked_worktree(&main.join(".git"), &tree, "tree");
+    define(&tree, ".servo.json", "{}");
+    let other = base.path().join("other");
+    std::fs::create_dir_all(other.join(".git")).expect("a repository");
+    define(&other, ".servo.json", "{}");
+    let store = store(base.path());
+    let run = RunTrust::of(content(&main));
+
+    assert_eq!(standing_under(&store, &tree, &run), Standing::ForThisRun);
+    assert!(
+        matches!(standing_under(&store, &other, &run), Standing::Untrusted(_)),
+        "the same files in another project are not this one"
+    );
+    define(&tree, ".servo.json", r#"{"session": {}}"#);
+    assert!(matches!(
+        standing_under(&store, &tree, &run),
+        Standing::Untrusted(_)
+    ));
 }

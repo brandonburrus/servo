@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F139 — Sessions screen** (M9) (P1) (after `F136`) ([spec](../../tech/sessions-screen.md))
   - [ ] **S581** — Show every running session and this project's saved ones with `/sessions`, `servo -s|--sessions [--cwd DIR]`, and `servo session`, grouped by what needs the owner, with what each is doing, no model asked for it, and what finished unseen kept in view. Typing filters by title and folder, until `S284` searches everything. `/resume` stays as a second name.
-  - [ ] **S582** — Switch between sessions without stopping one or asking, and open the screen from plain `servo` when `tui.start` says so.
+  - [ ] **S582** — Switch to a session chosen in the screen, open the screen from plain `servo` when `tui.start` says so, and bring unsent text back with its session after any switch.
   - [ ] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
   - [ ] **S584** — Start a session in the background from the screen, in this folder or another.
 - [ ] **F94 — Session preferences** (M11) (P2) (after `F87`, `F92`) ([spec](../../tech/session-preferences.md))
@@ -33,13 +33,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
 - [ ] **F115 — Diff review (proposed)** (M16) (P3) (after `F125`)
   - [ ] **S296** — Provide a basic file-by-file diff review with accept and reject decisions, not an inline editor.
-- [ ] **F93 — Keybindings** (M12) (P2) ([keymap](../../../plugins/tui/src/keymap.rs), [loader and writer](../../../plugins/tui/src/keymap_file.rs), [screen](../../../plugins/tui/src/keybinds.rs), [docs](../../../docs/content/latest/reference/configuration/keybinds.mdx))
-  - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](../../tech/surfaces.md#tui-keymap))
-  - [x] **S299** — Load user keybinding overrides once at startup, validating conflicts and refreshing key hints live without stopping on bad files. ([spec](../../tech/surfaces.md#tui-keymap))
-  - [ ] **S300** — Offer vim-style modal editing in the prompt field. ([spec](../../tech/vim-editing.md))
 - [ ] **F155 — Configurable title and status rows** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
   - [ ] **S706** — Lay out the title row and the status row from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of named components, with today's rows as the default.
-  - [ ] **S707** — Add the `title`, `session`, `context`, `sandbox`, and `jobs` components, and `mode` once `S300` has shipped, each drawing nothing when it has nothing to show.
+  - [ ] **S707** — Add the `title`, `session`, `context`, `sandbox`, `jobs`, and `mode` components, each drawing nothing when it has nothing to show.
   - [ ] **S708** — Run a program as a component, given the session's state as JSON, run when that changes or on a timer and never while a frame is drawn, and show the one line it prints with its colours mapped to the theme.
   - [ ] **S709** — Hand a whole row to one program with `command`, and refuse that beside the lists.
   - [ ] **S710** — Let a trusted project arrange built-in components, and refuse an entry that names a program anywhere but in user config.
@@ -51,8 +47,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.
   - [ ] **S74** — Show what each session and model in the tree has spent with `/cost`, with limits and cache savings, giving no total and a link to the pricing docs when a model has no known price (after `F12` and `S468`).
   - [ ] **S552** — Show the tree's cost at the right edge of the title row, and the session's added and removed lines beside it, leaving out what is not known.
-- [ ] **F128 — Voice input** (M12) (P2) ([ADR-0055](../../adr/0055-local-voice-input.md), [spec](../../tech/voice.md))
-  - [ ] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
-  - [ ] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
-  - [ ] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
-  - [ ] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.

@@ -31,8 +31,10 @@ mention.
   Explain how @src/main.rs starts up
 </Prompt>
 
-When you send the line, Servo reads each named file and sends its text after
-your words. The transcript shows what you typed and each file it attached.
+When the turn for your message starts, Servo reads each named file and sends its
+text after your words. The transcript shows what you typed and each file it
+attached. If the message waits behind a running turn, Servo sends the file as it
+is once the message's turn comes, with any change made in the meantime.
 
 Servo reads a mentioned file only when it is inside the project folder and
 outside protected paths, is UTF-8 text, and is at most 256 KiB. All mentions in
@@ -45,6 +47,12 @@ the file if it passes the checks.
 
 Servo scans only a line you typed that does not start with `/` or `!`. Pasted
 text and the model's own messages never become mentions.
+
+## Speak instead of typing
+
+Press `Ctrl+T` to record, and again to stop. What you say appears in the prompt,
+and you send it when it reads right. The first time, Servo asks before it
+downloads the model that recognizes speech. See [Voice Input](/docs/use/voice/).
 
 ## Run a command yourself
 
@@ -108,6 +116,10 @@ it was and a warning says so.
 With neither variable set, Servo asks you to set one, such as `EDITOR=vi`, and
 start again.
 
+If you know vim, set `tui.editing_mode` to `"vim"` in `~/.servo/config.json` to
+edit the prompt with its commands. See
+[Vim editing](/reference/configuration/keybinds/#vim-editing).
+
 ## Copy a reply or start fresh
 
 `/copy` puts the last reply on your clipboard as Markdown. `/copy 2` copies the
@@ -116,7 +128,8 @@ behavior over `ssh`.
 
 `/clear` starts a fresh session with an empty screen, the same as `/new`. It
 deletes nothing. If the session you left has anything in it, Servo prints its
-ID, and `/resume` with that ID brings it back.
+ID, and `/resume` with that ID brings it back. Work that was going on in it
+[continues](/docs/use/detach/).
 
 ## Recap
 

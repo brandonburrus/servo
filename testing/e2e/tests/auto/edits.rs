@@ -135,3 +135,24 @@ fn an_agents_edit_is_plain_in_its_own_worktree_only() {
         assert_eq!(!world.reviewed().is_empty(), reviewed, "{start}");
     }
 }
+
+/// What an earlier command changed in a named shell can make a later one there do
+/// something else, so neither an edit nor the start of an agent goes without a review.
+#[test]
+fn a_shell_that_was_changed_has_no_plain_edits() {
+    let in_shell = |command: &str| {
+        let mut reply = runs(command);
+        reply.tool_calls[0].arguments["shell"] = json!("py");
+        reply
+    };
+    let lines = ["export BASH_ENV=x", "touch made", "agent run 'do it'"];
+    let mut replies = vec![to("go", in_shell("touch first"))];
+    replies.extend(lines.map(|line| to("go", in_shell(line))));
+    replies.extend([to("do it", says("did it")), to("go", says("done"))]);
+    let world = furnished(World::scripted(replies, [])).sandboxed();
+    world.goes();
+    assert_eq!(world.reviewed(), lines);
+    let shown = &world.reviews()[1].shown;
+    let fact = "Earlier commands in the same shell changed BASH_ENV.";
+    assert!(shown.contains(fact), "{shown}");
+}

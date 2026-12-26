@@ -71,6 +71,7 @@ pub(super) fn edits(
     links: &Links,
 ) -> Option<Vec<PathBuf>> {
     if !around.confined
+        || around.commands_altered()
         || reading.unreadable.is_some()
         || reading.assigns
         || !reading.functions.is_empty()

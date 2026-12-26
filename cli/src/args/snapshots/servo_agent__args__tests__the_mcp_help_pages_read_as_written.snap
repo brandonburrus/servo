@@ -11,6 +11,7 @@ Commands:
   skill <cmd>            List the skills a session here can load, or print one
   mcp <cmd>              List MCP servers and their tools
   usage [options]        Report the tokens and cost stored sessions used
+  storage [options]      Show what stored sessions take on disk, or free some of it
   plugin <cmd>           List plugins
   sandbox <cmd>          Show how commands would be confined
   worktree <cmd>         List git worktrees
@@ -33,8 +34,10 @@ Sub-commands:
   ls [options]             List every server with its status and tool count (alias: list)
   tools <name> [options]   List one server's tools
   add <name> [options]     Add a server to the config
+  add-json [<name>] <json> Add a server from the JSON its documentation gives
   rm <name> [options]      Remove a server from the config (aliases: remove, delete)
   login <name>             Log in to a remote server with OAuth
+  logout <name>            Delete a server's stored login and keep its entry
   approve <name>           Approve one project server's exact definition
   enable <name>            Turn a disabled server back on
   disable <name>           Keep a server's entry and stop using it
@@ -106,6 +109,26 @@ Options:
       --oauth-callback-port PORT
                              Listen for the login callback on this port
 
+=== mcp add-json ===
+Usage: servo mcp add-json [<name>] <json|-> [options]
+
+Add a server from the JSON that its documentation gives: one server's object, or an
+`mcpServers` object that holds one server, whose name is used when <name> is left
+out. An object with a `url` and no `type` is an `http` server. The entry is checked
+and written as `servo mcp add` does it, and a field Servo does not have is refused.
+
+A value in the JSON is written to the config as it stands. Keep a secret out of it:
+store it with `servo secret set <name>`, and write `{ "secret": "<name>" }` where
+the value goes.
+
+Arguments:
+  <name>    What to call the server, in place of the name in `mcpServers`
+  <json>    The JSON as one quoted word. `-` reads it from stdin.
+
+Options:
+  --scope SCOPE    Write to the `user` config (default), or to the trusted
+                   project's `.servo.json`
+
 === mcp rm ===
 Usage: servo mcp rm <name> [options]
 
@@ -126,6 +149,13 @@ Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
 URL, open it in the browser, and wait up to five minutes for the callback. The
 credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
 server.
+
+=== mcp logout ===
+Usage: servo mcp logout <name>
+
+Delete a server's stored OAuth login and keep its entry in the config. Without a
+login it says so, and exits 0. The service may still list the access it gave Servo:
+only the service can revoke that, in its own settings.
 
 === mcp approve ===
 Usage: servo mcp approve <name>

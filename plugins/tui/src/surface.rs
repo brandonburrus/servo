@@ -33,19 +33,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, OptionFuture};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendHost, FrontendServices, NoticeKind, Page,
-    PickItem, PluginAdmin, PromptAdornment, Result, SessionControl, SessionHandle, SessionSurfaces,
-    Sessions, SlashCommandEntry, StatusContribution, StreamItem, Warning, WorktreeAdmin,
+    CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
+    NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin,
+    StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::app::modal::{Row, Shown};
+use crate::app::modal::{Reading, Row, Shown};
 use crate::app::{App, Block, Compactor};
 use crate::editor::{self, Edited};
 use crate::frontend::here;
@@ -238,6 +239,9 @@ pub(crate) struct Shared {
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Mutex<Vec<Arc<dyn PromptAdornment>>>,
     statuses: Mutex<Vec<Arc<dyn StatusContribution>>>,
+    dictations: Mutex<Vec<Arc<dyn Dictation>>>,
+    /// Set by a command that asked for a recording, until it has returned.
+    dictate: AtomicBool,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -282,6 +286,8 @@ impl Shared {
             commands: Mutex::new(commands),
             adornments: Mutex::new(crate::adornments::merged(adornments)),
             statuses: Mutex::new(Vec::new()),
+            dictations: Mutex::new(Vec::new()),
+            dictate: AtomicBool::new(false),
             level: Mutex::new(level),
             host,
             switched: Mutex::new(None),
@@ -434,6 +440,20 @@ impl Shared {
             .unwrap_or_else(|poison| poison.into_inner()) = statuses;
     }
 
+    /// The source of spoken text, when a plugin installed one.
+    pub(crate) fn dictation(&self) -> Option<Arc<dyn Dictation>> {
+        self.dictations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .first()
+            .cloned()
+    }
+
+    /// Whether the command that has returned asked for a recording.
+    pub(crate) fn take_dictate(&self) -> bool {
+        self.dictate.swap(false, Ordering::AcqRel)
+    }
+
     /// The first status a plugin reports, as a single clean line.
     fn current_status(&self) -> Option<String> {
         let statuses = self
@@ -495,6 +515,7 @@ impl Shared {
                 crate::links::link(frame.buffer_mut());
             })
             .map_err(terminal_error)?;
+        screen.point(app.caret());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
         }
@@ -613,13 +634,14 @@ impl Shared {
         self.warned.swap(false, Ordering::AcqRel)
     }
 
-    /// Close a session a command opened that will never be shown.
+    /// Put away a session a command opened that will never be shown. What it does may be
+    /// older than its opening, so it goes on where it can.
     pub(crate) async fn discard(&self, session: Arc<dyn SessionHandle>) {
-        let closed = self
-            .host
-            .sessions()
-            .close(session, EndReason::Completed)
-            .await;
+        let sessions = self.host.sessions();
+        let closed = match session.activity().surfaces {
+            Some(_) => sessions.leave(session, EndReason::Completed).await,
+            None => sessions.close(session, EndReason::Completed).await,
+        };
         if let Err(error) = closed {
             let hint = crate::error_hint::hint(
                 &error,
@@ -676,9 +698,10 @@ impl Shared {
     /// across.
     pub(crate) fn take_since(&self, before: usize) -> Vec<Block> {
         let mut app = self.app();
-        if before >= app.blocks.len() {
+        if before >= app.blocks.end() {
             return Vec::new();
         }
+        let before = before.max(app.blocks.start());
         app.blocks.split_off(before)
     }
 
@@ -756,8 +779,11 @@ impl Shared {
     /// Show the `/keybinds` screen, narrowed to `filter`, until it is closed.
     pub(crate) async fn keybinds(&self, filter: &str) {
         let height = self.height();
-        let keymap = Arc::clone(&self.app().keymap);
-        let editor = Editor::open(keymap, history::home(), filter, height);
+        let (keymap, vim) = {
+            let app = self.app();
+            (Arc::clone(&app.keymap), app.hands.is_some())
+        };
+        let editor = Editor::open(keymap, history::home(), filter, height).with_vim(vim);
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
@@ -857,6 +883,10 @@ impl FrontendServices for Shared {
         }
     }
 
+    fn done(&self) {
+        seen::done();
+    }
+
     /// Ask, and give back what was typed up to Enter.
     ///
     /// An empty line, Escape, or ctrl-c is no answer at all: the command that
@@ -905,13 +935,35 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
-        let (heard, closed) = oneshot::channel();
+        let (heard, mut keys) = mpsc::unbounded_channel();
         let pager = Pager::new(page, self.height());
-        if self
-            .wait_at(Shown::Page { pager, heard }, closed)
-            .await
-            .is_ok()
-        {
+        let closed = async move {
+            // The detail of the row opened last. One that was left is nothing to wait for.
+            let mut reading = OptionFuture::default();
+            loop {
+                tokio::select! {
+                    key = keys.recv() => match key {
+                        Some(Reading::Opened(row, detail)) => {
+                            let read = move || (row, detail.text().into_owned());
+                            reading = Some(tokio::task::spawn_blocking(read)).into();
+                        }
+                        Some(Reading::Closed) => return true,
+                        None => return false,
+                    },
+                    Some(read) = &mut reading => {
+                        reading = OptionFuture::default();
+                        // What fails in the command's own code fails the command.
+                        match read.map_err(tokio::task::JoinError::try_into_panic) {
+                            Ok((row, text)) => self.app().page_read(row, &text),
+                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
+                            Err(Err(_)) => return false,
+                        }
+                        self.ask_for_frame();
+                    }
+                }
+            }
+        };
+        if self.wait_at(Shown::Page { pager, heard }, closed).await {
             seen::printed();
         }
         Ok(())
@@ -967,6 +1019,10 @@ impl FrontendServices for Shared {
         self.host.worktrees()
     }
 
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.host.storage()
+    }
+
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
         let sessions = self.host.sessions();
         let opening = Raised::new(&self.opening);
@@ -1012,11 +1068,34 @@ impl FrontendServices for Shared {
             .commands
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        listed(&commands)
+        let mut docs = listed(&commands);
+        drop(commands);
+        if self.app().surfaces.is_none() {
+            docs.retain(|doc| doc.name != crate::commands::DETACH);
+        }
+        docs
     }
 
     fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         self.set_statuses(statuses);
+    }
+
+    fn replace_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        *self
+            .dictations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = dictations;
+    }
+
+    fn dictate(&self) -> Result<()> {
+        if self.dictation().is_none() {
+            return Err(Error::Invalid(
+                "no plugin listens for spoken text".to_owned(),
+            ));
+        }
+        seen::done();
+        self.dictate.store(true, Ordering::Release);
+        Ok(())
     }
 
     fn replace_slash_commands(&self, mut commands: Vec<Arc<SlashCommandEntry>>) {

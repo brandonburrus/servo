@@ -9,11 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Terminal attachments
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24. The [placeholder](#the-placeholder) and [sending](#sending) are built for `servo --attach` (`F172`), except the purple label in the queue dock; the three ways in are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F26`: `S229`) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-A session already stores and sends files (`F14`), and `servo run --attach` is the only way to give it
-one. Today the terminal sends text only: a pasted image arrives as nothing, and `@shot.png` is refused
+A session already stores and sends files (`F14`), and `--attach` on `servo` or `servo run` is the only way to give it
+one. In an open terminal a pasted image arrives as nothing, and `@shot.png` is refused
 as not a text file. This adds three ways to attach a file while writing a prompt, and a placeholder
 in the field that shows what the next message carries.
 
@@ -137,7 +137,7 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
   placeholder and one space after it removed. A line of placeholders alone is a message of files.
 - **One message never carries the same bytes twice.** A second copy is dropped without a warning.
 - **Steer and queue carry the files.** `SessionDriver::send` and `steer` take the same `Input`, and
-  the terminal fills `Input::attachments`, which it leaves empty today.
+  the terminal fills `Input::attachments`.
 - **Whether the model takes a kind is known only at send.** The session checks `capabilities.parts`
   when it takes the message ([providers](providers.md#providers)), and the surface cannot ask
   earlier. A refused send puts the line and its files back in the field, in front of anything typed
@@ -153,8 +153,8 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
 a client, and the clipboard, the path, and the denied check are all handled there. When the line is
 sent the client uploads each file with the existing `attachment` call and names the ids in `send` or
 `steer` ([protocols](protocols.md#session-connection)). The host checks each file again and holds at
-most 128 MiB for a client. After a refused send the files stay uploaded, and the next send of that
-line uses the same ids. A file removed from the line is let go with `attachment.release`, which is
+most 128 MiB for a client. The host drops the files of a message once it is answered, taken or
+refused, so the next send of a refused line uploads them again. A file removed from the line is let go with `attachment.release`, which is
 new. Text mentions stay the host's. The host reports the denied list in the `session` group of
 `state`. Today both are one process and the calls are made in memory. The model gets no command for
 any of this.

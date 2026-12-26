@@ -22,7 +22,7 @@ mod undo;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{Extra, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
 
 use hooks::Shared;
 pub use settings::ID;
@@ -70,6 +70,8 @@ impl Plugin for Checkpoints {
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
         .with_narrow(NARROW_RULES)
+        // The other files here say whose history it was, and that it is gone.
+        .with_extras(&[Extra::new("checkpoints", &["repo", "index"])])
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

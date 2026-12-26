@@ -62,12 +62,13 @@ fn a_run_continues_the_session_named_after_the_flag() {
     assert_eq!(mock.requests().len(), 3, "the lone id was not sent");
 }
 
-/// What `servo session ls` lists from `folder`, as `id cwd`.
-fn listed(work: &Workspace, mock: &Mock, folder: &Path) -> Vec<(String, String)> {
+/// What `servo session ls` lists from `folder` with `flags`, as `id cwd`.
+fn listed(work: &Workspace, mock: &Mock, folder: &Path, flags: &[&str]) -> Vec<(String, String)> {
     let mut command = work.command(mock);
     command
         .current_dir(folder)
-        .args(["session", "ls", "--json"]);
+        .args(["session", "ls", "--json"])
+        .args(flags);
     let output = command.output().expect("servo runs");
     String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -77,6 +78,23 @@ fn listed(work: &Workspace, mock: &Mock, folder: &Path) -> Vec<(String, String)>
             (field("id"), field("cwd"))
         })
         .collect()
+}
+
+/// `--limit` keeps the newest of what the listing would have shown.
+#[test]
+fn a_limited_listing_shows_the_newest_sessions() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two"), says("three")]);
+    for task in ["repair the parser", "tidy the docs", "run the tests"] {
+        work.succeeds(&mock, &["run", task]);
+    }
+    let all = listed(&work, &mock, &work.project, &[]);
+    assert_eq!(all.len(), 3);
+    let two = listed(&work, &mock, &work.project, &["--limit", "2"]);
+    assert_eq!(two, all[..2]);
+    assert_eq!(two[0].0, work.session_of("run the tests"));
+    let more = listed(&work, &mock, &work.project, &["--limit", "9"]);
+    assert_eq!(more, all);
 }
 
 /// Any folder of a checkout finds the sessions of all of it, a resumed one still runs
@@ -92,7 +110,7 @@ fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
     let api = work.project.join("api");
 
     let project = work.project.display().to_string();
-    assert_eq!(listed(&work, &mock, &api), [(parser, project)]);
+    assert_eq!(listed(&work, &mock, &api, &[]), [(parser, project)]);
     let mut run = work.command(&mock);
     run.current_dir(&api).args(["run", "-r", "run the tests"]);
     let output = run.output().expect("servo runs");
@@ -100,7 +118,7 @@ fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
 
     let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
     assert!(log.contains("run the tests"), "{log}");
-    let worktree = listed(&work, &mock, &work.worktree("fix"));
+    let worktree = listed(&work, &mock, &work.worktree("fix"), &[]);
     assert_eq!(worktree.len(), 1, "{worktree:?}");
     assert_eq!(worktree[0].0, work.session_of("tidy the docs"));
 }
@@ -207,7 +225,10 @@ fn a_terminal_session_starts_and_resumes_on_what_the_command_line_asks() {
 
     // What only opening the session can refuse reads as it does on a run.
     for (option, problem) in [
-        ("--effort=medium", "supported: low, high\n"),
+        (
+            "--effort=medium",
+            "supported: low, high (from your config)\n",
+        ),
         ("--worktree=Bad", "Error: Bad is not a worktree name"),
     ] {
         let refused = work.servo(&mock, &[option]);

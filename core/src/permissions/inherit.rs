@@ -48,6 +48,9 @@ pub struct Inherited {
     pub(crate) entries: Vec<InheritedEntry>,
     pub(crate) answers: Vec<PermissionPattern>,
     pub(crate) read_only_commands: bool,
+    /// Whether the calling session has no write access to its project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) read_only: bool,
     /// The checkout its relative file entries are read against.
     pub(crate) checkout: PathBuf,
     /// Who reviews its commands in `auto`, and what the reviews go by.
@@ -116,5 +119,12 @@ impl Inherited {
     #[must_use]
     pub fn mode(&self) -> PermissionMode {
         self.mode
+    }
+
+    /// Whether the calling session has no write access to its project, which the run
+    /// then has none to either.
+    #[must_use]
+    pub fn read_only(&self) -> bool {
+        self.read_only
     }
 }

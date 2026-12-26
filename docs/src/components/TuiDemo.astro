@@ -1,0 +1,545 @@
+---
+import TuiDemoBlocks from './TuiDemoBlocks.astro';
+import { tuiDemoFinalUsage, tuiDemoTurns } from '../lib/tui-demo';
+
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+
+const label = 'An example Servo session';
+const caption =
+  'An example session: two prompts are sent, the model thinks and runs a command for each, and the condensed transcript rolls them up above each reply.';
+---
+
+<figure class:list={['tui-mock', 'tui-demo', className]} data-tui-demo>
+  <div
+    class="tui-mock-screen"
+    role="group"
+    aria-label={label}
+    data-demo-screen
+    data-busy="false"
+  >
+    <div class="tui-mock-topbar" aria-hidden="true">
+      <span class="tui-mock-lights">
+        <span class="tui-mock-light tui-mock-light--close"></span>
+        <span class="tui-mock-light tui-mock-light--minimize"></span>
+        <span class="tui-mock-light tui-mock-light--zoom"></span>
+      </span>
+      <span class="tui-mock-topbar-title">Servo</span>
+    </div>
+
+    <div class="tui-mock-title">
+      <div class="tui-mock-title-left">
+        <span class="tui-mock-muted">~/projects/todo-api</span>
+        <span class="tui-mock-branch">
+          <span class="tui-mock-accent" aria-hidden="true">⤷</span>
+          <span>main</span>
+        </span>
+      </div>
+      <span class="tui-mock-muted tui-mock-usage" data-demo-usage>{tuiDemoFinalUsage}</span>
+    </div>
+
+    <div class="tui-mock-transcript">
+      <div class="tui-demo-stage" data-demo-stage>
+        <TuiDemoBlocks turns={tuiDemoTurns} />
+      </div>
+      <div class="tui-demo-sizer" aria-hidden="true">
+        <TuiDemoBlocks turns={tuiDemoTurns} />
+      </div>
+    </div>
+
+    <div
+      class="tui-mock-readout"
+      data-demo-activity
+      data-demo-active="false"
+      aria-hidden="true"
+    >
+      <span
+        class="tui-mock-spinner tui-mock-accent"
+        data-demo-activity-spinner
+        aria-hidden="true">◜</span
+      >
+      <span data-demo-activity-word></span>
+      <span class="tui-mock-clock" data-demo-clock></span>
+    </div>
+
+    <div class="tui-mock-field" data-action="idle" data-demo-field>
+      <span class="tui-mock-prompt"
+        ><span data-demo-typed></span><span class="tui-mock-caret" aria-hidden="true"></span
+      ></span>
+      <span class="tui-mock-action">
+        <span class="tui-mock-queue-word" data-demo-word>Steer</span>
+        <span class="tui-mock-arrow" aria-hidden="true">→</span>
+      </span>
+    </div>
+
+    <div class="tui-mock-status">
+      <span class="tui-mock-model">openai/gpt-6.2-sol</span>
+      <span class="tui-mock-hints">
+        <span class="tui-mock-hint tui-mock-hint--newline">
+          <kbd>Shift</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
+          <span class="tui-mock-verb">Newline</span>
+        </span>
+        <span class="tui-mock-hint tui-mock-hint--expand">
+          <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>O</kbd>
+          <span class="tui-mock-verb">Expand</span>
+        </span>
+        <span class="tui-mock-hint tui-mock-hint--queue">
+          <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
+          <span class="tui-mock-verb">Queue</span>
+        </span>
+      </span>
+    </div>
+  </div>
+  <figcaption class="sr-only">{caption}</figcaption>
+</figure>
+
+<script>
+  import { elapsed } from '../lib/tui-demo';
+
+  const SPINNER = ['◜', '◝', '◞', '◟'];
+  const TYPE_MS = 42;
+  const SUBMIT_HOLD_MS = 520;
+  const WORK_MS = 650;
+  const TOOL_GAP_MS = 360;
+  const REPLY_TOKEN_MS = 70;
+  const TURN_HOLD_MS = 900;
+  const FINAL_HOLD_MS = 3200;
+  const RESET_FADE_MS = 240;
+  const SPINNER_MS = 132;
+
+  class DemoAbort extends Error {}
+
+  interface TurnPlan {
+    el: HTMLElement;
+    text: string;
+    usage: string;
+  }
+
+  interface SummaryPlan {
+    el: HTMLElement;
+    text: HTMLElement;
+    base: string;
+    full: string;
+  }
+
+  interface ThoughtPlan {
+    el: HTMLElement;
+    body: HTMLElement;
+    clock: HTMLElement;
+    duration: number;
+    originalNodes: Node[];
+    tokens: Node[];
+  }
+
+  interface CommandPlan {
+    el: HTMLElement;
+    outcome: HTMLElement;
+    outcomeLabel: HTMLElement;
+    durationEl: HTMLElement;
+    duration: number;
+  }
+
+  interface ReplyPlan {
+    el: HTMLElement;
+    mark: HTMLElement;
+    body: HTMLElement;
+    originalNodes: Node[];
+    tokens: Node[];
+  }
+
+  function tokenize(nodes: Node[]): Node[] {
+    const tokens: Node[] = [];
+    for (const node of nodes) {
+      if (node.nodeType !== Node.TEXT_NODE) {
+        tokens.push(node.cloneNode(true));
+        continue;
+      }
+      const text = node.textContent ?? '';
+      const parts = text.match(/\s*\S+\s*/g);
+      if (!parts) {
+        if (text) tokens.push(document.createTextNode(text));
+        continue;
+      }
+      for (const part of parts) tokens.push(document.createTextNode(part));
+    }
+    return tokens;
+  }
+
+  let cleanup: (() => void) | null = null;
+
+  function initTuiDemo(): void {
+    cleanup?.();
+    cleanup = null;
+
+    const root = document.querySelector<HTMLElement>('[data-tui-demo]');
+    if (!root) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const stage = root.querySelector<HTMLElement>('[data-demo-stage]');
+    const screen = root.querySelector<HTMLElement>('[data-demo-screen]');
+    const typed = root.querySelector<HTMLElement>('[data-demo-typed]');
+    const field = root.querySelector<HTMLElement>('[data-demo-field]');
+    const activity = root.querySelector<HTMLElement>('[data-demo-activity]');
+    const activityWord = root.querySelector<HTMLElement>('[data-demo-activity-word]');
+    const activitySpinner = root.querySelector<HTMLElement>('[data-demo-activity-spinner]');
+    const activityClock = root.querySelector<HTMLElement>('[data-demo-clock]');
+    const usage = root.querySelector<HTMLElement>('[data-demo-usage]');
+    if (
+      !stage ||
+      !screen ||
+      !typed ||
+      !field ||
+      !activity ||
+      !activityWord ||
+      !activitySpinner ||
+      !activityClock ||
+      !usage
+    ) {
+      return;
+    }
+
+    const blockEl = (id: string) =>
+      stage.querySelector<HTMLElement>(`[data-demo-block="${id}"]`);
+
+    const buildTurn = (id: string): TurnPlan | null => {
+      const el = blockEl(id);
+      const body = el?.querySelector<HTMLElement>('.tui-turn-body');
+      if (!el || !body) return null;
+      return { el, text: body.textContent ?? '', usage: el.dataset.usage ?? '' };
+    };
+
+    const buildSummary = (id: string): SummaryPlan | null => {
+      const el = blockEl(id);
+      const text = el?.querySelector<HTMLElement>('[data-demo-summary-text]');
+      const base = el?.dataset.demoSummaryBase;
+      const full = el?.dataset.demoSummaryFull;
+      if (!el || !text || !base || !full) return null;
+      return { el, text, base, full };
+    };
+
+    const buildThought = (id: string): ThoughtPlan | null => {
+      const el = blockEl(id);
+      const body = el?.querySelector<HTMLElement>('[data-demo-reasoning]');
+      const clock = el?.querySelector<HTMLElement>('[data-demo-thought-clock]');
+      const duration = Number(el?.dataset.duration ?? '0');
+      if (!el || !body || !clock || !duration) return null;
+      const originalNodes = Array.from(body.childNodes, (node) => node.cloneNode(true));
+      return {
+        el,
+        body,
+        clock,
+        duration,
+        originalNodes,
+        tokens: tokenize(originalNodes),
+      };
+    };
+
+    const buildCommand = (id: string): CommandPlan | null => {
+      const el = blockEl(id);
+      const outcome = el?.querySelector<HTMLElement>('[data-demo-outcome]');
+      const outcomeLabel = el?.querySelector<HTMLElement>('[data-demo-outcome-label]');
+      const durationEl = el?.querySelector<HTMLElement>('[data-demo-duration]');
+      const duration = Number(el?.dataset.duration ?? '0');
+      if (!el || !outcome || !outcomeLabel || !durationEl || !duration) return null;
+      return { el, outcome, outcomeLabel, durationEl, duration };
+    };
+
+    const buildReply = (id: string): ReplyPlan | null => {
+      const el = blockEl(id);
+      const mark = el?.querySelector<HTMLElement>('[data-demo-mark]');
+      const body = el?.querySelector<HTMLElement>('[data-demo-reply]');
+      if (!el || !mark || !body) return null;
+      const originalNodes = Array.from(body.childNodes, (node) => node.cloneNode(true));
+      return { el, mark, body, originalNodes, tokens: tokenize(originalNodes) };
+    };
+
+    const turn1 = buildTurn('turn-1');
+    const turn2 = buildTurn('turn-2');
+    const summary1 = buildSummary('summary-1');
+    const summary2 = buildSummary('summary-2');
+    const thought1 = buildThought('thought-1');
+    const thought2 = buildThought('thought-2');
+    const command1 = buildCommand('command-1');
+    const command2 = buildCommand('command-2');
+    const reply1 = buildReply('reply-1');
+    const reply2 = buildReply('reply-2');
+    if (
+      !turn1 ||
+      !turn2 ||
+      !summary1 ||
+      !summary2 ||
+      !thought1 ||
+      !thought2 ||
+      !command1 ||
+      !command2 ||
+      !reply1 ||
+      !reply2
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const wait = (ms: number) =>
+      new Promise<boolean>((resolve) => {
+        if (signal.aborted) {
+          resolve(false);
+          return;
+        }
+        const timer = window.setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(true);
+        }, ms);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          resolve(false);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+
+    const hold = async (ms: number): Promise<void> => {
+      if (!(await wait(ms))) throw new DemoAbort();
+    };
+
+    let spinnerFrame = 0;
+    const spinnerTimer = window.setInterval(() => {
+      spinnerFrame = (spinnerFrame + 1) % SPINNER.length;
+      for (const spinner of root.querySelectorAll<HTMLElement>(
+        '[data-demo-spinning="true"]',
+      )) {
+        spinner.textContent = SPINNER[spinnerFrame] ?? '◜';
+      }
+    }, SPINNER_MS);
+
+    let clockTimer: number | undefined;
+
+    const stopActivity = () => {
+      activity.dataset.demoActive = 'false';
+      activity.setAttribute('aria-hidden', 'true');
+      activityWord.textContent = '';
+      activityClock.textContent = '';
+      delete activitySpinner.dataset.demoSpinning;
+      if (clockTimer !== undefined) {
+        window.clearInterval(clockTimer);
+        clockTimer = undefined;
+      }
+    };
+
+    const startActivity = (word: string) => {
+      activity.dataset.demoActive = 'true';
+      activity.setAttribute('aria-hidden', 'false');
+      activityWord.textContent = word;
+      activitySpinner.textContent = SPINNER[0] ?? '◜';
+      activitySpinner.dataset.demoSpinning = 'true';
+      activityClock.textContent = elapsed(0);
+      const started = performance.now();
+      if (clockTimer !== undefined) window.clearInterval(clockTimer);
+      clockTimer = window.setInterval(() => {
+        activityClock.textContent = elapsed(
+          Math.floor((performance.now() - started) / 100) * 100,
+        );
+      }, 100);
+    };
+
+    const reset = () => {
+      for (const plan of [
+        turn1,
+        turn2,
+        summary1,
+        summary2,
+        thought1,
+        thought2,
+        command1,
+        command2,
+        reply1,
+        reply2,
+      ]) {
+        plan.el.dataset.demoVisible = 'false';
+      }
+      for (const plan of [summary1, summary2]) {
+        plan.text.textContent = plan.full;
+      }
+      for (const plan of [thought1, thought2]) {
+        plan.clock.textContent = '0ms';
+        plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
+      }
+      for (const plan of [command1, command2]) {
+        plan.el.classList.remove('tui-command--running');
+        plan.el.classList.add('tui-command--ok');
+        plan.outcome.textContent = '✓';
+        delete plan.outcome.dataset.demoSpinning;
+        plan.outcomeLabel.textContent = 'completed';
+        plan.durationEl.textContent = elapsed(plan.duration);
+      }
+      for (const plan of [reply1, reply2]) {
+        plan.mark.textContent = '●';
+        delete plan.mark.dataset.demoSpinning;
+        plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
+      }
+      typed.textContent = '';
+      field.dataset.action = 'idle';
+      screen.dataset.busy = 'false';
+      usage.hidden = true;
+      usage.textContent = '';
+      stopActivity();
+      root.dataset.demoResetting = 'false';
+    };
+
+    const runThinking = async (plan: ThoughtPlan): Promise<void> => {
+      plan.el.dataset.demoVisible = 'true';
+      plan.clock.textContent = elapsed(0);
+      plan.body.replaceChildren();
+      const started = performance.now();
+      const timer = window.setInterval(() => {
+        const ms = Math.min(
+          Math.floor((performance.now() - started) / 100) * 100,
+          plan.duration,
+        );
+        plan.clock.textContent = elapsed(ms);
+      }, 100);
+      const tokenDelay = Math.max(
+        40,
+        Math.floor((plan.duration - 160) / Math.max(plan.tokens.length, 1)),
+      );
+      try {
+        for (const token of plan.tokens) {
+          plan.body.append(token.cloneNode(true));
+          await hold(tokenDelay);
+        }
+        const remaining = plan.duration - tokenDelay * plan.tokens.length;
+        if (remaining > 0) await hold(remaining);
+      } finally {
+        window.clearInterval(timer);
+      }
+      plan.clock.textContent = elapsed(plan.duration);
+      plan.el.dataset.demoVisible = 'false';
+    };
+
+    const runCommand = async (plan: CommandPlan): Promise<void> => {
+      plan.el.dataset.demoVisible = 'true';
+      plan.el.classList.remove('tui-command--ok');
+      plan.el.classList.add('tui-command--running');
+      plan.outcome.textContent = SPINNER[0] ?? '◜';
+      plan.outcome.dataset.demoSpinning = 'true';
+      plan.outcomeLabel.textContent = 'running';
+      plan.durationEl.textContent = '';
+      const started = performance.now();
+      let shown = -1;
+      const timer = window.setInterval(() => {
+        const ms = Math.min(
+          Math.floor((performance.now() - started) / 100) * 100,
+          plan.duration,
+        );
+        if (ms !== shown) {
+          shown = ms;
+          plan.durationEl.textContent = elapsed(ms);
+        }
+      }, 100);
+      try {
+        await hold(plan.duration);
+      } finally {
+        window.clearInterval(timer);
+      }
+      delete plan.outcome.dataset.demoSpinning;
+      plan.outcome.textContent = '✓';
+      plan.outcomeLabel.textContent = 'completed';
+      plan.durationEl.textContent = elapsed(plan.duration);
+      plan.el.classList.remove('tui-command--running');
+      plan.el.classList.add('tui-command--ok');
+    };
+
+    const streamReply = async (plan: ReplyPlan): Promise<void> => {
+      plan.el.dataset.demoVisible = 'true';
+      plan.mark.textContent = SPINNER[0] ?? '◜';
+      plan.mark.dataset.demoSpinning = 'true';
+      plan.body.replaceChildren();
+      for (const token of plan.tokens) {
+        plan.body.append(token.cloneNode(true));
+        await hold(REPLY_TOKEN_MS);
+      }
+      delete plan.mark.dataset.demoSpinning;
+      plan.mark.textContent = '●';
+      plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
+    };
+
+    const runTurn = async (
+      turn: TurnPlan,
+      summary: SummaryPlan,
+      thought: ThoughtPlan,
+      command: CommandPlan,
+      reply: ReplyPlan,
+    ): Promise<void> => {
+      typed.textContent = '';
+      field.dataset.action = 'idle';
+      for (const character of turn.text) {
+        typed.textContent += character;
+        field.dataset.action = 'send';
+        await hold(TYPE_MS);
+      }
+      await hold(SUBMIT_HOLD_MS);
+      typed.textContent = '';
+      field.dataset.action = 'idle';
+      screen.dataset.busy = 'true';
+      turn.el.dataset.demoVisible = 'true';
+      startActivity('Working');
+      await hold(WORK_MS);
+      activityWord.textContent = 'Thinking';
+      await runThinking(thought);
+      activityWord.textContent = 'Executing';
+      summary.el.dataset.demoVisible = 'true';
+      summary.text.textContent = summary.base;
+      await runCommand(command);
+      await hold(TOOL_GAP_MS);
+      activityWord.textContent = 'Working';
+      summary.text.textContent = summary.full;
+      command.el.dataset.demoVisible = 'false';
+      await streamReply(reply);
+      usage.textContent = turn.usage;
+      usage.hidden = false;
+      stopActivity();
+      screen.dataset.busy = 'false';
+    };
+
+    const run = async (): Promise<void> => {
+      reset();
+      while (!signal.aborted) {
+        await runTurn(turn1, summary1, thought1, command1, reply1);
+        await hold(TURN_HOLD_MS);
+        await runTurn(turn2, summary2, thought2, command2, reply2);
+        await hold(FINAL_HOLD_MS);
+        root.dataset.demoResetting = 'true';
+        await hold(RESET_FADE_MS);
+        reset();
+        await hold(120);
+      }
+    };
+
+    cleanup = () => {
+      controller.abort();
+      window.clearInterval(spinnerTimer);
+      if (clockTimer !== undefined) {
+        window.clearInterval(clockTimer);
+        clockTimer = undefined;
+      }
+    };
+
+    void run().catch((error: unknown) => {
+      if (error instanceof DemoAbort) return;
+      console.error(error);
+    });
+  }
+
+  const lifecycle = window as Window & { __servoTuiDemoLifecycle?: boolean };
+  if (!lifecycle.__servoTuiDemoLifecycle) {
+    lifecycle.__servoTuiDemoLifecycle = true;
+    document.addEventListener('astro:before-swap', () => {
+      cleanup?.();
+      cleanup = null;
+    });
+    document.addEventListener('astro:page-load', initTuiDemo);
+  }
+</script>

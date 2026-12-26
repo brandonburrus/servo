@@ -115,6 +115,7 @@ fn kind(node: &Node) -> String {
             .map(|value| format!("`{value}`"))
             .collect::<Vec<_>>()
             .join(" | "),
+        Node::OneOfOrTime(values) => format!("{} | time", kind(&Node::OneOf(values))),
         Node::Integer => "integer".to_owned(),
         Node::Number => "number".to_owned(),
         Node::Bool => "boolean".to_owned(),
@@ -219,6 +220,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         // started are not core settings.
         plugins: _,
         catalog: _,
+        listings: _,
         overridden: _,
         key_env_named: _,
         reviewer,
@@ -381,6 +383,7 @@ fn every_listed_value_loads_and_no_other_does() {
         let (values, listed) = match entry.node {
             Node::OneOf(values)
             | Node::OneOfOrObject(values, _)
+            | Node::OneOfOrTime(values)
             | Node::Any(Form::Token(values)) => (values, false),
             Node::StringsOf(values) => (values, true),
             _ => continue,

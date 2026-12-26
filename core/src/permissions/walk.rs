@@ -14,6 +14,7 @@ use brush_parser::ast::{self, SourceLocation as _};
 use brush_parser::{ParserOptions, SourceSpan, Token, parse_tokens, uncached_tokenize_str};
 use servo_agent_sdk::{PermissionAccess, resolve_links};
 
+use super::charset;
 use super::line::{LineCommand, Places, Reading, Redirect, Span, Text, Word};
 use super::links::plain;
 use super::old_bash;
@@ -423,7 +424,7 @@ impl<'a> Walker<'a> {
                     numbers &= is_number_sequence(&value.value)
                         || words.iter().all(|word| is_number(&word.text));
                 }
-                let servo = self.set_loop_variable(&clause.variable_name, numbers);
+                let servo = self.set_loop_variable(&clause.variable_name, numbers, None);
                 self.servo_env |= servo;
                 return self.repeated(&clause.body.list, scope);
             }
@@ -640,10 +641,17 @@ impl<'a> Walker<'a> {
 
     /// Set what an assignment sets, and say whether it was one of Servo's own.
     fn assignment(&mut self, assignment: &ast::Assignment, scope: &Scope) -> bool {
+        let mut known = None;
         let number = match &assignment.value {
             ast::AssignmentValue::Scalar(_) => {
                 let value = self.assigned_value(assignment, scope);
-                is_number(&value)
+                let number = is_number(&value);
+                if let Text::Known(value) = value
+                    && !assignment.append
+                {
+                    known = Some(value);
+                }
+                number
             }
             ast::AssignmentValue::Array(elements) => {
                 for (key, value) in elements {
@@ -658,7 +666,7 @@ impl<'a> Walker<'a> {
         if let ast::AssignmentName::ArrayElementName(_, index) = &assignment.name {
             self.arithmetic(index, scope);
         }
-        self.set(assignment.name.base_name(), number)
+        self.set_to(assignment.name.base_name(), number, known.as_deref())
     }
 
     /// An argument that looks like an assignment, as `declare` takes. What the
@@ -830,18 +838,26 @@ impl<'a> Walker<'a> {
 
     /// Note that a variable is set, and say whether it was one of Servo's own.
     pub(super) fn set(&mut self, name: &str, number: bool) -> bool {
+        self.set_to(name, number, None)
+    }
+
+    /// The same for a variable that is certainly set to `value`, if that is known.
+    pub(super) fn set_to(&mut self, name: &str, number: bool, value: Option<&str>) -> bool {
         self.reading.assigns = true;
-        self.set_loop_variable(name, number)
+        self.set_loop_variable(name, number, value)
     }
 
     /// The variable of a loop is set without an assignment. It only counts as one
     /// when its name is one a program might look at, which are all in capitals.
-    fn set_loop_variable(&mut self, name: &str, number: bool) -> bool {
+    fn set_loop_variable(&mut self, name: &str, number: bool, value: Option<&str>) -> bool {
         if !is_name(name) {
             self.fail("a variable's name is not plain");
         }
         if runs_its_value(name) {
             self.fail("it sets a variable that bash runs as code");
+        }
+        if charset::changes(name, value) {
+            self.fail("it can change the character set that bash reads by");
         }
         if !number && is_evaluated(name) {
             self.fail("it sets a variable that bash evaluates");

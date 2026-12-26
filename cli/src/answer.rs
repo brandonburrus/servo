@@ -98,6 +98,15 @@ impl AnswerSchema {
         let Value::Object(schema) = value else {
             return Err(Fail::new(format!("{name} is not a JSON object"), HINT));
         };
+        Self::compile(name, schema)
+    }
+
+    /// The `schema` that a run recorded.
+    pub(crate) fn of(schema: Map<String, Value>) -> Result<Self, Fail> {
+        Self::compile("the schema of this run", schema)
+    }
+
+    fn compile(name: &str, schema: Map<String, Value>) -> Result<Self, Fail> {
         let mut compiler = Compiler::new();
         compiler.use_loader(Box::new(NoLoader));
         // Newer drafts read `format` as a remark. Whoever wrote one here means it.

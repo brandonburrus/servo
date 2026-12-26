@@ -882,7 +882,7 @@ fn a_messages_model_needs_the_catalog_until_its_output_limit_is_stated() {
     let stated = |request: serde_json::Value| {
         let config = caching_config(
             json!({"api": "messages", "capabilities": {
-                "reasoning": {"echo": "none"}, "parts": ["image"]}}),
+                "reasoning": {"echo": "none", "efforts": ["low"]}, "parts": ["image"]}}),
             json!({"request": request}),
         );
         config.configured_capabilities(&config.model)
@@ -1284,7 +1284,10 @@ fn any_bad_model_field_on_a_dotted_id_points_at_what_set_it() {
     )]);
     for (field, expected) in [
         ("context_window=0", "context_window"),
-        ("default_reasoning_effort=warp", "default_reasoning_effort"),
+        (
+            "default_reasoning_effort=two words",
+            "default_reasoning_effort",
+        ),
         (
             "capabilities.reasoning.efforts=warp",
             "capabilities.reasoning.efforts",
@@ -1761,12 +1764,10 @@ fn a_model_default_must_be_in_the_effective_supported_set() {
             }
         }
     }))
-    .expect_err("no declared levels");
-    assert!(
-        undeclared.hint().contains("capabilities.reasoning.efforts"),
-        "{}",
-        undeclared.hint()
-    );
+    .expect("other sources settle it once the model is known");
+    let profile = undeclared.reasoning_profile(&undeclared.model);
+    assert!(!profile.knows_efforts());
+    assert_eq!(profile.check_default("openai", "gpt-5"), Ok(()));
 
     config_from(json!({
         "model": {"default": "openai/gpt-5"},
@@ -2905,6 +2906,141 @@ fn a_session_is_titled_unless_the_config_says_not_to() {
 }
 
 #[test]
+fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
+    assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);
+    for (word, wanted) in [
+        ("detach", OnDisconnect::Detach),
+        ("finish_turn", OnDisconnect::FinishTurn),
+        ("stop", OnDisconnect::Stop),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_disconnect": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_disconnect, wanted, "{word}");
+        assert!(session.auto_title, "the other key keeps its default");
+    }
+
+    let (_dir, sources) = with_session(json!({ "on_disconnect": "keep" }));
+    let refused = error(&sources, None);
+    assert!(
+        refused.problem().contains("session.on_disconnect"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_question_waits_for_a_terminal_unless_the_user_says_not_to() {
+    assert_eq!(
+        SessionConfig::default().on_ask_detached,
+        OnAskDetached::Wait
+    );
+    let after = |seconds| OnAskDetached::After(std::time::Duration::from_secs(seconds));
+    for (word, wanted) in [
+        ("wait", OnAskDetached::Wait),
+        ("refuse", OnAskDetached::Refuse),
+        ("90s", after(90)),
+        ("10m", after(600)),
+        ("2h", after(7200)),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_ask_detached, wanted, "{word}");
+        assert_eq!(session.on_disconnect, OnDisconnect::Detach);
+    }
+
+    // The last two are more seconds than can be counted.
+    for word in [
+        "",
+        "never",
+        "10",
+        "m",
+        "0m",
+        "-1m",
+        "+1m",
+        "1.5h",
+        "10 m",
+        "10M",
+        "1d",
+        "1h30m",
+        "99999999999999999999s",
+        "9999999999999999h",
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let refused = error(&sources, None);
+        assert!(
+            refused.problem().contains("session.on_ask_detached"),
+            "{word}: {refused}"
+        );
+        assert!(refused.hint().contains("10m"), "{word}: {refused}");
+    }
+}
+
+/// A terminal that is lost asks after a session that already runs, whose config may have
+/// been changed since.
+#[test]
+fn the_settings_of_a_session_are_read_without_a_model() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"session": {"on_disconnect": "stop"}}"#,
+    )]);
+    let read = load_session_config(&project_sources(&dir)).expect("it loads");
+    assert_eq!(read.on_disconnect, OnDisconnect::Stop);
+
+    let dir = tree(&[("home/config.json", r#"{"session": {"on_disconnect": 1}}"#)]);
+    let refused = load_session_config(&project_sources(&dir)).expect_err("not a word");
+    assert!(
+        refused.problem().contains("session.on_disconnect"),
+        "{refused}"
+    );
+}
+
+/// What becomes of the person's work when their window closes is no project's to say, even
+/// where `session` has a key that is.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_session_whose_terminal_is_lost() {
+    for own in ["detach", "stop"] {
+        let user = json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+            "session": {"on_disconnect": own},
+        });
+        let dir = tree(&[
+            ("home/config.json", &user.to_string()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"session": {"auto_title": false, "on_disconnect": "stop"}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        assert!(
+            refused.problem().contains("session.on_disconnect"),
+            "{refused}"
+        );
+        assert!(refused.problem().contains("only user config"), "{refused}");
+    }
+}
+
+/// A project that could have questions wait or be refused would decide for the person whom
+/// they are for.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_question() {
+    let user = json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+        "session": {"on_ask_detached": "10m"},
+    });
+    let dir = tree(&[
+        ("home/config.json", &user.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", r#"{"session": {"on_ask_detached": "wait"}}"#),
+    ]);
+    let refused = error(&project_sources(&dir), None);
+    let problem = refused.problem();
+    assert!(problem.contains("session.on_ask_detached"), "{refused}");
+    assert!(problem.contains("only user config"), "{refused}");
+}
+
+#[test]
 fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_not_read() {
     let (_dir, sources) = with_session(json!({ "auto_title": "yes" }));
     let wrong = error(&sources, None);
@@ -2926,6 +3062,116 @@ fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_no
         "the hint names the key that is read: {}",
         unread.hint()
     );
+}
+
+fn storage(storage: serde_json::Value) -> Result<StorageConfig, ConfigError> {
+    let (_dir, sources) = with_session(json!({ "storage": storage }));
+    load(&sources, None).map(|config| config.session.storage)
+}
+
+#[test]
+fn session_storage_reads_each_key_over_its_default() {
+    let default = StorageConfig::default();
+    assert_eq!(default.limit, Some(16 << 30));
+    assert_eq!(default.over_limit, OverLimit::Trim);
+    assert_eq!(default.trim, ["checkpoints", "outputs", "jobs"]);
+    assert_eq!(default.trim_after_days, Some(30));
+    assert_eq!(storage(json!({})).expect("loads"), default);
+
+    let read = storage(json!({
+        "limit": "2GB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
+    }));
+    let wanted = StorageConfig {
+        limit: Some(2_000_000_000),
+        over_limit: OverLimit::Warn,
+        trim: vec!["jobs".to_owned()],
+        trim_after_days: Some(7),
+    };
+    assert_eq!(read.expect("loads"), wanted);
+
+    let off = storage(json!({ "limit": "none", "trim": [], "trim_after_days": 0 }));
+    let off = off.expect("loads");
+    assert_eq!((off.limit, off.trim_after_days), (None, None));
+    assert!(off.trim.is_empty());
+}
+
+#[test]
+fn a_size_is_a_number_and_a_unit() {
+    for (size, bytes) in [
+        ("1KB", 1000),
+        ("1KiB", 1024),
+        ("3MB", 3_000_000),
+        ("3MiB", 3 << 20),
+        ("2GB", 2_000_000_000),
+        ("2GiB", 2 << 30),
+        ("1TB", 1_000_000_000_000),
+        ("1TiB", 1 << 40),
+        ("1.5 gib", 3 << 29),
+        ("0KB", 0),
+    ] {
+        let read = storage(json!({ "limit": size })).expect(size);
+        assert_eq!(read.limit, Some(bytes), "{size}");
+    }
+    for size in [
+        "",
+        "16",
+        "GiB",
+        "16 parsecs",
+        "16B",
+        "-1GiB",
+        "1.2.3GB",
+        "99999999999999TiB",
+        "None",
+    ] {
+        let wrong = storage(json!({ "limit": size })).expect_err(size);
+        assert!(
+            wrong.problem().contains("session.storage.limit") && wrong.hint().contains("16GiB"),
+            "{size}: {} {}",
+            wrong.problem(),
+            wrong.hint()
+        );
+    }
+}
+
+#[test]
+fn session_storage_refuses_what_it_does_not_know() {
+    for (given, named) in [
+        (json!({ "limit": 16 }), "session.storage.limit"),
+        (
+            json!({ "over_limit": "delete" }),
+            "session.storage.over_limit",
+        ),
+        (json!({ "trim": "jobs" }), "session.storage.trim"),
+        (json!({ "trim": ["jobs", "jobs"] }), "\"jobs\" twice"),
+        (
+            json!({ "trim_after_days": -1 }),
+            "session.storage.trim_after_days",
+        ),
+        (
+            json!({ "session_limit": "1GiB" }),
+            "session.storage.session_limit",
+        ),
+    ] {
+        let wrong = storage(given.clone()).expect_err(named);
+        assert!(
+            wrong.problem().contains(named),
+            "{given}: {}",
+            wrong.problem()
+        );
+    }
+}
+
+/// The schema lists the words, and this reads each of them.
+#[test]
+fn every_word_the_schema_lists_for_over_limit_is_read() {
+    for word in super::schema::OVER_LIMIT {
+        let read = storage(json!({ "over_limit": word })).expect(word);
+        let same = match read.over_limit {
+            OverLimit::Trim => "trim",
+            OverLimit::Warn => "warn",
+        };
+        assert_eq!(*word, same);
+    }
 }
 
 #[test]
@@ -3595,6 +3841,38 @@ fn a_submit_mode_that_does_not_exist_names_both_the_value_and_the_modes() {
     );
 }
 
+#[test]
+fn a_session_that_nobody_shows_notifies_through_the_system_unless_the_config_says_off() {
+    let read = |config: &str| {
+        let dir = tree(&[("home/config.json", config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notify_detached)
+    };
+    let set = |value: &str| {
+        read(&format!(
+            r#"{{"tui": {{"notifications": {{"detached": "{value}"}}}}}}"#
+        ))
+    };
+    assert_eq!(read("{}"), Ok(NotifyDetached::System));
+    assert_eq!(
+        read(r#"{"tui": {"notifications": {}}}"#),
+        Ok(NotifyDetached::System)
+    );
+    assert_eq!(set("system"), Ok(NotifyDetached::System));
+    assert_eq!(set("off"), Ok(NotifyDetached::Off));
+
+    let error = set("bell").expect_err("no such way");
+    assert!(
+        error
+            .problem()
+            .contains("tui.notifications.detached is bell, which is not a way to be told"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("system, off"), "{}", error.hint());
+}
+
 /// The setting decides what a typed line does to a running turn, so a
 /// repository cannot choose it: only the user's own config is read for it.
 #[test]
@@ -3613,6 +3891,49 @@ fn a_project_file_cannot_choose_what_a_typed_line_does() {
     let error = load_tui_config(&sources).expect_err("a project may not set it");
     assert!(
         error.problem().contains("tui.submit_while_running"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[test]
+fn the_editing_mode_is_the_default_until_the_user_config_says_vim() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let mode = |user| {
+        read(user, "{}")
+            .expect("a surface needs no model")
+            .editing_mode
+    };
+    assert_eq!(mode("{}"), EditingMode::Default);
+    assert_eq!(
+        mode(r#"{"tui": {"editing_mode": "default"}}"#),
+        EditingMode::Default
+    );
+    assert_eq!(
+        mode(r#"{"tui": {"editing_mode": "vim"}}"#),
+        EditingMode::Vim
+    );
+
+    let error = read(r#"{"tui": {"editing_mode": "emacs"}}"#, "{}").expect_err("no such mode");
+    assert!(
+        error
+            .problem()
+            .contains("tui.editing_mode is emacs, which is not an editing mode"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("default, vim"), "{}", error.hint());
+
+    let error =
+        read("{}", r#"{"tui": {"editing_mode": "vim"}}"#).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.editing_mode, which only user config may set"),
         "{}",
         error.problem()
     );
@@ -5375,6 +5696,34 @@ const KEYS: &str = r#"{"providers":{
         "kept":{"base_url":"http://x"},
         "named":{"base_url":"http://x","api_key_secret":"team/key"}
     }"#;
+
+#[test]
+fn the_named_models_and_their_efforts_come_from_the_config_alone() {
+    let config = r#"{"providers":{
+            "acme":{"base_url":"http://x","capabilities":{"reasoning":{"efforts":["low","high"]}},
+                "models":{"big":{},"tiny":{"capabilities":{"reasoning":{"efforts":["max"]}}}}},
+            "other":{"base_url":"http://x"}},
+        "model":{"default":"acme/big","summarizer":"other/vendor/m"}}"#;
+    let selected = selection(config, &[]);
+    assert_eq!(
+        selected.named_models(),
+        ["acme/big", "other/vendor/m", "acme/tiny"]
+    );
+    let efforts = |model: Option<&str>| -> Vec<String> {
+        let efforts = selected.efforts(model);
+        efforts.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(efforts(None), ["low", "high"]);
+    assert_eq!(efforts(Some("acme/tiny")), ["max"]);
+    assert!(efforts(Some("other/vendor/m")).is_empty());
+    assert!(efforts(Some("gone/m")).is_empty());
+    let env = selection(
+        "{}",
+        &[("SERVO_MODEL", "gone/m"), ("SERVO_BASE_URL", "http://x")],
+    );
+    assert!(env.efforts(None).is_empty());
+    assert_eq!(env.named_models(), ["gone/m"]);
+}
 
 #[test]
 fn a_provider_api_is_selected_the_way_a_model_string_resolves() {

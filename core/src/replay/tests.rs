@@ -150,6 +150,7 @@ impl Seeded {
             msg_id: MsgId::from(msg_id),
             content,
             steered: false,
+            queue_id: None,
         });
     }
 
@@ -192,6 +193,7 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::ToolFinished {
             call_id: CallId::from(call_id),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "a.txt".to_owned())
                 .with_exit_code(Some(0))
@@ -229,7 +231,7 @@ impl Seeded {
         // The bytes a session would have held for the attachments it cites.
         let mut media = servo_agent_sdk::Media::default();
         for message in &recipe.messages {
-            let Message::User { content, .. } = message else {
+            let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
                 continue;
             };
             for part in content {
@@ -1396,6 +1398,24 @@ fn a_request_that_carried_an_image_replays_to_the_bytes_that_were_sent() {
 }
 
 #[test]
+fn a_request_with_an_image_from_elsewhere_replays_to_the_bytes_that_were_sent() {
+    let seeded = Seeded::new();
+    let content = with_text(vec![stored_image(&seeded, PNG)], "what is this?");
+    let from = "acme/app#7".to_owned();
+    seeded.emitter.commit(CommittedPayload::OutsideMessage {
+        msg_id: "msg_1".into(),
+        content: content.clone(),
+        from: from.clone(),
+        steered: false,
+        queue_id: None,
+    });
+    let sent = vec![Message::outside(from, content)];
+    let seq = seeded.record(Recipe::new(PROMPT, sent, &["msg_1"]));
+    let replayed = seeded.replay(seq).expect("the record replays");
+    assert!(replayed.verified());
+}
+
+#[test]
 fn an_attachment_blob_that_is_gone_is_a_missing_blob() {
     let seeded = Seeded::new();
     let part = stored_image(&seeded, PNG);
@@ -1702,9 +1722,10 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
             && let Some(steering) = self.inbox.get()
         {
             steering
-                .offer(crate::steer::Accepted::plain(servo_agent_sdk::Input::new(
-                    "use the v2 api",
-                )))
+                .offer(
+                    crate::steer::Accepted::plain(servo_agent_sdk::Input::new("use the v2 api")),
+                    |_, _| Ok(()),
+                )
                 .expect("the turn is running, so its inbox is open");
         }
         Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())

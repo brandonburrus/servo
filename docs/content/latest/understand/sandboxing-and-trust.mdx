@@ -182,7 +182,7 @@ does not trust the project.
 The sandbox confines commands the model starts through `bash` and commands you
 run with `!`. It does not confine:
 
-- Servo's own hosted plugin commands, which run inside the Servo process.
+- Servo's own hosted plugin commands, which run inside the session's own process.
 - MCP servers, which run on your host, either as a local program with your
   rights or by making requests from your host.
 - A command you approve to rerun outside the sandbox, which runs once with the

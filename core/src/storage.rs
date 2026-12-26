@@ -1,0 +1,725 @@
+//! Keeping stored sessions within the space they may take.
+//!
+//! A session is a small conversation and large extras beside it, so what goes is the
+//! extras, from the sessions used longest ago, and never the conversation. A session
+//! and the agents it started are one unit: they are used, kept, and trimmed together.
+//!
+//! Nothing here touches a session that is open, that the person keeps, or that a crash
+//! left with commands that may still run. See `spec/tech/storage.md`.
+
+mod index;
+mod kinds;
+mod record;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use servo_agent_sdk::{JOBS_DIR, REAPED_FILE, SESSION_RUN_DIR, SessionId, SessionMeta};
+
+use crate::clock::{millis_of, rfc3339_millis};
+use crate::config::{OverLimit, StorageConfig};
+use crate::store::{LockedDir, SessionStore, StoreError, last_activity};
+
+use index::Index;
+pub use index::Sizes;
+pub(crate) use index::trimming;
+pub use kinds::{Kinds, space};
+pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
+pub(crate) use record::Record;
+
+/// How long after a pass the next one is due.
+const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The most a pass that nobody asked for works for. The next start goes on with it.
+const DAILY_WORK: Duration = Duration::from_secs(10);
+
+/// A session a person started, with the agents below it.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    /// The session the others belong to.
+    pub top: SessionMeta,
+    /// Every session of the unit, `top` first.
+    pub members: Vec<SessionId>,
+    /// When any of them was last used, as the log states it.
+    pub last_used: String,
+    /// The space all of them take.
+    pub sizes: Sizes,
+    /// Whether the person keeps it.
+    pub kept: bool,
+}
+
+/// What stored sessions take.
+#[derive(Clone, Debug, Default)]
+pub struct Survey {
+    /// The one used longest ago first.
+    pub units: Vec<Unit>,
+    /// The space of sessions that cannot be read, which nothing is removed from.
+    pub unreadable: u64,
+    /// Sessions that a file system error kept from being measured, and why. They count
+    /// as empty.
+    pub unmeasured: Vec<(SessionId, String)>,
+}
+
+impl Survey {
+    /// The space all of it takes.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        let units: u64 = self.units.iter().map(|unit| unit.sizes.total()).sum();
+        units + self.unreadable
+    }
+
+    /// What a pass that does as `trim` says would remove, going by the sizes alone: it
+    /// leaves out sessions that turn out to be open, which only their locks tell.
+    #[must_use]
+    pub fn due(&self, trim: &Trim) -> Due {
+        self.due_at(trim, SystemTime::now())
+    }
+
+    fn due_at(&self, trim: &Trim, now: SystemTime) -> Due {
+        let now = millis_of(&rfc3339_millis(now)).unwrap_or(0);
+        let mut due = Due::default();
+        let mut total = self.total();
+        let mut take = |unit: &Unit, down_to: Option<u64>| {
+            let mut bytes = 0;
+            for kind in &trim.kinds {
+                if !unit.kept && down_to.is_none_or(|enough| total > enough) {
+                    bytes += unit.sizes.kind(kind);
+                    total = total.saturating_sub(unit.sizes.kind(kind));
+                }
+            }
+            due.sessions += usize::from(bytes > 0);
+            due.bytes += bytes;
+            total
+        };
+        let (by_age, by_size): (Vec<_>, Vec<_>) =
+            self.units.iter().partition(|unit| trim.is_old(unit, now));
+        let mut left = self.total();
+        for unit in by_age {
+            left = take(unit, None);
+        }
+        if let Some(limit) = trim.limit.filter(|limit| left > *limit) {
+            for unit in by_size {
+                take(unit, Some(enough(limit)));
+            }
+        }
+        due
+    }
+}
+
+/// What a pass would remove.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Due {
+    /// From how many sessions.
+    pub sessions: usize,
+    /// About how much.
+    pub bytes: u64,
+}
+
+/// Where a pass over `limit` stops: below it, so that the next few kilobytes do not
+/// start it again.
+fn enough(limit: u64) -> u64 {
+    limit / 10 * 9
+}
+
+/// Which sessions to trim, and of what.
+#[derive(Clone, Debug)]
+pub struct Trim {
+    /// What to remove, in this order.
+    pub kinds: Vec<String>,
+    /// The most that all sessions may take. Those used longest ago go first.
+    pub limit: Option<u64>,
+    /// Trim every session unused for this many days, under the limit too.
+    pub after_days: Option<u64>,
+    /// Trim this session and no other, however recent it is.
+    pub only: Option<SessionId>,
+    /// Remove nothing, and answer what would go.
+    pub dry_run: bool,
+}
+
+impl Trim {
+    /// What `config` says is done by itself.
+    #[must_use]
+    pub fn by(config: &StorageConfig) -> Self {
+        Self {
+            kinds: config.trim.clone(),
+            limit: config.limit,
+            after_days: config.trim_after_days,
+            only: None,
+            dry_run: false,
+        }
+    }
+
+    /// Whether `unit` has gone unused for long enough at `now`, in milliseconds.
+    fn is_old(&self, unit: &Unit, now: u64) -> bool {
+        self.after_days.is_some_and(|days| {
+            let kept_for = days.saturating_mul(24 * 60 * 60 * 1000);
+            // A date that does not read says nothing about the age.
+            millis_of(&unit.last_used).is_some_and(|used| used.saturating_add(kept_for) <= now)
+        })
+    }
+}
+
+/// What a pass did.
+#[derive(Debug, Default)]
+pub struct Trimmed {
+    /// What was removed, or would be.
+    pub freed: Vec<Freed>,
+    /// Sessions something could not be removed from, and why.
+    pub failed: Vec<(SessionId, String)>,
+    /// The space all sessions take after it.
+    pub total: u64,
+    /// Whether it ran out of time before it was through.
+    pub unfinished: bool,
+}
+
+/// What was removed from one session and its agents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Freed {
+    /// The session.
+    pub id: SessionId,
+    /// What it is called, when it has a title.
+    pub title: Option<String>,
+    /// The space that was freed, by kind.
+    pub kinds: BTreeMap<String, u64>,
+}
+
+impl Trimmed {
+    /// The space that was freed.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.freed
+            .iter()
+            .flat_map(|freed| freed.kinds.values())
+            .sum()
+    }
+}
+
+/// Why a trim that was asked for did not happen.
+#[derive(Debug)]
+pub enum TrimRefusal {
+    /// Another process is trimming.
+    Busy,
+    /// The one session it was for is open.
+    Open(SessionId),
+    /// The one session it was for is kept.
+    Kept(SessionId),
+    /// The one session it was for may have left commands running.
+    Unsettled(SessionId),
+    /// The one session it was for is an agent of another.
+    Agent {
+        /// The session that was named.
+        id: SessionId,
+        /// The one it belongs to.
+        top: SessionId,
+    },
+    /// The store could not be read.
+    Store(StoreError),
+}
+
+impl From<StoreError> for TrimRefusal {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl std::fmt::Display for TrimRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => write!(f, "another servo process is trimming stored sessions"),
+            Self::Open(id) => write!(f, "session {id} or one of its agents is open"),
+            Self::Kept(id) => write!(f, "session {id} is kept"),
+            Self::Unsettled(id) => write!(
+                f,
+                "session {id} was cut off and may have left commands running"
+            ),
+            Self::Agent { id, top } => {
+                write!(f, "session {id} is an agent of session {top}")
+            }
+            Self::Store(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for TrimRefusal {}
+
+/// What a daily pass found.
+#[derive(Debug)]
+pub struct Daily {
+    /// What it removed.
+    pub trimmed: Trimmed,
+    /// The largest sessions, when the total is still over the limit.
+    pub over: Vec<Unit>,
+}
+
+/// What every stored session takes, read without a lock and without writing.
+///
+/// Sessions of runs that are not saved are left out: they go when their run ends.
+pub fn survey(store: &SessionStore, kinds: &Kinds) -> Result<Survey, StoreError> {
+    let mut index = Index::read(store);
+    survey_with(store, kinds, &mut index)
+}
+
+fn survey_with(
+    store: &SessionStore,
+    kinds: &Kinds,
+    index: &mut Index,
+) -> Result<Survey, StoreError> {
+    let listed = store.list(None)?;
+    let mut unmeasured = Vec::new();
+    let parents: HashMap<SessionId, SessionId> = listed
+        .entries
+        .iter()
+        .filter_map(|meta| Some((meta.id.clone(), meta.parent_id.clone()?)))
+        .collect();
+    let stored: HashSet<SessionId> = listed.entries.iter().map(|meta| meta.id.clone()).collect();
+    let mut units: BTreeMap<SessionId, Unit> = BTreeMap::new();
+    // Tops first, so that each unit is there when its agents come.
+    let (tops, agents): (Vec<_>, Vec<_>) = listed
+        .entries
+        .into_iter()
+        .partition(|meta| top_of(&meta.id, &parents, &stored) == meta.id);
+    for meta in tops.into_iter().chain(agents) {
+        let dir = store.dir(&meta.id)?;
+        let sizes = index.sizes(kinds, &meta.id, &dir).unwrap_or_else(|error| {
+            unmeasured.push((meta.id.clone(), error.to_string()));
+            Sizes::default()
+        });
+        let used = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
+        // One whose record does not read could be a kept one.
+        let kept = Record::read(&dir).map_or(true, |record| record.kept);
+        let top = top_of(&meta.id, &parents, &stored);
+        match units.get_mut(&top) {
+            Some(unit) => {
+                unit.sizes.add(&sizes);
+                unit.last_used = used.max(std::mem::take(&mut unit.last_used));
+                unit.kept |= kept;
+                unit.members.push(meta.id);
+            }
+            None => {
+                units.insert(
+                    top,
+                    Unit {
+                        members: vec![meta.id.clone()],
+                        top: meta,
+                        last_used: used,
+                        sizes,
+                        kept,
+                    },
+                );
+            }
+        }
+    }
+    let mut unreadable = 0;
+    for skipped in &listed.skipped {
+        let dir = store.dir(&skipped.id)?;
+        unreadable += index
+            .sizes(kinds, &skipped.id, &dir)
+            .map_or(0, |sizes| sizes.total());
+    }
+    let mut units: Vec<Unit> = units.into_values().collect();
+    units.sort_by(|a, b| {
+        a.last_used
+            .cmp(&b.last_used)
+            .then_with(|| a.top.id.cmp(&b.top.id))
+    });
+    Ok(Survey {
+        units,
+        unreadable,
+        unmeasured,
+    })
+}
+
+/// The session at the top of the one `id` is in. An agent whose parent is gone is a
+/// unit of its own.
+fn top_of(
+    id: &SessionId,
+    parents: &HashMap<SessionId, SessionId>,
+    stored: &HashSet<SessionId>,
+) -> SessionId {
+    let mut top = id;
+    let mut seen = HashSet::from([id]);
+    while let Some(parent) = parents.get(top) {
+        // A log that a person edited can name a circle.
+        if !stored.contains(parent) || !seen.insert(parent) {
+            break;
+        }
+        top = parent;
+    }
+    top.clone()
+}
+
+/// Trim stored sessions as `trim` says.
+///
+/// # Errors
+///
+/// Another process is trimming, the store does not read, or the one session it is for
+/// is not to be touched.
+pub fn trim(store: &SessionStore, kinds: &Kinds, trim: &Trim) -> Result<Trimmed, TrimRefusal> {
+    let pass = index::Pass::begin(store)
+        .map_err(TrimRefusal::Store)?
+        .ok_or(TrimRefusal::Busy)?;
+    let mut index = Index::read(store);
+    let survey = survey_with(store, kinds, &mut index)?;
+    let done = run(
+        store,
+        kinds,
+        &pass,
+        &survey,
+        trim,
+        Timing::new(SystemTime::now(), None),
+    )?;
+    if !trim.dry_run {
+        remember(index, &survey, &done);
+    }
+    Ok(done)
+}
+
+/// The pass that nobody asked for, when it is due. `None` when it is not, or when
+/// another process is at it.
+///
+/// # Errors
+///
+/// The store does not read.
+pub fn daily(
+    store: &SessionStore,
+    kinds: &Kinds,
+    config: &StorageConfig,
+) -> Result<Option<Daily>, StoreError> {
+    daily_at(store, kinds, config, SystemTime::now(), DAILY_WORK)
+}
+
+fn daily_at(
+    store: &SessionStore,
+    kinds: &Kinds,
+    config: &StorageConfig,
+    now: SystemTime,
+    work: Duration,
+) -> Result<Option<Daily>, StoreError> {
+    if !store.root().is_dir() || !Index::read(store).due(now, EVERY) {
+        return Ok(None);
+    }
+    let started = Instant::now();
+    let Some(pass) = index::Pass::begin(store)? else {
+        return Ok(None);
+    };
+    // Another process can have finished one since.
+    let mut index = Index::read(store);
+    if !index.due(now, EVERY) {
+        return Ok(None);
+    }
+    let survey = survey_with(store, kinds, &mut index)?;
+    let trimmed = match config.over_limit {
+        OverLimit::Trim => run(
+            store,
+            kinds,
+            &pass,
+            &survey,
+            &Trim::by(config),
+            Timing::new(now, Some(started + work)),
+        )
+        .map_err(|refusal| match refusal {
+            TrimRefusal::Store(error) => error,
+            // The rest are about one session that was named.
+            other => StoreError::Corrupt {
+                path: store.root().to_path_buf(),
+                reason: other.to_string(),
+            },
+        })?,
+        OverLimit::Warn => Trimmed {
+            total: survey.total(),
+            ..Trimmed::default()
+        },
+    };
+    index.passed(now, trimmed.unfinished);
+    remember(index, &survey, &trimmed);
+    let mut over = Vec::new();
+    if !trimmed.unfinished && config.limit.is_some_and(|limit| trimmed.total > limit) {
+        over = survey.units;
+        over.sort_by_key(|unit| std::cmp::Reverse(unit.sizes.total()));
+        over.truncate(3);
+    }
+    Ok(Some(Daily { trimmed, over }))
+}
+
+/// Keep the sizes `survey` found, but those of the sessions that something went from.
+fn remember(mut index: Index, survey: &Survey, done: &Trimmed) {
+    let changed: HashSet<&SessionId> = done
+        .freed
+        .iter()
+        .map(|freed| &freed.id)
+        .chain(done.failed.iter().map(|(id, _)| id))
+        .collect();
+    for unit in &survey.units {
+        if unit.members.iter().any(|id| changed.contains(id)) {
+            unit.members.iter().for_each(|id| index.forget(id));
+        }
+    }
+    index.write(survey);
+}
+
+/// When a pass runs.
+struct Timing {
+    /// The time that ages are counted to.
+    now: SystemTime,
+    /// When to begin no other session.
+    until: Option<Instant>,
+}
+
+impl Timing {
+    fn new(now: SystemTime, until: Option<Instant>) -> Self {
+        Self { now, until }
+    }
+}
+
+/// One pass over `survey`.
+fn run(
+    store: &SessionStore,
+    kinds: &Kinds,
+    pass: &index::Pass,
+    survey: &Survey,
+    trim: &Trim,
+    timing: Timing,
+) -> Result<Trimmed, TrimRefusal> {
+    let mut done = Trimmed {
+        total: survey.total(),
+        ..Trimmed::default()
+    };
+    let at = rfc3339_millis(timing.now);
+    if let Some(id) = &trim.only {
+        let unit = survey
+            .units
+            .iter()
+            .find(|unit| unit.members.contains(id))
+            .ok_or_else(|| StoreError::NotFound(id.clone()))?;
+        if unit.top.id != *id {
+            return Err(TrimRefusal::Agent {
+                id: id.clone(),
+                top: unit.top.id.clone(),
+            });
+        }
+        let held = hold(store, kinds, pass, unit).map_err(|why| match why {
+            Untouched::Kept => TrimRefusal::Kept(id.clone()),
+            Untouched::Unsettled => TrimRefusal::Unsettled(id.clone()),
+            Untouched::Open | Untouched::Used => TrimRefusal::Open(id.clone()),
+            Untouched::Failed(error) => TrimRefusal::Store(error),
+        })?;
+        held.trim(unit, trim, &at, None, &mut done);
+        return Ok(done);
+    }
+
+    let now = millis_of(&at).unwrap_or(0);
+    // `true` once there is no time for another session.
+    let visit = |unit: &Unit, down_to: Option<u64>, done: &mut Trimmed| {
+        if unit.kept || !trim.kinds.iter().any(|kind| unit.sizes.kind(kind) > 0) {
+            return false;
+        }
+        if timing.until.is_some_and(|until| Instant::now() >= until) {
+            done.unfinished = true;
+            return true;
+        }
+        match hold(store, kinds, pass, unit) {
+            Ok(held) => held.trim(unit, trim, &at, down_to, done),
+            Err(Untouched::Failed(error)) => {
+                done.failed.push((unit.top.id.clone(), error.to_string()));
+            }
+            Err(_) => {}
+        }
+        false
+    };
+    let (by_age, by_size): (Vec<_>, Vec<_>) =
+        survey.units.iter().partition(|unit| trim.is_old(unit, now));
+    for unit in by_age {
+        if visit(unit, None, &mut done) {
+            return Ok(done);
+        }
+    }
+    let Some(limit) = trim.limit.filter(|limit| done.total > *limit) else {
+        return Ok(done);
+    };
+    let enough = enough(limit);
+    for unit in by_size {
+        if done.total <= enough || visit(unit, Some(enough), &mut done) {
+            break;
+        }
+    }
+    Ok(done)
+}
+
+/// Why nothing is removed from a session.
+enum Untouched {
+    Open,
+    Kept,
+    Unsettled,
+    /// It was used since it was looked at.
+    Used,
+    Failed(StoreError),
+}
+
+impl From<StoreError> for Untouched {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::SessionLocked { .. } => Self::Open,
+            other => Self::Failed(other),
+        }
+    }
+}
+
+/// A unit nobody else has open.
+///
+/// Only the top session stays locked throughout, and each agent while something is
+/// removed from it: a session can have a thousand agents, and a process cannot hold a
+/// thousand files open.
+struct Held<'a> {
+    store: &'a SessionStore,
+    kinds: &'a Kinds,
+    top: LockedDir,
+    _announced: index::Announced<'a>,
+}
+
+fn hold<'a>(
+    store: &'a SessionStore,
+    kinds: &'a Kinds,
+    pass: &'a index::Pass,
+    unit: &Unit,
+) -> Result<Held<'a>, Untouched> {
+    let announced = pass.announce(&unit.members).map_err(Untouched::Failed)?;
+    let top = store.lock_now(&unit.top.id)?;
+    let mut used = String::new();
+    for id in &unit.members {
+        let agent = match *id == unit.top.id {
+            true => None,
+            false => Some(store.lock_now(id)?),
+        };
+        let dir = agent.as_ref().unwrap_or(&top).dir();
+        if Record::read(dir).map_or(true, |record| record.kept) {
+            return Err(Untouched::Kept);
+        }
+        if unsettled(dir) {
+            return Err(Untouched::Unsettled);
+        }
+        used = used.max(last_activity(dir).unwrap_or_default());
+    }
+    if used > unit.last_used {
+        return Err(Untouched::Used);
+    }
+    Ok(Held {
+        store,
+        kinds,
+        top,
+        _announced: announced,
+    })
+}
+
+/// Whether a crash left commands that may still run. The next resume settles them, and
+/// needs what they wrote.
+fn unsettled(dir: &Path) -> bool {
+    let guarded = |dir: PathBuf| {
+        fs::read_dir(dir).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| Path::new(&entry.file_name()).extension() == Some("guard".as_ref()))
+        })
+    };
+    guarded(dir.join(SESSION_RUN_DIR))
+        || guarded(dir.join(JOBS_DIR).join(SESSION_RUN_DIR))
+        || dir.join(REAPED_FILE).exists()
+}
+
+impl Held<'_> {
+    /// Remove what `trim` lists, one kind after another, until the total is at `down_to`.
+    fn trim(&self, unit: &Unit, trim: &Trim, at: &str, down_to: Option<u64>, done: &mut Trimmed) {
+        let mut removed = BTreeMap::new();
+        for kind in &trim.kinds {
+            if down_to.is_some_and(|enough| done.total <= enough) {
+                break;
+            }
+            let mut freed = 0;
+            for id in &unit.members {
+                match self.remove(id, kind, at, trim.dry_run) {
+                    Ok(bytes) => freed += bytes,
+                    Err(why) => done.failed.push((id.clone(), why)),
+                }
+            }
+            if freed > 0 {
+                removed.insert(kind.clone(), freed);
+                done.total = done.total.saturating_sub(freed);
+            }
+        }
+        if !removed.is_empty() {
+            done.freed.push(Freed {
+                id: unit.top.id.clone(),
+                title: unit.top.title.clone(),
+                kinds: removed,
+            });
+        }
+    }
+
+    fn remove(&self, id: &SessionId, kind: &str, at: &str, dry_run: bool) -> Result<u64, String> {
+        let agent;
+        let dir = if *id == *self.top.id() {
+            self.top.dir()
+        } else {
+            agent = self.store.lock_now(id).map_err(|error| error.to_string())?;
+            agent.dir()
+        };
+        let removed = match dry_run {
+            true => self.kinds.removable(dir, kind),
+            false => self.kinds.remove(dir, kind, at),
+        };
+        removed.map_err(|error: io::Error| format!("{}: {error}", dir.display()))
+    }
+}
+
+/// Keep the session `id` and its agents, or stop keeping them. Whether that changed
+/// anything.
+///
+/// It can be open, in this process or another.
+///
+/// # Errors
+///
+/// There is no such session, it is an agent's, or the record cannot be written.
+pub fn keep(store: &SessionStore, id: &SessionId, kept: bool) -> Result<bool, TrimRefusal> {
+    let dir = store.dir(id)?;
+    if !dir.is_dir() {
+        return Err(StoreError::NotFound(id.clone()).into());
+    }
+    let listed = store.list(None)?.entries;
+    let parents = listed
+        .iter()
+        .filter_map(|meta| Some((meta.id.clone(), meta.parent_id.clone()?)))
+        .collect();
+    let stored = listed.iter().map(|meta| meta.id.clone()).collect();
+    let top = top_of(id, &parents, &stored);
+    if top != *id {
+        return Err(TrimRefusal::Agent {
+            id: id.clone(),
+            top,
+        });
+    }
+    let mut changed = false;
+    Record::update(&dir, |record| {
+        changed = record.kept != kept;
+        record.kept = kept;
+    })
+    .map_err(|source| StoreError::Io { path: dir, source })?;
+    Ok(changed)
+}
+
+/// The space that is free for this person on the disk that holds `path`.
+///
+/// # Errors
+///
+/// `path` is not there, or the file system does not say.
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    let stat = nix::sys::statvfs::statvfs(path)?;
+    // The types differ by platform.
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    let free = (stat.blocks_available() as u64).saturating_mul(stat.fragment_size() as u64);
+    Ok(free)
+}
+
+#[cfg(test)]
+mod tests;

@@ -8,21 +8,26 @@ mod generate_content;
 mod golden;
 mod http;
 mod interactions;
+mod list;
 mod messages;
+mod probe;
 mod responses;
 mod systemone;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
 use servo_agent_sdk::{
-    DecisionFactory, Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError,
-    SecretStore, SecretValue,
+    ContentPart, DecisionFactory, Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint,
+    ProviderFactory, Result, SecretError, SecretStore, SecretValue,
 };
 
 use crate::config::{
     CacheMode, Config, Cutoff, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API, KeySource,
-    MESSAGES_API, RESPONSES_API, ReviewerModel, SYSTEMONE_API,
+    MESSAGES_API, ModelListing, RESPONSES_API, ReviewerModel, SYSTEMONE_API,
 };
 use crate::decision::{Judge, JudgeKind};
 use crate::plugins::RedactionBoundary;
@@ -30,6 +35,8 @@ use crate::retry::RetryPolicy;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
+pub use list::model_list_is_public;
+pub use probe::{Probe, ProbeAnswer, ProbeOutcome, ProbeReport, ProbeSubject};
 pub use systemone::SystemOneFactory;
 
 /// The headers `api`'s encoder sets on every request, which config may
@@ -115,6 +122,12 @@ pub(crate) fn signs_text(api: &str) -> bool {
     api != RESPONSES_API
 }
 
+/// Where each built-in API's own provider serves it, for an endpoint with no URL.
+const OPENAI_URL: &str = "https://api.openai.com/v1";
+const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
+const GOOGLE_BETA_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+const GOOGLE_URL: &str = "https://generativelanguage.googleapis.com/v1";
+
 /// How long the TCP/TLS connection may take to establish.
 pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
 
@@ -167,6 +180,7 @@ fn same_origin_redirects() -> reqwest::redirect::Policy {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChatCompletionsFactory;
 
+#[async_trait::async_trait]
 impl ProviderFactory for ChatCompletionsFactory {
     fn api(&self) -> &str {
         crate::config::DEFAULT_API
@@ -178,7 +192,7 @@ impl ProviderFactory for ChatCompletionsFactory {
             base_url: endpoint
                 .base_url
                 .clone()
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+                .unwrap_or_else(|| OPENAI_URL.to_owned()),
             key: KeySource::Env("OPENAI_API_KEY".to_owned()),
             extra_body: endpoint.extra_body.clone(),
             headers: endpoint.headers.clone(),
@@ -194,12 +208,27 @@ impl ProviderFactory for ChatCompletionsFactory {
     fn known_encoder_version(&self) -> Option<u32> {
         Some(chat_completions::ENCODER_VERSION)
     }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<chat_completions::Reply>(
+            list::Publisher::OpenAi,
+            OPENAI_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
 }
 
 /// The built-in factory for the Anthropic Messages API.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MessagesFactory;
 
+#[async_trait::async_trait]
 impl ProviderFactory for MessagesFactory {
     fn api(&self) -> &str {
         MESSAGES_API
@@ -211,7 +240,7 @@ impl ProviderFactory for MessagesFactory {
             base_url: endpoint
                 .base_url
                 .clone()
-                .unwrap_or_else(|| "https://api.anthropic.com/v1".to_owned()),
+                .unwrap_or_else(|| ANTHROPIC_URL.to_owned()),
             key: KeySource::Env("ANTHROPIC_API_KEY".to_owned()),
             extra_body: endpoint.extra_body.clone(),
             headers: endpoint.headers.clone(),
@@ -225,12 +254,27 @@ impl ProviderFactory for MessagesFactory {
     fn known_encoder_version(&self) -> Option<u32> {
         Some(messages::encoder::ENCODER_VERSION)
     }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<messages::decode::Decoder>(
+            list::Publisher::Anthropic,
+            ANTHROPIC_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
 }
 
 /// The built-in factory for the OpenAI Responses API.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ResponsesFactory;
 
+#[async_trait::async_trait]
 impl ProviderFactory for ResponsesFactory {
     fn api(&self) -> &str {
         RESPONSES_API
@@ -242,7 +286,7 @@ impl ProviderFactory for ResponsesFactory {
             base_url: endpoint
                 .base_url
                 .clone()
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+                .unwrap_or_else(|| OPENAI_URL.to_owned()),
             key: KeySource::Env("OPENAI_API_KEY".to_owned()),
             extra_body: endpoint.extra_body.clone(),
             headers: endpoint.headers.clone(),
@@ -256,12 +300,27 @@ impl ProviderFactory for ResponsesFactory {
     fn known_encoder_version(&self) -> Option<u32> {
         Some(responses::encoder::ENCODER_VERSION)
     }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<responses::decode::Decoder>(
+            list::Publisher::OpenAi,
+            OPENAI_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
 }
 
 /// The built-in factory for Google's Generate Content API.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GenerateContentFactory;
 
+#[async_trait::async_trait]
 impl ProviderFactory for GenerateContentFactory {
     fn api(&self) -> &str {
         GENERATE_CONTENT_API
@@ -273,7 +332,7 @@ impl ProviderFactory for GenerateContentFactory {
             base_url: endpoint
                 .base_url
                 .clone()
-                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_owned()),
+                .unwrap_or_else(|| GOOGLE_BETA_URL.to_owned()),
             key: KeySource::Env("GEMINI_API_KEY".to_owned()),
             extra_body: endpoint.extra_body.clone(),
             headers: endpoint.headers.clone(),
@@ -287,12 +346,27 @@ impl ProviderFactory for GenerateContentFactory {
     fn known_encoder_version(&self) -> Option<u32> {
         Some(generate_content::encoder::ENCODER_VERSION)
     }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<generate_content::decode::Decoder>(
+            list::Publisher::Google,
+            GOOGLE_BETA_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
 }
 
 /// The built-in factory for the Google Interactions API.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InteractionsFactory;
 
+#[async_trait::async_trait]
 impl ProviderFactory for InteractionsFactory {
     fn api(&self) -> &str {
         INTERACTIONS_API
@@ -304,7 +378,7 @@ impl ProviderFactory for InteractionsFactory {
             base_url: endpoint
                 .base_url
                 .clone()
-                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1".to_owned()),
+                .unwrap_or_else(|| GOOGLE_URL.to_owned()),
             key: KeySource::Env("GEMINI_API_KEY".to_owned()),
             extra_body: endpoint.extra_body.clone(),
             headers: endpoint.headers.clone(),
@@ -317,6 +391,20 @@ impl ProviderFactory for InteractionsFactory {
 
     fn known_encoder_version(&self) -> Option<u32> {
         Some(interactions::encoder::ENCODER_VERSION)
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<generate_content::decode::Decoder>(
+            list::Publisher::Google,
+            GOOGLE_URL,
+            endpoint,
+            format,
+        )
+        .await
     }
 }
 
@@ -443,6 +531,45 @@ pub fn resolve_key(
                 ))
             })
         }
+    }
+}
+
+/// What endpoints call the reasoning level, in an error's `param` or its message.
+const EFFORT_FIELDS: &[&str] = &[
+    "effort",
+    "thinking_level",
+    "thinkinglevel",
+    "thinking level",
+];
+
+/// Whether the endpoint rejected the request for the reasoning level it asked for.
+pub(crate) fn rejects_effort(error: &Error) -> bool {
+    rejects_field(error, EFFORT_FIELDS)
+}
+
+/// Whether the endpoint rejected the request for a field with one of `names`, which
+/// are lower case.
+///
+/// Every API answers with a status for an invalid request, and with the name of the
+/// field in the envelope or in the message. Anything that names neither is some
+/// other failure.
+fn rejects_field(error: &Error, names: &[&str]) -> bool {
+    let Error::Status {
+        status: 400 | 422,
+        message,
+        api_error,
+        ..
+    } = error
+    else {
+        return false;
+    };
+    let names_it = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        names.iter().any(|name| text.contains(name))
+    };
+    match api_error.as_ref().and_then(|error| error.param.as_deref()) {
+        Some(param) if !param.is_empty() => names_it(param),
+        _ => names_it(message),
     }
 }
 
@@ -641,7 +768,7 @@ impl ConfiguredProviders {
             model: model.id.clone(),
             api: endpoint.api.clone(),
         };
-        let mut reasoning = self.config.reasoning_profile(&model);
+        let mut reasoning = self.config.reasoning_profile_at(&model, Some(&endpoint));
         // `SERVO_BASE_URL` can point a provider somewhere its config does not say.
         reasoning.dialect.google_response_format =
             takes_google_response_format(&endpoint.api, &endpoint.base_url);
@@ -655,7 +782,7 @@ impl ConfiguredProviders {
                 factory,
             },
             known_encoder_version,
-            resolved: tokio::sync::OnceCell::new(),
+            reading: Mutex::default(),
         });
         let values = redaction_values_for(&endpoint, &self.env, None);
         Ok((provider, choice, reasoning, values))
@@ -691,15 +818,77 @@ impl ConfiguredProviders {
         if endpoint.api == INTERACTIONS_API {
             interactions::refuse_params(&endpoint.extra_body)?;
         }
-        self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
+        self.registered(&model.provider, &endpoint.api)
+    }
+
+    fn registered(&self, provider: &str, api: &str) -> Result<Arc<dyn ProviderFactory>> {
+        self.factories.get(api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
             Error::Invalid(format!(
-                "provider {0} uses api {1}, which no enabled plugin implements (registered: {2})",
-                model.provider,
-                endpoint.api,
+                "provider {provider} uses api {api}, which no enabled plugin implements \
+                 (registered: {})",
                 known.join(", ")
             ))
         })
+    }
+
+    /// `endpoint` with its key read, as a provider factory takes it.
+    async fn keyed_endpoint(&self, endpoint: &Endpoint) -> Result<ProviderEndpoint> {
+        let (providers, wanted) = (self.clone(), endpoint.clone());
+        // A keychain can block on a prompt.
+        let key = tokio::task::spawn_blocking(move || {
+            resolve_key(&wanted, &providers.env, providers.store.as_deref())
+        })
+        .await
+        .map_err(|error| {
+            Error::Other(format!("the task reading the key did not finish: {error}"))
+        })??;
+        self.redaction.add_seeds([key.expose_secret()]);
+        Ok(wire_endpoint(endpoint, &key))
+    }
+
+    /// Ask the provider named `provider` for its models, and keep the answer until
+    /// the next time it is asked.
+    ///
+    /// This sends one free request, or one for each page of the list. It reads the
+    /// provider's key, which can unlock the keychain, so call it only for something
+    /// the owner did. Starting a session and running a turn never do.
+    ///
+    /// # Errors
+    ///
+    /// The provider is not configured, its key cannot be read, the endpoint refused
+    /// or could not be reached, or the list could not be saved. The list kept from
+    /// before then stands.
+    pub async fn list_models(&self, provider: &str) -> Result<ModelListing> {
+        let endpoint = self
+            .config
+            .provider_endpoint(provider, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let factory = self.registered(provider, &endpoint.api)?;
+        let keyed = self.keyed_endpoint(&endpoint).await?;
+        let secrets = servo_agent_sdk::EndpointSecrets::from_endpoint(&keyed);
+        let models = factory
+            .list_models(&keyed, list::format_of(&endpoint.base_url))
+            .await
+            // The built-in APIs have named the address and cut the endpoint's own
+            // links already, and doing that again would cut the address too.
+            .map_err(|error| http::clean_error(error, |text| secrets.scrub(text)))?
+            .map(|models| list::kept(models, &secrets));
+        let listing = ModelListing::new(models, SystemTime::now());
+        let (listings, kept) = (self.config.listings.clone(), listing.clone());
+        tokio::task::spawn_blocking(move || listings.save(&endpoint, &kept))
+            .await
+            .map_err(|error| Error::Other(format!("saving the list did not finish: {error}")))?
+            .map_err(|error| Error::Other(format!("the model list could not be saved: {error}")))?;
+        Ok(listing)
+    }
+
+    /// The models the provider named `provider` listed when it was last asked,
+    /// without asking it. `None` when it never was.
+    #[must_use]
+    pub fn listed_models(&self, provider: &str) -> Option<Arc<ModelListing>> {
+        let endpoint = self.config.provider_endpoint(provider, &self.env).ok()?;
+        self.config.listings.read(&endpoint)
     }
 
     fn build_lazy_provider(&self, target: &LazyTarget) -> Result<Arc<dyn Provider>> {
@@ -728,7 +917,7 @@ impl ConfiguredProviders {
                 factory,
             },
             known_encoder_version,
-            resolved: tokio::sync::OnceCell::new(),
+            reading: Mutex::default(),
         };
         Ok(Arc::new(provider))
     }
@@ -762,7 +951,7 @@ impl ConfiguredProviders {
         for knob in ["tool_choice", "parallel_tool_calls"] {
             endpoint.extra_body.remove(knob);
         }
-        let reasoning = self.config.reasoning_profile(&model);
+        let reasoning = self.config.reasoning_profile_at(&model, Some(&endpoint));
         let choice = ModelChoice {
             provider: model.provider.clone(),
             model: model.id.clone(),
@@ -773,7 +962,7 @@ impl ConfiguredProviders {
     }
 }
 
-/// `endpoint` as a factory is given it.
+/// `endpoint` as a provider factory takes it.
 fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue) -> ProviderEndpoint {
     ProviderEndpoint::new(endpoint.api.clone())
         .with_base_url(Some(endpoint.base_url.clone()))
@@ -782,6 +971,7 @@ fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue) -> ProviderEndpoint {
         .with_headers(endpoint.headers.clone())
 }
 
+#[derive(Clone)]
 struct LazyTarget {
     model: String,
     endpoint: Endpoint,
@@ -793,8 +983,12 @@ struct LazyProvider {
     id: String,
     target: LazyTarget,
     known_encoder_version: Option<u32>,
-    resolved: tokio::sync::OnceCell<Arc<dyn Provider>>,
+    /// The last read of the key, which may still be going on.
+    reading: Mutex<Option<Reading>>,
 }
+
+/// One read of a provider's key, for everyone who waits for it.
+type Reading = Shared<BoxFuture<'static, Result<Arc<dyn Provider>>>>;
 
 fn setup_error(error: Error) -> Error {
     match error {
@@ -806,26 +1000,40 @@ fn setup_error(error: Error) -> Error {
 }
 
 impl LazyProvider {
-    async fn resolved(&self) -> Result<Arc<dyn Provider>> {
+    /// The provider, once its key has been read.
+    fn resolved(&self) -> Option<Arc<dyn Provider>> {
+        self.reading().as_ref()?.peek()?.as_ref().ok().cloned()
+    }
+
+    /// The read to wait for: the one that is going on or gave the key, or else a new one.
+    fn read(&self) -> Reading {
+        let mut last = self.reading();
+        // A refusal is for those who waited for it. Whoever comes later asks again.
+        let refused = |last: &&Reading| matches!(last.peek(), Some(Err(_)));
+        if let Some(last) = last.as_ref().filter(|last| !refused(last)) {
+            return last.clone();
+        }
         let providers = self.providers.clone();
-        let target = LazyTarget {
-            model: self.target.model.clone(),
-            endpoint: self.target.endpoint.clone(),
-            factory: Arc::clone(&self.target.factory),
+        let target = self.target.clone();
+        let reading = async move {
+            tokio::task::spawn_blocking(move || providers.build_lazy_provider(&target))
+                .await
+                .map_err(|error| {
+                    Error::Other(format!(
+                        "the task preparing the provider did not finish: {error}"
+                    ))
+                })?
+                .map_err(setup_error)
         };
-        self.resolved
-            .get_or_try_init(|| async move {
-                tokio::task::spawn_blocking(move || providers.build_lazy_provider(&target))
-                    .await
-                    .map_err(|error| {
-                        Error::Other(format!(
-                            "the task preparing the provider did not finish: {error}"
-                        ))
-                    })?
-                    .map_err(setup_error)
-            })
-            .await
-            .map(Arc::clone)
+        let reading = reading.boxed().shared();
+        // To its end, whoever still waits. The prompt that an interrupted turn raised goes
+        // on standing, and a second one would ask for what the owner is about to give.
+        tokio::spawn(reading.clone());
+        last.insert(reading).clone()
+    }
+
+    fn reading(&self) -> MutexGuard<'_, Option<Reading>> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -844,7 +1052,7 @@ impl Provider for LazyProvider {
     }
 
     fn encode(&self, req: &servo_agent_sdk::ModelRequest) -> Result<servo_agent_sdk::WireRequest> {
-        let provider = self.resolved.get().ok_or_else(|| {
+        let provider = self.resolved().ok_or_else(|| {
             Error::Invalid(
                 "the provider must be prepared before it can encode a request".to_owned(),
             )
@@ -853,8 +1061,7 @@ impl Provider for LazyProvider {
     }
 
     fn encoder_version(&self) -> u32 {
-        self.resolved
-            .get()
+        self.resolved()
             .map_or(self.known_encoder_version.unwrap_or(0), |provider| {
                 provider.encoder_version()
             })
@@ -865,14 +1072,14 @@ impl Provider for LazyProvider {
     }
 
     fn accepts_reasoning_effort(&self, effort: &servo_agent_sdk::ReasoningEffort) -> Result<()> {
-        match self.resolved.get() {
+        match self.resolved() {
             Some(provider) => provider.accepts_reasoning_effort(effort),
             None => self.target.factory.accepts_reasoning_effort(effort),
         }
     }
 
     async fn prepare(&self) -> Result<()> {
-        self.resolved().await.map(|_| ())
+        self.read().await.map(drop)
     }
 
     async fn send(
@@ -880,7 +1087,7 @@ impl Provider for LazyProvider {
         wire: servo_agent_sdk::WireRequest,
         cancel: servo_agent_sdk::CancellationToken,
     ) -> Result<servo_agent_sdk::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
-        self.resolved().await?.send(wire, cancel).await
+        self.read().await?.send(wire, cancel).await
     }
 }
 
@@ -934,10 +1141,25 @@ impl Providers for ConfiguredProviders {
             .context_window
     }
 }
+
+/// `content` with each run of texts in it made one.
+pub(crate) fn run_together(content: &[ContentPart]) -> Vec<ContentPart> {
+    let mut parts: Vec<ContentPart> = Vec::new();
+    for part in content {
+        match (parts.last_mut(), part) {
+            (Some(ContentPart::Text { text: said }), ContentPart::Text { text }) => {
+                said.push_str(text);
+            }
+            _ => parts.push(part.clone()),
+        }
+    }
+    parts
+}
+
 #[cfg(feature = "fuzz")]
 pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
     (http::event_end(buffer), http::data_of(buffer))
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -28,6 +28,7 @@ fn user(seq: u64) -> Event {
                 text: format!("message {seq}"),
             }],
             steered: false,
+            queue_id: None,
         },
     )
 }

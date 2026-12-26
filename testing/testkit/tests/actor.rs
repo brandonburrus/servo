@@ -620,6 +620,8 @@ async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_tur
         .send(Input::new("build it"))
         .await
         .expect("the turn starts");
+    let asked = |payload: &EventPayload| matches!(payload, EventPayload::ModelRequest { .. });
+    wait_for(&driven.sink, asked).await;
 
     let delivery = driven
         .session
@@ -640,6 +642,7 @@ async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_tur
             "user.message",
             "turn.started",
             "model.request",
+            "message.queued",
             "model.response",
             "tool.started",
             "tool.finished",
@@ -1466,7 +1469,9 @@ async fn a_steered_message_the_turn_never_read_stays_listed_as_a_turn() {
     let mut lists = Vec::new();
     while let Some(StreamItem::Event { event, .. }) = events.next().await {
         match event.payload {
-            EventPayload::Transient(TransientPayload::QueueChanged { queue }) => lists.push(queue),
+            EventPayload::Transient(TransientPayload::QueueChanged { queue, .. }) => {
+                lists.push(queue)
+            }
             EventPayload::TurnStarted { .. } => break,
             _ => {}
         }

@@ -695,3 +695,48 @@ fn a_head_that_is_no_file_says_nothing() {
     fs::write(&head, format!("ref: refs/heads/{}\n", "b".repeat(5_000))).expect("written");
     assert_eq!(Checkout::detect(dir.path()).expect("a checkout").head, None);
 }
+
+#[test]
+fn a_worktree_starts_at_the_branch_tag_or_commit_it_is_asked_to() {
+    let (_temp, repo, root) = tree();
+    let at = |dir: &Path, name: &str| git(dir, &["rev-parse", name]).expect("a commit");
+    git(&repo, &["branch", "old"]).expect("a branch");
+    git(&repo, &["tag", "v1"]).expect("a tag");
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "a newer one",
+        ],
+    )
+    .expect("a commit");
+    let old = at(&repo, "old");
+    assert_ne!(old, at(&repo, "HEAD"));
+
+    for (name, base) in [("branch", "old"), ("tag", "v1"), ("commit", old.trim())] {
+        let made = add_from(&repo, &root, Some(name), "", Some(base)).expect("a worktree");
+        assert_eq!(at(&made.path, "HEAD"), old, "{base}");
+        assert_eq!(made.from, base);
+        assert_eq!(made.branch, name);
+    }
+}
+
+#[test]
+fn a_base_git_does_not_know_is_refused_before_anything_is_made() {
+    let (_temp, repo, root) = tree();
+    for base in ["nowhere", "origin/nowhere", "--help", "HEAD:README"] {
+        let refused = add_from(&repo, &root, Some("fix"), "", Some(base)).unwrap_err();
+        assert!(refused.to_string().contains(base), "{refused}");
+        let hint = refused.hint.as_deref().unwrap_or_default();
+        assert!(hint.contains("git fetch"), "{hint}");
+    }
+    assert!(!root.exists(), "nothing was made");
+    assert!(!branch_exists(&repo, "fix").expect("asked"));
+}

@@ -328,6 +328,27 @@ fn what_agents_answered_is_plain_user_text() {
     );
 }
 
+/// The lines Servo puts around the words are one text with them, so that nothing comes
+/// between a word and the line that says whose it is.
+#[test]
+fn a_message_from_elsewhere_is_one_user_text() {
+    let text = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let from_elsewhere = Message::outside(
+        "acme/app#7",
+        vec![text("[t begins]\n"), text("it crashes"), text("\n[t ends]")],
+    );
+    let req = request(vec![user("go"), from_elsewhere]);
+    assert_eq!(
+        body(&req)["contents"],
+        json!([{"role": "user", "parts": [
+            {"text": "go"},
+            {"text": "[t begins]\nit crashes\n[t ends]"},
+        ]}])
+    );
+}
+
 #[test]
 fn a_developer_message_can_open_the_conversation_or_a_turn() {
     let developer = || Message::Developer {

@@ -47,6 +47,7 @@ fn user(seq: u64) -> Event {
                 text: "hello".to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     )
 }

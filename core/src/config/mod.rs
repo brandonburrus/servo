@@ -21,8 +21,10 @@ mod diagnose;
 mod edit;
 mod error;
 mod extract;
+mod facts;
 mod files;
 mod keys;
+mod listings;
 mod load;
 mod loaded;
 mod model;
@@ -30,7 +32,9 @@ mod models_dev;
 mod narrow;
 mod permissions;
 mod request;
+mod resolved;
 mod schema;
+pub(crate) mod source;
 mod theme;
 mod types;
 mod write;
@@ -47,14 +51,15 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
-    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
-    PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, ReviewContext,
-    SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
+    CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
+    FileRule, HostPort, NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource,
+    PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort,
+    ReviewContext, SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{
-    ProjectContent, ProjectRoot, ProjectTrust, TrustError, TrustReview, TrustStore,
+    ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, TrustError, TrustReview,
+    TrustStore,
 };
 pub use files::ConfigEdit;
 use files::Origins;
@@ -66,7 +71,11 @@ pub use diagnose::{
     ProviderDiagnosis, RoleDiagnosis, diagnose,
 };
 pub use error::{ConfigError, ProjectTrustGate};
+pub use facts::KnownFacts;
+pub(crate) use facts::published;
 pub use keys::{display as key_text, parse_value};
+pub(crate) use listings::Rejections;
+pub use listings::{ModelListing, ModelListings};
 pub use loaded::LoadedConfig;
 pub use model::ResolvedModel;
 pub use models_dev::{
@@ -74,7 +83,9 @@ pub use models_dev::{
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
+pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
+pub use source::FactSource;
 pub use theme::{list_themes, load_theme};
 
 /// Where the JSON Schema of a config file is published (ADR-0077).

@@ -440,9 +440,9 @@ pub struct AskingAgent {
     /// Its number as the session that records the question calls it, such as `2`, or
     /// `2.1` for an agent of that one.
     pub id: String,
-    /// What it is called.
+    /// What it is called: a name and never a sentence, since a model chose it.
     pub label: String,
-    /// The folder the line runs in.
+    /// The folder the line runs in, as the one any link leads to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
 }
@@ -462,6 +462,32 @@ impl AskingAgent {
     pub fn in_dir(mut self, dir: impl Into<String>) -> Self {
         self.dir = Some(dir.into());
         self
+    }
+}
+
+/// The named shell a line in a permission question runs in. A variable an earlier
+/// command left there can change what the line does, so the question names them.
+/// Their values are not said, since they can be secrets.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AskingShell {
+    pub name: String,
+    /// The folder the line runs in.
+    pub dir: String,
+    /// The variables its earlier commands changed or removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+}
+
+impl AskingShell {
+    #[must_use]
+    pub fn new(name: impl Into<String>, dir: impl Into<String>, changed: Vec<String>) -> Self {
+        Self {
+            name: name.into(),
+            dir: dir.into(),
+            changed,
+        }
     }
 }
 

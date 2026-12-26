@@ -27,9 +27,12 @@ use servo_agent_sdk::{
     TranscriptVerbosity, read_only_mark,
 };
 
+use crate::app::vim::Field;
 use crate::app::{App, notch, plain};
 use crate::history::History;
-use crate::keymap::{KeyAction, Keymap};
+use crate::input::Input;
+use crate::input::vim::Hands;
+use crate::keymap::{Context, KeyAction, Keymap};
 use crate::list;
 use crate::pager::{columns_for, joined};
 use crate::palette_style::PaletteStyle;
@@ -111,6 +114,10 @@ pub(crate) struct Screen {
     now_ms: u64,
     palette: Palette,
     keymap: Arc<Keymap>,
+    /// The hands of the session's own prompt, with vim editing on.
+    hands: Option<Hands>,
+    /// The rows of the list the last draw had room for, which a page is measured in.
+    room: Cell<usize>,
     commands: CommandLevel,
     transcript: TranscriptVerbosity,
 }
@@ -134,6 +141,8 @@ impl Screen {
             now_ms: now_ms(),
             palette: app.palette.clone(),
             keymap: Arc::clone(&app.keymap),
+            hands: app.hands.clone(),
+            room: Cell::new(1),
             commands: app.commands,
             transcript: app.transcript,
         }
@@ -149,6 +158,11 @@ impl Screen {
                 any: self.selected().is_some(),
             },
         }
+    }
+
+    /// The field of the conversation that is open.
+    pub(crate) fn field(&self) -> Option<&Input> {
+        self.opened.as_ref().map(|opened| &opened.app.input)
     }
 
     fn agents(&self) -> &[AgentInfo] {
@@ -221,6 +235,12 @@ impl Screen {
             };
         }
         self.notice = None;
+        if let Some(scroll) = keymap.scroll(key, Context::Agents) {
+            let mut window = self.window.get();
+            window.scroll(self.agents().len(), self.room.get(), scroll);
+            self.window.set(window);
+            return Outcome::Stay;
+        }
         match action {
             Some(KeyAction::AgentsClose) => return Outcome::Close,
             Some(KeyAction::AgentsPrevious) => self.step(false),
@@ -261,6 +281,7 @@ impl Screen {
         );
         app.palette = self.palette.clone();
         app.keymap = Arc::clone(&self.keymap);
+        app.edit_with(self.hands.clone());
         app.commands = self.commands;
         app.transcript = self.transcript;
         self.opened = Some(Opened {
@@ -277,6 +298,9 @@ impl Screen {
     fn key_open(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
         self.notice = None;
         let Some(opened) = &mut self.opened else {
+            return Outcome::Stay;
+        };
+        let Some(key) = &opened.app.vim_key(keymap, key, Field::Prompt) else {
             return Outcome::Stay;
         };
         let input = &mut opened.app.input;
@@ -526,6 +550,7 @@ impl Screen {
                         } else {
                             input.prepend(&format!("{text}\n"));
                         }
+                        input.start_over();
                         self.refuse(format!("Not sent: {why}"));
                     }
                     None => self.refuse(format!(
@@ -733,6 +758,7 @@ fn draw_list(frame: &mut Frame<'_>, area: Rect, screen: &Screen, palette: &Palet
         }
     } else {
         let room = area.height as usize - FRAME;
+        screen.room.set(room);
         let mut window = screen.window.get();
         window.follow(|_| 1, room);
         window.first = window.first.min(agents.len().saturating_sub(room));

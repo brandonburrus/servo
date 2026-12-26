@@ -4,45 +4,17 @@
 //! read. A question is answered on what it shows, so here each such character stands
 //! as its escape: a line that hides something looks like one.
 
-use servo_agent_sdk::{PermissionCause, PermissionItem};
-
-/// Whether a reader could not see `character`, or would take it for something else:
-/// what a terminal acts on, what turns the direction of the words around it, what
-/// takes no room, and every space that is not the ordinary one.
-pub(super) fn hidden(character: char) -> bool {
-    character.is_control()
-        || (character.is_whitespace() && character != ' ')
-        || matches!(
-            character,
-            '\u{ad}'
-                | '\u{34f}'
-                | '\u{61c}'
-                | '\u{115f}'..='\u{1160}'
-                | '\u{17b4}'..='\u{17b5}'
-                | '\u{180b}'..='\u{180f}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{2800}'
-                | '\u{3164}'
-                | '\u{fe00}'..='\u{fe0f}'
-                | '\u{feff}'
-                | '\u{ffa0}'
-                | '\u{fff0}'..='\u{fffb}'
-                | '\u{1d173}'..='\u{1d17a}'
-                | '\u{e0000}'..='\u{e0fff}'
-        )
-}
+use servo_agent_sdk::{PermissionCause, PermissionItem, is_hidden};
 
 /// Spell out one row of text.
 pub(in crate::app) fn spell(text: &mut String) {
-    if text.contains(hidden) {
+    if text.contains(is_hidden) {
         *text = text.chars().map(spelled).collect();
     }
 }
 
 fn spelled(character: char) -> String {
-    if hidden(character) {
+    if is_hidden(character) {
         character.escape_default().to_string()
     } else {
         character.to_string()
@@ -61,7 +33,7 @@ pub(in crate::app) fn spell_question(
     // How far each place that follows a spelled character has moved.
     let mut moves: Vec<(usize, usize)> = Vec::new();
     for (at, character) in line.char_indices() {
-        if character == '\n' || !hidden(character) {
+        if character == '\n' || !is_hidden(character) {
             out.push(character);
             continue;
         }
@@ -81,7 +53,7 @@ pub(in crate::app) fn spell_question(
         item.words.iter_mut().flatten().for_each(spell);
         item.path.iter_mut().for_each(spell);
         // A glob nobody could read is not one to remember.
-        item.suggested.take_if(|glob| glob.contains(hidden));
+        item.suggested.take_if(|glob| glob.contains(is_hidden));
         match &mut item.cause {
             PermissionCause::Entry { entry, source, .. } => {
                 spell(entry);

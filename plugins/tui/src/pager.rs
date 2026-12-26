@@ -29,9 +29,10 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart};
+use servo_agent_sdk::{Page, PageContent, PageDetail, PagePart, is_invisible};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 
@@ -89,10 +90,14 @@ impl Mode {
     }
 }
 
-/// What a key asks of the loop that is waiting on the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a key asks of the command that is waiting on the page.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Control {
     Stay,
+    /// Read the detail of this row, which is open and empty until [`Pager::read`]. To get
+    /// it can mean to ask another process, so the loop, which has the page, cannot wait
+    /// for it.
+    Open(usize, PageDetail),
     Close,
 }
 
@@ -101,6 +106,8 @@ pub(crate) enum Control {
 enum Motion {
     Up,
     Down,
+    HalfPageUp,
+    HalfPageDown,
     PageUp,
     PageDown,
     Top,
@@ -183,7 +190,7 @@ pub(crate) struct Pager {
     /// The row whose detail is open, while one is.
     opened: Option<usize>,
     /// The open row's detail, built and spelled once when it is opened rather than
-    /// on every frame.
+    /// on every frame. There is none until it was read.
     opened_detail: Option<String>,
     /// The first line of text drawn.
     scroll: usize,
@@ -259,7 +266,25 @@ impl Pager {
     }
 
     /// Take one key, and say whether the page is still open.
-    pub(crate) fn key(&mut self, key: KeyEvent) -> Control {
+    ///
+    /// The page's own keys are fixed. What scrolls the transcript scrolls it too, as the
+    /// person has those keys.
+    pub(crate) fn key(&mut self, keymap: &Keymap, key: KeyEvent) -> Control {
+        if let Some(scroll) = keymap.scroll(&key, Context::Transcript) {
+            self.go(match (scroll.by, scroll.up) {
+                // One key wraps at the ends of a table, and this one does not.
+                (By::Line, down) if self.at_end(!down) => return Control::Stay,
+                (By::Line, true) => Motion::Up,
+                (By::Line, false) => Motion::Down,
+                (By::HalfPage, true) => Motion::HalfPageUp,
+                (By::HalfPage, false) => Motion::HalfPageDown,
+                (By::Page, true) => Motion::PageUp,
+                (By::Page, false) => Motion::PageDown,
+                (By::End, true) => Motion::Top,
+                (By::End, false) => Motion::Bottom,
+            });
+            return Control::Stay;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let plain = !ctrl && !key.modifiers.contains(KeyModifiers::ALT);
         let motion = match key.code {
@@ -270,10 +295,7 @@ impl Pager {
                     false => Control::Close,
                 };
             }
-            KeyCode::Enter | KeyCode::Char(' ') if plain => {
-                self.open();
-                return Control::Stay;
-            }
+            KeyCode::Enter | KeyCode::Char(' ') if plain => return self.open(),
             KeyCode::Down => Motion::Down,
             KeyCode::Char('j') if plain => Motion::Down,
             KeyCode::Up => Motion::Up,
@@ -296,16 +318,21 @@ impl Pager {
         let motion = if down { Motion::Down } else { Motion::Up };
         match self.mode() {
             Mode::List => {
-                let end = match down {
-                    true => self.rows().len().saturating_sub(1),
-                    false => 0,
-                };
-                if self.cursor.picked != end {
+                if !self.at_end(down) {
                     self.go(motion);
                 }
             }
             Mode::Read | Mode::Detail => (0..lines).for_each(|_| self.go(motion)),
         }
+    }
+
+    /// Whether the cursor is on the last row of a table that way.
+    fn at_end(&self, down: bool) -> bool {
+        let end = match down {
+            true => self.rows().len().saturating_sub(1),
+            false => 0,
+        };
+        self.mode() == Mode::List && self.cursor.picked == end
     }
 
     /// Leave an open detail for the table under it. `false` when there was none to
@@ -322,20 +349,24 @@ impl Pager {
     }
 
     /// Open the row the cursor is on, if it has something to open.
-    fn open(&mut self) {
-        if self.mode() != Mode::List {
-            return;
-        }
+    fn open(&mut self) -> Control {
         let picked = self.cursor.picked;
-        let detail = self
-            .rows()
-            .get(picked)
-            .and_then(|row| row.detail.as_ref())
-            .map(|detail| spell(&detail.text()));
-        if let Some(detail) = detail {
-            self.opened = Some(picked);
-            self.opened_detail = Some(detail);
-            self.scroll = 0;
+        let row = self.rows().get(picked);
+        let detail = row.and_then(|row| row.detail.clone());
+        match detail.filter(|_| self.mode() == Mode::List) {
+            Some(detail) => {
+                self.opened = Some(picked);
+                self.scroll = 0;
+                Control::Open(picked, detail)
+            }
+            None => Control::Stay,
+        }
+    }
+
+    /// Show `text` as the detail of `row`, unless the person has left that row since.
+    pub(crate) fn read(&mut self, row: usize, text: &str) {
+        if self.opened == Some(row) {
+            self.opened_detail = Some(spell(text));
             self.wrapped.borrow_mut().take();
         }
     }
@@ -343,6 +374,7 @@ impl Pager {
     fn go(&mut self, motion: Motion) {
         let shape = self.shape.get();
         let page = shape.rows.saturating_sub(1).max(1);
+        let half = (shape.rows / 2).max(1);
         match self.mode() {
             Mode::List => {
                 let len = self.rows().len();
@@ -355,6 +387,8 @@ impl Pager {
                 self.cursor.picked = match motion {
                     Motion::Down => (picked + 1) % len,
                     Motion::Up => (picked + len - 1) % len,
+                    Motion::HalfPageDown => (picked + half).min(len - 1),
+                    Motion::HalfPageUp => picked.saturating_sub(half),
                     Motion::PageDown => (picked + page).min(len - 1),
                     Motion::PageUp => picked.saturating_sub(page),
                     Motion::Top => 0,
@@ -376,6 +410,8 @@ impl Pager {
                 self.scroll = match motion {
                     Motion::Down => scroll + 1,
                     Motion::Up => scroll.saturating_sub(1),
+                    Motion::HalfPageDown => scroll + half,
+                    Motion::HalfPageUp => scroll.saturating_sub(half),
                     Motion::PageDown => scroll + page,
                     Motion::PageUp => scroll.saturating_sub(page),
                     Motion::Top => 0,
@@ -820,51 +856,13 @@ fn clusters(line: &str) -> impl Iterator<Item = &str> {
 fn spell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if ch != '\n' && ch != '\t' && (ch.is_control() || invisible(ch)) {
+        if ch != '\n' && ch != '\t' && (ch.is_control() || is_invisible(ch)) {
             let _ = write!(out, "\\u{{{:x}}}", ch as u32);
         } else {
             out.push(ch);
         }
     }
     out
-}
-
-/// Whether a character has no glyph of its own, so that drawing it hides it: the format
-/// characters of Unicode (`Cf`: bidirectional marks and overrides, zero-width and joiner
-/// characters, word joiners, soft hyphens, tag characters) and the line and paragraph
-/// separators.
-///
-/// A page that says it shows text exactly as given cannot let a reader audit a prompt
-/// or a record while a tag character spells out an instruction in nothing at all, or
-/// a bidirectional override reorders what is read. The one exception is the zero-width
-/// joiner, which an emoji sequence is made of and which is drawn, as part of the emoji,
-/// by the terminal that has one.
-fn invisible(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{ad}'
-            | '\u{600}'..='\u{605}'
-            | '\u{61c}'
-            | '\u{6dd}'
-            | '\u{70f}'
-            | '\u{890}'..='\u{891}'
-            | '\u{8e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200c}'
-            | '\u{200e}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
-    )
 }
 
 /// A part with everything a terminal would act on spelled out, its marker too.

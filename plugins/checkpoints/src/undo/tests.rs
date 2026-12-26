@@ -220,6 +220,57 @@ async fn an_undo_that_changes_no_file_says_so_and_leaves_the_model_no_note() {
     assert_eq!(Notes::shared().take(&project.plugin_dir()), None, "no note");
 }
 
+/// Whether `/undo <args>` says that it did its work, answering its lists with `picks`.
+async fn did_its_work<const N: usize>(
+    project: &Project,
+    args: &str,
+    picks: [Option<usize>; N],
+) -> bool {
+    let surface = Surface::answering(picks);
+    run(project, &surface, args).await;
+    surface.done.into_inner()
+}
+
+/// The report of a restore comes after a question, so it does not say by itself that the
+/// files were put back. Files that were as asked already are as good as restored.
+#[tokio::test]
+async fn files_that_are_as_they_were_before_the_change_are_work_done() {
+    let project = after_one_edit().await;
+    assert!(did_its_work(&project, "", [Some(0), Some(1)]).await);
+    assert_eq!(project.read("README").as_deref(), Some("hello\n"));
+    assert!(did_its_work(&project, "", [Some(1), Some(1)]).await);
+    assert_eq!(project.read("README").as_deref(), Some("hello\n"));
+}
+
+/// A line sent behind it was written for the files as they were before the change.
+#[tokio::test]
+async fn files_that_were_not_put_back_are_not_work_done() {
+    let project = after_one_edit().await;
+    assert!(!did_its_work(&project, "3", []).await, "arguments");
+    assert!(!did_its_work(&project, "", [None]).await, "nothing picked");
+    assert!(
+        !did_its_work(&project, "", [Some(7), Some(1)]).await,
+        "no such row"
+    );
+    assert!(
+        !did_its_work(&project, "", [Some(0), Some(0)]).await,
+        "kept"
+    );
+    assert!(!did_its_work(&project, "", [Some(0), None]).await, "kept");
+    project.handle.busy.store(true, Ordering::SeqCst);
+    assert!(
+        !did_its_work(&project, "", [Some(0), Some(1)]).await,
+        "a turn runs"
+    );
+    assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+
+    let untouched = Project::new();
+    assert!(
+        !did_its_work(&untouched, "", [Some(0), Some(1)]).await,
+        "nothing to undo"
+    );
+}
+
 #[tokio::test]
 async fn a_running_turn_refuses_the_undo() {
     let project = after_one_edit().await;
@@ -335,6 +386,46 @@ async fn a_session_that_only_looked_has_nothing_to_undo() {
         "{}",
         surface.text()
     );
+}
+
+/// What Servo removes from a closed session is what the manifest lists.
+fn trim(project: &Project) {
+    for extra in crate::plugin().manifest().extras {
+        for path in &*extra.paths {
+            let path = project.plugin_dir().join(&**path);
+            match path.is_dir() {
+                true => std::fs::remove_dir_all(path).expect("a folder"),
+                false => drop(std::fs::remove_file(path)),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn restore_points_that_were_removed_to_free_space_are_said_to_be_gone() {
+    let mut project = after_one_edit().await;
+    trim(&project);
+    // Only a closed session is trimmed, so the next look opens the history again.
+    project.reload(crate::settings::Settings {
+        max_history: 7,
+        exclude: Vec::new(),
+    });
+    let surface = Surface::choosing(Some(0));
+    run(&project, &surface, "").await;
+    let gone = "older restore points were removed to free disk space";
+    assert!(surface.text().contains(gone), "{}", surface.text());
+
+    // A new history does not hide it, with nothing in it and with a point in it.
+    project.turn("look").await;
+    let surface = Surface::choosing(Some(0));
+    run(&project, &surface, "").await;
+    assert!(surface.text().contains(gone), "{}", surface.text());
+    project
+        .call("Edit the readme", "sed", |p| p.write("README", "again\n"))
+        .await;
+    let surface = Surface::answering([Some(0), Some(1)]);
+    run(&project, &surface, "").await;
+    assert_eq!(project.read("README").as_deref(), Some("changed\n"));
 }
 
 #[tokio::test]

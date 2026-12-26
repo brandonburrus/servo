@@ -23,7 +23,7 @@ pub(crate) use servo_agent_sdk::{neutralised, safe_string, shell_message_text};
 /// One message an edit can name, with what it adds to the transcript.
 pub(crate) struct Sized {
     pub(crate) id: MsgId,
-    /// `user`, `developer`, or `assistant`.
+    /// `user`, `outside`, `developer`, `report`, or `assistant`.
     pub(crate) role: &'static str,
     /// The text the message adds, in bytes, with the reasoning sent back with it and
     /// the results of its tool calls.
@@ -36,7 +36,9 @@ pub(crate) struct Sized {
 /// call, and building the text would copy the whole transcript to count it.
 fn text_len(message: &Message) -> usize {
     match message {
-        Message::User { content, .. } | Message::Tool { content, .. } => content
+        Message::User { content, .. }
+        | Message::Outside { content, .. }
+        | Message::Tool { content, .. } => content
             .iter()
             .map(|part| match part {
                 ContentPart::Text { text } => text.len(),
@@ -138,6 +140,7 @@ pub(crate) fn sized<'a>(
         let mut tool_calls = false;
         let (role, bytes) = match message {
             Message::User { .. } => ("user", text_len(message)),
+            Message::Outside { .. } => ("outside", text_len(message)),
             Message::Developer { .. } => ("developer", text_len(message)),
             Message::Report { .. } => ("report", text_len(message)),
             Message::Assistant { blocks, .. } => {

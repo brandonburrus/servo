@@ -188,6 +188,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
                 text: text.to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     )
 }
@@ -2087,6 +2088,53 @@ fn a_title_is_folded_without_bidi_controls_from_either_source() {
     }
 }
 
+fn from_elsewhere(seq: u64, from: &str, words: &str) -> Event {
+    let part = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    Event::committed(
+        seq,
+        "2026-12-09T10:00:01.000Z",
+        CommittedPayload::OutsideMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![part("Not the owner's.\n"), part(words), part("\n[ends]")],
+            from: from.to_owned(),
+            steered: false,
+            queue_id: None,
+        },
+    )
+}
+
+/// Every listing draws it, so it says that these are not the owner's words.
+#[test]
+fn a_session_that_began_with_text_from_elsewhere_is_called_by_where_it_came_from() {
+    let id = named("titled");
+    let first = from_elsewhere(2, "acme/app#7", "it \u{202e}crashes\nat the start");
+    let (meta, _) = rebuild_meta(&id, std::slice::from_ref(&first));
+    assert_eq!(meta.title.as_deref(), Some("from acme/app#7: it crashes"));
+    let (meta, _) = rebuild_meta(&id, &[first, user(3, "fix that")]);
+    assert_eq!(meta.title.as_deref(), Some("from acme/app#7: it crashes"));
+
+    let (meta, _) = rebuild_meta(&id, &[from_elsewhere(2, "mail\u{1b}[2J", " \n")]);
+    assert_eq!(meta.title.as_deref(), Some("from mail"), "it says nothing");
+    let long = "x".repeat(200);
+    let (meta, _) = rebuild_meta(&id, &[from_elsewhere(2, "mail", &long)]);
+    let title = meta.title.expect("a title");
+    assert_eq!(title.chars().count(), TITLE_CHARS);
+    assert!(title.starts_with("from mail: xxx"), "{title}");
+}
+
+#[test]
+fn text_from_elsewhere_does_not_rename_a_session_that_has_a_title() {
+    let id = named("titled");
+    let events = [
+        user(2, "fix the parser"),
+        from_elsewhere(3, "mail", "hello"),
+    ];
+    let (meta, _) = rebuild_meta(&id, &events);
+    assert_eq!(meta.title.as_deref(), Some("fix the parser"));
+}
+
 #[test]
 fn a_first_line_of_only_bidi_controls_is_not_the_title() {
     let message = user(2, "\u{202e}\u{2069}\nthe real line");
@@ -2807,6 +2855,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
                 steered: false,
+                queue_id: None,
             },
         ))
         .expect("write before the boundary");
@@ -3214,6 +3263,14 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.12.0",
         include_bytes!("../../tests/fixtures/logs/0.12.0.jsonl"),
     ),
+    (
+        "0.13.0",
+        include_bytes!("../../tests/fixtures/logs/0.13.0.jsonl"),
+    ),
+    (
+        "0.14.0",
+        include_bytes!("../../tests/fixtures/logs/0.14.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -3538,6 +3595,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
                 text: "first thing said".to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     ))
     .expect("write");
@@ -3979,6 +4037,121 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
     assert_eq!(last.seq(), Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");
     assert_eq!(source_events.len(), 13, "the source stays as it was");
+}
+
+/// The log of a session whose second turn read `queue_1`, which had waited for the first,
+/// with `queue_2` still waiting behind it.
+fn with_a_queue(store: &SessionStore) -> (SessionId, PathBuf) {
+    let (id, dir) = leftover(store);
+    let picture = serde_json::json!({"type": "image", "media_type": "image/png",
+        "blob": blob(&dir, "a picture"), "name": "a.png"});
+    let prompt = blob(&dir, "the prompt");
+    let mut log = Vec::new();
+    for (index, mut record) in [
+        serde_json::json!({"type": "session.created", "schema_version": 7,
+            "session_id": id, "depth": 0, "cwd": "/work", "model": "m", "provider": "p",
+            "api": "chat_completions", "executor": "none", "servo_version": "0.0.0",
+            "plugins": [], "system_prompt_sha256": "abc", "system_prompt_blob": prompt}),
+        serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+            "content": [{"type": "text", "text": "first"}]}),
+        serde_json::json!({"type": "turn.started", "turn_id": "turn_2"}),
+        serde_json::json!({"type": "message.queued", "queue_id": "queue_1", "text": "second"}),
+        serde_json::json!({"type": "message.queued", "queue_id": "queue_2", "text": "third",
+            "attachments": [picture]}),
+        serde_json::json!({"type": "turn.finished", "turn_id": "turn_2", "reason": "completed"}),
+        serde_json::json!({"type": "user.message", "msg_id": "msg_5", "queue_id": "queue_1",
+            "content": [{"type": "text", "text": "second"}]}),
+        serde_json::json!({"type": "turn.started", "turn_id": "turn_4"}),
+        serde_json::json!({"type": "turn.finished", "turn_id": "turn_4", "reason": "completed"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        record["seq"] = serde_json::json!(index + 1);
+        record["ts"] = serde_json::json!("2026-12-18T10:00:00.000Z");
+        log.extend(record.to_string().into_bytes());
+        log.push(b'\n');
+    }
+    append(&dir, &log);
+    (id, dir)
+}
+
+/// The process died between a message and its turn, so the session has nothing else.
+#[test]
+fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
+    let (_home, store) = store();
+    let (id, dir) = leftover(&store);
+    let queued = CommittedPayload::MessageQueued {
+        queue_id: servo_agent_sdk::QueueId::new("queue_1"),
+        text: "first".to_owned(),
+        attachments: Vec::new(),
+        expand: Vec::new(),
+        steering: false,
+        front: false,
+        from: None,
+    };
+    let queued = Event::committed(2, "2026-12-18T10:00:00.000Z", queued);
+    append(&dir, &jsonl(&[created(&id, "/work"), queued.clone()]));
+
+    let listed = store.list(None).expect("list").entries;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, id);
+    assert_eq!(listed[0].updated_at, "2026-12-18T10:00:00.000Z");
+    assert_eq!(store.latest_in("/work").expect("it can be resumed").0, id);
+    let opened = store.open(&id).expect("it opens");
+    assert_eq!(opened.log().events.last(), Some(&queued));
+}
+
+/// What a fork's log says after the records it kept from its source.
+fn dropped_by_a_fork(store: &SessionStore, source: &SessionId, turn: Option<u32>) -> Vec<String> {
+    let forked = store.fork(source, turn).expect("a fork");
+    let events = store.committed(&forked.id).expect("the fork's log");
+    let written = events[forked.from.seq as usize..].iter();
+    let dropped = written.map(|event| match &event.payload {
+        EventPayload::MessageWithdrawn {
+            queue_id,
+            why: servo_agent_sdk::Withdrawal::Dropped,
+        } => queue_id.to_string(),
+        other => panic!("only the queue is settled: {other:?}"),
+    });
+    dropped.collect()
+}
+
+/// The message is the source's to send. In the fork it would be sent a second time.
+#[test]
+fn a_fork_leaves_out_what_waited_in_its_source() {
+    let (_home, store) = store();
+    let (source, _) = with_a_queue(&store);
+    assert_eq!(dropped_by_a_fork(&store, &source, None), ["queue_2"]);
+}
+
+/// Both waited then, though one has been read since.
+#[test]
+fn a_fork_at_an_earlier_turn_leaves_out_what_waited_then() {
+    let (_home, store) = store();
+    let (source, _) = with_a_queue(&store);
+    assert_eq!(
+        dropped_by_a_fork(&store, &source, Some(1)),
+        ["queue_1", "queue_2"]
+    );
+}
+
+#[test]
+fn a_fork_of_a_session_whose_queue_was_settled_writes_nothing_about_it() {
+    let (_home, store) = store();
+    let (source, dir) = with_a_queue(&store);
+    let taken = CommittedPayload::MessageWithdrawn {
+        queue_id: servo_agent_sdk::QueueId::new("queue_2"),
+        why: servo_agent_sdk::Withdrawal::Taken,
+    };
+    append(
+        &dir,
+        &jsonl(&[Event::committed(10, "2026-12-18T10:00:00.000Z", taken)]),
+    );
+    assert_eq!(
+        dropped_by_a_fork(&store, &source, None),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -4525,6 +4698,7 @@ fn property_events(id: &SessionId, masks: &[(u8, u8)]) -> Vec<Event> {
                 CommittedPayload::ToolFinished {
                     call_id: TestCallId::from(name.clone()),
                     shell_reset: false,
+                    shell: servo_agent_sdk::protocol::ShellRecord::default(),
                     cwd: None,
                     outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, "a".to_owned())
                         .with_exit_code(Some(0))
@@ -4843,6 +5017,7 @@ fn a_fork_settles_a_question_its_source_is_still_waiting_on() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     // Before the last turn's end, so a cut there copies it.
     let end = events
@@ -4920,4 +5095,27 @@ fn a_fork_works_in_the_folder_its_source_has_now() {
         "/elsewhere"
     );
     assert_eq!(store.open(&unmoved.id).expect("open").meta().cwd, "/work");
+}
+
+/// The message is the session's wherever it is. A fork from before the move takes the
+/// folder and leaves the message.
+#[test]
+fn a_waiting_message_moves_with_its_session_and_not_with_a_fork() {
+    let (_home, store) = store();
+    let (id, _dir) = with_a_queue(&store);
+    let waiting = |id: &SessionId| {
+        let left = crate::queue::Left::by(&store.committed(id).expect("its log"));
+        let ids = left.messages.into_iter().map(|message| message.id);
+        ids.collect::<Vec<_>>()
+    };
+    let before = waiting(&id);
+    assert_eq!(before, [servo_agent_sdk::QueueId::new("queue_2")]);
+    let open = store.open(&id).expect("open");
+    store.record_move(open, "/elsewhere").expect("moved");
+    assert_eq!(waiting(&id), before);
+
+    let forked = store.fork(&id, Some(1)).expect("a fork before the move");
+    assert_eq!(waiting(&forked.id), []);
+    let fork = store.open(&forked.id).expect("its log has no gap");
+    assert_eq!(fork.meta().cwd, "/elsewhere");
 }

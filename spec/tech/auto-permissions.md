@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Built, apart from what names a later feature (`F103`, `F127`, `F133`, `F136`) · **Owner**: @brandonburrus
+**Status**: Built, apart from what names a later feature (`F103`, `F127`, `F133`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
@@ -154,6 +154,7 @@ Writing files is most of what a coding session does, and the owner can take it b
 `/undo`. A command is a plain project edit when all of these hold:
 
 - The sandbox is on.
+- In a [named shell](named-shells.md), nothing changed there could alter what a command does.
 - It is `touch`, `mkdir`, `cp`, `mv`, `rm`, `tee`, `sed -i`, or a command on the read-only
   list whose output is redirected to a file. `cat > src/a.rs <<'EOF'` is the usual one.
 - Its options are ones Servo lists for it, as on the read-only list. A `sed` script may hold
@@ -190,7 +191,7 @@ cannot see what it writes.
 |---|---|---|---|
 | The line, with comments removed and the parts to review marked | Yes | Yes | Yes |
 | What the owner typed in the top session | Yes | Yes | Yes |
-| Facts Servo knows about the line, such as "`data/` is in no checkpoint" and "this host is not in the sandbox's list" | Yes | Yes | Yes |
+| Facts Servo knows about the line, such as "`data/` is in no checkpoint" "this host is not in the sandbox's list", and which variables a named shell changed | Yes | Yes | Yes |
 | The project, the call's folder, the Git branch, what the sandbox allows, and reachable hosts | Yes | Yes | Yes |
 | The owner's `allow` and `flag` entries | Yes | Yes | Yes |
 | Earlier commands in this session, and whether each ran | | Yes | Yes |
@@ -299,7 +300,7 @@ cause, its reason, and the earlier flags.
 - **Several calls in one reply count as one flag**, since the model wrote them before it saw the
   first refusal.
 - **In a headless run** nobody can be asked, so it is refused. `--on-ask fail` ends the run where the
-  owner would have been asked, not at a first flag. A detached session (planned, `F136`) waits,
+  owner would have been asked, not at a first flag. A detached session waits,
   unless [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) says otherwise.
 
 The terminal's transcript adds nothing for a command refused by a first flag, because the model

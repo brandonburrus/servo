@@ -32,11 +32,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ansi;
+use crate::app::editing::Open;
 use crate::app::modal::Shown;
 use crate::app::{
-    App, Approval, Attachment, AttachmentKind, Block, Front, NoteKind, Question, Status, Summary,
-    Tool, ToolState, Unit, carried_thought, group_normal_start, group_summary_stats, plain,
-    unit_expandable, units,
+    Above, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind, Question,
+    Status, Summary, Tool, ToolState, Unit, carried_thought, group_normal_start,
+    group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
@@ -46,6 +47,7 @@ use crate::menu::{Candidate, Menu};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
+use crate::queue::End;
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
@@ -55,8 +57,8 @@ use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
-use cache::{Changed, Settings};
-pub(crate) use cache::{Rendered, Snapshot};
+use cache::{Changed, Settings, range};
+pub(crate) use cache::{Moved, Rendered, Snapshot};
 use scroll::{Pos, Sheet};
 
 /// How many rows of transcript the field may never take.
@@ -80,18 +82,26 @@ fn chrome(menu: usize, dock: usize) -> usize {
 
 /// What the view draws, borrowed so a test can build one without a session.
 pub(crate) struct View<'a> {
-    pub(crate) blocks: &'a [Block],
+    pub(crate) blocks: BlocksRef<'a>,
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
-    /// Stretches of the prompt drawn in a role of their own: pasted text, typed
-    /// mentions, and a typed slash command, in that order of precedence.
+    /// Stretches of the prompt drawn in a role of their own: spoken words that may
+    /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
+    /// What a recording has to say on the status row, and how it is drawn.
+    pub(crate) dictation: Option<(&'static str, Role)>,
+    /// Whether a recording takes the keys that stop it.
+    pub(crate) dictating: bool,
+    /// What stays on screen about how the surface was started.
+    pub(crate) notice: Option<&'a str>,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
+    /// The mode of vim editing, when it is on.
+    pub(crate) editing: Option<&'static str>,
     /// The permission mode, when the status row has something to say about it.
     pub(crate) mode: Option<String>,
     /// How many agents wait for permission.
@@ -121,6 +131,8 @@ pub(crate) struct View<'a> {
     pub(crate) window: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
+    /// What there is above the first of `blocks`.
+    pub(crate) above: Above,
     /// The last line the reply being written has streamed, for the status row.
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first, and the lines after them that
@@ -129,6 +141,15 @@ pub(crate) struct View<'a> {
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
     pub(crate) steering: Vec<&'a str>,
+    /// Lines that were still waiting when the session was last open, and that nothing
+    /// sends until the person does.
+    pub(crate) unsent: Vec<&'a str>,
+    /// How many files go with what is in the prompt.
+    pub(crate) files: usize,
+    /// The message that waits and is open in the prompt, when one is.
+    pub(crate) open: Option<Open>,
+    /// The end that has a waiting message to open, when one does.
+    pub(crate) opens: Option<End>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
     /// Whether the terminal reports keys in full: it tells `Ctrl+Enter` from `Enter`
@@ -263,7 +284,7 @@ fn prompt_marks(
 fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
     crate::menu::inline_skills(draft, candidates)
         .into_iter()
-        .map(|(range, _)| (range, Role::Accent))
+        .map(|range| (range, Role::Accent))
         .collect()
 }
 
@@ -285,13 +306,23 @@ impl<'a> From<&'a App> for View<'a> {
         let up = app.shown();
         let writing = matches!(up, None | Some(Shown::Ask { .. }));
         Self {
-            blocks: &app.blocks,
+            blocks: app.blocks.all(),
             prompt,
             cursor: app.input.cursor(),
-            marks: prompt_marks(&draft, &app.candidates),
+            marks: app
+                .input
+                .unsettled()
+                .map(|range| (range, Role::Dim))
+                .into_iter()
+                .chain(prompt_marks(&draft, &app.candidates))
+                .collect(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
+            dictation: app.dictation_sign(),
+            dictating: app.dictation.is_some(),
+            notice: app.notice.as_deref(),
             effort: app.effort.as_deref(),
+            editing: app.editing_label(),
             mode: app.mode_label(),
             agents_asking: app.agents_asking(),
             agents_held: !app.agent_asks.is_empty(),
@@ -307,20 +338,20 @@ impl<'a> From<&'a App> for View<'a> {
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
+            above: app.above(),
             preview: app.preview(),
             queued: app
-                .queued
-                .iter()
-                .map(String::as_str)
+                .queue
+                .queued()
+                .into_iter()
                 .chain(app.placing.as_deref())
                 .chain(app.waiting.texts())
                 .collect(),
-            steering: app
-                .steering
-                .iter()
-                .map(|line| line.text.as_str())
-                .chain(app.handed.iter().map(|line| line.draft.text.as_str()))
-                .collect(),
+            steering: app.queue.steering(),
+            unsent: app.queue.unsent(app.open_unsent()),
+            files: app.input.files.len(),
+            open: app.open_message(),
+            opens: app.queue.opens(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
@@ -413,6 +444,8 @@ pub(crate) struct Settled {
     /// toggles: a reader who scrolled back to an earlier block is looking at that
     /// one, and the block below it may be off the screen.
     pub(crate) command: Option<usize>,
+    /// Whether the view is close to the first row loaded, with older ones to load.
+    pub(crate) near_first: bool,
     /// The transcript to keep frozen while the reader is scrolled away.
     pub(crate) frozen: Option<Snapshot>,
     /// Rows that have arrived below the frozen view since it froze.
@@ -435,6 +468,7 @@ impl Default for Settled {
             follow: true,
             height: 0,
             command: None,
+            near_first: false,
             frozen: None,
             unseen: 0,
             high: 0,
@@ -463,7 +497,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
-    let dock = dock_rows(&view.steering, &view.queued) as usize;
+    let dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
     // A startup, permission, or owner question is the only thing to answer, so it may
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -489,7 +523,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(if modal { 0 } else { TRANSCRIPT_FLOOR as u16 }),
-        Constraint::Length(dock_rows(&view.steering, &view.queued)),
+        Constraint::Length(dock as u16),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -826,10 +860,15 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // run is not here: it belongs with the words that say the turn is running, over
     // the transcript, and a clock that sat here said how long the session had been
     // open as much as it said how long anything was taking.
-    let mut left = vec![vec![Span::styled(
+    let mut left = Vec::new();
+    // Ahead of everything the row can shed: a microphone that is on is never left unsaid.
+    if let Some((sign, role)) = view.dictation {
+        left.push(vec![Span::styled(sign, palette.style(role))]);
+    }
+    left.push(vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
-    )]];
+    )]);
     // The effort the next turn asks for, dimmed and right after the model,
     // capitalized like the other bare labels on the surface: it qualifies whose
     // words these are the way the model does, and is omitted when no level is in
@@ -846,6 +885,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // was a mode.
     if let Some(mode) = &view.mode {
         left.push(vec![Span::styled(mode.clone(), palette.style(Role::Dim))]);
+    }
+    if let Some(editing) = view.editing {
+        left.push(vec![Span::styled(editing, palette.style(Role::Dim))]);
     }
     // Said at once, because the box waits for the prompt field to be empty.
     if view.agents_asking > 0 {
@@ -1116,6 +1158,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             ],
         };
     }
+    if view.dictating && view.aside.is_none() {
+        return [
+            hint(KeyAction::Dictate, "Stop"),
+            hint(KeyAction::Cancel, "Discard"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
     // The box's own top edge teaches the scroll keys once there is something to
     // scroll, so the row has only the one thing that is true of every box to say.
     // With no key that closes it the row teaches nothing: the field's keys are not
@@ -1164,6 +1215,22 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(open) = view.open {
+        let (does, leaves) = match open.emptied {
+            true => ("Drop", "Keep"),
+            false if view.status.busy() => ("Queue", "Cancel"),
+            false if view.shell => ("Run", "Cancel"),
+            false => ("Send", "Cancel"),
+        };
+        return [
+            hint(KeyAction::Newline, "Newline"),
+            hint(KeyAction::Submit, does),
+            hint(KeyAction::Cancel, leaves),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
     // While such a command runs the key does something else than it does at any other
     // time. The rest of the field's keys do what they always do, and are not taught.
     if view.cancellable {
@@ -1180,8 +1247,13 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    let opens = view.opens.and_then(|end| match end {
+        End::First => hint(KeyAction::EditFirstQueued, "Edit"),
+        End::Last => hint(KeyAction::EditLastQueued, "Edit"),
+    });
     let mut hints: Vec<Hint> = [
-        hint(KeyAction::Newline, "Newline"),
+        // It gives its place up to the key for a message that waits: the row has four.
+        hint(KeyAction::Newline, "Newline").filter(|_| opens.is_none()),
         hint(KeyAction::ToggleOutput, "Expand"),
     ]
     .into_iter()
@@ -1200,6 +1272,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             },
         });
     }
+    hints.extend(opens);
     if view.agents_held {
         hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
@@ -1291,6 +1364,7 @@ fn place<'a>(
         blocks: view.blocks,
         layout,
         kept: None,
+        marked: view.above != Above::Nothing,
     };
     let mut freeze = false;
     let mut unseen = 0usize;
@@ -1413,8 +1487,7 @@ fn window_rows(
         if animates
             && skip == 0
             && sheet.layout.get(index).is_some_and(|unit| {
-                view.blocks[unit.start()..unit.end()]
-                    .iter()
+                range(*unit, view.blocks)
                     .any(|block| matches!(block, Block::Reply { running: true, .. }))
             })
         {
@@ -1553,11 +1626,13 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         blocks: view.blocks,
         layout: &layout,
         kept,
+        marked: view.above != Above::Nothing,
     };
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
-    let marker = sheet.has_above(top);
+    let at_first = !sheet.has_above(top);
+    let marker = !at_first || view.above != Above::Nothing;
     let content = if marker {
         height.saturating_sub(1)
     } else {
@@ -1565,10 +1640,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     };
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(height + 1);
     if marker {
-        visible.push(Line::from(Span::styled(
-            "  ⋯",
-            view.palette.style(Role::Dim),
-        )));
+        visible.push(marker_row(view, at_first, width));
     }
     let window = Window {
         view,
@@ -1579,6 +1651,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let Drawn { command, running } = window_rows(&mut visible, &mut sheet, &window);
     turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
     let captured = sheet.anchor(top);
+    let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
     // Numbered last, when everything this draw lays out has been.
     let top_row = sheet.row_of(top);
     sheet.kept = None;
@@ -1602,12 +1675,37 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // them would step past a row the reader never saw.
         height: content,
         command,
+        near_first,
         frozen: freeze,
         unseen,
         high,
         force_stop_shown: false,
         answer_top: None,
     }
+}
+
+/// How many screens of rows are loaded above the view before the person gets there.
+const SCREENS_AHEAD: usize = 3;
+
+/// The row that says there is more above the view. When that is not loaded, it says so to
+/// a person who has come to the first row there is.
+fn marker_row(view: &View<'_>, at_first: bool, width: usize) -> Line<'static> {
+    let (said, role) = match view.above {
+        Above::Failed if at_first => (
+            " Older messages could not be loaded. Scroll up to try again.",
+            Role::Warn,
+        ),
+        Above::ToFirst => (" Loading older messages", Role::Dim),
+        Above::Older if at_first => (" Loading older messages", Role::Dim),
+        _ => ("", Role::Dim),
+    };
+    Line::from(vec![
+        Span::styled("  ⋯", view.palette.style(Role::Dim)),
+        Span::styled(
+            clip(said, width.saturating_sub(3)).to_owned(),
+            view.palette.style(role),
+        ),
+    ])
 }
 
 /// A row that says how much has arrived below a frozen view, over the last row of
@@ -1801,11 +1899,19 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    if view.keybinds.is_some() || view.agents.is_some() {
-        return;
-    }
-    let left = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowLeft);
-    let right = prompt_adornment_pieces(view, PromptAdornmentSlot::BelowRight);
+    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let adorned = |slot| match screen {
+        true => Vec::new(),
+        false => prompt_adornment_pieces(view, slot),
+    };
+    // It stays under a screen too: it is about the whole time the surface is open.
+    let notice = view.notice.map(|notice| {
+        let style = view.palette.style(Role::Warn);
+        vec![Span::styled(notice.to_owned(), style)]
+    });
+    let mut left: Vec<Piece> = notice.into_iter().collect();
+    left.extend(adorned(PromptAdornmentSlot::BelowLeft));
+    let right = adorned(PromptAdornmentSlot::BelowRight);
     if left.is_empty() && right.is_empty() {
         return;
     }
@@ -1978,7 +2084,7 @@ impl Ink {
 
 /// The summary row a group draws, if it draws one.
 fn group_summary_text(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -2096,8 +2202,10 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 const THOUGHT_ROWS: usize = 8;
 
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[S]) -> u16 {
-    section_rows(steering) + section_rows(queued)
+fn dock_rows<S: AsRef<str>>(steering: &[S], unsent: &[S], queued: &[S]) -> u16 {
+    // Each unsent line says what it is, so there is no heading over them.
+    let unsent = section_rows(unsent).saturating_sub(1);
+    section_rows(steering) + unsent + section_rows(queued)
 }
 
 /// The rows one section of the dock takes: its heading, the lines it shows, and
@@ -2115,13 +2223,15 @@ fn section_rows<S>(lines: &[S]) -> u16 {
 ///
 /// Two sections, in the order the session reads them: what was steered into the
 /// running turn, which is read at its next boundary, and under it what is queued
-/// for the turns after. A waiting line is the same object as a sent one — the
-/// mark, the band, the words — moved to the other edge of the surface, because it
-/// is waiting rather than answered. The heading is what says so in words, which
-/// is why the mark takes the section's tone as well: a green turn docked here would
-/// read as already sent.
+/// for the turns after. Over both is what was left unsent when the session was last
+/// open, where no heading says that it is read next. A waiting line is the same object
+/// as a sent one (the mark, the band, the words), moved to the other edge of the
+/// surface because it is waiting rather than answered. The heading is what says so in
+/// words, which is why the mark takes the section's tone as well: a green turn docked
+/// here would read as already sent.
 fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, &view.queued) as usize);
+    let mut drawn = Vec::with_capacity(area.height as usize);
+    drawn.extend(dock_unsent(&view.unsent, area.width as usize, view.palette));
     drawn.extend(dock_section(
         "Steering Messages",
         Role::Steer,
@@ -2158,8 +2268,7 @@ fn dock_section<S: AsRef<str>>(
     // The two shown are the two that are read next, in the order they were sent,
     // so the dock reads top to bottom the way the transcript does; what the count
     // under them stands for is what is further away in time.
-    let shown = lines.len().min(DOCK_SHOWN);
-    for text in &lines[..shown] {
+    for text in lines.iter().take(DOCK_SHOWN) {
         drawn.push(turned(
             Some("◆"),
             vec![Span::raw(
@@ -2170,15 +2279,36 @@ fn dock_section<S: AsRef<str>>(
             palette.style(role),
         ));
     }
-    if let Some(more) = lines.len().checked_sub(DOCK_SHOWN)
-        && more > 0
-    {
-        drawn.push(Line::from(Span::styled(
-            format!("+ {more} more"),
-            palette.style(Role::Dim),
-        )));
-    }
+    drawn.extend(dock_rest(lines, "", palette));
     drawn
+}
+
+/// What is said ahead of a line that nothing sends by itself.
+const UNSENT: &str = "Not sent · ";
+
+/// The lines that were left unsent. They are not next in anything, so each one says so
+/// itself, where the words of a narrow row are still read.
+fn dock_unsent<S: AsRef<str>>(lines: &[S], width: usize, palette: &Palette) -> Vec<Line<'static>> {
+    let warn = palette.style(Role::Warn);
+    let drawn = lines.iter().take(DOCK_SHOWN).map(|text| {
+        let room = width.saturating_sub(2 + cells(UNSENT));
+        let words = clip(text.as_ref(), room).to_string();
+        let words = vec![Span::styled(UNSENT, warn), Span::raw(words)];
+        turned(Some("◆"), words, width, Ink::new(palette), warn)
+    });
+    drawn
+        .chain(dock_rest(lines, " not sent", palette))
+        .collect()
+}
+
+/// The count of the lines a section has no row for, which `are` what the section is of.
+fn dock_rest<S>(lines: &[S], are: &str, palette: &Palette) -> Option<Line<'static>> {
+    let more = lines
+        .len()
+        .checked_sub(DOCK_SHOWN)
+        .filter(|more| *more > 0)?;
+    let count = format!("+ {more} more{are}");
+    Some(Line::from(Span::styled(count, palette.style(Role::Dim))))
 }
 
 /// The rows an agent's conversation keeps from the field under it: the top edge, two
@@ -2996,16 +3126,23 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
-    let border = view
-        .palette
-        .style(if view.shell { Role::Shell } else { Role::Dim });
+    let border = view.palette.style(match view.open {
+        _ if view.shell => Role::Shell,
+        Some(open) => waiting_role(open),
+        None => Role::Dim,
+    });
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
     // seam the two boxes meet on, so they read as one object rather than two.
-    drawn.push(match view.menu.is_some() {
-        true => crate::menu::seam(width, view.palette),
-        false => field_edge('╭', '╮', width, border),
+    drawn.push(match view.open {
+        _ if view.menu.is_some() => crate::menu::seam(width, view.palette),
+        Some(open) => list::titled_edge('╭', '╮', width, &open_title(open), border),
+        None if view.files > 0 => {
+            let title = format!("Message with {}", counted_files(view.files));
+            list::titled_edge('╭', '╮', width, &title, border)
+        }
+        None => field_edge('╭', '╮', width, border),
     });
     for index in 0..rows {
         let last = index + 1 == rows;
@@ -3072,6 +3209,34 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     ));
 }
 
+/// The tone of a message that waits, in the dock and in the field.
+fn waiting_role(open: Open) -> Role {
+    match open.unsent {
+        true => Role::Warn,
+        false => Role::Queued,
+    }
+}
+
+/// What the field holds while a message that waits is open in it. Its files are not part of
+/// the text, so they are counted here.
+fn open_title(open: Open) -> String {
+    let what = match open.unsent {
+        true => "Editing unsent message",
+        false => "Editing queued message",
+    };
+    match open.files {
+        0 => what.to_owned(),
+        files => format!("{what} · {}", counted_files(files)),
+    }
+}
+
+fn counted_files(files: usize) -> String {
+    match files {
+        1 => "1 file".to_owned(),
+        files => format!("{files} files"),
+    }
+}
+
 /// What the send control would do with the line as it stands.
 struct Arrow {
     style: Style,
@@ -3088,8 +3253,21 @@ struct Arrow {
 /// cannot gets the arrow in `Enter`'s tone and no word, because a word it could not
 /// change when the alternate key is pressed would be a claim about only one of the
 /// two keys.
+///
+/// Over a message that is open both keys do the same, so the word is there on every
+/// terminal: `Queue` puts it back behind the turn that runs, and `Drop` is what is left to
+/// do with one that was emptied.
 fn send(view: &View<'_>) -> Arrow {
-    if view.prompt.is_empty() {
+    let does = |role, word| Arrow {
+        style: view.palette.style(role),
+        word: Some(word),
+    };
+    match view.open {
+        Some(open) if open.emptied => return does(Role::Warn, "Drop"),
+        Some(_) if view.status.busy() => return does(Role::Queued, "Queue"),
+        _ => {}
+    }
+    if view.prompt.is_empty() && view.files == 0 {
         return Arrow {
             style: view.palette.style(Role::Dim),
             word: None,
@@ -3887,7 +4065,7 @@ fn report_lines(
 fn user_lines(
     out: &mut Vec<Line<'static>>,
     (text, ran, marks): (&str, bool, &[Range<usize>]),
-    files: &[crate::mention::Mentioned],
+    files: &[servo_agent_sdk::MentionedFile],
     attachments: &[Attachment],
     width: usize,
     ink: Ink,
@@ -4254,7 +4432,7 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 /// line that carries both reads as one list. The path is what the row is for, so it
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
-fn mentioned(file: &crate::mention::Mentioned, width: usize, ink: Ink) -> Line<'static> {
+fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
     let size = match file.lines {
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
@@ -4436,6 +4614,25 @@ fn tool_title(
     }
 }
 
+/// The named shell a command ran in, as its row says it. Empty for one that started
+/// clean.
+fn shell_label(tool: &Tool) -> String {
+    tool.shell
+        .as_ref()
+        .map(|name| format!("[{name}] "))
+        .unwrap_or_default()
+}
+
+/// What the first row of a command starts with.
+fn command_lead(tool: &Tool, ink: Ink) -> Vec<Span<'static>> {
+    let mut spans = lead(COMMAND, ink.dim);
+    let label = shell_label(tool);
+    if !label.is_empty() {
+        spans.push(Span::styled(label, ink.prose));
+    }
+    spans
+}
+
 /// The command as it ran, at the command level that shows it.
 fn ran_rows(
     out: &mut Vec<Line<'static>>,
@@ -4451,11 +4648,13 @@ fn ran_rows(
     let shows_command = tool.shows_command(commands);
     if shows_command {
         let lines: Vec<&str> = tool.command.lines().collect();
-        let room = width.saturating_sub(MARK);
+        let first = command_lead(tool, ink);
+        let full = width.saturating_sub(MARK);
+        let beside = cells(&shell_label(tool));
         if tool.expanded {
             for (at, line) in lines.iter().enumerate() {
                 let mut spans = if at == 0 {
-                    lead(COMMAND, ink.dim)
+                    first.clone()
                 } else {
                     vec![Span::raw(" ".repeat(MARK))]
                 };
@@ -4468,7 +4667,8 @@ fn ran_rows(
             // being a transcript a person can read.
             if let Some(line) = lines.first() {
                 let body: Vec<(char, Style)> = line.chars().map(|ch| (ch, ink.dim)).collect();
-                let mut spans = lead(COMMAND, ink.dim);
+                let room = full.saturating_sub(beside);
+                let mut spans = first;
                 spans.extend(with_more(&body, room, lines.len().saturating_sub(1), ink));
                 out.push(Line::from(spans));
             }
@@ -4489,10 +4689,10 @@ fn ran_rows(
                 ]));
             }
             for (at, line) in lines.iter().enumerate().skip(skip) {
-                let mut spans = if skip == 0 && at == 0 {
-                    lead(COMMAND, ink.dim)
+                let (mut spans, room) = if skip == 0 && at == 0 {
+                    (first.clone(), full.saturating_sub(beside))
                 } else {
-                    vec![Span::raw(" ".repeat(MARK))]
+                    (vec![Span::raw(" ".repeat(MARK))], full)
                 };
                 spans.push(Span::styled(clip(line, room).to_owned(), ink.dim));
                 out.push(Line::from(spans));

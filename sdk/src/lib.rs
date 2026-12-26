@@ -41,12 +41,16 @@ mod admin;
 mod agents;
 #[cfg(feature = "plugin")]
 mod attachment;
+#[cfg(feature = "protocol")]
+mod attention;
 #[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
+#[cfg(feature = "plugin")]
+mod dictation;
 #[cfg(feature = "protocol")]
 mod error;
 #[cfg(feature = "plugin")]
@@ -65,6 +69,8 @@ pub mod host;
 mod manager;
 #[cfg(feature = "plugin")]
 mod manifest;
+#[cfg(feature = "plugin")]
+mod mention;
 #[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
@@ -99,6 +105,8 @@ pub mod signals;
 mod spend;
 #[cfg(feature = "plugin")]
 mod status;
+#[cfg(feature = "plugin")]
+mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "plugin")]
@@ -136,6 +144,8 @@ pub use agents::{
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
+#[cfg(feature = "protocol")]
+pub use attention::{AttentionKind, OwnerNeed, OwnerNotice, OwnerNotices, Standing};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
@@ -152,6 +162,8 @@ pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
+#[cfg(feature = "plugin")]
+pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
 pub use error::{
     ApiError, Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError,
@@ -165,10 +177,10 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Completion, Frontend, FrontendHost, FrontendServices, FrontendStart,
-    NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
-    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
+    CommandDoc, CommandLevel, Completion, Completions, EditingMode, Frontend, FrontendHost,
+    FrontendServices, FrontendStart, NewSession, Page, PageContent, PageDetail, PagePart, PageRow,
+    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
     TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
@@ -193,32 +205,34 @@ pub use manager::{
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
-    API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
+    API_VERSION, ApiVersionError, Extra, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
     PluginPriority, negotiate_api_version,
 };
+#[cfg(feature = "plugin")]
+pub use mention::{MentionedFile, mention_block, split_mentions};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
-    DROPPED_FILE, EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR,
-    META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE,
-    RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE,
-    UNSAVED_FILE, WORKTREES_DIR, default_read_deny, follow_links, network_denials_path,
-    resolve_links, resolve_read_deny,
+    DROPPED_FILE, EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX,
+    LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR,
+    PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
+    SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
+    STORAGE_FILE, THEMES_DIR, TRUST_FILE, UNSAVED_FILE, WORKTREES_DIR, default_read_deny,
+    follow_links, lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
     PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
-    ReviewedLine, ReviewerReport,
+    ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredExecutor,
+    RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
     RegisteredProvider, RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore,
     RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry, SettingsLayer,
@@ -232,7 +246,10 @@ pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]
-pub use provider::{EndpointSecrets, Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+pub use provider::{
+    EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
+    redacted_url,
+};
 #[cfg(feature = "plugin")]
 pub use review::{
     Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
@@ -269,6 +286,11 @@ pub use spend::{
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;
+#[cfg(feature = "plugin")]
+pub use storage::{
+    StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest, TrimmedSession,
+    readable_size,
+};
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]

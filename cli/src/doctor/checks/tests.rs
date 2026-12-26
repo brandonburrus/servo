@@ -222,7 +222,7 @@ fn terminal_check_reports_color_and_streams_without_failing() {
 
 #[test]
 fn git_check_classifies_outside_and_inside_repository_outcomes() {
-    let output = |success: bool, stdout: &str, stderr: &str| GitOutcome::Output {
+    let output = |success: bool, stdout: &str, stderr: &str| ProbeOutcome::Output {
         success,
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
@@ -265,7 +265,7 @@ fn git_check_classifies_outside_and_inside_repository_outcomes() {
 
     let missing = git_check(
         &GitProbe {
-            version: GitOutcome::Unavailable("not found".to_owned()),
+            version: ProbeOutcome::Unavailable("not found".to_owned()),
             toplevel: output(false, "", ""),
         },
         None,
@@ -274,8 +274,8 @@ fn git_check_classifies_outside_and_inside_repository_outcomes() {
     assert_eq!(
         git_check(
             &GitProbe {
-                version: GitOutcome::TimedOut,
-                toplevel: GitOutcome::TimedOut,
+                version: ProbeOutcome::TimedOut,
+                toplevel: ProbeOutcome::TimedOut,
             },
             Some(Path::new("/work/repo")),
         )
@@ -628,8 +628,8 @@ fn terminal_facts_read_color_settings_from_the_given_environment() {
     assert!(!quiet.no_color && !quiet.dumb_term && !quiet.truecolor);
 }
 
-fn git_output(success: bool, stdout: &str, stderr: &str) -> GitOutcome {
-    GitOutcome::Output {
+fn git_output(success: bool, stdout: &str, stderr: &str) -> ProbeOutcome {
+    ProbeOutcome::Output {
         success,
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
@@ -638,10 +638,10 @@ fn git_output(success: bool, stdout: &str, stderr: &str) -> GitOutcome {
 
 #[test]
 fn a_git_that_cannot_report_its_version_names_the_reason() {
-    let summary = |version: GitOutcome| {
+    let summary = |version: ProbeOutcome| {
         let probe = GitProbe {
             version,
-            toplevel: GitOutcome::TimedOut,
+            toplevel: ProbeOutcome::TimedOut,
         };
         git_check(&probe, None).summary
     };
@@ -663,14 +663,14 @@ fn a_git_that_cannot_report_its_version_names_the_reason() {
         "Git could not be checked: git --version failed: git exited unsuccessfully"
     );
     assert_eq!(
-        summary(GitOutcome::TimedOut),
+        summary(ProbeOutcome::TimedOut),
         "Git could not be checked: git --version timed out"
     );
 }
 
 #[test]
 fn a_repository_check_that_fails_is_a_failure_only_inside_a_repository() {
-    let check = |toplevel: GitOutcome, root: Option<&Path>| {
+    let check = |toplevel: ProbeOutcome, root: Option<&Path>| {
         let probe = GitProbe {
             version: git_output(true, "git version 2.1\n", ""),
             toplevel,
@@ -683,7 +683,7 @@ fn a_repository_check_that_fails_is_a_failure_only_inside_a_repository() {
     assert_eq!(blank.status, Status::Fail);
     assert!(blank.summary.ends_with("printed no repository root"));
 
-    let slow = check(GitOutcome::TimedOut, None);
+    let slow = check(ProbeOutcome::TimedOut, None);
     assert_eq!(slow.status, Status::Warn);
     assert!(
         slow.summary
@@ -691,7 +691,7 @@ fn a_repository_check_that_fails_is_a_failure_only_inside_a_repository() {
     );
     assert_eq!(slow.data["inside_repository"], false);
 
-    let gone = check(GitOutcome::Unavailable("gone".to_owned()), inside);
+    let gone = check(ProbeOutcome::Unavailable("gone".to_owned()), inside);
     assert_eq!(gone.status, Status::Fail);
     assert!(gone.summary.ends_with("git could not be run: gone"));
 }
@@ -720,10 +720,19 @@ fn git_output_past_the_limit_is_dropped_and_an_interrupted_read_is_retried() {
 
     let kept = read_limited(Interrupted {
         interrupted: false,
-        rest: io::Cursor::new(vec![b'a'; GIT_OUTPUT_LIMIT + 10]),
+        rest: io::Cursor::new(vec![b'a'; PROBE_OUTPUT_LIMIT + 10]),
     });
 
-    assert_eq!(kept.len(), GIT_OUTPUT_LIMIT);
+    assert_eq!(kept.len(), PROBE_OUTPUT_LIMIT);
+}
+
+#[test]
+fn a_program_that_hangs_is_ended_and_does_not_hold_up_the_report() {
+    let begun = Instant::now();
+    let mut sleep = Command::new("sleep");
+    sleep.arg("60");
+    assert_eq!(run_bounded(sleep), ProbeOutcome::TimedOut);
+    assert!(begun.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
@@ -758,7 +767,7 @@ fn the_git_probe_in_a_missing_directory_is_unavailable() {
     let probe = git_probe(&dir.path().join("gone"));
 
     assert!(
-        matches!(probe.version, GitOutcome::Unavailable(_)),
+        matches!(probe.version, ProbeOutcome::Unavailable(_)),
         "{probe:?}"
     );
     assert_eq!(git_check(&probe, None).status, Status::Warn);
@@ -963,4 +972,55 @@ fn permissions_say_what_holds_and_warn_when_only_a_commands_words_are_checked() 
     let mut unread = passing_diagnosis();
     unread.settings = None;
     assert_eq!(permissions_check(&unread).status, Status::Skip);
+}
+
+#[test]
+fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
+    let fine = Health {
+        total: 4 << 30,
+        limit: Some(16 << 30),
+        free: Some(100 << 30),
+        least: 1 << 30,
+        unknown: None,
+    };
+    let said = |health: Health| {
+        let result = storage_check(Some(Ok(health)));
+        (result.status, result.summary)
+    };
+    let (status, line) = said(fine.clone());
+    assert_eq!(status, Status::Pass);
+    assert_eq!(
+        line,
+        "stored sessions take 4.0 GiB of 16 GiB; 100 GiB free on the disk"
+    );
+    for (health, expected) in [
+        (
+            Health {
+                limit: Some(1 << 20),
+                ..fine.clone()
+            },
+            "the limit cannot be met",
+        ),
+        (
+            Health {
+                free: Some(5 << 20),
+                ..fine.clone()
+            },
+            "which is little",
+        ),
+        (
+            Health {
+                unknown: Some(("logs".to_owned(), "the kinds are jobs".to_owned())),
+                ..fine.clone()
+            },
+            "\"logs\"",
+        ),
+    ] {
+        let (status, line) = said(health);
+        assert_eq!(status, Status::Warn);
+        assert!(line.contains(expected), "{line}");
+    }
+    assert_eq!(storage_check(None).status, Status::Skip);
+    let unread = storage_check(Some(Err(Fail::new("no store", "make one"))));
+    assert_eq!(unread.status, Status::Warn);
 }

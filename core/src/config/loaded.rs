@@ -4,18 +4,19 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::SystemTime;
 
 use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, EndpointSecrets, PermissionMode};
 
 use super::extract::{self, Settings};
-use super::files::{self, Origins};
+use super::facts;
+use super::files::{self, FileStamp, Origins};
 use super::{
-    Config, ConfigError, Layers, ModelCatalog, ModelRoles, OwnerExtraBody, PermissionsConfig,
-    ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel, RuntimeSelection,
-    SYSTEMONE_API, SandboxSetup, Sources, TuiConfig, catalog_cache, env_model, model,
-    overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
+    PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
+    RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig,
+    TuiConfig, catalog_cache, env_model, model, overridden_keys, price_table, read_catalog,
+    read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -140,30 +141,6 @@ pub(super) fn refuse_decision_model(
 /// reads again.
 static PARSED: Mutex<BTreeMap<PathBuf, (FileStamp, ModelCatalog)>> = Mutex::new(BTreeMap::new());
 
-/// What tells one version of a file from the next: a catalogue refresh renames a
-/// new file into place, which a coarse clock can stamp like the old one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    modified: SystemTime,
-    len: u64,
-    inode: u64,
-}
-
-impl FileStamp {
-    fn of(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        #[cfg(unix)]
-        let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
-        #[cfg(not(unix))]
-        let inode = 0;
-        Some(Self {
-            modified: metadata.modified().ok()?,
-            len: metadata.len(),
-            inode,
-        })
-    }
-}
-
 /// [`read_catalog`], parsing the file only when it changed since the last read.
 fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
     // Stamped before it is read, so a refresh in between leaves a stamp that no
@@ -193,8 +170,8 @@ fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
 /// one no longer than the operation it was read for.
 #[derive(Clone)]
 pub struct LoadedConfig {
-    sources: Sources,
-    layers: Layers,
+    pub(super) sources: Sources,
+    pub(super) layers: Layers,
     settings: Settings,
     /// Read by the first view that prices or sizes a model.
     catalog: OnceLock<ModelCatalog>,
@@ -390,11 +367,34 @@ impl LoadedConfig {
             }
         }
 
-        // A configured knob is checked against what the catalog says about its
-        // model (ADR-0041), so the catalog is read before the config is built.
-        extract::check_request_against_catalog(
+        // A configured knob is checked against what is known about its model
+        // (ADR-0041), so the catalog is read before the config is built.
+        let listings = ModelListings::under_home(&sources.env);
+        extract::check_request_against_facts(
             &providers,
-            self.catalog(),
+            |provider, model| {
+                let endpoint = if provider == default.provider {
+                    Some(endpoint.clone())
+                } else {
+                    let mut providers = providers.clone();
+                    extract::endpoint_for(
+                        provider,
+                        &mut providers,
+                        &sources.env,
+                        false,
+                        &overridden,
+                    )
+                    .ok()
+                };
+                facts::known(
+                    self.catalog(),
+                    &listings,
+                    provider,
+                    endpoint.as_ref(),
+                    model,
+                )
+            },
+            !self.catalog().is_empty(),
             catalog_cache(&sources.env).as_deref(),
             origins,
         )?;
@@ -413,9 +413,10 @@ impl LoadedConfig {
             plugins: settings.plugins.clone(),
             telemetry: settings.telemetry.clone(),
             logging: settings.logging.clone(),
-            session: settings.session,
+            session: settings.session.clone(),
             trust: settings.trust,
             catalog: self.catalog().clone(),
+            listings,
             permissions: settings.permissions.clone(),
             overridden,
             key_env_named: sources
@@ -435,7 +436,7 @@ impl LoadedConfig {
     pub fn prompt_setup(&self) -> PromptSetup {
         let env = &self.sources.env;
         let settings = &self.settings;
-        let (merged, origins) = (&self.layers.value, &self.layers.origins);
+        let merged = &self.layers.value;
         let mut sensitive_values = Vec::new();
         let push = |values: &mut Vec<String>, value: &str| {
             if !value.is_empty() {
@@ -469,24 +470,13 @@ impl LoadedConfig {
         sensitive_values.sort();
         sensitive_values.dedup();
         let env_provides = env_provides(env);
-        let default_provider = if let Some(value) = env_model(env, origins) {
-            model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
-                .ok()
-                .map(|resolved| resolved.provider)
-        } else if let Some(value) = merged.pointer("/model/default").and_then(Value::as_str) {
-            model::resolve(value, &settings.providers, env_provides, "model.default")
-                .ok()
-                .map(|resolved| resolved.provider)
-        } else {
-            None
-        };
-        let role_providers = ["/model/summarizer", "/model/decision", "/model/permissions"]
+        let default_model = self.default_model();
+        let role_models: Vec<_> = ["/model/summarizer", "/model/decision", "/model/permissions"]
             .iter()
             .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
             .filter_map(|spec| {
                 model::resolve_role(spec, &settings.providers, env_provides, "model").ok()
             })
-            .map(|resolved| resolved.provider)
             .collect();
         let env_key = env
             .get("SERVO_API_KEY_ENV")
@@ -494,10 +484,15 @@ impl LoadedConfig {
         let pricing = price_table(&settings.providers, self.catalog().price_catalog());
         let runtime = RuntimeSelection {
             providers: settings.providers.clone(),
-            default_provider,
+            default_provider: default_model.as_ref().map(|model| model.provider.clone()),
+            role_providers: role_models
+                .iter()
+                .map(|model| model.provider.clone())
+                .collect(),
+            default_model,
+            role_models,
             env_provides,
             env_key,
-            role_providers,
             sandbox_mode: settings.sandbox.mode.clone(),
         };
         PromptSetup {
@@ -509,6 +504,24 @@ impl LoadedConfig {
             pricing,
             tui: settings.tui.clone(),
         }
+    }
+
+    /// The model a session starts on, when it is named and resolves.
+    fn default_model(&self) -> Option<ResolvedModel> {
+        let (env, settings) = (&self.sources.env, &self.settings);
+        let env_provides = env_provides(env);
+        let (value, source) = if let Some(value) = env_model(env, &self.layers.origins) {
+            (value.as_str(), "$SERVO_MODEL")
+        } else {
+            let value = self.layers.value.pointer("/model/default")?;
+            (value.as_str()?, "model.default")
+        };
+        model::resolve(value, &settings.providers, env_provides, source).ok()
+    }
+
+    /// The provider the default model is served by, when that model resolves.
+    pub(super) fn default_provider(&self) -> Option<String> {
+        self.default_model().map(|model| model.provider)
     }
 
     /// The permission settings.
@@ -526,10 +539,23 @@ impl LoadedConfig {
         }
     }
 
+    /// What stored sessions may take on disk, which is the person's to say and so the
+    /// same in every project.
+    #[must_use]
+    pub fn storage(&self) -> StorageConfig {
+        self.settings.session.storage.clone()
+    }
+
     /// The terminal surface settings.
     #[must_use]
     pub fn tui(&self) -> TuiConfig {
         self.settings.tui.clone()
+    }
+
+    /// The settings of a session.
+    #[must_use]
+    pub fn session(&self) -> SessionConfig {
+        self.settings.session.clone()
     }
 
     fn catalog(&self) -> &ModelCatalog {

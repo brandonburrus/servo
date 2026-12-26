@@ -20,7 +20,7 @@ These criteria describe intended behavior, not implementation status. Use the
 ## Agent loop with a single bash tool
 - Serves: interactive session, headless task.
 - Independent test: with nothing else built, `servo run "create notes.txt containing hello"` against a scripted fake model creates the file and prints the model's final message.
-- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process; the model may pass a directory to run it in. The model sets each command's timeout. Named persistent shells are separate from fresh calls; the tool exposes no parameter for them before they ship.
+- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process; the model may pass a directory to run it in. The model sets each command's timeout. A command that names a shell starts with the folder and exported variables that the last one in that shell left.
 - Acceptance criteria:
   - The model can only act through bash; no other tool is offered to it.
   - A directory change in one fresh command does not affect the next; the model can name a directory to run a single command in.

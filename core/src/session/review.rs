@@ -347,6 +347,14 @@ impl Gate {
                 paths.join(", ")
             ));
         }
+        if let Some(shell) = &around.shell
+            && !shell.changed.is_empty()
+        {
+            facts.push(format!(
+                "Earlier commands in the same shell changed {}.",
+                shell.changed.join(", ")
+            ));
+        }
         if posture.sandboxed {
             let unlisted = what
                 .hosts

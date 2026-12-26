@@ -138,17 +138,13 @@ pub(super) async fn send<D: Decoder>(
         if let Some(deltas) = D::refusal(&raw, secrets) {
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok))));
         }
-        // From the body as sent: redacting it as text can break its JSON.
-        let api_error = D::api_error(status.as_u16(), &raw, secrets);
-        let error = failed(
+        return Err(status_error::<D>(
             status.as_u16(),
-            url,
-            &raw,
             retry_after_ms,
-            api_error,
+            &raw,
+            url,
             secrets,
-        );
-        return Err(with_kind(error, D::error_kind));
+        ));
     }
     if !stream {
         let body = read_body(
@@ -263,6 +259,20 @@ pub(super) async fn exchange(
         secrets,
     );
     Err(with_kind(error, |_, _| None))
+}
+
+/// The error for a response with a failure `status`, whose body is `raw`.
+pub(super) fn status_error<D: Decoder>(
+    status: u16,
+    retry_after_ms: Option<u64>,
+    raw: &str,
+    url: &str,
+    secrets: &EndpointSecrets,
+) -> Error {
+    // From the body as sent: redacting it as text can break its JSON.
+    let api_error = D::api_error(status, raw, secrets);
+    let error = failed(status, url, raw, retry_after_ms, api_error, secrets);
+    with_kind(error, D::error_kind)
 }
 
 /// One streamed reply, read an event at a time.
@@ -690,7 +700,7 @@ fn is_bidi_control(c: char) -> bool {
 /// Map a transport failure onto the kind the retry wrapper understands. The words
 /// are the client's and not the endpoint's, so `url`, the one the request was sent
 /// to, is named as a status failure names it.
-fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecrets) -> Error {
+pub(super) fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecrets) -> Error {
     let error = error.without_url();
     let text = format!(
         "{} for url ({})",
@@ -810,7 +820,12 @@ pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String
 
 /// Redact every error string while keeping the variant, status, and pacing.
 pub(super) fn redact_error(error: Error, secrets: &EndpointSecrets) -> Error {
-    let clean = |text: &str| redact_error_text(secrets, text);
+    clean_error(error, |text| redact_error_text(secrets, text))
+}
+
+/// Replace every string of an error with what `clean` makes of it, while keeping the
+/// variant, status, and pacing.
+pub(super) fn clean_error(error: Error, clean: impl Fn(&str) -> String) -> Error {
     match error {
         Error::Connect(text) => Error::Connect(clean(&text)),
         Error::Timeout(text) => Error::Timeout(clean(&text)),

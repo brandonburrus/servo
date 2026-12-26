@@ -1,0 +1,50 @@
+---
+title: Commands
+description: "The commands built-in plugin: the slash commands that act on the session, such as /model, /fork, /config, and /reload."
+order: 13
+---
+
+`commands` adds the slash commands that act on the session you are in or on your
+Servo configuration. The default build links the plugin. Setting
+`commands.disabled: true` in user config removes them.
+
+## Contributions
+
+| Slash command | What it acts on |
+|---|---|
+| [`/fork`](/reference/slash-commands/fork/) | A copy of the session, up to a finished turn |
+| [`/rename`](/reference/slash-commands/rename/) | The session's name |
+| [`/sessions keep`](/reference/slash-commands/sessions/) | Whether the session's files may be removed to free disk space |
+| [`/model`](/reference/slash-commands/model/) | The model the session asks |
+| [`/effort`](/reference/slash-commands/effort/) (also `/thinking`) | The session's reasoning effort |
+| [`/permissions`](/reference/slash-commands/permissions/) | What decides a command before it runs |
+| [`/sandbox`](/reference/slash-commands/sandbox/) | What confines the session's commands |
+| [`/storage`](/reference/slash-commands/storage/) | The disk space that stored sessions take |
+| [`/system-prompt`](/reference/slash-commands/system-prompt/) | The system prompt and the size of its parts |
+| [`/inspect`](/reference/slash-commands/inspect/) | The session's messages and their log records |
+| [`/plugin`](/reference/slash-commands/plugin/) | Which plugins are on |
+| [`/config`](/reference/slash-commands/config/) | Your user config |
+| [`/reload`](/reference/slash-commands/reload/) | The session's config, plugins, and prompt |
+
+It adds no hooks, commands for the model, or prompt blocks.
+
+The slash commands that act on the terminal itself, such as `/new`, `/detach`,
+`/help`, and `/theme`, come from the [TUI plugin](/reference/built-in-plugins/tui/).
+
+## Settings
+
+The plugin has no settings. The host-owned `commands.disabled` key turns it off;
+see [Configuration](/reference/configuration/).
+
+With the plugin off, `/plugin` and `/config` are gone as well. Turn it back on
+from your shell, then start a new session:
+
+```sh
+servo plugin enable commands
+```
+
+## Related
+
+- [Slash commands](/reference/slash-commands/)
+- [TUI plugin](/reference/built-in-plugins/tui/)
+- [Built-in plugins](/reference/built-in-plugins/)

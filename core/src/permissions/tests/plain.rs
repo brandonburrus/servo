@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::PermissionMode;
 
-use crate::permissions::{Examined, Policy, Surroundings, ToReview, examine};
+use crate::permissions::{Examined, InShell, Policy, Surroundings, ToReview, examine};
 
 struct Place {
     _temp: tempfile::TempDir,
@@ -221,4 +221,27 @@ fn the_scripts_and_hosts_of_a_line_are_found() {
     assert_eq!(review.hosts, ["x.example:8443", "y.example"]);
     let review = place.review("curl https://$HOST/x https://x.example$TAIL https://$(echo x)");
     assert_eq!(review.hosts, Vec::<String>::new());
+}
+
+/// What ran earlier in a named shell can change what `rm` or `agent` is.
+#[test]
+fn a_changed_shell_makes_no_line_plain() {
+    let place = place();
+    let examined = |line: &str, may_alter_commands, usual_path: Option<&str>| {
+        let mut around = place.around();
+        around.shell = Some(InShell {
+            name: "py".to_owned(),
+            changed: vec!["ANY".to_owned()],
+            may_alter_commands,
+            home: None,
+            usual_path: usual_path.map(Into::into),
+        });
+        examine(line, &auto(), &around)
+            .review
+            .expect("a review")
+            .edits
+    };
+    assert!(examined("rm a.rs", false, None).is_some());
+    assert!(examined("rm a.rs", true, None).is_none());
+    assert!(examined("rm a.rs", false, Some("/usr/bin")).is_none());
 }

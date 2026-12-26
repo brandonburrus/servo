@@ -7,6 +7,7 @@ use servo_agent_sdk::{Page, SwitchTo, Switched, TurnReason, TurnRecord};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, EndReason, EventStream, Listing, ModelInfo, Opened, ResumeOpts,
@@ -336,6 +337,8 @@ struct Said {
     picked: Mutex<Vec<(String, Vec<PickItem>)>>,
     switched: Mutex<Vec<SessionId>>,
     paged: Mutex<Vec<String>>,
+    /// Whether the command said that it did its work.
+    done: AtomicBool,
 }
 
 impl Said {
@@ -347,6 +350,7 @@ impl Said {
             picked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
             paged: Mutex::new(Vec::new()),
+            done: AtomicBool::new(false),
         }
     }
 
@@ -384,6 +388,9 @@ impl Said {
 impl FrontendServices for Said {
     fn print(&self, markdown: &str) {
         self.printed.lock().unwrap().push(markdown.to_owned());
+    }
+    fn done(&self) {
+        self.done.store(true, Ordering::SeqCst);
     }
     async fn page(&self, page: Page) -> Result<()> {
         self.paged.lock().unwrap().push(page.title);
@@ -1444,6 +1451,155 @@ async fn branch_refuses_to_strand_uncommitted_work() {
         "{text}"
     );
     assert!(text.contains("Hint: commit or stash"), "{text}");
+}
+
+/// Whether `command <args>` says that it did its work, in a line that is all there is to
+/// see of it.
+async fn did_its_work(
+    command: &dyn SlashCommand,
+    args: &str,
+    said: &Said,
+    session: Arc<dyn SessionHandle>,
+) -> bool {
+    command.run(args, said, session).await.unwrap();
+    said.done.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn a_branch_that_was_named_or_switched_to_is_work_done() {
+    let (_temp, repo, root) = tree();
+    // Made, switched to, on it already, and only asked about.
+    for args in ["feature", "main", "main", ""] {
+        let said = Said::new(Manager::new(&root));
+        let branch = BranchCommand::default();
+        assert!(
+            did_its_work(&branch, args, &said, Session::at("me", &repo)).await,
+            "/branch {args}: {}",
+            said.text()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_branch_that_was_not_switched_to_is_not_work_done() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    fs::write(repo.join("README"), "edited\n").unwrap();
+    let busy: Arc<dyn SessionHandle> = inside(&created.path, |session| session.busy = true);
+    for (args, session) in [
+        ("other", busy),
+        // Checked out in the main checkout.
+        ("main", Session::at("me", &created.path)),
+        // It would strand what is not committed.
+        ("other", Session::at("me", &repo)),
+    ] {
+        let said = Said::new(Manager::new(&root));
+        assert!(
+            !did_its_work(&BranchCommand::default(), args, &said, session).await,
+            "/branch {args}: {}",
+            said.text()
+        );
+    }
+}
+
+/// That a folder has no checkout is the answer to what was asked about it.
+#[tokio::test]
+async fn saying_that_there_is_no_checkout_is_work_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let commands: [&dyn SlashCommand; 2] = [&worktree(temp.path()), &BranchCommand::default()];
+    for command in commands {
+        let said = Said::new(Manager::new(temp.path()));
+        assert!(
+            did_its_work(command, "", &said, Session::at("me", temp.path())).await,
+            "/{}: {}",
+            command.name(),
+            said.text()
+        );
+    }
+}
+
+#[tokio::test]
+async fn automatic_worktrees_that_were_set_are_work_done() {
+    let (_temp, repo, root) = tree();
+    for args in ["auto", "auto on", "auto off"] {
+        let said = Said::new(Manager::new(&root));
+        assert!(
+            did_its_work(&worktree(&root), args, &said, Session::at("me", &repo)).await,
+            "/worktree {args}: {}",
+            said.text()
+        );
+    }
+}
+
+#[tokio::test]
+async fn automatic_worktrees_that_were_not_set_are_not_work_done() {
+    let (_temp, repo, root) = tree();
+    let said = Said::new(Manager::new(&root));
+    let session = Session::at("me", &repo);
+    assert!(!did_its_work(&worktree(&root), "auto maybe", &said, session).await);
+
+    let mut manager = Manager::new(&root);
+    manager.cannot_write = true;
+    let said = Said::new(manager);
+    worktree(&root)
+        .run("auto off", &said, Session::at("me", &repo))
+        .await
+        .unwrap_err();
+    assert!(!said.done.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_removed_is_work_done() {
+    let (_temp, repo, root) = tree();
+    git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    let said = Said::new(Manager::new(&root)).confirming();
+    let session = Session::at("me", &repo);
+    assert!(
+        did_its_work(&worktree(&root), "rm fix", &said, session).await,
+        "{}",
+        said.text()
+    );
+}
+
+/// What it says before it asks is what would go, so neither that nor an answer that keeps
+/// the worktree is work done.
+#[tokio::test]
+async fn a_worktree_that_was_kept_is_not_work_done() {
+    let (_temp, repo, root) = tree();
+    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+    fs::write(created.path.join("scratch"), "x").unwrap();
+    let fresh = || Said::new(Manager::new(&root));
+    let held = Said::new(Manager::new(&root).holding("other", &created.path, 9));
+    let late = created.path.join("late");
+    let blocked = HookOutcome::Block {
+        reason: "still need that tree".to_owned(),
+    };
+    let plain = || Session::at("me", &repo);
+    let cases: [(&str, Said, Arc<dyn SessionHandle>); 7] = [
+        ("rm fix", fresh().picking(0), plain()),
+        ("rm fix", fresh(), plain()),
+        ("rm", fresh(), plain()),
+        ("rm nothing", fresh().confirming(), plain()),
+        ("rm fix", held.confirming(), plain()),
+        (
+            "rm fix",
+            fresh().confirming(),
+            Session::hooking("me", &repo, blocked),
+        ),
+        (
+            "rm fix",
+            fresh().confirming(),
+            inside(&repo, |session| session.writes = Some(late)),
+        ),
+    ];
+    for (args, said, session) in cases {
+        assert!(
+            !did_its_work(&worktree(&root), args, &said, session).await,
+            "/worktree {args}: {}",
+            said.text()
+        );
+        assert!(created.path.exists(), "{}", said.text());
+    }
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@
 //! (`core/src/session/permission.rs`). The contract is `spec/tech/permissions.md`.
 
 mod builtins;
+pub(crate) mod charset;
 mod disk;
 mod entries;
 mod examine;
@@ -41,7 +42,7 @@ mod word;
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
 pub(crate) use examine::{
-    Examined, Surroundings, ToReview, examine, examine_command, remembered_as,
+    Examined, InShell, Surroundings, ToReview, examine, examine_command, remembered_as,
 };
 pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissions};
 #[cfg(feature = "fuzz")]
@@ -55,6 +56,7 @@ pub(crate) use refused::{Refused, sort as sort_refused};
 pub use state::Permissions;
 pub(crate) use state::Remembered;
 pub(crate) use state::plain_error;
+pub(crate) use tools::is_program;
 
 #[cfg(test)]
 mod tests;

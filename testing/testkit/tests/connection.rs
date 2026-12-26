@@ -4,23 +4,48 @@
 //! stream, so these tests hold the client's end and assert only on that. The session
 //! behind the host's end is a real one with a scripted model.
 
+#[path = "connection/agent_questions.rs"]
+mod agent_questions;
+#[path = "connection/agents.rs"]
+mod agents;
+#[path = "connection/attendance.rs"]
+mod attendance;
+#[path = "connection/commands.rs"]
+mod commands;
+#[path = "connection/completing.rs"]
+mod completing;
+#[path = "connection/ending.rs"]
+mod ending;
+#[path = "connection/environment.rs"]
+mod environment;
+#[path = "connection/names.rs"]
+mod names;
+#[path = "connection/permissions.rs"]
+mod permissions;
+#[path = "connection/placing.rs"]
+mod placing;
+#[path = "connection/surroundings.rs"]
+mod surroundings;
+#[path = "connection/unattended.rs"]
+mod unattended;
+
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_core::connection::{
     Client, Connected, FromHost, HostSaid, Left, Server, socket_path,
 };
 use servo_agent_core::{
     Children, Closer, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
-    Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings,
-    fold, render,
+    Permissions, PermissionsConfig, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT,
+    Session, SessionSettings, Shell, ShellSettings, StoredLog, Strangers, render,
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
@@ -29,21 +54,42 @@ use servo_agent_sdk::protocol::connection::{
     TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AskResult, BoxStream, CreateOpts, EndReason, Error, Event,
+    AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
+    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeListener, BoxStream, ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, Event,
     EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
     ModelDelta, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PageRow, PickItem,
     PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
-    RegisteredHook, Result, ResumeOpts, Role, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
+    ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
+    SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned,
     StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload, TurnReason,
     Warning, WatchFrom, WireRequest,
 };
-use servo_agent_testkit::{FakeSession, MemoryBlobs, RecordingSink, text_reply};
+use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
+use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
+
+#[path = "connection/limits.rs"]
+mod limits;
+#[path = "connection/remote.rs"]
+mod remote;
+#[path = "connection/remote_agents.rs"]
+mod remote_agents;
+#[path = "connection/remote_commands.rs"]
+mod remote_commands;
+#[path = "connection/remote_interrupts.rs"]
+mod remote_interrupts;
+#[path = "connection/remote_order.rs"]
+mod remote_order;
+#[path = "connection/remote_permissions.rs"]
+mod remote_permissions;
+#[path = "connection/scripted.rs"]
+mod scripted;
 
 /// How long to wait for what should happen at once.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -56,6 +102,8 @@ struct Model {
     asked: Mutex<Vec<UnboundedSender<Result<ModelDelta>>>>,
     seen: Mutex<Vec<ModelRequest>>,
     called: tokio::sync::Notify,
+    /// Held by a test for as long as nobody has unlocked the model's key.
+    key: tokio::sync::Mutex<()>,
 }
 
 impl Model {
@@ -77,6 +125,16 @@ impl Model {
     async fn say(&self, n: usize, text: &str) {
         let reply = self.reply(n).await;
         for delta in text_reply(text) {
+            reply.unbounded_send(Ok(delta)).expect("the reply is read");
+        }
+        self.end(n);
+    }
+
+    /// Answer the `n`th request with a call that runs `command`.
+    async fn run(&self, n: usize, command: &str) {
+        let reply = self.reply(n).await;
+        let arguments = serde_json::json!({"command": command, "description": "Do it"});
+        for delta in tool_call_reply(&format!("call_{n}"), "bash", &arguments.to_string()) {
             reply.unbounded_send(Ok(delta)).expect("the reply is read");
         }
         self.end(n);
@@ -114,6 +172,11 @@ impl Provider for Model {
         1
     }
 
+    async fn prepare(&self) -> Result<()> {
+        drop(self.key.lock().await);
+        Ok(())
+    }
+
     async fn send(
         &self,
         _: WireRequest,
@@ -126,12 +189,155 @@ impl Provider for Model {
     }
 }
 
+/// What the host of the session knows about it besides its conversation.
+struct Hosted {
+    id: SessionId,
+    cwd: PathBuf,
+    jobs: Arc<Jobs>,
+    names: Arc<Mutex<Vec<String>>>,
+    /// The efforts its first model takes.
+    efforts: Vec<String>,
+    /// What says which model and effort it is on now.
+    log: Arc<RecordingSink>,
+    listing: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Hosted {
+    fn newest<T>(&self, read: impl FnMut(EventPayload) -> Option<T>) -> Option<T> {
+        self.log.payloads().into_iter().rev().find_map(read)
+    }
+}
+
+impl SessionRef for Hosted {
+    fn id(&self) -> SessionId {
+        self.id.clone()
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    fn model(&self) -> String {
+        self.newest(|payload| match payload {
+            EventPayload::ModelChanged {
+                provider, model, ..
+            } => Some(format!("{provider}/{model}")),
+            _ => None,
+        })
+        .unwrap_or_else(|| "test/test-model".to_owned())
+    }
+
+    fn reasoning(&self) -> ReasoningInfo {
+        let effort = self.newest(|payload| match payload {
+            EventPayload::ReasoningChanged { reasoning_effort } => Some(reasoning_effort),
+            _ => None,
+        });
+        ReasoningInfo::default()
+            .with_effort(effort.flatten().map(|effort| effort.to_string()))
+            .with_supported(self.efforts.clone())
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        Some(self.cwd.clone())
+    }
+
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        Some(SandboxPosture::from_executor(&LocalExecutor::new(), true))
+    }
+
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        Some(Arc::clone(&self.jobs) as Arc<dyn BackgroundProcesses>)
+    }
+}
+
+#[async_trait]
+impl SessionOps for Hosted {
+    async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
+        not_here()
+    }
+
+    async fn rename(&self, title: &str) -> Result<()> {
+        if title.is_empty() {
+            return Err(Error::Invalid("a name has something in it".to_owned()));
+        }
+        self.names.lock().unwrap().push(title.to_owned());
+        Ok(())
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        let _held = self.listing.lock().await;
+        Ok(Vec::new())
+    }
+}
+
+/// Background jobs that are only names, which stopping them takes away.
+#[derive(Default)]
+struct Jobs(Mutex<Vec<String>>);
+
+impl Jobs {
+    fn run(&self, id: &str) {
+        self.0.lock().unwrap().push(id.to_owned());
+    }
+}
+
+#[async_trait]
+impl BackgroundProcesses for Jobs {
+    async fn start(&self, _: &str, _: &[String], _: &Path) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    async fn status(&self, _: &str) -> Option<BackgroundStatus> {
+        None
+    }
+
+    async fn wait(&self, _: &str, _: Option<Duration>) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    async fn wake(&self, _: BackgroundWake) -> Result<()> {
+        not_here()
+    }
+
+    fn set_wake_listener(&self, _: Option<BackgroundWakeListener>) {}
+
+    async fn kill(&self, _: &str) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    async fn retry_reap(&self, _: &str) -> Result<BackgroundStatus> {
+        not_here()
+    }
+
+    fn active_ids(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn unverified(&self) -> Vec<BackgroundUnverified> {
+        Vec::new()
+    }
+
+    async fn stop_all(&self) -> Result<()> {
+        self.0.lock().unwrap().clear();
+        Ok(())
+    }
+
+    fn set_log_cap(&self, _: u64) {}
+}
+
 /// What a host knows about the one session it opened.
 struct Owner {
     closer: Closer,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    /// A session that loads its plugins again can have others.
+    commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+}
+
+impl Owner {
+    fn frontend(self: &Arc<Self>) -> FrontendHost {
+        FrontendHost::new(Arc::clone(self) as Arc<dyn Sessions>)
+            .with_surfaces(Arc::clone(self) as Arc<dyn SessionSurfaces>)
+    }
 }
 
 fn not_here<T>() -> Result<T> {
@@ -171,7 +377,7 @@ impl SessionSurfaces for Owner {
     }
 
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
-        Some(self.commands.clone())
+        Some(self.commands.lock().unwrap().clone())
     }
 
     fn prompt_adornments(
@@ -186,21 +392,57 @@ impl SessionSurfaces for Owner {
     }
 }
 
+/// The log of a session on a disk that a test can fill.
+struct Disk {
+    log: Arc<RecordingSink>,
+    full: Arc<AtomicBool>,
+}
+
+impl EventSink for Disk {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        self.log.write(event)
+    }
+}
+
 /// A session, and the host's end of any number of connections to it.
+#[derive(Clone)]
 struct Host {
+    cwd: Folder,
     server: Server,
     model: Arc<Model>,
     sink: Arc<RecordingSink>,
+    /// Set by a test when nothing more fits in the log.
+    disk_full: Arc<AtomicBool>,
     session: Arc<dyn SessionHandle>,
+    blobs: Arc<MemoryBlobs>,
+    jobs: Arc<Jobs>,
+    /// What it was called, one after the other.
+    names: Arc<Mutex<Vec<String>>>,
+    /// Held by a test for as long as the agents cannot be listed.
+    listing: Arc<tokio::sync::Mutex<()>>,
+    owner: Arc<Owner>,
 }
 
 #[derive(Default)]
 struct Contributed {
+    /// What the session is called, when a test has two.
+    id: Option<&'static str>,
+    /// The session it takes the place of.
+    first: Option<servo_agent_core::FirstNames>,
+    /// The log to open the session from, and the files it cites.
+    stored: (Vec<Event>, Arc<MemoryBlobs>),
     reasoning: servo_agent_core::ReasoningProfile,
+    providers: Option<Arc<dyn servo_agent_core::Providers>>,
     hooks: Vec<RegisteredHook>,
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+    /// What decides the commands, for a session whose owner is asked.
+    permissions: Option<PermissionsConfig>,
+    config: Option<Arc<dyn ConfigAdmin>>,
 }
 
 impl Host {
@@ -220,46 +462,90 @@ impl Host {
         let cwd = tempdir();
         let sink = RecordingSink::new();
         let model = Arc::new(Model::default());
+        let (log, blobs) = contributed.stored;
         let mut settings = settings(&cwd);
+        settings.blobs = Some(Arc::clone(&blobs) as _);
+        if let Some(id) = contributed.id {
+            settings.session_id = id.into();
+        }
+        let efforts = contributed.reasoning.supported.clone();
         settings.reasoning = contributed.reasoning;
+        settings.providers = contributed.providers;
         settings.hooks = contributed.hooks;
         let patient = ("slow".to_owned(), Duration::from_secs(60));
         settings.hook_timeouts = [patient].into();
+        let disk_full = Arc::<AtomicBool>::default();
+        let disk = Disk {
+            log: Arc::clone(&sink),
+            full: Arc::clone(&disk_full),
+        };
         let fanout = Fanout::new(
-            Arc::clone(&sink) as Arc<dyn EventSink>,
+            Arc::new(disk),
             Arc::new(DiscardEvents),
             FANOUT_CAPACITY,
-            Vec::new(),
+            log.clone(),
         );
-        let session = Session::start(
-            settings,
-            prompt(&cwd),
-            Arc::clone(&model) as Arc<dyn Provider>,
-            Shell::new(
-                Arc::new(LocalExecutor::new()),
-                ShellSettings::new(cwd.clone()),
-            ),
-            Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
-                "1970-01-01T00:00:00.000Z".to_owned()
-            }),
-        );
-        let mut session = session;
-        let hosted = Arc::new(FakeSession::new(fold).in_dir(&cwd));
+        let prompt = prompt(&cwd);
+        let provider = Arc::clone(&model) as Arc<dyn Provider>;
+        let shell = shell(&cwd);
+        let emitter = Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
+            "1970-01-01T00:00:00.000Z".to_owned()
+        });
+        let id = settings.session_id.clone();
+        let mut session = if log.is_empty() {
+            Session::start(settings, prompt, provider, shell, emitter)
+        } else {
+            let stored = StoredLog::from_slice(&log);
+            let found = ResumeFindings::default();
+            Session::resume(settings, prompt, provider, shell, emitter, &stored, found)
+        };
+        let jobs = Arc::new(Jobs::default());
+        let names = Arc::<Mutex<Vec<String>>>::default();
+        let listing = Arc::<tokio::sync::Mutex<()>>::default();
+        let hosted = Arc::new(Hosted {
+            id,
+            cwd: cwd.to_path_buf(),
+            jobs: Arc::clone(&jobs),
+            names: Arc::clone(&names),
+            efforts: efforts.iter().map(ToString::to_string).collect(),
+            log: Arc::clone(&sink),
+            listing: Arc::clone(&listing),
+        });
         session.share_context(&servo_agent_core::SharedContext::default());
+        session.set_slash_commands(contributed.commands.clone());
+        if let Some(first) = contributed.first {
+            session.set_first_names(first);
+        }
+        if let Some(permissions) = &contributed.permissions {
+            session.set_permissions(Arc::new(Permissions::new(permissions)));
+            session.set_approvals(ApprovalReport::new(ApprovalPolicy::Never).with_asks(true));
+        }
         let started = servo_agent_core::start(session, hosted, Children::new(), fanout);
+        let attached = started.closer.attached_env();
         let owner = Arc::new(Owner {
             closer: started.closer,
-            commands: contributed.commands,
+            commands: Mutex::new(contributed.commands),
             adornments: contributed.adornments,
             statuses: contributed.statuses,
         });
-        let frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>)
-            .with_surfaces(owner as Arc<dyn SessionSurfaces>);
+        let mut frontend = owner.frontend();
+        if let Some(config) = contributed.config {
+            frontend = frontend.with_config(config);
+        }
         Self {
-            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3"),
+            cwd,
+            server: Server::new(Arc::clone(&started.session), frontend, "1.2.3")
+                .lending(attached)
+                .closed_by(owner.closer.clone()),
             model,
             sink,
+            disk_full,
             session: started.session,
+            blobs,
+            jobs,
+            names,
+            listing,
+            owner,
         }
     }
 
@@ -390,15 +676,50 @@ async fn soon<T>(what: &str, work: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("{what}: nothing happened"))
 }
 
-fn tempdir() -> PathBuf {
+/// A folder of a test's own, which goes with the last that holds it.
+#[derive(Clone, Debug)]
+struct Folder(Arc<Made>);
+
+#[derive(Debug)]
+struct Made(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0.0
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tempdir() -> Folder {
     static NAMED: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "servo-connection-{}-{}",
-        std::process::id(),
-        NAMED.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&path).expect("a temporary directory");
-    path
+    loop {
+        let path = std::env::temp_dir().join(format!(
+            "servo-connection-{}-{}",
+            std::process::id(),
+            NAMED.fetch_add(1, Ordering::Relaxed)
+        ));
+        // An earlier process can have had this number, and its files are still there.
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Folder(Arc::new(Made(path))),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{path:?}"),
+        }
+    }
+}
+
+/// Runs commands in `cwd` on the screen of the host's process, for want of another.
+fn shell(cwd: &Path) -> Shell {
+    let mut settings = ShellSettings::new(cwd);
+    settings.env_allow.push("DISPLAY".to_owned());
+    let own = std::env::vars().filter(|(name, _)| name != "DISPLAY");
+    let own = own.chain([("DISPLAY".to_owned(), "the host's".to_owned())]);
+    Shell::with_env(Arc::new(LocalExecutor::new()), settings, own)
 }
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -453,7 +774,7 @@ fn pieces(events: &[Event]) -> String {
 
 fn queue(event: &Event) -> Option<Vec<String>> {
     match &event.payload {
-        EventPayload::Transient(TransientPayload::QueueChanged { queue }) => Some(texts(queue)),
+        EventPayload::Transient(TransientPayload::QueueChanged { queue, .. }) => Some(texts(queue)),
         _ => None,
     }
 }
@@ -703,7 +1024,13 @@ async fn opening_again_starts_over_from_the_new_moment() {
 
 #[tokio::test]
 async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
-    let host = Host::start();
+    let host = Host::with(Contributed {
+        reasoning: servo_agent_core::ReasoningProfile {
+            efforts_source: Some(servo_agent_core::FactSource::Declared),
+            ..Default::default()
+        },
+        ..Contributed::default()
+    });
     let surface = host.join().await;
     let client = &surface.client;
     invalid(client.call(RunShell::new("  ")).await, "no command");
@@ -717,9 +1044,10 @@ async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
         reply: QuestionReply::Declined,
     };
     invalid(client.call(stale).await, "no question q_9 is pending");
-    invalid(client.call(Set::Effort(Some("high".to_owned()))).await, "");
+    let effort = client.call(Set::Effort(Some("high".to_owned()))).await;
+    invalid(effort, "declares no reasoning levels");
     assert!(client.call(Set::Model("no/such".to_owned())).await.is_err());
-    assert!(client.call(Set::Name("x".to_owned())).await.is_err());
+    assert!(client.call(Set::Name(String::new())).await.is_err());
     assert!(client.call(Reload::default()).await.is_err());
     client
         .call(Set::Effort(None))
@@ -764,7 +1092,7 @@ async fn one_client_takes_back_what_another_queued() {
         .expect("it is queued");
     for surface in [&mut one, &mut two] {
         let listed = loop {
-            if let EventPayload::Transient(TransientPayload::QueueChanged { queue }) =
+            if let EventPayload::Transient(TransientPayload::QueueChanged { queue, .. }) =
                 surface.event().await.payload
             {
                 break queue;
@@ -773,10 +1101,11 @@ async fn one_client_takes_back_what_another_queued() {
         assert_eq!(texts(&listed), ["second"]);
         assert_eq!(listed[0].turn_id, queued.turn_id);
         assert_eq!(listed[0].attachments, ["a.png"]);
+        assert_eq!(listed[0].id, QueueId::new("queue_2"));
     }
     let taken = two
         .client
-        .call(TakeQueued::new(QueueId::new("queue_1")))
+        .call(TakeQueued::new(QueueId::new("queue_2")))
         .await
         .expect("nobody read it");
     assert_eq!(taken.text, "second");
@@ -791,7 +1120,7 @@ async fn one_client_takes_back_what_another_queued() {
     }
     let again = one
         .client
-        .call(TakeQueued::new(QueueId::new("queue_1")))
+        .call(TakeQueued::new(QueueId::new("queue_2")))
         .await;
     invalid(again, "no longer waiting");
 
@@ -800,6 +1129,174 @@ async fn one_client_takes_back_what_another_queued() {
         .with_attachments(vec![taken.attachments[0].attachment_id.clone()]);
     let steered = two.client.call(edited).await.expect("the turn takes it");
     assert_eq!(steered.delivery, DeliveryKind::Steered);
+}
+
+/// A host whose session was left with two messages that waited, `queue_2` with a picture
+/// and `queue_3`: the host before it was killed.
+async fn left_with_messages() -> Host {
+    let host = Host::start();
+    let surface = host.join().await;
+    surface.send("first").await;
+    host.model.reply(0).await;
+    let file = surface
+        .client
+        .call(Attach::new("a.png", STANDARD.encode(PNG)))
+        .await
+        .expect("a picture");
+    let second = SendInput::new("second").with_attachments(vec![file.attachment_id]);
+    surface.client.call(second).await.expect("it is queued");
+    surface.send("third").await;
+
+    Host::with(Contributed {
+        stored: (host.sink.committed(), Arc::clone(&host.blobs)),
+        ..Contributed::default()
+    })
+}
+
+#[tokio::test]
+async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
+    let host = left_with_messages().await;
+    let (mut one, two) = (host.join().await, host.join().await);
+    two.open().await;
+    let moment = one.open().await;
+    let unsent = moment.unsent.iter();
+    let unsent = unsent.map(|left| (left.id.as_str(), left.text.as_str(), left.attachments.len()));
+    assert_eq!(
+        unsent.collect::<Vec<_>>(),
+        [("queue_2", "second", 1), ("queue_3", "third", 0)]
+    );
+    assert_eq!(moment.unsent[0].attachments, ["a.png"]);
+    assert!(moment.queue.is_empty(), "it is not going to be sent");
+
+    let take = || TakeQueued::new(QueueId::new("queue_2"));
+    let mut taken = two.client.call(take()).await.expect("nobody decided");
+    assert_eq!(taken.text, "second");
+    let file = taken.attachments.remove(0);
+    assert_eq!(file.name, "a.png");
+    let left = loop {
+        if let EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) =
+            one.event().await.payload
+        {
+            assert!(queue.is_empty());
+            break unsent;
+        }
+    };
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].text, "third");
+    invalid(one.client.call(take()).await, "no longer waiting");
+
+    // The file goes out with what that client sends next, which is all that is sent.
+    let edited = SendInput::new("edited").with_attachments(vec![file.attachment_id]);
+    two.client.call(edited).await.expect("it is taken");
+    host.model.reply(0).await;
+    let asked = format!("{:?}", host.model.seen.lock().unwrap()[0].messages);
+    assert!(
+        asked.contains("edited") && asked.contains("a.png"),
+        "{asked}"
+    );
+    assert!(
+        !asked.contains("second") && !asked.contains("third"),
+        "{asked}"
+    );
+}
+
+/// The client is told that its message is safe, so the log has it before its turn does,
+/// even with nothing in its way. It does not wait, so it is not listed.
+#[tokio::test]
+async fn a_message_from_a_client_is_in_the_log_before_its_turn_starts() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    surface.send("first").await;
+    host.model.say(0, "one").await;
+    let mut events = surface.turn().await;
+    host.session.wait_idle().await.expect("the turn is over");
+    let steer = SteerInput::new("second");
+    surface.client.call(steer).await.expect("it is taken");
+    host.model.say(1, "two").await;
+    events.extend(surface.turn().await);
+    let asked = events.iter().filter_map(|event| match &event.payload {
+        EventPayload::MessageQueued {
+            queue_id,
+            text,
+            steering,
+            ..
+        } => {
+            assert!(!steering, "there was no turn to steer");
+            Some(format!("{queue_id} queued: {text}"))
+        }
+        EventPayload::UserMessage { queue_id, .. } => {
+            let id = queue_id.as_ref().expect("the queued message is named");
+            Some(format!("{id} read"))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        asked.collect::<Vec<_>>(),
+        [
+            "queue_1 queued: first",
+            "queue_1 read",
+            "queue_2 queued: second",
+            "queue_2 read",
+        ]
+    );
+    assert_eq!(events.iter().find_map(queue), None);
+}
+
+/// The keychain can stand at its prompt for minutes. The session answers everything else
+/// meanwhile, and an interrupt reaches every message that was sent before it.
+#[tokio::test]
+async fn messages_that_wait_for_the_key_hold_up_nothing_and_are_given_back() {
+    let host = Host::start();
+    let mut surface = host.join().await;
+    surface.open().await;
+    let client = surface.client.clone();
+    let look = async || {
+        let file = client.call(Attach::new("a.png", STANDARD.encode(PNG)));
+        let file = file.await.expect("a picture").attachment_id;
+        SendInput::new("look at this").with_attachments(vec![file])
+    };
+    let locked = host.model.key.lock().await;
+    let first = {
+        let (client, look) = (client.clone(), look().await);
+        tokio::spawn(async move { client.call(look).await.map(drop) })
+    };
+    surface
+        .until(|state| Surface::phase(state) == Some(Phase::Working))
+        .await;
+    let second = {
+        let client = client.clone();
+        tokio::spawn(async move { client.call(SteerInput::new("fix it")).await.map(drop) })
+    };
+    let asked = async {
+        let page = client.call(History::new(1)).await.expect("it is read");
+        assert!(page.events.is_empty(), "nothing is written down yet");
+        let gone = TakeQueued::new(QueueId::new("queue_9"));
+        invalid(client.call(gone).await, "no longer waiting");
+        let stale = Answer::Question {
+            question_id: QuestionId::new("q_9"),
+            reply: QuestionReply::Declined,
+        };
+        invalid(client.call(stale).await, "no question q_9 is pending");
+        invalid(client.call(RunShell::new("true")).await, "busy");
+        client.call(Interrupt::default()).await.expect("it stops");
+    };
+    soon("the session answers", asked).await;
+    for sent in [first, second] {
+        let given_back = soon("the message is given back", sent).await.unwrap();
+        let why = given_back.expect_err("it is not sent").to_string();
+        assert!(why.contains("not sent"), "{why}");
+    }
+    surface
+        .until(|state| Surface::phase(state) == Some(Phase::Idle))
+        .await;
+    assert!(host.logged().is_empty());
+
+    drop(locked);
+    client.call(look().await).await.expect("it is sent again");
+    host.model.say(0, "nice").await;
+    surface.turn().await;
+    assert_eq!(host.model.seen.lock().unwrap().len(), 1);
 }
 
 /// Keeping a file takes a moment, which does not let the next message past it.
@@ -853,62 +1350,66 @@ async fn a_file_is_refused_when_it_is_uploaded() {
     assert!(host.logged().is_empty(), "a refused message starts nothing");
 }
 
+/// Give the host a picture, and say what it is called there.
+async fn uploaded(surface: &Surface) -> AttachmentId {
+    let file = Attach::new("a.png", STANDARD.encode(PNG));
+    let staged = surface.client.call(file).await;
+    staged.expect("a picture").attachment_id
+}
+
 #[tokio::test]
-async fn a_file_is_kept_until_a_message_takes_it() {
+async fn a_file_is_kept_until_a_message_names_it() {
     let host = Host::start();
     let mut surface = host.join().await;
     surface.open().await;
-    let file = surface
-        .client
-        .call(Attach::new("a.png", STANDARD.encode(PNG)))
-        .await
-        .expect("a picture");
-    let missing = AttachmentId::new("file_7");
-    let send = |ids: Vec<AttachmentId>| {
-        surface
-            .client
-            .call(SendInput::new("look").with_attachments(ids))
-    };
-    let kept = file.attachment_id;
-    invalid(send(vec![kept.clone(), missing]).await, "file_7");
-    send(vec![kept.clone()]).await.expect("it is still there");
+    let (file, other) = (uploaded(&surface).await, uploaded(&surface).await);
+    let look = |file: &AttachmentId| SendInput::new("look").with_attachments(vec![file.clone()]);
+    surface.client.call(look(&file)).await.expect("it is taken");
     host.model.say(0, "nice").await;
     surface.turn().await;
     let content = host.model.seen.lock().unwrap()[0].messages[0].clone();
     assert!(format!("{content:?}").contains("a.png"), "{content:?}");
-    invalid(
-        surface
-            .client
-            .call(SendInput::new("again").with_attachments(vec![kept.clone()]))
-            .await,
-        kept.as_str(),
-    );
+    invalid(surface.client.call(look(&file)).await, file.as_str());
+    let taken = surface.client.call(look(&other)).await;
+    taken.expect("the other one is still there");
 }
 
-/// A small message could otherwise have the host copy one large file many times over.
+/// Naming one twice would have the host copy one large file many times over for a small
+/// message.
 #[tokio::test]
-async fn a_file_goes_with_a_message_once() {
+async fn a_message_that_names_no_file_or_one_twice_is_refused_with_its_files() {
     let host = Host::start();
     let surface = host.join().await;
-    let file = surface
-        .client
-        .call(Attach::new("a.png", STANDARD.encode(PNG)))
-        .await
-        .expect("a picture")
-        .attachment_id;
-    let twice = vec![file.clone(), file.clone()];
-    let send = SendInput::new("look").with_attachments(twice.clone());
-    invalid(surface.client.call(send).await, "twice");
-    let steer = SteerInput::new("look").with_attachments(twice);
-    invalid(surface.client.call(steer).await, "twice");
+    let client = &surface.client;
+    let wrong = |file: &AttachmentId| {
+        let missing = AttachmentId::new("file_7");
+        [
+            (vec![file.clone(), missing], "file_7"),
+            (vec![file.clone(), file.clone()], "twice"),
+        ]
+    };
+    for at in 0..2 {
+        let sent = uploaded(&surface).await;
+        let (files, says) = wrong(&sent)[at].clone();
+        let send = SendInput::new("look").with_attachments(files);
+        invalid(client.call(send).await, says);
+        let again = SendInput::new("look").with_attachments(vec![sent.clone()]);
+        invalid(client.call(again).await, sent.as_str());
+
+        let steered = uploaded(&surface).await;
+        let (files, says) = wrong(&steered)[at].clone();
+        let steer = SteerInput::new("look").with_attachments(files);
+        invalid(client.call(steer).await, says);
+        let again = SteerInput::new("look").with_attachments(vec![steered.clone()]);
+        invalid(client.call(again).await, steered.as_str());
+    }
     assert!(host.logged().is_empty(), "a refused message starts nothing");
-    let once = SendInput::new("look").with_attachments(vec![file]);
-    surface.client.call(once).await.expect("it is still there");
 }
 
-/// The person can take the message somewhere else with the file still attached.
+/// The person still has the message with its files, and sends them again with it. What stayed
+/// here would only take up the room of what they send next.
 #[tokio::test]
-async fn a_file_is_kept_when_the_message_it_goes_with_cannot_be_queued() {
+async fn a_message_that_the_session_refuses_leaves_no_file_behind() {
     let host = Host::with(Contributed {
         reasoning: servo_agent_core::ReasoningProfile {
             parts: Some(Default::default()),
@@ -919,16 +1420,14 @@ async fn a_file_is_kept_when_the_message_it_goes_with_cannot_be_queued() {
     let surface = host.join().await;
     surface.send("go").await;
     host.model.reply(0).await;
-    let file = surface
-        .client
-        .call(Attach::new("a.png", STANDARD.encode(PNG)))
-        .await
-        .expect("a picture")
-        .attachment_id;
-    for _ in 0..2 {
-        let look = SendInput::new("look").with_attachments(vec![file.clone()]);
-        invalid(surface.client.call(look).await, "image");
-    }
+    let client = &surface.client;
+    let (sent, steered) = (uploaded(&surface).await, uploaded(&surface).await);
+    let look = SendInput::new("look").with_attachments(vec![sent.clone()]);
+    invalid(client.call(look.clone()).await, "image");
+    invalid(client.call(look).await, sent.as_str());
+    let look = SteerInput::new("look").with_attachments(vec![steered.clone()]);
+    invalid(client.call(look.clone()).await, "image");
+    invalid(client.call(look).await, steered.as_str());
     assert!(surface.open().await.queue.is_empty());
 }
 
@@ -1058,9 +1557,9 @@ impl Raw {
     }
 
     async fn greet(&mut self) {
-        let hello = serde_json::json!({"protocol": 1, "version": "x", "client": "script"});
+        let hello = serde_json::json!({"protocol": 2, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 1, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 2, "{welcome}");
     }
 }
 
@@ -1143,18 +1642,37 @@ async fn what_a_call_changed_is_told_before_its_answer() {
     host.model.reply(0).await;
     for n in 1..=50 {
         let (send, take) = (10 * n, 10 * n + 1);
+        let named = n + 1; // The one that started the turn was the first.
         raw.write(&format!(
             r#"{{"jsonrpc":"2.0","id":{send},"method":"send","params":{{"text":"later"}}}}"#
         ))
         .await;
         assert_eq!(listed_before(&mut raw, send).await.unwrap(), ["later"]);
         raw.write(&format!(
-            r#"{{"jsonrpc":"2.0","id":{take},"method":"queue.take","params":{{"queue_id":"queue_{n}"}}}}"#
+            r#"{{"jsonrpc":"2.0","id":{take},"method":"queue.take","params":{{"queue_id":"queue_{named}"}}}}"#
         ))
         .await;
         let left = listed_before(&mut raw, take).await.expect("it is told");
         assert!(left.is_empty(), "{left:?}");
     }
+}
+
+/// The events that follow the moment go out after the answer, and what is read later than
+/// the moment can be ahead of them.
+#[tokio::test(start_paused = true)]
+async fn what_changed_since_is_told_after_the_answer_that_opens_a_session() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let state = raw.message().await.expect("it says what surrounds it");
+    assert_eq!(state["method"], "state", "{state}");
+    host.jobs.run("4");
+    raw.write(r#"{"jsonrpc":"2.0","id":2,"method":"open","params":{}}"#)
+        .await;
+    let answer = raw.message().await.expect("the host answers");
+    assert_eq!(answer["id"], 2, "{answer}");
+    let state = raw.message().await.expect("the host goes on");
+    assert_eq!(state["params"]["jobs"], serde_json::json!(["4"]), "{state}");
 }
 
 /// The answer waits with the events that go before it, for as long as the client does
@@ -1341,6 +1859,19 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
+}
+
+/// Whoever finds a host can stop it, whatever version of Servo is asking.
+#[tokio::test]
+async fn a_host_can_be_stopped_before_the_greeting() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    let refused = raw.call(1, "stop", serde_json::json!({"agent": "1"})).await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert!(!host.session.activity().ended);
+    let stopped = raw.call(2, "stop", serde_json::json!({"why": "new"})).await;
+    assert!(stopped["result"].is_object(), "{stopped}");
+    assert!(host.session.activity().ended);
 }
 
 #[tokio::test]
@@ -2021,7 +2552,10 @@ async fn what_plugins_draw_is_told_when_it_changes() {
         ..Contributed::default()
     });
     let mut surface = host.join().await;
-    surface.until(|state| state.prompt.is_some()).await;
+    // The agents are the last to be told.
+    surface
+        .until(|state| state.prompt.is_some() && state.agents.is_some())
+        .await;
     let commands = surface.state.commands.clone().expect("told once");
     assert_eq!(commands[0].doc.name, "do");
     assert_eq!(commands[0].doc.aliases, ["act"]);
@@ -2061,12 +2595,19 @@ async fn what_plugins_draw_is_told_when_it_changes() {
 
 // The socket.
 
+/// A folder of a test's own that nobody else can look into.
+fn private_folder() -> Folder {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempdir();
+    std::fs::set_permissions(&*folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    folder
+}
+
 #[tokio::test]
 async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     use std::os::unix::fs::PermissionsExt as _;
     let host = Host::start();
-    let folder = tempdir();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let folder = private_folder();
     let path = folder.join("s.sock");
     let listener = host.server.listen(&path).expect("it listens");
     assert_eq!(listener.path(), path);
@@ -2088,16 +2629,161 @@ async fn clients_connect_over_a_private_socket_until_the_session_ends() {
     assert!(matches!(&gone, Err(Error::Other(why)) if why.contains("could not be reached")));
 }
 
+/// The folder keeps other users out, but its mode can be changed under a host that runs.
+#[tokio::test]
+async fn a_client_of_another_user_is_not_served() {
+    let host = Host::start();
+    let folder = private_folder();
+    let path = folder.join("s.sock");
+    let listener = host.server.listen(&path).expect("it listens");
+    tokio::spawn(listener.serve());
+    let greeting = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "hello",
+        "params": Hello::new(ClientKind::Surface, "1.2.3"),
+    });
+    let greet = async || {
+        let mut stream = BufReader::new(UnixStream::connect(&path).await.expect("it connects"));
+        // It can have been let go before it has said a word.
+        let _ = stream.write_all(format!("{greeting}\n").as_bytes()).await;
+        let mut said = String::new();
+        let _ = soon("it is answered or let go", stream.read_line(&mut said)).await;
+        said
+    };
+
+    let strangers = Strangers::expected();
+    assert_eq!(greet().await, "");
+    drop(strangers);
+    assert!(greet().await.contains("session_id"));
+}
+
+/// It would be told whatever the person types, and could show them what it likes.
+#[tokio::test]
+async fn a_host_of_another_user_is_told_nothing() {
+    let folder = private_folder();
+    let path = folder.join("s.sock");
+    let listener = UnixListener::bind(&path).expect("it listens");
+    let hello = Hello::new(ClientKind::Surface, "1.2.3");
+
+    let _strangers = Strangers::expected();
+    let refused = soon("it is refused", Client::connect(&path, hello)).await;
+    assert!(
+        matches!(&refused, Err(Error::Other(why)) if why.contains("belongs to another user")),
+        "{refused:?}"
+    );
+    let (mut stream, _) = listener.accept().await.expect("it connected");
+    let mut said = String::new();
+    let _ = soon("it has left", stream.read_to_string(&mut said)).await;
+    assert_eq!(said, "");
+}
+
 #[tokio::test]
 async fn a_socket_is_not_opened_where_others_can_reach_it() {
     use std::os::unix::fs::PermissionsExt as _;
     let host = Host::start();
     let folder = tempdir();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&*folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     let refused = host.server.listen(&folder.join("s.sock"));
     assert!(
         matches!(&refused, Err(Error::Other(why)) if why.contains("not private")),
         "{refused:?}"
     );
     assert_ne!(socket_path(), socket_path(), "each host gets its own");
+}
+
+/// A Servo home, and a way for a socket where its sessions keep theirs.
+fn socket_in_home() -> (Folder, PathBuf) {
+    let home = tempdir();
+    let of_user = socket_path();
+    let folder = of_user
+        .parent()
+        .and_then(Path::file_name)
+        .expect("a folder");
+    let socket = home.join("run").join(folder).join("s.sock");
+    (home, socket)
+}
+
+/// What a listener that the test holds was sent by whoever connected, or nothing when
+/// nobody did.
+fn heard(listener: &std::os::unix::net::UnixListener) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    listener.set_nonblocking(true).unwrap();
+    let (mut stream, _) = listener.accept().ok()?;
+    stream.set_nonblocking(false).unwrap();
+    let mut said = Vec::new();
+    stream.read_to_end(&mut said).unwrap();
+    Some(said)
+}
+
+#[tokio::test]
+async fn a_host_is_reached_where_its_file_says_it_is() {
+    let host = Host::start();
+    let (home, socket) = socket_in_home();
+    let listener = host.server.listen(&socket).expect("it listens");
+    let serving = tokio::spawn(listener.serve());
+
+    let dialed = Client::dial(&home, &socket, std::process::id()).await;
+    let hello = Hello::new(ClientKind::Script, "1.2.3");
+    let connected = Client::over(dialed.expect("it is ours"), hello).await;
+    let Ok(Connected::Ready { client, .. }) = connected else {
+        panic!("both ends are this build: {connected:?}");
+    };
+    client.call(Stop::default()).await.expect("it stops");
+    soon("the socket is taken away", serving).await.unwrap();
+
+    let gone = Client::dial(&home, &socket, std::process::id()).await;
+    assert!(
+        matches!(&gone, Err(Error::Other(why)) if why.contains("could not be reached")),
+        "{gone:?}"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_said_to_another_process_than_the_host() {
+    let (home, socket) = socket_in_home();
+    drop(Host::start().server.listen(&socket).expect("a folder"));
+    let other = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+    // Which one is which matters to a person who goes on to end one of them.
+    let (ours, its) = (std::process::id(), std::process::id() + 1);
+    let refused = Client::dial(&home, &socket, its).await.unwrap_err();
+    assert_eq!(
+        refused.message(),
+        format!("process {ours} listens at its socket, and not its own, {its}")
+    );
+    assert!(matches!(refused, Error::Invalid(_)), "{refused:?}");
+    assert_eq!(heard(&other).as_deref(), Some(&b""[..]));
+}
+
+/// Any program of the owner can write a host file, and name a socket of its own in it.
+#[tokio::test]
+async fn a_socket_that_is_not_in_servos_folder_is_not_connected_to() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (home, socket) = socket_in_home();
+    drop(Host::start().server.listen(&socket).expect("a folder"));
+    let folder = socket.parent().unwrap();
+    let other = tempdir();
+    let elsewhere = other.join("s.sock");
+    let ours = std::process::id();
+
+    for (named, bound) in [
+        (elsewhere.clone(), elsewhere),
+        (folder.join("../s.sock"), home.join("run/s.sock")),
+    ] {
+        let listener = std::os::unix::net::UnixListener::bind(&bound).unwrap();
+        let refused = Client::dial(&home, &named, ours).await;
+        assert!(
+            matches!(&refused, Err(Error::Invalid(why)) if why.contains("folder")),
+            "{refused:?}"
+        );
+        assert_eq!(heard(&listener), None, "{}", named.display());
+    }
+
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = Client::dial(&home, &socket, ours).await;
+    assert!(
+        matches!(&refused, Err(Error::Invalid(why)) if why.contains("755")),
+        "{refused:?}"
+    );
+    assert_eq!(heard(&listener), None);
 }

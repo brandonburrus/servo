@@ -34,6 +34,8 @@ fn a_key_core_reads_is_located_in_core() {
         "telemetry.otlp.endpoint",
         "logging.level",
         "session.auto_title",
+        "session.on_disconnect",
+        "session.on_ask_detached",
         "trust.deny_behavior",
         "permissions.mode",
         r#"permissions.commands."git push""#,
@@ -731,7 +733,8 @@ fn planned_tui_keys_are_rejected_with_their_owner_hint() {
             "bash_verbosity": "command",
             "disabled": false,
             "hook_timeout_s": 5,
-            "submit_while_running": "queue"
+            "submit_while_running": "queue",
+            "editing_mode": "vim"
         } }))
     .expect("current TUI keys are accepted");
 
@@ -818,7 +821,7 @@ fn a_project_file_may_not_choose_the_theme() {
 }
 
 #[test]
-fn an_unknown_session_key_points_at_auto_title_and_worktree_settings() {
+fn an_unknown_session_key_points_at_the_session_and_worktree_settings() {
     // Worktree settings live in the `worktree` plugin's entry, so the hint
     // points there.
     let unknown = user(json!({ "providers": {}, "session": { "storage_limit": "32GiB" } }))
@@ -828,7 +831,9 @@ fn an_unknown_session_key_points_at_auto_title_and_worktree_settings() {
         "sets session.storage_limit, which this build does not read"
     );
     assert!(
-        unknown.hint().contains("session.auto_title"),
+        unknown.hint().contains("session.auto_title")
+            && unknown.hint().contains("session.on_disconnect")
+            && unknown.hint().contains("session.on_ask_detached"),
         "{}",
         unknown.hint()
     );
@@ -914,7 +919,13 @@ fn a_project_tui_rename_or_typo_gets_the_shape_hint_not_user_only() {
     check(json!({ "tui": { "bash_verbosity": "command" } }))
         .expect("rendering keys stay project-settable");
 
-    for key in ["disabled", "hook_timeout_s", "submit_while_running"] {
+    for key in [
+        "disabled",
+        "hook_timeout_s",
+        "submit_while_running",
+        "editing_mode",
+        "notifications",
+    ] {
         let error = check(json!({ "tui": { key: true } }))
             .expect_err("host-owned TUI controls are user-only");
         assert_eq!(
@@ -1139,6 +1150,9 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.bash_verbosity", json!("x"), Project, NextSession),
         ("tui.transcript_verbosity", json!("x"), Project, NextSession),
         ("tui.submit_while_running", json!("x"), UserOnly("tui.submit_while_running"), NextSession),
+        ("tui.editing_mode", json!("x"), UserOnly("tui.editing_mode"), NextSession),
+        ("tui.notifications", json!({}), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.detached", json!("x"), UserOnly("tui.notifications"), NextSession),
         ("tui.disabled", json!(true), UserOnly("tui.disabled"), NextSession),
         ("tui.hook_timeout_s", json!(1), UserOnly("tui.hook_timeout_s"), Reload),
         ("experimental", json!({}), UserOnly("experimental"), Restart),
@@ -1169,6 +1183,13 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("permissions.approval.hosts", json!([]), UserOnly("permissions.approval"), Reload),
         ("session", json!({}), Project, NextSession),
         ("session.auto_title", json!(true), Project, NextSession),
+        ("session.storage", json!({}), UserOnly("session.storage"), Restart),
+        ("session.storage.limit", json!("1GiB"), UserOnly("session.storage"), Restart),
+        ("session.storage.over_limit", json!("warn"), UserOnly("session.storage"), Restart),
+        ("session.storage.trim", json!([]), UserOnly("session.storage"), Restart),
+        ("session.storage.trim_after_days", json!(1), UserOnly("session.storage"), Restart),
+        ("session.on_disconnect", json!("x"), UserOnly("session.on_disconnect"), Reload),
+        ("session.on_ask_detached", json!("x"), UserOnly("session.on_ask_detached"), Reload),
         ("theme", json!("x"), UserOnly("theme"), Restart),
         ("any", json!({}), Trust("any"), Reload),
         ("any.disabled", json!(true), UserOnly("any.disabled"), Reload),

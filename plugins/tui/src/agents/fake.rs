@@ -1,7 +1,7 @@
 //! A session with agents, jobs, and a turn, each going for as long as a test says.
 
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -9,14 +9,18 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision, ApprovalId,
-    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
+    ApprovalId, BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, CallId, ChildHandle, ChildSpec, CommittedPayload, ContentPart,
-    Delivery, Error, Event, EventStream, ModelInfo, MsgId, PermissionAnswer, PermissionId,
-    PermissionMode, PermissionReport, QuestionId, QuestionReply, Result, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Spawned, StreamItem, TurnId, TurnOutcome, TurnReason,
+    Delivery, Error, Event, EventStream, HistoryPage, ModelInfo, Moment, MsgId, PermissionAnswer,
+    PermissionId, PermissionMode, PermissionReport, QuestionId, QuestionReply, QueueId, Result,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing,
+    StoppedBy, StreamItem, TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
+
+use crate::queue::fake::FakeQueue;
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().expect("the record is not poisoned")
@@ -38,6 +42,7 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
                 text: text.to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     )
 }
@@ -147,6 +152,13 @@ impl ChildHandle for FakeAgent {
     }
 }
 
+/// The newest `limit` events of `log` before the one numbered `before`.
+pub(crate) fn page(log: &[Event], before: u64, limit: usize) -> HistoryPage {
+    let end = log.partition_point(|event| event.seq().is_some_and(|seq| seq < before));
+    let start = end.saturating_sub(limit);
+    HistoryPage::new(log[start..end].to_vec(), start > 0)
+}
+
 /// The session the agents are below.
 pub(crate) struct FakeTree {
     agents: Mutex<Vec<Arc<FakeAgent>>>,
@@ -158,8 +170,17 @@ pub(crate) struct FakeTree {
     /// What it was asked to do, in order: a prompt as it was sent, and a command the
     /// person ran behind the `!` they typed it with.
     pub(crate) took: Mutex<Vec<String>>,
+    /// The words of those that it was told are names.
+    pub(crate) named: Mutex<Vec<String>>,
+    /// The files that came with them.
+    pub(crate) files: Mutex<Vec<String>>,
     /// What a subscription replays before it goes quiet.
     pub(crate) log: Mutex<Vec<Event>>,
+    /// What a surface that joins it is told besides the log.
+    pub(crate) moment: Mutex<Moment>,
+    /// The model it says it is on, and where it says it works.
+    pub(crate) model: Mutex<String>,
+    pub(crate) cwd: Mutex<Option<PathBuf>>,
     /// The streams of whoever watches it, for what is committed from here on.
     watched: Mutex<Vec<mpsc::UnboundedSender<StreamItem>>>,
     /// The `seq` of the next event committed from here on.
@@ -177,6 +198,19 @@ pub(crate) struct FakeTree {
     /// The calls it sits on, each until the test says what it comes to.
     slow: Arc<Slow>,
     pub(crate) mode: Mutex<PermissionMode>,
+    /// How many surfaces show it and what is left in it, for one that runs in a process of
+    /// its own.
+    pub(crate) hosted: Mutex<Option<(usize, Standing)>>,
+    pub(crate) ended: AtomicBool,
+    /// What waits in it, for one that can say so.
+    pub(crate) queue: Mutex<Option<FakeQueue>>,
+    /// Whether a message waits for the provider's key before its turn reads it.
+    pub(crate) needs_a_key: AtomicBool,
+    /// Whether a message is in the list even when it waits for no turn, as that of a session
+    /// in a process of its own is.
+    pub(crate) lists_all: AtomicBool,
+    /// The message that a turn was accepted for and has not read, and its name in the list.
+    opening: Mutex<Option<(String, Option<QueueId>)>>,
 }
 
 type Slow = Mutex<Vec<(String, watch::Sender<Option<Result<()>>>)>>;
@@ -199,6 +233,18 @@ async fn answered(heard: &Mutex<Vec<String>>, slow: &Slow, call: String) -> Resu
 }
 
 impl FakeTree {
+    /// Run it in a process of its own, where `surfaces` show it. Something was sent to it,
+    /// and `empty` is whether that is done.
+    pub(crate) fn in_its_own_process(&self, surfaces: usize, empty: bool) {
+        let standing = Standing::default().with_used(true).with_empty(empty);
+        *lock(&self.hosted) = Some((surfaces, standing));
+    }
+
+    /// The same for one that was opened, and that nothing was done in.
+    pub(crate) fn in_its_own_process_unused(&self) {
+        *lock(&self.hosted) = Some((1, Standing::default().with_empty(true)));
+    }
+
     pub(crate) fn of(agents: impl IntoIterator<Item = AgentInfo>) -> Arc<Self> {
         let tree = Self {
             agents: Mutex::default(),
@@ -206,7 +252,12 @@ impl FakeTree {
             turn: watch::Sender::new(false),
             unlisted: Mutex::default(),
             took: Mutex::default(),
+            named: Mutex::default(),
+            files: Mutex::default(),
             log: Mutex::default(),
+            moment: Mutex::default(),
+            model: Mutex::default(),
+            cwd: Mutex::default(),
             watched: Mutex::default(),
             seq: AtomicU64::new(1000),
             ends: Mutex::new(TurnReason::Completed),
@@ -216,11 +267,24 @@ impl FakeTree {
             heard: Arc::default(),
             slow: Arc::default(),
             mode: Mutex::default(),
+            hosted: Mutex::default(),
+            ended: AtomicBool::default(),
+            queue: Mutex::default(),
+            needs_a_key: AtomicBool::default(),
+            lists_all: AtomicBool::default(),
+            opening: Mutex::default(),
         };
         for info in agents {
             tree.add(info);
         }
         Arc::new(tree)
+    }
+
+    /// Have `log` behind it, and go on from there.
+    pub(crate) fn has_logged(&self, log: Vec<Event>) {
+        let last = log.last().and_then(Event::seq).unwrap_or(0);
+        self.seq.store(last + 1, Ordering::SeqCst);
+        *lock(&self.log) = log;
     }
 
     /// Sit on `call` from now on, until [`FakeTree::answers`] says what it comes to.
@@ -247,7 +311,10 @@ impl FakeTree {
 
     /// Commit `payload` to whoever watches.
     pub(crate) fn commit(&self, payload: CommittedPayload) {
-        let event = event(self.seq.fetch_add(1, Ordering::SeqCst), payload);
+        self.tells(event(self.seq.fetch_add(1, Ordering::SeqCst), payload));
+    }
+
+    fn tells(&self, event: Event) {
         for watched in lock(&self.watched).iter() {
             let _ = watched.send(StreamItem::Event {
                 event: Box::new(event.clone()),
@@ -261,17 +328,132 @@ impl FakeTree {
         lock(&self.watched).clear();
     }
 
+    /// Change what waits, for one that says what does, and say so.
+    fn queues<T>(&self, change: impl FnOnce(&mut FakeQueue) -> T) -> T {
+        let mut held = lock(&self.queue);
+        let queue = held.as_mut().expect("this session says what waits");
+        let out = change(queue);
+        let (queue, unsent) = queue.listed();
+        self.tells(Event::transient(TransientPayload::QueueChanged {
+            queue,
+            unsent,
+        }));
+        out
+    }
+
+    /// The message `id` will not be sent.
+    fn withdraws(&self, id: &QueueId, why: Withdrawal) -> Result<servo_agent_sdk::Input> {
+        let taken = lock(&self.queue).as_mut().and_then(|queue| queue.take(id));
+        let taken = taken.ok_or_else(|| Error::Invalid(format!("{id} is no longer waiting")))?;
+        self.commit(CommittedPayload::MessageWithdrawn {
+            queue_id: id.clone(),
+            why,
+        });
+        self.queues(|_| ());
+        Ok(taken)
+    }
+
+    /// Somebody else sends `input`, which waits for the running turn to end.
+    pub(crate) fn hears_from_elsewhere(&self, input: servo_agent_sdk::Input) -> QueueId {
+        let turn = self.next_turn();
+        self.queues(|queue| queue.waits(input, turn))
+    }
+
+    /// Somebody else takes the message `id`.
+    pub(crate) fn loses(&self, id: &str) {
+        let taken = self.withdraws(&QueueId::new(id), Withdrawal::Taken);
+        taken.expect("it waited");
+    }
+
+    /// What waits for a turn, the next to be read first.
+    pub(crate) fn waiting(&self) -> Vec<String> {
+        lock(&self.queue)
+            .as_ref()
+            .map_or_else(Vec::new, FakeQueue::texts)
+    }
+
+    fn next_turn(&self) -> TurnId {
+        TurnId::new(format!("turn_{}", self.seq.fetch_add(1, Ordering::SeqCst)))
+    }
+
+    /// End the turn that is running, and begin the one of the message to be read next.
+    pub(crate) fn reads_the_next(&self) {
+        self.finish_turn(TurnReason::Completed);
+        let Some((waits, input)) = self.queues(FakeQueue::next) else {
+            return;
+        };
+        self.turn.send_replace(true);
+        self.commit(CommittedPayload::UserMessage {
+            typed: None,
+            msg_id: MsgId::from(format!("read-{}", waits.id)),
+            content: vec![ContentPart::Text { text: input.text }],
+            steered: false,
+            queue_id: Some(waits.id),
+        });
+        self.commit(CommittedPayload::TurnStarted {
+            turn_id: waits.turn_id,
+        });
+    }
+
+    /// Read the message that the turn was accepted for, and begin.
+    pub(crate) fn begins(&self) {
+        let opening = lock(&self.opening).take();
+        if let Some((text, queue_id)) = opening {
+            if let Some(id) = &queue_id {
+                self.queues(|queue| queue.take(id));
+            }
+            self.commit(CommittedPayload::UserMessage {
+                typed: None,
+                msg_id: MsgId::from(format!("m{}", self.seq.load(Ordering::SeqCst))),
+                content: vec![ContentPart::Text { text }],
+                steered: false,
+                queue_id,
+            });
+        }
+        self.commit(CommittedPayload::TurnStarted {
+            turn_id: TurnId::new("turn"),
+        });
+    }
+
     /// End the turn that is running as `reason`.
     pub(crate) fn finish_turn(&self, reason: TurnReason) {
+        self.begins();
+        self.finishes(reason, None);
+    }
+
+    /// End the turn that was accepted as `reason`, with its message in no log.
+    pub(crate) fn ends_unread(&self, reason: TurnReason, stopped_by: Option<StoppedBy>) {
+        let (_, queue_id) = lock(&self.opening).take().expect("a message waits");
+        if let Some(id) = queue_id {
+            let why = match reason {
+                TurnReason::Interrupted => Withdrawal::Interrupted,
+                _ => Withdrawal::Refused,
+            };
+            self.withdraws(&id, why).expect("it waited");
+        }
+        self.begins();
+        self.finishes(reason, stopped_by);
+    }
+
+    /// Accept a turn for `input`, whoever sent it.
+    pub(crate) fn accepts(&self, input: servo_agent_sdk::Input) {
+        self.turn.send_replace(true);
+        let text = input.text.clone();
+        let listed = self.lists_all.load(Ordering::SeqCst);
+        let turn = TurnId::new("turn");
+        let id = listed.then(|| self.queues(|queue| queue.waits(input, turn)));
+        *lock(&self.opening) = Some((text, id));
+        if lock(&self.queue).is_some() && !self.needs_a_key.load(Ordering::SeqCst) {
+            self.begins();
+        }
+    }
+
+    fn finishes(&self, reason: TurnReason, stopped_by: Option<StoppedBy>) {
         *lock(&self.ends) = reason;
-        let turn_id = TurnId::new("turn");
-        self.commit(CommittedPayload::TurnStarted {
-            turn_id: turn_id.clone(),
-        });
         self.commit(CommittedPayload::TurnFinished {
-            turn_id,
+            turn_id: TurnId::new("turn"),
             reason,
-            stopped_by: None,
+            stopped_by,
         });
         self.turn.send_replace(false);
     }
@@ -314,6 +496,25 @@ impl SessionRef for FakeTree {
 
     fn depth(&self) -> u8 {
         0
+    }
+
+    fn model(&self) -> String {
+        lock(&self.model).clone()
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        lock(&self.cwd).clone()
+    }
+
+    fn activity(&self) -> Activity {
+        Activity::default()
+            .with_busy(*self.turn.borrow())
+            .with_ended(self.ended.load(Ordering::SeqCst))
+            .with_surfaces(lock(&self.hosted).map(|(surfaces, _)| surfaces))
+    }
+
+    fn standing(&self) -> Standing {
+        lock(&self.hosted).map_or_else(Standing::default, |(_, standing)| standing)
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
@@ -366,8 +567,29 @@ impl SessionDriver for FakeTree {
         if let Some(why) = &*lock(&self.refuses) {
             return Err(Error::Invalid(why.clone()));
         }
-        lock(&self.took).push(input.text);
-        self.turn.send_replace(true);
+        let runs = *self.turn.borrow();
+        let held = lock(&self.slow).iter().any(|(call, _)| *call == input.text);
+        if held {
+            let was_said = lock(&self.queue).is_some();
+            // It is no more at rest than one that has begun.
+            self.turn.send_replace(runs || was_said);
+            let taken = self.hears(input.text.clone()).await;
+            if taken.is_err() && was_said && !runs {
+                self.turn.send_replace(false);
+            }
+            taken?;
+        }
+        let names = input.expand.iter();
+        lock(&self.named).extend(names.map(|name| input.text[name.clone()].to_owned()));
+        let files = input.attachments.iter();
+        lock(&self.files).extend(files.map(|file| file.name().to_owned()));
+        lock(&self.took).push(input.text.clone());
+        if runs && lock(&self.queue).is_some() {
+            let turn = self.next_turn();
+            self.queues(|queue| queue.waits(input, turn.clone()));
+            return Ok(turn);
+        }
+        self.accepts(input);
         Ok(TurnId::new("turn"))
     }
 
@@ -376,6 +598,10 @@ impl SessionDriver for FakeTree {
         if !*self.turn.borrow() {
             return self.send(input).await.map(Delivery::Queued);
         }
+        let names = input.expand.iter();
+        lock(&self.named).extend(names.map(|name| input.text[name.clone()].to_owned()));
+        let files = input.attachments.iter();
+        lock(&self.files).extend(files.map(|file| file.name().to_owned()));
         lock(&self.took).push(input.text);
         Ok(Delivery::Steered(TurnId::new("turn")))
     }
@@ -443,12 +669,67 @@ impl SessionDriver for FakeTree {
         Ok(Box::pin(futures::stream::iter(replayed).chain(live)))
     }
 
+    async fn take_queued(&self, id: &QueueId) -> Result<servo_agent_sdk::Input> {
+        self.hears(format!("take {id}")).await?;
+        self.withdraws(id, Withdrawal::Taken)
+    }
+
+    async fn drop_queued(&self, id: &QueueId) -> Result<()> {
+        self.hears(format!("drop {id}")).await?;
+        self.withdraws(id, Withdrawal::Dropped).map(drop)
+    }
+
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
+        self.hears(format!("send {id}")).await?;
+        if !lock(&self.queue)
+            .as_ref()
+            .is_some_and(|queue| queue.is_unsent(id))
+        {
+            return Err(Error::Invalid(format!("{id} is no longer waiting")));
+        }
+        if *self.turn.borrow() {
+            let turn = self.next_turn();
+            self.queues(|queue| queue.again(id, turn.clone()));
+            return Ok(turn);
+        }
+        let input = self
+            .queues(|queue| queue.take(id))
+            .expect("it was not sent");
+        self.send(input).await
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        let WatchFrom::Newest(limit) = from else {
+            return Err(Error::Invalid("it is only joined at its end".to_owned()));
+        };
+        self.hears("watch".to_owned()).await?;
+        let log = lock(&self.log).clone();
+        let mut moment = lock(&self.moment).clone();
+        if let Some(queue) = &*lock(&self.queue) {
+            (moment.queue, moment.unsent) = queue.listed();
+        }
+        moment.page = page(&log, u64::MAX, limit);
+        moment.position = log.last().and_then(Event::seq).unwrap_or(0);
+        let (watched, mut events) = mpsc::unbounded_channel();
+        lock(&self.watched).push(watched);
+        let live = futures::stream::poll_fn(move |cx| events.poll_recv(cx));
+        Ok(Watched::new(moment, Box::pin(live)))
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        self.hears("history".to_owned()).await?;
+        Ok(page(&lock(&self.log), before, limit))
+    }
+
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         Ok(SessionSnapshot::default())
     }
 
     async fn interrupt(&self) -> Result<()> {
         self.hears("interrupt".to_owned()).await?;
+        if lock(&self.opening).is_some() && self.needs_a_key.load(Ordering::SeqCst) {
+            self.ends_unread(TurnReason::Interrupted, None);
+        }
         self.turn.send_replace(false);
         Ok(())
     }

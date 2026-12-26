@@ -18,7 +18,7 @@ out. The stamp is the frame's, not the poll's, so the harness's latency after th
 frame landed is not in it.
 
     python3 scripts/tui-bench.py [--runs N] [--binary PATH]
-        [--agents N | --project empty|large|worktree [--resume]]
+        [--agents N | --project empty|large|worktree [--resume [--messages N]]]
         [--limit-first-frame MS] [--json PATH] [--baseline PATH] [--regression PCT]
 
 Without `--project` or `--agents` the surface starts in the current directory with the
@@ -34,7 +34,8 @@ its own that trusts it. `empty` is an empty directory. `large` is a git reposito
 some 5,000 directories and 70,000 files, most of them build output and packages that git
 ignores, which is what the trust check walks before a session opens. `worktree` is a
 linked worktree of such a repository with a tree of its own, trusted through its main
-checkout. `--resume` starts every run from a session stored there. These runs also time
+checkout. `--resume` starts every run from a session stored there, of one turn, or of as
+many turns as `--messages` takes at two messages a turn. These runs also time
 a key typed right after `/plugin` is submitted, up to the frame that shows it. A surface
 that drops the key is reported as "no frame", and the run goes on.
 
@@ -81,6 +82,10 @@ DIRECTORIES, FILES = 5_000, 70_000
 # How long a `--project` run waits for a frame before it goes on without it, or ends.
 # A large project on a busy machine takes seconds, and that is what it is there to show.
 WAIT_SECONDS = 30
+
+# What each reply of a long session says: some 500 bytes over a few paragraphs, which is
+# the size the storage benchmarks give a message.
+ANSWER = "\n\n".join(["The change is in and its tests pass, so the next step can begin. " * 2] * 4)
 
 # The skills a generated repository has, which are files the trust check reads.
 SKILLS = ("review", "release", "triage", "docs")
@@ -332,7 +337,7 @@ class Place(typing.NamedTuple):
 
 
 @contextlib.contextmanager
-def project(binary, kind, resume):
+def project(binary, kind, resume, messages=None):
     """A trusted project of `kind` with a home of its own, for as long as it is used."""
     with tempfile.TemporaryDirectory(prefix="servo-agent-tui-") as scratch:
         env = isolated(os.path.join(scratch, "home"))
@@ -346,8 +351,21 @@ def project(binary, kind, resume):
         # which is how a person's worktrees start.
         output([binary, "trust", "grant"], root, env)
         cwd = linked(root, DIRECTORIES, FILES) if kind == "worktree" else root
-        arguments = ["session", "resume", stored_session(binary, cwd, env)] if resume else []
+        arguments = []
+        if resume:
+            session = stored_session(binary, cwd, env)
+            if messages:
+                stored = os.path.join(env["SERVO_HOME"], "sessions", session)
+                lengthen(os.path.join(stored, "events.jsonl"), messages)
+            arguments = ["session", "resume", session]
         yield Place(env, cwd, arguments)
+
+
+def end_sessions(binary, env):
+    """End what goes on in the home of `env` without a terminal. A binary from before
+    sessions did has no such command, and nothing to end."""
+    command = [binary, "session", "stop", "--all"]
+    subprocess.run(command, cwd=env["HOME"], env=env, stdin=subprocess.DEVNULL, capture_output=True)
 
 
 def stored_session(binary, cwd, env):
@@ -356,6 +374,27 @@ def stored_session(binary, cwd, env):
         env = env | {"SERVO_BASE_URL": model.base_url()}
         events = output([binary, "run", "--json", "say hello"], cwd, env)
     return json.loads(events.splitlines()[0])["session_id"]
+
+
+def lengthen(log, messages):
+    """Repeat the one turn in the event log at `log` until it has `messages` messages."""
+    with open(log, encoding="utf-8") as handle:
+        events = [json.loads(line) for line in handle]
+    kinds = [event["type"] for event in events]
+    begins, ends = kinds.index("user.message"), kinds.index("turn.finished") + 1
+    long = events[:begins]
+    for number in range((messages + 1) // 2):
+        for event in events[begins:ends]:
+            event = dict(event)
+            for name in ("msg_id", "turn_id", "req_id"):
+                if name in event:
+                    event[name] = f"{event[name]}_{number}"
+            if event["type"] == "model.response":
+                event["blocks"] = [{"type": "text", "text": f"Answer {number}. {ANSWER}"}]
+            long.append(event)
+    with open(log, "w", encoding="utf-8") as handle:
+        for seq, event in enumerate(long, 1):
+            handle.write(json.dumps(event | {"seq": seq}) + "\n")
 
 
 def spawn(binary, trace, env, cwd=None, arguments=()):
@@ -477,6 +516,7 @@ def run_in_project(binary, trace, place):
         box.leave()
     finally:
         box.close()
+        end_sessions(binary, place.env)
     return Measured(cold, keys, resident, ready, busy)
 
 
@@ -488,7 +528,8 @@ def run_with_agents(binary, trace, agents):
             os.mkdir(directory)
         with open(os.path.join(home, "config.json"), "w", encoding="utf-8") as handle:
             json.dump({"agents": {"max_running": agents}}, handle)
-        box, started = spawn(binary, trace, isolated(home, model.base_url()), project)
+        env = isolated(home, model.base_url())
+        box, started = spawn(binary, trace, env, project)
         try:
             cold, _ = cold_start(binary, box, started)
             ready = ready_after(box, started)
@@ -510,6 +551,7 @@ def run_with_agents(binary, trace, agents):
             box.leave()
         finally:
             box.close()
+            end_sessions(binary, env)
         return Measured(cold, keys, resident, ready)
 
 
@@ -586,14 +628,16 @@ class Box:
         return None
 
     def resident(self):
-        """The child's resident set in kibibytes while it sits at an idle prompt."""
+        """The resident set in kibibytes of the child and what it started, which is the
+        process of its session, while it sits at an idle prompt."""
         try:
             out = subprocess.run(
-                ["ps", "-o", "rss=", "-p", str(self.pid)], capture_output=True, text=True
-            ).stdout.strip()
+                ["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True
+            ).stdout
         except OSError:
             return None
-        return int(out) if out else None
+        rows = [[int(field) for field in line.split()] for line in out.splitlines()]
+        return sum(rss for pid, parent, rss in rows if self.pid in (pid, parent)) or None
 
     def leave(self):
         deadline = time.monotonic() + 10
@@ -697,6 +741,8 @@ def where(result):
         return "in the current directory"
     article = "an" if result["project"] == "empty" else "a"
     stored = ", resumed" if result.get("resume") else ""
+    if "messages" in result:
+        stored += f" with {result['messages']} messages"
     return f"in {article} {result['project']} project{stored}"
 
 
@@ -712,6 +758,9 @@ def main():
     )
     parser.add_argument(
         "--resume", action="store_true", help="start from a session stored in the --project"
+    )
+    parser.add_argument(
+        "--messages", type=int, metavar="N", help="how many messages the --resume session has"
     )
     parser.add_argument(
         "--limit-first-frame",
@@ -733,6 +782,10 @@ def main():
         parser.error(f"--agents takes a number of agents, not {args.agents}")
     if args.resume and not args.project:
         parser.error("--resume needs a --project to store its session in")
+    if args.messages is not None and not args.resume:
+        parser.error("--messages needs a --resume, whose session it is the length of")
+    if args.messages is not None and args.messages < 1:
+        parser.error(f"--messages takes at least one message, not {args.messages}")
     if args.agents and args.project:
         parser.error("--agents makes a project of its own, so it does not take --project")
     # Asked this way round so that a NaN, which no frame is ever over, is refused too.
@@ -749,7 +802,7 @@ def main():
         )
 
     if args.project:
-        with project(binary, args.project, args.resume) as place:
+        with project(binary, args.project, args.resume, args.messages) as place:
             runs = [traced(run_in_project, binary, place) for _ in range(args.runs)]
     elif args.agents:
         runs = [traced(run_with_agents, binary, args.agents) for _ in range(args.runs)]
@@ -767,6 +820,8 @@ def main():
         result["project"] = args.project
         if args.resume:
             result["resume"] = True
+        if args.messages:
+            result["messages"] = args.messages
     if args.agents:
         print(f"with {args.agents} agents at work:")
     if args.project:

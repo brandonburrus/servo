@@ -17,7 +17,8 @@ use servo_agent_sdk::{
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
-    CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
+    CommandLevel, Delivery, MentionedFile, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
+    TurnOutcome,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -27,19 +28,24 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
-use crate::files::Index;
+use crate::dictation::Dictating;
+use crate::files::Files;
 use crate::held::{Back, Ending, Held, Line, Position, Work};
 use crate::history::History;
+use crate::input::vim::Hands;
 use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
-use crate::leaving::{Answer, Leaving};
-use crate::mention::{self, Mentioned};
+use crate::leaving::{Answer, Leaving, Parting};
+use crate::mention;
 use crate::menu::{Candidate, Menu, Offered, Source};
+use crate::queue::{End, Queue, Ticket};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
 
+pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
+use editing::{Ask, Editing};
 use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
@@ -144,7 +150,7 @@ pub(crate) enum Block {
         ran: bool,
         /// The files the line named with `@`, which went to the model beside it and
         /// which the reader gets one row each of instead of their text.
-        files: Vec<Mentioned>,
+        files: Vec<MentionedFile>,
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
@@ -190,7 +196,8 @@ pub(crate) enum Block {
     /// the way a finished thought is one line and not the reasoning. A skill the
     /// model loads itself is a [`Block::Tool`] that [`Tool::skill_load`] reads.
     Skill { name: String },
-    /// What an agent answered the session that started it.
+    /// What an agent answered the session that started it, or text that came from somewhere
+    /// else, such as an issue.
     ///
     /// It is drawn as the command that did the work would be: the title says which agent
     /// ended and how, and the words fold as a command's output does. They are the
@@ -226,6 +233,8 @@ pub(crate) struct Tool {
     /// own sentence, drawn dim and italic until the description arrives.
     pub(crate) description_placeholder: bool,
     pub(crate) command: String,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<String>,
     pub(crate) output: String,
     pub(crate) state: ToolState,
     pub(crate) exit: Option<i32>,
@@ -303,6 +312,39 @@ pub(crate) enum ToolState {
 }
 
 impl Tool {
+    /// A command that has begun and printed nothing yet.
+    fn running(call_id: CallId, description: String, command: String, person: bool) -> Self {
+        Self {
+            call_id,
+            description,
+            description_placeholder: false,
+            command,
+            shell: None,
+            output: String::new(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
+            output_path: None,
+            output_whole: true,
+            binary: false,
+            // What a person ran is what they asked to see, so it opens
+            // with its output showing rather than behind a key.
+            expanded: person,
+            phase: 0,
+            started: None,
+            person,
+            questions: 0,
+            background_jobs: 0,
+            mcp_calls: 0,
+            agents_started: 0,
+            agents_completed: 0,
+        }
+    }
+
     /// Whether the block draws the command under its description. A command the
     /// person ran is its own description, so a second row would say it twice.
     pub(crate) fn shows_command(&self, commands: CommandLevel) -> bool {
@@ -344,8 +386,8 @@ impl Tool {
 /// The session redacts what it is sent before it commits it, so a line with a
 /// secret in it comes back with each one written `[redacted]` and the count the host
 /// appends after the words. The line is what the person wrote and the message is
-/// what the session kept, and a warning about the first belongs under the second.
-fn accepted(line: &str, sent: &str) -> bool {
+/// what the session kept, and the files of the second belong under the first.
+pub(crate) fn accepted(line: &str, sent: &str) -> bool {
     if line == sent {
         return true;
     }
@@ -436,16 +478,13 @@ pub(crate) fn skill_accepted(typed: &str, line: &str) -> bool {
         .is_some_and(|(_, args)| accepted(line.trim(), args))
 }
 
-/// The turn sent when skills are named in the middle of a prompt: the loaded
-/// skills in order, then the prompt as the person typed it for their arguments.
-pub(crate) fn inline_skill_turn(turns: &[String], line: &str) -> String {
-    let mut text = turns.join("\n\n");
-    let args = line.trim();
-    if !args.is_empty() {
-        text.push_str("\n\nARGUMENTS: ");
-        text.push_str(args);
-    }
-    text
+/// Those of the names at `expand` in `line` that are of skills.
+fn skill_names(line: &str, expand: &[Range<usize>]) -> Vec<Range<usize>> {
+    let names = expand.iter().filter(|name| {
+        let written = line.get((*name).clone());
+        written.is_some_and(|written| written.starts_with('/'))
+    });
+    names.cloned().collect()
 }
 
 /// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
@@ -486,17 +525,17 @@ impl Unit {
 }
 
 /// The units the transcript draws at the chosen verbosity.
-pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Unit> {
+pub(crate) fn units(blocks: BlocksRef<'_>, transcript: TranscriptVerbosity) -> Vec<Unit> {
     if transcript == TranscriptVerbosity::Full {
-        return (0..blocks.len()).map(Unit::Block).collect();
+        return (blocks.start()..blocks.end()).map(Unit::Block).collect();
     }
     let mut units = Vec::new();
-    let mut at = 0;
-    while at < blocks.len() {
+    let mut at = blocks.start();
+    while at < blocks.end() {
         if groupable(&blocks[at]) {
             let start = at;
             at += 1;
-            while at < blocks.len() && groupable(&blocks[at]) {
+            while at < blocks.end() && groupable(&blocks[at]) {
                 at += 1;
             }
             units.push(Unit::Group { start, end: at });
@@ -510,7 +549,7 @@ pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Un
 
 /// The first block of the group `at` belongs to, or `at` when it is alone.
 pub(crate) fn group_start_at(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     transcript: TranscriptVerbosity,
     at: usize,
 ) -> usize {
@@ -518,7 +557,7 @@ pub(crate) fn group_start_at(
         return at;
     }
     let mut start = at;
-    while start > 0 && blocks.get(start - 1).is_some_and(groupable) {
+    while start > blocks.start() && blocks.get(start - 1).is_some_and(groupable) {
         start -= 1;
     }
     start
@@ -569,7 +608,7 @@ fn active_member(block: &Block) -> bool {
 /// something takes its place; a settled thought has no result of its own and folds into the
 /// summary as soon as its clock closes.
 pub(crate) fn group_normal_start(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -578,7 +617,7 @@ pub(crate) fn group_normal_start(
         Unit::Block(at) => at,
         Unit::Group { start, end } => {
             let current = start.max(turn_start);
-            if busy && end == blocks.len() && current < end {
+            if busy && end == blocks.end() && current < end {
                 (current..end)
                     .find(|&at| active_member(&blocks[at]))
                     .or_else(|| {
@@ -652,7 +691,7 @@ impl Summary {
 /// What a folded work group adds up to, including a trailing prose reply's
 /// closed thought when the answer follows the group.
 pub(crate) fn group_summary_stats(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     unit: Unit,
@@ -661,7 +700,7 @@ pub(crate) fn group_summary_stats(
         return None;
     };
     let normal = group_normal_start(blocks, busy, turn_start, unit);
-    let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
+    let mut summary = summary_stats(blocks.slice(start..normal)?).unwrap_or_default();
     if normal == end
         && let Some(extra) = blocks.get(end).and_then(carried_thought)
     {
@@ -733,7 +772,7 @@ pub(crate) fn expandable(block: &Block) -> bool {
 
 /// Whether a unit offers anything for `Ctrl+O` to open or close.
 pub(crate) fn unit_expandable(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     busy: bool,
     turn_start: usize,
     transcript: TranscriptVerbosity,
@@ -842,17 +881,6 @@ impl Status {
     }
 }
 
-/// A line steered into a turn, waiting for the turn to commit it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SteeredLine {
-    /// The turn the session said took it. A turn that is already finishing while
-    /// the next one starts is told apart from it by this, not by arrival order.
-    pub(crate) turn: TurnId,
-    /// What was typed, which the committed message may differ from once redaction
-    /// and hooks have been through it.
-    pub(crate) text: String,
-}
-
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -864,22 +892,22 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
-    /// Load the skills named mid-prompt, then send `line` with them.
-    InlineSkills {
-        line: String,
-        skills: Vec<String>,
-        steer: bool,
-    },
+    /// Send `line`, which names skills after its start.
+    InlineSkills { line: String, steer: bool },
     /// Run this command for the person, without a turn: what follows a typed `!`.
     Shell(String),
     /// Write the line in the person's own editor.
     Edit,
+    /// Start a recording into the field, or stop the one that is on.
+    Dictate,
     /// Stop the turn that is running.
     Interrupt,
     /// Stop the command that is running.
     Cancel,
     /// Leave, or ask first when that would end something.
     Quit,
+    /// Leave the session, which goes on.
+    Detach,
     /// Answer the approval request on screen.
     Resolve(ApprovalId, ApprovalDecision),
     /// Answer or decline the owner question on screen.
@@ -892,6 +920,8 @@ pub(crate) enum Action {
     ForceStop,
     /// Do what the `/agents` screen asks of an agent.
     Agents(crate::agents::Ask),
+    /// Do what was decided about messages that wait.
+    Queue(editing::Ask),
 }
 
 /// The refusals an approval box names, at most.
@@ -902,10 +932,6 @@ const PATH_CELLS: usize = 72;
 
 /// The most paths and hosts one choice names, so a choice stays a few rows tall.
 const GRANT_ITEMS: usize = 3;
-
-/// How old what was read of the workspace may be before a mention that opens reads
-/// it again. A file made a moment ago is offered by the next mention after this.
-const FILES_FRESH: Duration = Duration::from_secs(5);
 
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
@@ -992,6 +1018,9 @@ fn named(line: &str) -> String {
     }
 }
 
+/// Why a line stays in the field that would run a command and has a file on it.
+const NO_FILE: &str = "A command line cannot carry a file";
+
 /// Why lines were not sent when what went wrong is printed right above the notice.
 pub(crate) const ERROR_ABOVE: &str = "of the error above";
 
@@ -1012,16 +1041,20 @@ fn unsent_notice(count: usize, command: bool, why: Option<&str>, place: Place) -
         (false, _) => "messages were not sent",
     };
     let because = why.map(|why| format!(" because {why}")).unwrap_or_default();
+    format!("{count} {what}{because}; {}", whereabouts(count, place))
+}
+
+/// Where `count` lines went to.
+fn whereabouts(count: usize, place: Place) -> String {
     let (they_are, them) = match count {
         1 => ("it is", "it"),
         _ => ("they are", "them"),
     };
-    let place = match place {
+    match place {
         Place::Prompt => format!("{they_are} back in the prompt"),
         Place::History(None) => format!("{they_are} in input history"),
         Place::History(Some(key)) => format!("{key} brings {them} back from input history"),
-    };
-    format!("{count} {what}{because}; {place}")
+    }
 }
 
 /// `text` on one line, with nothing in it a terminal would act on and no run of
@@ -1309,6 +1342,8 @@ pub(crate) fn notch(event: &MouseEvent) -> Option<bool> {
 pub(crate) struct App {
     conversation: Conversation,
     pub(crate) input: Input,
+    /// What vim editing carries from field to field, when it is on.
+    pub(crate) hands: Option<Hands>,
     pub(crate) history: History,
     /// The workspace of the session being shown, as the title row shows it.
     ///
@@ -1328,13 +1363,16 @@ pub(crate) struct App {
     /// Sampled from the installed statuses on every draw rather than held by the
     /// loop: a status can begin and end inside a command the loop is awaiting.
     pub(crate) plugin_status: Option<String>,
+    /// The recording that fills the field, until its last word is settled.
+    pub(crate) dictation: Option<Dictating>,
+    /// The key that asked for a recording last, which is the one that is held for it.
+    pub(crate) dictation_pressed: Option<KeyCode>,
+    /// What the last recording came to, while the status row says it.
+    pub(crate) dictation_note: Option<(&'static str, Instant)>,
     /// What the surface itself is waiting on, such as a command or a session
     /// being opened. Apart from [`Status`], which is the session's and decides
     /// what a key does.
     pub(crate) activity: Option<String>,
-    /// The lines handed to the running turn that the session has not said it took,
-    /// oldest first.
-    pub(crate) handed: Vec<Line>,
     /// Whether a command, or the skills of a line, are at work beside the loop.
     pub(crate) running: bool,
     /// Whether that is a command that `Esc` cancels, and has not been asked to stop yet.
@@ -1357,6 +1395,8 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
+    /// How far the view is from what is not loaded of the session.
+    pub(crate) reading: Reading,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -1385,29 +1425,28 @@ pub(crate) struct App {
     /// What the command on the line offers for its arguments.
     pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
-    pub(crate) files: Index,
-    /// What the sandbox keeps from commands, which a mention is kept from too.
-    pub(crate) protected: Vec<PathBuf>,
-    /// The files the line just handed to the frontend named, to follow it to the
-    /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
-    attached: Option<String>,
-    /// Where the line just submitted typed the name of a skill, for the row
-    /// that echoes it.
-    skill_marks: Vec<Range<usize>>,
+    pub(crate) files: Files,
+    /// Where the words of the line just handed to the frontend name files and skills, to
+    /// follow them to the session: set by [`App::submit`] and taken by [`App::wire`] in the
+    /// same pass.
+    expand: Vec<Range<usize>>,
+    /// What stays on screen about this start of the surface, whichever session is shown.
+    pub(crate) notice: Option<String>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
     /// The line read last, as it was typed: what goes back when it cannot be sent.
     sending: Option<Line>,
+    /// Whether the turn that the line read last asks for goes ahead of what is queued, as
+    /// the message did that it was typed over.
+    pub(crate) front: bool,
+    /// The message that waits and is open in the prompt, while one is.
+    editing: Option<Editing>,
     /// Whether the person has sent a line with this on screen. One that was sent while the
     /// session was opening goes to it all the same, and says nothing of what they have read.
     seen: bool,
-    /// The directory the session runs in, which is where mentions are read from.
-    /// Empty until the session says, and while it is nothing is scanned.
+    /// The directory the session runs in. Empty until the session says.
     pub(crate) workspace: PathBuf,
-    /// A scan of the workspace that has not finished, and when the last one did.
-    scan: Option<crate::files::Slot>,
-    scanned: Option<Instant>,
     /// The row the completion list is on, the first row it shows, and the edit of
     /// the line the two were made on and where in it the list is for.
     ///
@@ -1444,6 +1483,12 @@ pub(crate) struct App {
     pub(crate) startup_standing: Standing,
     /// Whether the surface is done.
     pub(crate) quit: bool,
+    /// What becomes of the session when the person leaves. The loop leaves at any but the
+    /// first, once what they sent has reached the session.
+    pub(crate) parting: Parting,
+    /// How many surfaces show the session, if it has a process of its own and can go on
+    /// without them.
+    pub(crate) surfaces: Option<usize>,
     /// Whether the person asked to leave, which the loop answers: only the session
     /// knows what leaving would end.
     pub(crate) leave: bool,
@@ -1544,14 +1589,17 @@ impl App {
         Self {
             conversation: Conversation::new(model),
             input: Input::default(),
+            hands: None,
             history,
             cwd: cwd(),
             branch: branch(),
             checkout: std::env::current_dir().ok(),
             palette: Palette::default(),
             plugin_status: None,
+            dictation: None,
+            dictation_note: None,
+            dictation_pressed: None,
             activity: None,
-            handed: Vec::new(),
             running: false,
             cancellable: false,
             placing: None,
@@ -1569,16 +1617,15 @@ impl App {
             commands: CommandLevel::default(),
             candidates: Vec::new(),
             offered: Offered::default(),
-            files: Index::default(),
-            protected: Vec::new(),
-            attached: None,
-            skill_marks: Vec::new(),
+            files: Files::default(),
+            expand: Vec::new(),
+            notice: None,
             unsent: None,
             sending: None,
+            front: false,
+            editing: None,
             seen: false,
             workspace: PathBuf::new(),
-            scan: None,
-            scanned: None,
             walk: None,
             closed: None,
             modal: None,
@@ -1588,10 +1635,13 @@ impl App {
             startup_pick: None,
             startup_standing: Standing::default(),
             quit: false,
+            parting: Parting::default(),
+            surfaces: None,
             leave: false,
             leaving: None,
             agents: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            reading: Reading::default(),
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
@@ -1648,16 +1698,28 @@ impl App {
     /// Take over what is the person's rather than the session's from the app this one goes
     /// up in place of.
     pub(crate) fn take_over(&mut self, from: &mut Self) {
+        // Before the history goes, which keeps its words.
+        let lost = from.keep_edit();
         // Including any key they moved in this surface.
         self.keymap = Arc::clone(&from.keymap);
         self.history = std::mem::replace(&mut from.history, History::at(None));
         self.input = std::mem::take(&mut from.input);
+        // The recording ends with the session it was made in.
+        self.input.accept_dictation();
+        // Whether vim editing is on is the session's to say, and what it holds the person's.
+        let hands = self
+            .hands
+            .take()
+            .map(|own| from.hands.take().unwrap_or(own));
+        self.edit_with(hands);
         self.unsent = from.unsent.take();
         self.sending = from.sending.take();
+        self.notice = from.notice.take();
         self.closed = from.closed;
         // Whoever is asked whether to leave is asked still.
         self.leave = from.leave;
         self.leaving = from.leaving.take();
+        self.parting = from.parting;
         self.waiting = std::mem::take(&mut from.waiting);
         self.held = std::mem::take(&mut from.held);
         self.adornment_ticks = from.adornment_ticks;
@@ -1665,7 +1727,10 @@ impl App {
             self.conversation
                 .take_startup_warnings(&mut from.conversation);
         }
-        self.refresh_files();
+        if lost {
+            let why = Some("another session is open");
+            self.feedback(unsent_notice(1, false, why, Place::History(None)));
+        }
     }
 
     /// Put `question` in the prompt slot until it is answered.
@@ -1743,8 +1808,12 @@ impl App {
     /// Edit the line under a box, and only that: a key that would send the line, or act on
     /// what the box covers, does nothing.
     fn write_beneath(&mut self, key: &KeyEvent) {
-        match self.keymap.focus(key) {
-            None => self.type_key(key),
+        let keymap = Arc::clone(&self.keymap);
+        let Some(key) = self.vim_key(&keymap, key, Field::Beneath) else {
+            return;
+        };
+        match keymap.focus(&key) {
+            None => self.type_key(&key),
             Some(
                 edit @ (KeyAction::Newline
                 | KeyAction::CursorLeft
@@ -1771,13 +1840,10 @@ impl App {
         self.cwd = shorten(path);
         self.branch = branch_at(path);
         self.checkout = Some(path.to_path_buf());
-        // Another workspace has other files: what was read of the last one is not
-        // offered in this one while the scan of it runs.
+        // Another workspace has other files: what the last one had is not offered in it.
         if self.workspace != path {
             self.workspace = path.to_path_buf();
-            self.files = Index::default();
-            self.scan = None;
-            self.scanned = None;
+            self.files = Files::default();
         }
     }
 
@@ -1790,44 +1856,16 @@ impl App {
         }
     }
 
-    /// Take the scan of the workspace if it has finished.
-    ///
-    /// Whether anything changed is whether the surface has a list on screen that
-    /// should be drawn again, which is only ever a list that was waiting.
-    fn collect_files(&mut self) -> bool {
-        let Some(slot) = &self.scan else {
-            return false;
-        };
-        let Some(index) = slot.lock().ok().and_then(|mut held| held.take()) else {
-            return false;
-        };
-        self.files = index;
-        self.scan = None;
-        self.scanned = Some(Instant::now());
-        true
-    }
-
-    /// Start reading the workspace when a mention is open and what was read is
-    /// missing or old.
-    ///
-    /// Reading is on its own thread and the old answer is offered until the new one
-    /// lands. It starts on a mention rather than on a session, so a session that
-    /// never names a file never walks one.
-    fn refresh_files(&mut self) {
-        if self.scan.is_some() || self.workspace.as_os_str().is_empty() {
-            return;
-        }
+    /// What the mention that is being typed has of its path, for the surface to ask the
+    /// session what finishes it. A command, a shell line, and what was pasted have none.
+    pub(crate) fn naming(&self) -> Option<String> {
         let text = self.input.text();
-        let open = !text.starts_with(['/', '!'])
-            && crate::menu::mention_at(text, self.input.cursor())
-                .is_some_and(|mention| self.input.typed_at(mention.range.start));
-        if !open || self.scanned.is_some_and(|at| at.elapsed() < FILES_FRESH) {
-            return;
+        if text.starts_with(['/', '!']) {
+            return None;
         }
-        if self.files.is_empty() {
-            self.files = Index::scanning();
-        }
-        self.scan = Some(crate::files::scan_in_background(self.workspace.clone()));
+        let mention = crate::menu::mention_at(text, self.input.cursor())?;
+        let typed = self.input.typed_at(mention.range.start);
+        typed.then_some(mention.query)
     }
 
     /// Read the title row's branch again, from `dir` when the session can name
@@ -1853,14 +1891,14 @@ impl App {
     /// its frame: the ticks still run, and the first tick that has something to
     /// turn draws again.
     pub(crate) fn spin(&mut self) -> bool {
-        let mut changed = self.collect_files();
-        changed |= self.startup.is_some() && self.startup_standing.comes_to_settle();
+        let mut changed = self.startup.is_some() && self.startup_standing.comes_to_settle();
         // The box turns on its own count: the one below only moves while a turn is
         // running, and an answer is pending just as often with the session idle.
         if let Some(open) = &mut self.aside {
             changed |= open.tick();
         }
         changed |= self.clock();
+        changed |= self.expire_dictation_note();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -1914,6 +1952,7 @@ impl App {
         self.follow = settled.follow;
         self.viewport = settled.height;
         self.command = settled.command;
+        self.near_first(settled.near_first);
         if settled.follow {
             self.frozen = None;
             self.frozen_high = 0;
@@ -1938,7 +1977,7 @@ impl App {
             }
         }
         self.answer_top = settled.answer_top;
-        self.dirty = self.blocks.len();
+        self.dirty = self.blocks.end();
         self.touched.clear();
     }
 
@@ -2018,6 +2057,7 @@ impl App {
     /// Follow the newest row again, dropping the frozen transcript and the count
     /// of what arrived behind it.
     fn resume(&mut self) {
+        self.scrolls(false);
         self.follow = true;
         self.frozen = None;
         self.frozen_high = 0;
@@ -2030,11 +2070,14 @@ impl App {
     ///
     /// Down is clamped by the draw, which is the only thing that knows the
     /// transcript's height: asking for a row past the end lands on the end, and
-    /// landing there is what starts the view following again.
-    fn scroll_by(&mut self, up: bool, rows: usize) {
+    /// landing there is what starts the view following again. Says whether there is
+    /// something to draw.
+    fn scroll_by(&mut self, up: bool, rows: usize) -> bool {
         if rows == 0 || (!up && self.follow) {
-            return;
+            return false;
         }
+        let before = (self.scroll, self.follow);
+        let again = self.scrolls(up);
         if up {
             let from = if self.follow {
                 self.scroll.min(self.bottom)
@@ -2046,6 +2089,7 @@ impl App {
         } else {
             self.scroll = self.scroll.saturating_add(rows);
         }
+        again || (self.scroll, self.follow) != before
     }
 
     /// Half the rows the transcript last showed, and never none.
@@ -2081,9 +2125,7 @@ impl App {
         {
             return moved;
         }
-        let before = (self.scroll, self.follow);
-        self.scroll_by(!down, WHEEL);
-        (self.scroll, self.follow) != before
+        self.scroll_by(!down, WHEEL)
     }
 
     /// Give a notch to the box that is up, or `None` when it is the transcript's.
@@ -2204,7 +2246,7 @@ impl App {
 
     /// What the editor left in the line: the draft, from where it was.
     pub(crate) fn edited(&mut self, text: String) {
-        self.input.replace(text);
+        self.input.edited(text);
         self.history.reset();
     }
 
@@ -2243,6 +2285,7 @@ impl App {
         } else if let Some(screen) = &mut self.agents {
             screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
+            self.stop_dictation();
             self.input.paste(text);
         }
     }
@@ -2253,26 +2296,31 @@ impl App {
     /// only matters while a turn runs: with nothing running there is no turn to
     /// steer, so both keys start one.
     ///
-    /// A line that cannot go yet waits. The command that leaves does not: it asks nothing
-    /// of the session.
+    /// A line that cannot go yet waits. The commands that leave do not: they ask nothing of
+    /// the session.
     fn submit(&mut self, alternate: bool) -> Action {
         if self.input.is_empty() {
             return Action::None;
         }
-        let hides = !self.input.held().is_empty();
-        let draft = self.input.take_draft();
-        let line = Line { draft, alternate };
-        // A command that has text behind a placeholder in it is not run on the Enter that
-        // would have sent it: the line comes back with the text in full, so what runs is
-        // what was read. Text pasted from a page is not always the text the page showed,
-        // and a command is the one place that matters.
-        if hides && line.runs_a_command() {
-            self.warning(
-                "A pasted block is part of this command, so it is shown in full",
-                "read the command, then press Enter to run it",
-            );
-            self.input.replace(line.draft.text);
+        let mut line = Line {
+            draft: self.input.draft(),
+            alternate,
+        };
+        if self.keeps_its_files(&line) || self.shows_in_full(&line) {
             return Action::None;
+        }
+        let files = std::mem::take(&mut self.input.files);
+        self.input.clear();
+        // A command takes none, so they stay for the words that are sent after it.
+        match line.is_command() {
+            true => self.input.files = files,
+            false => line.draft.files = files,
+        }
+        let typed = line.draft.typed_at(0);
+        // Where the session cannot go on, the line waits its turn to be told so.
+        if typed && self.surfaces.is_some() && crate::commands::detaches(&line.draft.text) {
+            self.history.reset();
+            return Action::Detach;
         }
         if !self.waiting.takes() {
             // Nothing waits, so whatever is sent from here on they sent themselves.
@@ -2280,19 +2328,47 @@ impl App {
             self.released = false;
             let action = self.read_line(line);
             // A line handed back to the field was not sent, and its walk goes on.
-            if self.input.is_empty() {
+            if self.input.text().is_empty() {
                 self.history.reset();
             }
             return action;
         }
         self.history.reset();
-        if line.draft.typed_at(0) && crate::commands::leaves(&line.draft.text) {
+        if typed && crate::commands::leaves(&line.draft.text) {
             return Action::Quit;
         }
         // A command is no sign that they have read what is above it.
         self.seen |= !line.is_command();
         self.waiting.push(line);
         Action::None
+    }
+
+    /// Say that `line` is a command that a file is on, which only a message carries. It stays
+    /// in the field.
+    fn keeps_its_files(&mut self, line: &Line) -> bool {
+        let keeps = line.is_command() && !line.draft.placed.is_empty();
+        if keeps {
+            self.warning(NO_FILE, "remove the file, or send the line as a message");
+        }
+        keeps
+    }
+
+    /// Put `line` in the field with every pasted block written out, when it is a command that
+    /// has one behind a placeholder, and say so.
+    ///
+    /// It is not run on the Enter that would have sent it, so what runs is what was read. Text
+    /// pasted from a page is not always the text the page showed, and a command is the one
+    /// place that matters.
+    fn shows_in_full(&mut self, line: &Line) -> bool {
+        let hides = !self.input.held().is_empty() && line.runs_a_command();
+        if hides {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full",
+                "read the command, then press Enter to run it",
+            );
+            self.input.replace(line.draft.text.clone());
+        }
+        hides
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
@@ -2315,6 +2391,7 @@ impl App {
     /// Turn a line into what it asks for, as the session it goes to now reads it.
     fn read_line(&mut self, line: Line) -> Action {
         let Line { draft, alternate } = line.clone();
+        self.front = false;
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
         // pasted is not a command the person typed: a path pasted into the field is
@@ -2332,38 +2409,22 @@ impl App {
         if typed && draft.text.starts_with('/') {
             return Action::Slash(draft.text);
         }
-        // The files the line names are read now, while the person is looking, and
-        // follow the line to the session. The line itself stays as typed: it is
-        // what the history keeps and what the docks show.
-        let named = mention::attach(&draft, &self.workspace, &self.protected);
-        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
-        let mut skills: Vec<String> = Vec::new();
-        self.skill_marks.clear();
-        for (range, name) in crate::menu::inline_skills(&draft, &self.candidates) {
-            self.skill_marks.push(range);
-            if !skills.contains(&name) {
-                skills.push(name);
-            }
-        }
+        // The session reads what the line names once its turn comes, and is only told
+        // where that is. The line itself stays as typed: it is what the history keeps
+        // and what the docks show.
+        self.expand = mention::names(&draft, &self.candidates);
+        let names_skills = !skill_names(&draft.words(), &self.expand).is_empty();
         let line = draft.text;
-        if !named.warnings.is_empty() {
-            self.mention_notes.push((line.clone(), named.warnings));
-        }
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
             false => self.submit_while_running,
         };
         let steer = self.status.busy() && mode == SubmitWhileRunning::Steer;
-        // A skill named anywhere in the line is loaded and the whole line is sent
-        // as its arguments: a slash only commands the surface when it opens the
-        // line, so `/okf` in a sentence names the skill the model would otherwise
-        // have to find for itself.
-        if !skills.is_empty() {
-            return Action::InlineSkills {
-                line,
-                skills,
-                steer,
-            };
+        // A slash only commands the surface when it opens the line, so `/okf` in a
+        // sentence names the skill the model would otherwise have to find for itself:
+        // the session loads it, and gives it the whole line as its arguments.
+        if names_skills {
+            return Action::InlineSkills { line, steer };
         }
         match steer {
             true => Action::Steer(line),
@@ -2384,24 +2445,24 @@ impl App {
     }
 
     /// What goes to the session for `line`, the line the surface just handed to
-    /// the frontend: the line, and after it the files it named.
+    /// the frontend: the line, where it names files and skills, and the files it came with.
     ///
-    /// Every way of sending a line goes through here, or its files are lost.
-    pub(crate) fn wire(&mut self, line: &str) -> String {
-        match self.attached.take() {
-            Some(files) => format!("{line}{files}"),
-            None => line.to_owned(),
-        }
+    /// Every way of sending a line goes through here, or what it names is lost.
+    pub(crate) fn wire(&mut self, line: &str) -> servo_agent_sdk::Input {
+        let draft = self.typed(line).draft;
+        servo_agent_sdk::Input::new(draft.words())
+            .with_expand(std::mem::take(&mut self.expand))
+            .with_attachments(draft.attachments())
     }
 
-    /// Send what is in the line, if anything is.
+    /// The line read last goes to the session as `input`. The ticket is for its answer.
     ///
     /// A line typed while a reply is still arriving joins the queue: the reply it
     /// was typed over stays where it is, and the next turn's events establish the
     /// state of the next one.
-    pub(crate) fn sent(&mut self, line: String) {
-        self.history.push(&line).ok();
-        self.queue(line);
+    pub(crate) fn sent(&mut self, input: &servo_agent_sdk::Input) -> Ticket {
+        self.history.push(&input.text).ok();
+        self.enqueue(self.typed(&input.text), input)
     }
 
     /// A turn a command sent for the person, shown in the dock as the line they
@@ -2410,54 +2471,67 @@ impl App {
     /// The line is already in recall from [`App::slashed`], and what the session
     /// receives can be far longer than anything typed (a whole skill), so the dock
     /// names the command and the transcript shows the turn once it starts.
-    pub(crate) fn sent_by_command(&mut self, line: String) {
-        self.queue(line);
+    pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
+        self.enqueue(self.typed(line), input)
     }
 
-    fn queue(&mut self, line: String) {
+    fn enqueue(&mut self, line: Line, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
-        self.queued.push(line);
-        // The session owes a turn from the moment it is accepted. Nothing else
-        // says so until its `TurnStarted` arrives, and until then ctrl-c would
-        // quit the surface instead of stopping the turn.
+        let ticket = self.queue.sent(line, &input.text, input.front);
+        self.awaits_a_turn();
+        ticket
+    }
+
+    /// The session owes a turn from the moment it is accepted. Nothing else says so until its
+    /// `TurnStarted` arrives, and until then ctrl-c would quit the surface instead of stopping
+    /// the turn.
+    fn awaits_a_turn(&mut self) {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
     }
 
-    /// The line read last is being handed to the running turn.
-    pub(crate) fn handing(&mut self) {
-        self.handed.extend(self.sending.take());
+    /// The line read last, if it is `line` or those are the words of it, as it was typed.
+    fn typed(&self, line: &str) -> Line {
+        let read = self.sending.as_ref();
+        let read = read.filter(|read| read.draft.text == line || read.draft.words() == line);
+        read.cloned()
+            .unwrap_or_else(|| Line::plain(line.to_owned()))
     }
 
-    /// Take `line` out of the ones the session has yet to answer for, as it was typed.
-    pub(crate) fn answered_for(&mut self, line: &str) -> Option<Line> {
-        let mut handed = self.handed.iter();
-        let at = handed.position(|handed| handed.draft.text == line)?;
-        Some(self.handed.remove(at))
+    /// The line read last, which says `line`, goes to the running turn. The ticket is for its
+    /// answer.
+    pub(crate) fn handing(&mut self, line: &str) -> Ticket {
+        let line = self.typed(line);
+        self.history.push(&line.draft.words()).ok();
+        self.sending = None;
+        self.queue.steered(line)
+    }
+
+    /// The session took the line of `ticket` for the turn that `delivery` names.
+    pub(crate) fn answered(&mut self, ticket: Ticket, delivery: &Delivery) {
+        let (Delivery::Steered(turn) | Delivery::Queued(turn)) = delivery else {
+            return self.queue.answered(ticket, delivery, false);
+        };
+        let begun = self
+            .canonical
+            .turns()
+            .iter()
+            .any(|begun| begun.turn_id == *turn);
+        self.queue.answered(ticket, delivery, begun);
     }
 
     /// Book a line `steer` was handed where the session says it went.
     ///
-    /// A turn that had already decided its last reply, or none running at all,
-    /// cannot take a line, and the session queues it instead: it waits in the dock
-    /// a sent line does.
-    pub(crate) fn delivered(&mut self, line: String, delivery: &Delivery) {
-        match delivery {
-            Delivery::Steered(turn) => self.steered(line, turn.clone()),
-            Delivery::Queued(_) | _ => self.sent(line),
-        }
-    }
-
-    /// A line the running turn took: it waits in the steering dock until the turn
-    /// commits it, which can be a whole model round away.
-    ///
-    /// Unlike [`App::sent`] it starts nothing, so the status is the running
-    /// turn's own and stays that way.
-    pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+    /// The turn that runs reads it, which can be a whole model round away, and it starts
+    /// nothing. A turn that had already decided its last reply, or none running at all,
+    /// cannot take a line, and the session queues it instead.
+    pub(crate) fn delivered(&mut self, ticket: Ticket, delivery: &Delivery) {
         self.put_startup_warnings_away();
-        self.history.push(&line).ok();
-        self.steering.push(SteeredLine { turn, text: line });
+        self.answered(ticket, delivery);
+        if !matches!(delivery, Delivery::Steered(_)) {
+            self.awaits_a_turn();
+        }
     }
 
     /// A command begins, whose line is the block at `line` when it is shown.
@@ -2475,9 +2549,9 @@ impl App {
 
     /// Do `say` for the running command, whose own the blocks that it adds are.
     pub(crate) fn by_command<T>(&mut self, say: impl FnOnce(&mut Self) -> T) -> T {
-        let from = self.blocks.len();
+        let from = self.blocks.end();
         let out = say(self);
-        let to = self.blocks.len();
+        let to = self.blocks.end();
         self.own.said.extend(from..to);
         out
     }
@@ -2529,48 +2603,21 @@ impl App {
         problem: impl Into<String>,
         hint: impl Into<String>,
     ) {
-        let typed = self.sending.take();
-        self.not_taken(typed, line, problem, hint);
+        // As it was typed, with what was pasted into it still marked, where `line` is
+        // only the words made of it.
+        let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint: hint.into(),
+        });
+        self.give_back_because(Some(typed), ERROR_ABOVE);
     }
 
     /// Give back `line`, which the person took back before it was sent, with what waits
     /// behind it.
     pub(crate) fn taken_back(&mut self, line: String, why: &str) {
-        self.discard_mention_notes(&line);
         let typed = self.sending.take().unwrap_or_else(|| Line::plain(line));
         self.give_back_because(Some(typed), why);
-    }
-
-    /// [`App::unsent`], for a line that was handed to the running turn and that the session
-    /// says it did not take. Others can have been read since.
-    pub(crate) fn refused(
-        &mut self,
-        line: String,
-        problem: impl Into<String>,
-        hint: impl Into<String>,
-    ) {
-        let typed = self.answered_for(&line);
-        self.not_taken(typed, line, problem, hint);
-    }
-
-    fn not_taken(
-        &mut self,
-        typed: Option<Line>,
-        line: String,
-        problem: impl Into<String>,
-        hint: impl Into<String>,
-    ) {
-        // What was said about the line goes back with it: the next Enter reads it
-        // again and says it again, and a note left behind would be said twice.
-        self.mention_notes.retain(|(noted, _)| *noted != line);
-        self.push_block(Block::Failure {
-            problem: problem.into(),
-            hint: hint.into(),
-        });
-        // As it was typed, with what was pasted into it still marked, where `line` is
-        // only the words made of it.
-        let failed = typed.unwrap_or_else(|| Line::plain(line));
-        self.give_back_because(Some(failed), ERROR_ABOVE);
     }
 
     /// Give back every line that waits, which would otherwise be sent ahead of the one they
@@ -2587,29 +2634,26 @@ impl App {
     }
 
     /// [`App::give_back`], for a reason that is not how the work ahead ended.
-    pub(crate) fn give_back_because(&mut self, failed: Option<Line>, why: &str) {
+    pub(crate) fn give_back_because(&mut self, failed: impl IntoIterator<Item = Line>, why: &str) {
         self.take_back(failed, Some(why));
     }
 
     /// Give back the lines sent since `position`, for `why`, and leave the ones that waited
     /// then.
     pub(crate) fn give_back_since(&mut self, position: Position, why: &str) {
-        if self.modal.is_some() {
-            return self.beneath_modal(|app| app.give_back_since(position, why));
-        }
-        let field_is_empty = self.input.is_empty();
-        let back = self.waiting.take_back_since(position, field_is_empty);
-        self.come_back(back, Some(why));
+        self.at_the_draft(|app| {
+            let field_is_empty = app.input.is_empty();
+            let back = app.waiting.take_back_since(position, field_is_empty);
+            app.come_back(back, Some(why));
+        });
     }
 
-    /// Give back what will not be sent: `failed`, when a line did not go, and every line
-    /// waiting behind it.
-    fn take_back(&mut self, failed: Option<Line>, why: Option<&str>) {
-        if self.modal.is_some() {
-            return self.beneath_modal(|app| app.take_back(failed, why));
-        }
-        let back = self.waiting.take_back(failed, self.input.is_empty());
-        self.come_back(back, why);
+    /// Give back what will not be sent: what `failed` to go, and every line waiting behind it.
+    fn take_back(&mut self, failed: impl IntoIterator<Item = Line>, why: Option<&str>) {
+        self.at_the_draft(|app| {
+            let back = app.waiting.take_back(failed, app.input.is_empty());
+            app.come_back(back, why);
+        });
     }
 
     /// Put `back` where the person finds it. What goes to the field goes ahead of what has
@@ -2684,6 +2728,7 @@ impl App {
             .filter(|draft| !draft.text.is_empty())
             .reduce(Draft::then);
         self.input.restore(kept.unwrap_or_default());
+        self.input.start_over();
     }
 
     /// Put commands that will not be run in the input history, and say so.
@@ -2691,15 +2736,14 @@ impl App {
         if commands.is_empty() {
             return;
         }
-        if self.modal.is_some() {
-            return self.beneath_modal(|app| app.keep_to_recall(commands, why));
-        }
-        self.come_back_to_draft(false);
-        for command in commands {
-            self.history.push(command).ok();
-        }
-        let place = Place::History(self.recall_key());
-        self.feedback(unsent_notice(commands.len(), true, why, place));
+        self.at_the_draft(|app| {
+            app.come_back_to_draft(false);
+            for command in commands {
+                app.history.push(command).ok();
+            }
+            let place = Place::History(app.recall_key());
+            app.feedback(unsent_notice(commands.len(), true, why, place));
+        });
     }
 
     /// The key whose next press recalls the newest line kept, when there is one: it does
@@ -2771,7 +2815,8 @@ impl App {
             .drain()
             // Refused when its turn comes, and not kept then either.
             .filter(|line| !line.runs_a_command() || !shell_command(&line.draft.text).is_empty())
-            .map(|line| line.draft.text)
+            .map(|line| line.draft.words())
+            .filter(|words| !words.trim().is_empty())
             .collect();
         if lines.is_empty() {
             return None;
@@ -2807,22 +2852,25 @@ impl App {
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
-        self.slashed_with(line, Vec::new());
+        // Only the name is one: what follows are its arguments, which load no skill of
+        // their own.
+        let marks = self.command_name(line);
+        self.shows(line, marks);
     }
 
-    /// The line a prompt sent for a command, with the files it named shown beside it.
-    pub(crate) fn slashed_with(&mut self, line: &str, files: Vec<crate::mention::Mentioned>) {
+    /// A line that names skills, shown as it is sent. The files it names come under it once
+    /// the session has read them.
+    pub(crate) fn echoed(&mut self, input: &servo_agent_sdk::Input) {
+        self.shows(&input.text, skill_names(&input.text, &input.expand));
+    }
+
+    /// Keep `line` for recall and show it, marked where `marks` are.
+    fn shows(&mut self, line: &str, marks: Vec<Range<usize>>) {
         self.recall(line);
-        // A line that opens with a slash is a command, and only its name is one:
-        // what follows are its arguments, which load no skill of their own.
-        let marks = match line.starts_with('/') {
-            true => self.command_name(line),
-            false => std::mem::take(&mut self.skill_marks),
-        };
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
-            files,
+            files: Vec::new(),
             attachments: Vec::new(),
             marks,
         });
@@ -2846,38 +2894,12 @@ impl App {
         }
     }
 
-    /// Drop what was said about a line that will never become a user message.
-    pub(crate) fn discard_mention_notes(&mut self, line: &str) {
-        self.mention_notes.retain(|(noted, _)| noted != line);
-    }
-
-    /// Take what was said about `line` off this app, so it can follow the line
-    /// to the app a placement move puts up.
-    pub(crate) fn take_mention_notes(&mut self, line: &str) -> Vec<Warning> {
-        let mut notes = Vec::new();
-        self.mention_notes.retain(|(noted, warnings)| {
-            if noted == line {
-                notes.extend(warnings.iter().cloned());
-                false
-            } else {
-                true
-            }
-        });
-        notes
-    }
-
-    /// Put what was said about `line` back beside the line it belongs to.
-    pub(crate) fn restore_mention_notes(&mut self, line: &str, notes: Vec<Warning>) {
-        if !notes.is_empty() {
-            self.mention_notes.push((line.to_owned(), notes));
-        }
-    }
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
         self.turn = None;
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -2891,7 +2913,7 @@ impl App {
         self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
         self.turn = None;
-        self.turn_start = self.blocks.len();
+        self.turn_start = self.blocks.end();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -2912,8 +2934,8 @@ impl App {
                 *running = false;
             }
         }
-        let mut from = self.blocks.len();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        let mut from = self.blocks.end();
+        for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(tool) = block
                 && tool.state == ToolState::Running
             {
@@ -2932,8 +2954,7 @@ impl App {
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
-        self.queued.clear();
-        self.steering.clear();
+        self.queue.give_up();
     }
 
     /// What a keypress does.
@@ -2941,9 +2962,7 @@ impl App {
         self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
-        let action = self.handle(key);
-        self.refresh_files();
-        action
+        self.handle(key)
     }
 
     /// Whether `Enter` would be the alternate submit with what is held now: the
@@ -2988,6 +3007,7 @@ impl App {
 
     fn handle(&mut self, key: KeyEvent) -> Action {
         if key.kind == KeyEventKind::Release {
+            self.dictation_key_up(&key);
             return Action::None;
         }
         // A handle of its own, so the map can be read while the app is changed.
@@ -3024,9 +3044,13 @@ impl App {
             };
         }
         // A person who asked to leave answers that before a question that came after.
+        if self.leaving.is_some() && self.scroll_behind(&keymap, &key, Context::Picker) {
+            return Action::None;
+        }
         if let Some(leaving) = &mut self.leaving {
             match leaving.key(&keymap, &key) {
                 Answer::Stay => {}
+                Answer::Detach => self.parts(Parting::Detached),
                 Answer::Stop => self.quit = true,
                 Answer::Cancel => {
                     self.leaving = None;
@@ -3072,6 +3096,9 @@ impl App {
             }
             return Action::None;
         }
+        if let Some(action) = self.dictation_key(&keymap, &key) {
+            return action;
+        }
         self.route(&keymap, &key)
     }
 
@@ -3091,6 +3118,9 @@ impl App {
             if self.covers_the_prompt() {
                 self.write_beneath(key);
             }
+            return Action::None;
+        }
+        if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
         }
         let choice = self.question.as_ref().is_some_and(Question::is_choice);
@@ -3360,6 +3390,10 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
+        // Nothing is typed in NORMAL, whose keys the list would compete with.
+        if self.input.normal() == Some(true) {
+            return None;
+        }
         let menu = Menu::of(
             &self.candidates,
             &self.files,
@@ -3371,6 +3405,9 @@ impl App {
         // character: what a row replaces stops at its edge.
         let mut menu = menu;
         menu.range = self.input.outside(menu.range.clone());
+        if menu.source == Source::Commands && self.surfaces.is_none() {
+            menu.rows.retain(|row| row.name != crate::commands::DETACH);
+        }
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -3428,6 +3465,9 @@ impl App {
     /// What a key of the field or the transcript does, once nothing in front of
     /// them has taken it.
     pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let Some(key) = &self.vim_key(keymap, key, Field::Prompt) else {
+            return Action::None;
+        };
         // The list is in front of the field, so it takes the keys that move through
         // it and the keys that take a row first. Closing it comes before the
         // interrupt `Esc` would otherwise be: closing a list is not how a turn is
@@ -3466,7 +3506,12 @@ impl App {
                 _ => {}
             }
         }
+        // The answer to an ask is written in the same field, and is no message.
+        let editing = self.editing.is_some() && self.modal.is_none();
         match keymap.focus(key) {
+            Some(KeyAction::Submit) if editing => self.submit_edit(false),
+            Some(KeyAction::SubmitAlternate) if editing => self.submit_edit(true),
+            Some(KeyAction::Interrupt | KeyAction::Cancel) if editing => self.leave_edit(),
             Some(action) => self.perform(action),
             None => {
                 self.type_key(key);
@@ -3491,7 +3536,19 @@ impl App {
         if self.running && matches!(action, KeyAction::Interrupt | KeyAction::Cancel) {
             return self.stop_command(action);
         }
-        self.do_key(action)
+        let asked = self.do_key(action);
+        self.input.settle();
+        asked
+    }
+
+    /// Scroll the transcript with a key that does, under a box that has nothing of its own to
+    /// scroll and answers the keys of `own`. Says whether it was one.
+    pub(super) fn scroll_behind(&mut self, keymap: &Keymap, key: &KeyEvent, own: Context) -> bool {
+        let scrolls = keymap.scroll(key, own).is_some();
+        if scrolls && let Some(action) = keymap.focus(key) {
+            self.perform(action);
+        }
+        scrolls
     }
 
     /// `Esc` or `Ctrl+C` while a command runs: it is what is stopped when that is possible.
@@ -3582,7 +3639,11 @@ impl App {
             // writing a long prompt somewhere with room is what this key is for.
             KeyAction::Edit => return self.edit(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
+            KeyAction::Dictate => return Action::Dictate,
             KeyAction::AnswerAgent => self.take_agents(),
+            KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
+            KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
+            KeyAction::ClearQueue => return self.ask_queue(Ask::Clear),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
             KeyAction::Cancel if self.background_jobs > 0 => {
@@ -3596,19 +3657,28 @@ impl App {
             // row for the same gesture with a control. A hand on the vim keys pages
             // the same way the hand on the arrows does, so a reader watching a turn
             // run can read while writing.
-            KeyAction::ScrollHalfPageUp => self.scroll_by(true, self.half()),
-            KeyAction::ScrollHalfPageDown => self.scroll_by(false, self.half()),
-            KeyAction::ScrollLineUp => self.scroll_by(true, 1),
-            KeyAction::ScrollLineDown => self.scroll_by(false, 1),
+            KeyAction::ScrollHalfPageUp => {
+                self.scroll_by(true, self.half());
+            }
+            KeyAction::ScrollHalfPageDown => {
+                self.scroll_by(false, self.half());
+            }
+            KeyAction::ScrollLineUp => {
+                self.scroll_by(true, 1);
+            }
+            KeyAction::ScrollLineDown => {
+                self.scroll_by(false, 1);
+            }
             // The draw leaves the row it settled on in `scroll`, so paging up counts
             // from the row the reader is on: rows appended below do not move what
             // they were reading.
-            KeyAction::PageUp => self.scroll_by(true, self.viewport.max(1)),
-            KeyAction::PageDown => self.scroll_by(false, self.viewport.max(1)),
-            KeyAction::Top => {
-                self.follow = false;
-                self.scroll = 0;
+            KeyAction::PageUp => {
+                self.scroll_by(true, self.viewport.max(1));
             }
+            KeyAction::PageDown => {
+                self.scroll_by(false, self.viewport.max(1));
+            }
+            KeyAction::Top => self.go_to_first(),
             KeyAction::Follow => self.resume(),
             // The keys of the list, a box, an approval request, and a floated answer
             // are read where they have the keyboard. Named one by one so that an
@@ -3650,6 +3720,12 @@ impl App {
         Action::None
     }
 
+    /// Leave the session, which goes on for the reason `parting`.
+    pub(crate) fn parts(&mut self, parting: Parting) {
+        self.leaving = None;
+        self.parting = parting;
+    }
+
     /// What ctrl-c does, which depends on what is happening.
     ///
     /// A busy session is interrupted, a line with text in it is thrown away, and
@@ -3683,7 +3759,7 @@ impl App {
         let Some(at) = self.command else {
             return;
         };
-        let Some(unit) = units(&self.blocks, self.transcript)
+        let Some(unit) = units(self.blocks.all(), self.transcript)
             .into_iter()
             .find(|unit| unit.start() == at)
         else {
@@ -3697,7 +3773,7 @@ impl App {
                 return;
             }
             if !unit_expandable(
-                &self.blocks,
+                self.blocks.all(),
                 self.status.busy(),
                 self.turn_start,
                 self.transcript,
@@ -3758,8 +3834,9 @@ impl App {
     /// Close every expanded block, which is what escape does before a new one
     /// opens.
     fn collapse_expanded(&mut self) {
+        self.closes_all();
         let mut closed = Vec::new();
-        for (at, block) in self.blocks.iter_mut().enumerate() {
+        for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
                 && std::mem::take(expanded)
             {
@@ -4018,10 +4095,21 @@ fn holds_through_approval(action: KeyAction) -> bool {
         )
 }
 
+mod agent_steps;
+mod blocks;
 mod conversation;
+pub(crate) mod editing;
 pub(crate) mod modal;
+mod older;
+#[cfg(test)]
+pub(crate) use older::log;
+pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
+mod queue;
 mod reviewing;
+pub(crate) mod vim;
+
+use vim::Field;
 
 #[cfg(test)]
 mod tests;

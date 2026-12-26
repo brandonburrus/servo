@@ -84,7 +84,7 @@ pub(super) fn ensure_session_tmp(dir: &Path) -> io::Result<()> {
 
 /// Check an existing directory is not a symlink, is owned by this process's
 /// user, and is mode 0700; create it privately when it does not exist.
-pub(super) fn ensure_private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) => verify_private_dir(path, &meta),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -135,7 +135,7 @@ pub(crate) fn create_dir_private(path: &Path) -> io::Result<()> {
 }
 
 /// Make a new directory, owner-only on Unix, and never adopt one already there.
-pub(super) fn create_new_dir_private(path: &Path) -> io::Result<()> {
+pub(crate) fn create_new_dir_private(path: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -199,7 +199,7 @@ pub(super) fn within_limit(read: u64) -> io::Result<()> {
 }
 
 /// The whole of a session-owned file, under [`open_bounded`]'s rules.
-pub(super) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
     let mut file = open_bounded(path)?;
     let len = file.get_ref().metadata()?.len();
     let mut bytes = Vec::with_capacity(len as usize);

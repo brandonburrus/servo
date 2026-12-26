@@ -65,7 +65,7 @@ pub(super) fn held_by(id: &SessionId, path: &Path, file: File) -> Result<Option<
 }
 
 /// Whether `file` is the file at `path`, or `None` when nothing is there.
-fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
+pub(crate) fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
     use std::os::unix::fs::MetadataExt as _;
 
     let opened = file.metadata()?;
@@ -105,6 +105,16 @@ impl LockedDir {
     #[must_use]
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The directory the session works in, when its index can say so before
+    /// [`into_session`](Self::into_session) has read or rebuilt it.
+    #[must_use]
+    pub fn cwd(&self) -> Option<String> {
+        read_meta(&self.dir)
+            .ok()
+            .filter(|meta| meta.id == self.id)
+            .map(|meta| meta.cwd)
     }
 
     /// Whether the session belongs to a run that is not saved.

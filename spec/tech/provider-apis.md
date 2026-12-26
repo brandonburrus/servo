@@ -107,8 +107,9 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **System prompt**: top-level `system`. **Developer messages** are user text that opens by
   saying it comes from Servo and not from the owner. Claude's own `role: "system"` messages do
   not fit: they must follow a user message and come before a reply, and Servo's usually open a
-  turn, right after a reply. What agents answered (`agent.report`) is plain user text, here and on
-  the other three APIs, because it is not Servo speaking.
+  turn, right after a reply. What agents answered (`agent.report`) and text from
+  somewhere else (`outside.message`) are plain user text, here and on the other three APIs, because
+  neither is Servo speaking.
 - **User text next to tool results** goes in the same user message, after the results.
 - **Thinking**: `thinking: { type: "adaptive", display: "summarized" }`, since newer models hide
   the text otherwise. Models that take only a token budget (Claude 4.5 and older, told by the model
@@ -284,7 +285,7 @@ sent. The fields were checked against each vendor's documentation on 2026-12-24.
 | `ModelDelta::Text` can carry provider data, and text and reasoning deltas name their block | Claude can send several thinking blocks in a row, each with its own signature. Joined into one, they keep only the last signature, which Claude then rejects |
 | `ModelRequest` marks which thinking to send, and carries the output limit, cache lifetime, and cache key | The encoder reads only the request |
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |
-| `ProviderFactory` can list models | ADR-0053 |
+| `ProviderFactory` can list models | [ADR-0053](../adr/0053-discover-models-and-capabilities.md) |
 | `caching.ttl` in config | Above |
 | A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, and `invalid_request` | Only the provider can read an API's own codes. `ApiError.error_kind` carries it, so a provider plugin can state one too |
 

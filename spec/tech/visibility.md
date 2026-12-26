@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), the rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are the [events](#notifications), delays, and wording of notifications, and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). The rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -220,18 +220,28 @@ Servo can tell the owner that something happened while they are in another windo
 The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
 `detached`, for a session that nobody is attached to.
 
-Notifications are their own feature (`F154`). They ship before detached sessions, which use these events,
-delays, and wording.
+Those that a terminal sends for the session it shows are planned (`F154`). The
+[system notification](detached-sessions.md#while-nobody-is-attached) for a session that nobody is attached
+to is built, and has the same events, delays, and wording.
 
 | Event | Fires when |
 |---|---|
-| `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)) |
+| `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)). Also a keychain that has been locked for two seconds while something reads it |
 | `error` | A turn fails, or a limit or a hook fault stops it |
-| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
+| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work took at least `min_work_s` |
 
+- **Core decides them all, and says so with `session.attention`**
+  ([protocols](protocols.md#event-schema)). A surface turns it into a notification. It is sent
+  even when the terminal is in front or the work was short, with how long the work took and how many
+  agents ended during it. The surface applies the rules about focus and `min_work_s`.
+- **Work counts from the last thing the owner asked for**: a message to the session or to one of its
+  agents, or an agent they started. A message counts from when it was sent, once it has been read, so
+  one that is taken back does not. What the model tells its agents does not count.
+- **The session that the owner has open sends them**, also when it is an agent's own, opened by its ID.
 - **`finished` is one event for turns and agents.** A turn that ends while agents still run is
   not the end of the work, and neither is the last agent ending, because its result starts
-  another turn. Waiting for all of it gives one notification, at the end.
+  another turn. Waiting for all of it gives one notification, at the end. Work whose last turn ended
+  in an error gives `error` alone.
 - **Only when the terminal is not in front.** Servo asks the terminal to report when it gains
   and loses focus. Terminals report only changes, so in one known to support this (Ghostty,
   kitty, WezTerm, and iTerm2) the owner counts as present until the first report. Anywhere
@@ -243,9 +253,10 @@ delays, and wording.
 - **Nothing for what the owner did**: an interrupted turn, a stopped agent, or a command typed
   with `!`.
 - **What it says:** the session's title, and one fixed line: `Needs you: permission`,
-  `Needs you: question`, `Stopped: error`, or `Finished in 4m 12s`. It can show on a locked
-  screen, so it never holds a command, a question, or an answer. The title is redacted, has
-  control and invisible characters removed, and is cut to 80 characters.
+  `Needs you: question`, `Needs you: keychain`, `Stopped: error`, or `Finished in 4m 12s`. A
+  sandbox rerun counts as permission. It can show on a locked screen, so it never holds a command, a
+  question, or an answer. The title is redacted, has control and invisible characters removed, and is
+  cut to 80 characters.
 - Headless runs send none. The `turn_end` and `permission_request` hooks already let a script
   pass the news on, to a phone for example.
 
@@ -298,8 +309,8 @@ from standard input, when the task does not come from there.
 - **Only where the provider enforces it.** The schema goes with every request in the
   provider's own form, in strict mode, under the name `answer`. The run is refused before
   anything is stored or sent when the model is known not to support it, and also when nothing
-  says whether it does. A declaration in `capabilities.request_params` decides, and the
-  models.dev catalog where there is none
+  says whether it does. A declaration in `capabilities.request_params` decides, and where there is
+  none, one yes from the endpoint's saved model list or the models.dev catalog
   ([ADR-0053](../adr/0053-discover-models-and-capabilities.md)). The refusal names that key,
   where the owner can add `response_format`. When a fact is missing and the catalog is due to
   be fetched, the run waits for it once, so a first run on a new machine is not refused for
@@ -319,7 +330,7 @@ from standard input, when the task does not come from there.
 - **`run.result` is the last event** of the log and of `--json`, whatever else is still at work: `valid`, then `value`, or
   `errors`, a list of a path and a message, and the `answer`
   ([protocols](protocols.md#event-schema)). The log has it so that
-  [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
+  [`servo session wait`](detached-sessions.md#waiting-from-a-script) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
 - A schema that is not valid, uses a feature Servo's checker does not know, or refers to
   another file or address exits `2`. Servo loads nothing a schema names. A provider's strict

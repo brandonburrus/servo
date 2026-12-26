@@ -1,0 +1,76 @@
+---
+import { elapsed, summaryText, type TuiDemoTurn } from '../lib/tui-demo';
+
+interface Props {
+  turns: TuiDemoTurn[];
+}
+
+const { turns } = Astro.props;
+---
+
+{turns.map((turn) => (
+  <Fragment>
+    <div class="tui-turn" data-demo-block={`turn-${turn.n}`} data-usage={turn.usage}>
+      <span class="tui-turn-mark" aria-hidden="true">◆</span>
+      <div class="tui-turn-body">{turn.prompt}</div>
+    </div>
+
+    <div
+      class="tui-summary"
+      data-demo-block={`summary-${turn.n}`}
+      data-demo-summary-base={summaryText(turn.thoughtMs)}
+      data-demo-summary-full={summaryText(turn.thoughtMs, 1)}
+    >
+      <span class="tui-summary-mark" aria-hidden="true">◌</span>
+      <span class="tui-summary-text" data-demo-summary-text>{summaryText(turn.thoughtMs, 1)}</span>
+    </div>
+
+    <div
+      class="tui-thought"
+      data-demo-block={`thought-${turn.n}`}
+      data-demo-visible="false"
+      data-duration={turn.thoughtMs}
+    >
+      <div class="tui-thought-heading">
+        <span class="tui-thought-mark" aria-hidden="true">◌</span>
+        <span class="tui-thought-title">Thinking…</span>
+        <span class="tui-thought-clock" data-demo-thought-clock>0ms</span>
+      </div>
+      <p class="tui-thought-body" data-demo-reasoning>{turn.reasoning}</p>
+    </div>
+
+    <div
+      class="tui-command tui-command--ok"
+      data-demo-block={`command-${turn.n}`}
+      data-demo-visible="false"
+      data-duration={turn.command.durationMs}
+    >
+      <div class="tui-command-row">
+        <span class="tui-command-mark" aria-hidden="true">$</span>
+        <span class="tui-command-description">{turn.command.description}</span>
+        <span class="tui-command-result">
+          <span class="tui-command-outcome" data-demo-outcome aria-hidden="true">✓</span>
+          <span class="sr-only" data-demo-outcome-label>completed</span>
+          <span class="tui-command-duration" data-demo-duration
+            >{elapsed(turn.command.durationMs)}</span
+          >
+        </span>
+      </div>
+      <div class="tui-command-detail">
+        <span class="tui-command-detail-mark" aria-hidden="true">↳</span>
+        <span>{turn.command.command}</span>
+      </div>
+    </div>
+
+    <div class="tui-reply" data-demo-block={`reply-${turn.n}`}>
+      <span class="tui-reply-mark" data-demo-mark aria-hidden="true">●</span>
+      <div class="tui-reply-body tui-markdown-body">
+        <p data-demo-reply
+          >{turn.reply.map((part) =>
+            part.code ? <code>{part.text}</code> : part.text,
+          )}</p
+        >
+      </div>
+    </div>
+  </Fragment>
+))}

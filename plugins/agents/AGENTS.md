@@ -41,8 +41,8 @@ first.
 - The CLI loads a definition's `skills` (`cli/src/agent.rs`), through the `skill` command of
   the agent's own session, so this crate never depends on the skills plugin.
 - The command summary, help, and prompt block say what agents do and never when to
-  use one. That is a decision of the spec, not an omission. The hint to prefer
-  `agent wake` over `sleep` is about waiting, and the one exception.
+  use one. That is a decision of the spec, not an omission. The hints to prefer
+  `agent wake` over `sleep` and `start` over `run` are about waiting, and the one exception.
 - **`agent wake` sends nothing.** Answers start turns already, so core holds them until the
   agents it names have ended (`core/src/agents/mail.rs`). A wake event beside them would
   start a second turn for the same news.

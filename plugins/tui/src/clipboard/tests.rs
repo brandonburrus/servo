@@ -1,4 +1,8 @@
+use std::sync::Arc;
+
 use super::*;
+use crate::agents::fake::FakeTree;
+use crate::app::log::Log;
 
 fn here<'a>(
     macos: bool,
@@ -79,125 +83,105 @@ fn the_escape_carries_the_text_in_base64() {
     assert!(osc52(&"x".repeat(70_000)).is_ok());
 }
 
-fn started() -> EventPayload {
-    EventPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::from("turn"),
-    }
+/// A session with `log` behind it.
+fn logged(log: &Log) -> Arc<FakeTree> {
+    let session = FakeTree::of([]);
+    session.has_logged(log.events.clone());
+    session
 }
 
-fn said_in_turn(text: &str) -> EventPayload {
-    EventPayload::ModelResponse {
-        req_id: servo_agent_sdk::ReqId::from("req"),
-        msg_id: servo_agent_sdk::MsgId::from("msg"),
-        blocks: {
-            let mut blocks: Vec<servo_agent_sdk::AssistantBlock> = Vec::new();
-            if let Some(reasoning) = None::<String>
-                && !reasoning.is_empty()
-            {
-                blocks.push(servo_agent_sdk::AssistantBlock::reasoning(reasoning, None));
-            }
-            let text = text.to_owned();
-            if !text.is_empty() {
-                blocks.push(servo_agent_sdk::AssistantBlock::text(text));
-            }
-            blocks.extend(
-                (Vec::<servo_agent_sdk::ToolCall>::new())
-                    .into_iter()
-                    .map(servo_agent_sdk::AssistantBlock::ToolCall),
-            );
-            blocks
-        },
-        thought_ms: None,
-        finish_reason: servo_agent_sdk::FinishReason::new(servo_agent_sdk::FinishReason::STOP),
-        usage: servo_agent_sdk::Usage::default(),
-        latency_ms: 1,
-        reply_blob: Some(servo_agent_sdk::BlobRef::new("sha256:raw")),
-        reply_sha256: None,
-        interrupted: false,
-        reasoning_details: None,
-        served: None,
-        reasoning_field: None,
-    }
+async fn of(log: &Log, back: usize) -> Result<String, String> {
+    let session = logged(log);
+    let reply = reply(&*session, back).await;
+    reply.map_err(|error| error.message().to_owned())
 }
 
-/// One turn of the log: its start, and what the model said in each round.
-fn turn(said: &[&str]) -> Vec<EventPayload> {
-    let mut events = vec![started()];
-    events.extend(said.iter().map(|text| said_in_turn(text)));
-    events
+fn found(text: &str) -> Result<String, String> {
+    Ok(text.to_owned())
 }
 
 /// A reply is the last thing the model said in a turn, counted back from the
 /// newest one.
-#[test]
-fn a_reply_is_the_last_words_of_a_turn() {
-    let mut events = turn(&["first words", "the first answer"]);
-    events.extend(turn(&["the second answer"]));
-    events.extend(turn(&["", "the third answer", "  "]));
-    let said = replies(&events);
-    assert_eq!(reply(&said, 1), Ok("the third answer".to_owned()));
-    assert_eq!(reply(&said, 2), Ok("the second answer".to_owned()));
-    assert_eq!(reply(&said, 3), Ok("the first answer".to_owned()));
+#[tokio::test]
+async fn a_reply_is_the_last_words_of_a_turn() {
+    let mut log = Log::default();
+    log.turn("one")
+        .reply(None, "first words", &["call"])
+        .reply(None, "the first answer", &[]);
+    log.turn("two").reply(None, "the second answer", &[]);
+    log.turn("three")
+        .reply(None, "", &["another"])
+        .reply(None, "the third answer", &["third"])
+        .reply(None, "  ", &[]);
+    assert_eq!(of(&log, 1).await, found("the third answer"));
+    assert_eq!(of(&log, 2).await, found("the second answer"));
+    assert_eq!(of(&log, 3).await, found("the first answer"));
 }
 
 /// A line the person steered into a turn is part of that turn: the words the
 /// model said before it are not a reply of their own.
-#[test]
-fn a_steered_message_stays_inside_its_turn() {
-    let mut events = turn(&["the first answer"]);
-    events.extend(turn(&["words before a steer"]));
-    // The steered message is a user message and no new turn; the model answers
-    // it in the same turn.
-    events.push(EventPayload::UserMessage {
-        typed: None,
-        msg_id: servo_agent_sdk::MsgId::from("steer"),
-        content: vec![servo_agent_sdk::ContentPart::Text {
-            text: "also this".to_owned(),
-        }],
-        steered: true,
-    });
-    events.push(said_in_turn("the answer after the steer"));
-    let said = replies(&events);
-    assert_eq!(said, ["the first answer", "the answer after the steer"]);
-    assert_eq!(reply(&said, 2), Ok("the first answer".to_owned()));
+#[tokio::test]
+async fn a_steered_message_stays_inside_its_turn() {
+    let mut log = Log::default();
+    log.turn("one").reply(None, "the first answer", &[]);
+    log.turn("two")
+        .reply(None, "words before a steer", &[])
+        .said("also this", true)
+        .reply(None, "the answer after the steer", &[]);
+    assert_eq!(of(&log, 1).await, found("the answer after the steer"));
+    assert_eq!(of(&log, 2).await, found("the first answer"));
 }
 
-#[test]
-fn a_reply_that_is_not_there_says_how_many_are() {
-    assert_eq!(
-        reply(&[], 1),
-        Err("there is no reply to copy yet".to_owned())
-    );
-    let only = replies(&turn(&["answer"]));
-    assert_eq!(
-        reply(&only, 2),
-        Err("there is only 1 reply to copy".to_owned())
-    );
-    let mut events = turn(&["answer"]);
-    events.extend(turn(&["again"]));
-    let two = replies(&events);
-    assert_eq!(
-        reply(&two, 3),
-        Err("there are only 2 replies to copy".to_owned())
-    );
-    assert_eq!(
-        reply(&two, 0),
-        Err("there are only 2 replies to copy".to_owned())
-    );
-    let mut events = turn(&["answer"]);
-    events.extend(turn(&[]));
-    assert_eq!(
-        reply(&replies(&events), 1),
-        Ok("answer".to_owned()),
-        "a turn that said nothing is not a reply"
-    );
+#[tokio::test]
+async fn a_reply_that_is_not_there_says_how_many_are() {
+    let mut log = Log::default();
+    let none = Err("there is no reply to copy yet".to_owned());
+    assert_eq!(of(&log, 1).await, none);
+    log.turn("one").reply(None, "answer", &[]);
+    let one = Err("there is only 1 reply to copy".to_owned());
+    assert_eq!(of(&log, 2).await, one);
+    log.turn("nothing is said in it");
+    assert_eq!(of(&log, 1).await, found("answer"));
+    assert_eq!(of(&log, 2).await, one);
+    log.turn("two").reply(None, "again", &[]);
+    let two = Err("there are only 2 replies to copy".to_owned());
+    assert_eq!(of(&log, 3).await, two);
 }
 
 /// Markdown is copied as the model wrote it, fences and all, not as it was drawn.
-#[test]
-fn the_text_is_the_raw_markdown() {
+#[tokio::test]
+async fn the_text_is_the_raw_markdown() {
     let raw = "## Plan\n\n```rust\nfn main() {}\n```\n";
-    assert_eq!(reply(&replies(&turn(&[raw])), 1), Ok(raw.to_owned()));
+    let mut log = Log::default();
+    log.turn("plan it").reply(None, raw, &[]);
+    assert_eq!(of(&log, 1).await, found(raw));
+}
+
+/// The newest page begins in the middle of the turn that has the newest reply.
+#[tokio::test]
+async fn a_long_session_is_read_back_to_the_reply_and_no_further() {
+    let mut log = Log::default();
+    for turn in 0..5_000 {
+        let words = format!("question {turn}");
+        log.turn(&words)
+            .reply(None, &format!("Answer {turn}."), &[]);
+    }
+    log.turn("at length").reply(None, "early words", &[]);
+    for call in 0..PAGE {
+        log.call(&format!("call {call}"), 0);
+    }
+    log.reply(None, "the end", &[]);
+
+    let session = logged(&log);
+    assert_eq!(reply(&*session, 1).await.unwrap(), "the end");
+    assert_eq!(session.heard(), ["watch"]);
+    assert_eq!(reply(&*session, 2).await.unwrap(), "Answer 4999.");
+    assert_eq!(session.heard(), ["watch", "watch", "history"]);
+
+    session.sits_on("history");
+    session.answers("history", Err(Error::Other("the host is gone".into())));
+    let failed = reply(&*session, 2).await.unwrap_err();
+    assert_eq!(failed.message(), "the host is gone");
 }
 
 #[cfg(unix)]

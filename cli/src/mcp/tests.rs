@@ -921,3 +921,123 @@ fn approving_a_server_of_a_project_that_has_changed_is_refused() {
         refused.message()
     );
 }
+
+fn add_json(name: Option<&str>, json: &str) -> McpArgs {
+    McpArgs::AddJson {
+        name: name.map(str::to_owned),
+        json: json.to_owned(),
+        scope: ConfigScope::User,
+    }
+}
+
+#[test]
+fn a_server_added_from_json_is_written_as_add_writes_it() {
+    let from_flags = Workspace::new("{}");
+    let from_json = Workspace::new("{}");
+
+    let added = invoke(
+        &from_flags,
+        add("demo", &[("env", "MODE=ro")], &["sh", "-c"]),
+    );
+    let json = r#"{ "mcpServers": { "demo":
+        { "command": "sh", "args": ["-c"], "env": { "MODE": "ro" } } } }"#;
+    let ran = invoke(&from_json, add_json(None, json));
+
+    assert_eq!(added.code.expect("adds"), 0);
+    assert_eq!(ran.code.expect("adds"), 0);
+    assert_eq!(from_json.user_config(), from_flags.user_config());
+    assert!(ran.out.contains("Added MCP server demo to "), "{}", ran.out);
+
+    let again = problem_of(invoke(&from_json, add_json(None, json)));
+    assert!(again.contains("already defined"), "{again}");
+}
+
+#[test]
+fn a_disabled_server_added_from_json_stays_off_and_says_how_to_turn_it_on() {
+    let workspace = Workspace::new("{}");
+
+    let ran = invoke(
+        &workspace,
+        add_json(Some("demo"), r#"{ "command": "sh", "disabled": true }"#),
+    );
+
+    assert_eq!(ran.code.expect("adds"), 0);
+    let config: Value = serde_json::from_str(&workspace.user_config()).expect("JSON");
+    assert_eq!(config["mcp"]["servers"]["demo"]["disabled"], true);
+    assert!(
+        ran.out.contains("servo mcp enable demo --scope user"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn json_that_is_refused_writes_nothing() {
+    let workspace = Workspace::new("{}");
+    let problem = problem_of(invoke(
+        &workspace,
+        add_json(Some("demo"), r#"{ "command": "sh", "autoApprove": [] }"#),
+    ));
+    assert!(problem.contains("autoApprove"), "{problem}");
+    assert_eq!(workspace.user_config(), "{}");
+}
+
+#[test]
+fn logging_out_deletes_the_login_and_keeps_the_entry_and_a_second_time_says_there_is_none() {
+    let workspace = Workspace::new(&format!(
+        r#"{{ "mcp": {{ "servers": {{ "demo": {REMOTE} }} }} }}"#
+    ));
+    let config = workspace.user_config();
+    let (secrets, store) = secrets_holding(&["mcp/demo", "mcp/other"]);
+    let logout = || {
+        invoke_with(
+            &workspace,
+            McpArgs::Logout {
+                name: "demo".into(),
+            },
+            |loaded| loaded.secrets = secrets.clone(),
+        )
+    };
+
+    let first = logout();
+    assert_eq!(first.code.expect("logs out"), 0);
+    assert!(store.get("mcp/demo").expect("readable").is_none());
+    assert!(store.get("mcp/other").expect("readable").is_some());
+    assert_eq!(workspace.user_config(), config);
+    assert!(
+        first.out.contains("service may still list"),
+        "{}",
+        first.out
+    );
+
+    let second = logout();
+    assert_eq!(second.code.expect("nothing to do is not a failure"), 0);
+    assert_eq!(second.out, "demo has no stored login\n");
+}
+
+#[test]
+fn logging_out_of_a_server_nothing_defines_is_a_usage_error() {
+    let ran = invoke(
+        &Workspace::new("{}"),
+        McpArgs::Logout {
+            name: "nope".into(),
+        },
+    );
+    assert!(problem_of(ran).contains("nope"));
+}
+
+#[test]
+fn logging_out_of_a_stdio_server_leaves_the_secret_store_alone() {
+    let workspace = Workspace::new(r#"{ "mcp": { "servers": { "demo": { "command": "a" } } } }"#);
+    let (secrets, store) = secrets_holding(&["mcp/demo"]);
+    let ran = invoke_with(
+        &workspace,
+        McpArgs::Logout {
+            name: "demo".into(),
+        },
+        |loaded| loaded.secrets = secrets,
+    );
+    assert_eq!(ran.code.expect("nothing to do is not a failure"), 0);
+    assert_eq!(ran.out, "demo has no stored login\n");
+    assert!(store.get("mcp/demo").expect("readable").is_some());
+}

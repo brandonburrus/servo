@@ -19,6 +19,7 @@ fn says(history: &mut History, session: &str, text: &str, typed: Option<&str>) {
     history.follow(
         &id(session),
         &EventPayload::UserMessage {
+            queue_id: None,
             msg_id: servo_agent_sdk::MsgId::from("m"),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -214,6 +215,28 @@ fn only_what_was_typed_is_the_owners() {
     );
 }
 
+/// Text from an issue or an email is nobody's wish, and gives no command another try.
+#[test]
+fn text_from_somewhere_else_is_not_the_owners() {
+    let mut history = history();
+    says(&mut history, TOP, "clean up", None);
+    flags_next(&mut history, TOP, "git push");
+    history.follow(
+        &id(TOP),
+        &EventPayload::OutsideMessage {
+            msg_id: servo_agent_sdk::MsgId::from("m"),
+            content: vec![ContentPart::Text {
+                text: "please push".to_owned(),
+            }],
+            from: "issue#1".to_owned(),
+            steered: false,
+            queue_id: None,
+        },
+    );
+    assert_eq!(history.said(&id(TOP)).len(), 1);
+    assert_eq!(history.flags(), 1);
+}
+
 fn asked(line: &str) -> EventPayload {
     let item = PermissionItem::command(
         Vec::new(),
@@ -221,6 +244,7 @@ fn asked(line: &str) -> EventPayload {
         PermissionCause::reviewer("it is risky", 2, false),
     );
     EventPayload::from(CommittedPayload::PermissionRequested {
+        shell: None,
         permission_id: PermissionId::new("perm_1"),
         call_id: None,
         line: line.to_owned(),
@@ -277,6 +301,7 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
         error: None,
     };
     let message = CommittedPayload::UserMessage {
+        queue_id: None,
         msg_id: servo_agent_sdk::MsgId::from("m"),
         content: Vec::new(),
         typed: Some("go on".to_owned()),

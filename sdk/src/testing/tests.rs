@@ -1,5 +1,7 @@
+use futures::FutureExt as _;
+
 use super::*;
-use crate::{EventPayload, PermissionPattern};
+use crate::EventPayload;
 
 fn test_fold(events: Vec<Event>) -> SessionSnapshot {
     use crate::{SessionInfo, TurnRecord};
@@ -192,6 +194,51 @@ async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
         }
     }
     assert_eq!(seqs, [1, 2]);
+}
+
+/// A surface that joins is given the end of the log and then what follows, and asks for
+/// the rest of it.
+#[tokio::test]
+async fn a_surface_that_joins_reads_the_log_in_pages() {
+    let turn_starts = |turn: &str| CommittedPayload::TurnStarted {
+        turn_id: TurnId::from(turn),
+    };
+    let session = FakeSession::new(test_fold);
+    for turn in ["1", "2", "3", "4"] {
+        session.commit(turn_starts(turn));
+    }
+    let numbers = |page: &HistoryPage| {
+        let numbers = page.events.iter().filter_map(Event::seq);
+        (numbers.collect::<Vec<_>>(), page.more)
+    };
+    // The first event is the one that says what the session is.
+    let mut joined = session
+        .watch(WatchFrom::Newest(2))
+        .await
+        .expect("it is joined");
+    assert_eq!(numbers(&joined.moment.page), (vec![4, 5], true));
+    assert_eq!(joined.moment.position, 5);
+    let older = session.history(4, 2).await.expect("a page");
+    assert_eq!(numbers(&older), (vec![2, 3], true));
+    let oldest = session.history(2, 2).await.expect("a page");
+    assert_eq!(numbers(&oldest), (vec![1], false));
+    assert_eq!(
+        numbers(&session.history(1, 2).await.expect("a page")),
+        (vec![], false)
+    );
+
+    session.commit(turn_starts("5"));
+    let Some(StreamItem::Event { event, .. }) = joined.events.next().await else {
+        panic!("it goes on");
+    };
+    assert_eq!(event.seq(), Some(6), "nothing is given twice");
+
+    let back = session
+        .watch(WatchFrom::After(4))
+        .await
+        .expect("it is joined");
+    assert_eq!(numbers(&back.moment.page), (vec![5, 6], true));
+    assert!(session.watch(WatchFrom::After(7)).await.is_err());
 }
 
 #[tokio::test]
@@ -900,6 +947,21 @@ fn a_send_holds_the_close_until_the_turn_it_admits_is_published() {
 }
 
 #[tokio::test]
+async fn leaving_a_session_that_cannot_go_on_alone_closes_it() {
+    let manager = FakeManager::new(test_fold);
+    let opened = manager.create(CreateOpts::none()).await.unwrap();
+    let left = manager.leave(opened.session, EndReason::Interrupted);
+    left.await.unwrap();
+    let session = manager.opened().remove(0);
+    assert_eq!(session.closed(), Some(EndReason::Interrupted));
+
+    let manager = FakeManager::new(test_fold).refusing_close("the log is full");
+    let opened = manager.create(CreateOpts::none()).await.unwrap();
+    let left = manager.leave(opened.session, EndReason::Completed).await;
+    assert_eq!(left.unwrap_err().to_string(), "the log is full");
+}
+
+#[tokio::test]
 async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
     let manager = FakeManager::new(test_fold).scripting([[FakeTurn::new("hi", "hello")]]);
     let opened = manager
@@ -1056,6 +1118,7 @@ fn asked(id: &str, items: Vec<crate::PermissionItem>) -> CommittedPayload {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     }
 }
 
@@ -1125,13 +1188,13 @@ async fn choosing_the_mode_already_chosen_records_nothing() {
 #[tokio::test]
 async fn a_fake_session_names_the_projects_mode_only_while_it_differs() {
     let report = PermissionReport {
-        project_mode: Some((PermissionMode::Manual, ".servo.json".to_owned())),
+        project_mode: Some(ProjectMode::new(PermissionMode::Manual, ".servo.json")),
         ..PermissionReport::default()
     };
     let session = FakeSession::new(test_fold).with_permissions(report);
     assert_eq!(
         session.permissions().await.unwrap().project_mode,
-        Some((PermissionMode::Manual, ".servo.json".to_owned()))
+        Some(ProjectMode::new(PermissionMode::Manual, ".servo.json"))
     );
 
     session
@@ -1227,6 +1290,37 @@ async fn an_answer_for_always_becomes_an_allow_entry() {
             None
         )]
     );
+}
+
+#[tokio::test]
+async fn an_answer_for_always_is_written_once_the_question_is_its_own() {
+    let globs = || vec![PermissionPattern::command("git push")];
+    for (fails, given) in [
+        (false, PermissionAnswer::Always(globs())),
+        (true, PermissionAnswer::Session(globs())),
+    ] {
+        let session = Arc::new(FakeSession::new(test_fold));
+        session.commit(asked("perm_1", vec![push(by_mode())]));
+        let waiting = Arc::clone(&session);
+        let write = async move {
+            assert!(waiting.resolved_permissions().is_empty());
+            if fails {
+                return Err(Error::Other("the disk is full".into()));
+            }
+            Ok(())
+        };
+        session
+            .resolve_permission_always(&"perm_1".into(), globs(), write.boxed())
+            .await
+            .unwrap();
+        assert_eq!(session.resolved_permissions(), [("perm_1".into(), given)]);
+
+        let nothing = async { panic!("there is no question to write for") };
+        session
+            .resolve_permission_always(&"perm_1".into(), globs(), nothing.boxed())
+            .await
+            .unwrap_err();
+    }
 }
 
 /// The same refusals a real session gives, so a surface that answers wrongly

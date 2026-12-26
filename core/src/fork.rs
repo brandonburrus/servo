@@ -5,6 +5,7 @@
 //! here is purely about the log: which records belong to "the session as it stood
 //! after turn N". The store does the copying (`SessionStore::fork`).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -91,8 +92,9 @@ pub(crate) struct Cut {
 /// Turns are counted by `turn.started`, from 1, because a turn id is minted from
 /// the counter message and request ids share and so is not a turn number. The cut
 /// keeps the turn's `turn.finished` and everything committed after it until the
-/// next turn is asked for (a `user.message`, a `developer.message`, or a
-/// `turn.started`): a `/model`, an
+/// next turn is asked for (a `user.message`, a `developer.message`, a
+/// `turn.started`, or the record of a message that waited and was read later): a
+/// `/model`, an
 /// `/effort`, or a compaction between turns is part of how the session stood
 /// before the next question, and it is the next question the fork replaces.
 ///
@@ -141,15 +143,23 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
     let (finished, reason) = turns[(number - 1) as usize]
         .1
         .ok_or(ForkRefusal::Unfinished { turn: number })?;
+    let read: BTreeSet<_> = events[finished + 1..]
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::UserMessage { queue_id, .. }
+            | EventPayload::OutsideMessage { queue_id, .. } => queue_id.as_ref(),
+            _ => None,
+        })
+        .collect();
     let end = events[finished + 1..]
         .iter()
-        .position(|event| {
-            matches!(
-                event.payload,
-                EventPayload::UserMessage { .. }
-                    | EventPayload::DeveloperMessage { .. }
-                    | EventPayload::TurnStarted { .. }
-            )
+        .position(|event| match &event.payload {
+            EventPayload::UserMessage { .. }
+            | EventPayload::OutsideMessage { .. }
+            | EventPayload::DeveloperMessage { .. }
+            | EventPayload::TurnStarted { .. } => true,
+            EventPayload::MessageQueued { queue_id, .. } => read.contains(queue_id),
+            _ => false,
         })
         .map_or(events.len(), |offset| finished + 1 + offset);
     Ok(Cut {
@@ -236,10 +246,15 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             ..
         } => messages_blob.iter().chain(tools_blob).collect(),
         EventPayload::ModelResponse { reply_blob, .. } => reply_blob.iter().collect(),
-        // The files a person attached, which the message cites and nothing else
+        // The files that came with a message, which it cites and nothing else
         // holds. Only these: a file a hook adds to a request lives in that
         // request's `messages_blob`, which is copied but not opened.
-        EventPayload::UserMessage { content, .. } => content
+        EventPayload::UserMessage { content, .. }
+        | EventPayload::OutsideMessage { content, .. }
+        | EventPayload::MessageQueued {
+            attachments: content,
+            ..
+        } => content
             .iter()
             .filter_map(|part| match part {
                 ContentPart::Image { blob, .. }
@@ -255,6 +270,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
+        | EventPayload::SessionReadOnly {}
         | EventPayload::TurnStarted { .. }
         | EventPayload::ThinkingDropped { .. }
         | EventPayload::ModelRetry { .. }
@@ -268,6 +284,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::PluginError { .. }
         | EventPayload::HookCompleted { .. }
         | EventPayload::SteerRefused { .. }
+        | EventPayload::MessageWithdrawn { .. }
         | EventPayload::McpElicitationRequested { .. }
         | EventPayload::McpElicitationResolved { .. }
         | EventPayload::ChildSpawned { .. }
@@ -287,6 +304,8 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::QuestionResolved { .. }
         | EventPayload::Warning { .. }
         | EventPayload::RunResult { .. }
+        | EventPayload::RunStarted { .. }
+        | EventPayload::RunEnded { .. }
         | EventPayload::PluginEvent { .. }
         | EventPayload::Unknown { .. } => Vec::new(),
         EventPayload::Transient(_) => Vec::new(),

@@ -108,6 +108,10 @@ question names the others. Beyond what the ADR lists, these make a line unreadab
   a script whose path is not fully known counts too.
 - **Anything that changes how the rest is read**: an alias definition, `shopt -s extglob` and
   `nullglob`, `set -o posix`, and `bash -i`.
+- **A locale with another character set.** In some, the second byte of a letter is that of a backslash
+  or a quote, so `bash` ends a string elsewhere. `LC_ALL`, `LC_CTYPE`, and `LANG` take only a known
+  value that is empty, `C`, `POSIX`, or one of UTF-8, so `LC_ALL=C sort` is an ordinary command.
+  `LOCPATH`, which says where the character sets are, takes none.
 - **`$'...'` in text for `sh`**, which is a smaller shell on some systems and ends that string
   elsewhere. The rest of such text is read as both shells would.
 - **A Servo command that starts another**, with an unknown word that could move where it begins, such
@@ -171,6 +175,11 @@ environment, and the shim sends it back:
 
 A job's token also settles what the line that started the job was allowed. A job the owner refused
 once is not asked for again, because a turn can be interrupted and a job would go on asking.
+
+**Planned: a command that asks unless an entry allows it** (`F58`). `workflow start` says so by itself, and then the question comes in every
+mode, after row 4 of the table and before the rows that let it run. It is asked when the command is invoked and never settled with the line, because the line may
+write the workflow first. It does not count as an entry, so in the mode `all` lines are still not read. An `allow` entry or an answer settles it, and a project cannot allow it.
+`/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.
 
 **Planned: a command that only the model's own line can use** (`F164`, `F166`). `browser`, and `job start`
 with `--port`, reach further than the sandbox that a script runs in, so a script must not be able to use
@@ -335,7 +344,8 @@ first.
   then ask for one glob per command.
 - **A question can wait as long as it needs.** The shell's timeout has not started, or is
   paused for a Servo command that a script called.
-- **Interrupting the turn** answers no.
+- **Interrupting the turn** answers no, unless the owner has answered already. That answer is recorded, and the line does
+  not run either.
 
 ## What a session remembers
 
@@ -427,7 +437,9 @@ An agent follows the mode, the entries, and the session answers of the session t
   its index again, and would then count it as changed and commit nothing.
 
 An agent never prompts by itself. Its question goes to the surface that has its top session open,
-labelled with the agent and the folder the line runs in. Question and answer are recorded in the top
+labelled with the agent and the folder the line runs in. The model chose the agent's name and may have
+made the folder a link, so the name is cut as in [Servo's own messages](subagents.md#results),
+and the folder is the one the link leads to. Question and answer are recorded in the top
 session's log. What a hook settles stays in the agent's own log. A child that is not an agent asks
 nobody, and what would ask is refused in it.
 
@@ -437,15 +449,17 @@ nobody, and what would ask is refused in it.
   be rebound.
 - **Questions queue**, oldest first, and show their place in the queue. An answer for the
   session or from now on settles any other waiting question it covers, the session's own included,
-  and that one is recorded as answered for the session.
+  and that one is recorded as answered for the session. One that has an answer of its own by then
+  keeps it.
 - **The agent holds no slot while it waits** ([subagents](subagents.md#limits)), and the
   others keep working.
 - **`Ctrl+C` in the box** refuses that question and leaves the owner's own turn running.
 - With no surface attached, a session that has a [host](detached-sessions.md#while-nobody-is-attached)
-  waits for one, unless `session.on_ask_detached` says otherwise. The headless rule applies only to
-  `servo run`.
+  waits for one, unless `session.on_ask_detached` says otherwise. A question that is refused then is
+  recorded as refused by `policy`, because nobody is there to answer. The headless rule applies only to
+  `servo run` without `--detach`.
 - An agent that is stopped or interrupted takes its question with it. It is recorded as refused by
-  `policy`, and the command never starts.
+  `policy`, unless [the owner has answered already](#asking-the-owner), and the command never starts.
 
 ## Hooks
 
@@ -461,7 +475,7 @@ A hook that fails leaves the question to the owner.
 | Event | Holds |
 |---|---|
 | `permission.reviewed` | What a [review](auto-permissions.md#records) in `auto` came to |
-| `permission.requested` | The line, each command and file that raised the question with the rule, mode, or reviewer behind it, why a line could not be read, whether it already ran once, and the agent that asks |
+| `permission.requested` | The line, each command and file that raised the question with the rule, mode, or reviewer behind it, why a line could not be read, whether it already ran once, the agent that asks, and the [named shell](named-shells.md) it runs in |
 | `permission.resolved` | The answer, who gave it, and the owner's reason |
 | `permission.remembered`, `permission.forgotten` | A glob or path, in the top session's log |
 | `permission.mode_changed` | The mode the owner chose |
@@ -480,7 +494,8 @@ command never started.
 | Rules (core) | Holds merged entries, the mode, and session answers, and returns a decision with its reason | A bad entry stops the start |
 | Question queue (core) | Orders questions over a tree and routes answers | No surface: wait, or refuse in `servo run` |
 | `macos` executor | File rules as profile rules | The command does not run |
-| `tui` | The box, the notice, the status row, `/permissions` | Leaving keeps what is waiting. Ending the session refuses it |
+| `tui` | The box, the notice, the status row | Leaving keeps what is waiting. Ending the session refuses it |
+| `commands` | `/permissions` | The mode and the session answers stay as they were, and it says why |
 
 **The parser cannot take Servo down.** `brush-parser` recurses, and a stack overflow ends the
 process. On 2026-12-22, 3,000 nested subshells overflowed an 8 MB stack, and 16,000 parsed in
@@ -496,7 +511,8 @@ one ends, and whenever the thread cannot be made, every line is unreadable.
 |---|---|
 | Permission types | Mode, verdict, item, answer, and the reason for a decision |
 | `CommandGlob`, `PathGlob` | One matcher for the check, the box, and the sandbox, so they cannot disagree |
-| `SessionDriver` | Read the state, set the mode, forget an answer, and answer a question with a scope and its globs |
+| `SessionDriver` | Read the state, set the mode, forget an answer, and answer a question with a scope and its globs. `resolve_permission_always` writes the entries only once the answer counts, for a host that answers for a client |
+| `is_hidden` | One rule for the characters a question spells out and a glob cannot hold |
 | `Command::starts`, `Command::effect` | The command one starts, and whether these arguments only touch the session |
 | `ExecutorContext::file_rules`, `SpawnSpec::files` | File rules, and which of them a run is let past. A grant would end the process group with its shell, so an allowed file would stop every server a command leaves running |
 | `BackgroundProcesses::start_for`, `Invocation::call_id` | The call that started a job, so the job is given what the call was |
@@ -515,8 +531,9 @@ Each is additive. The new events are separate from the approval events for that 
   `/permissions` says which case applies.
 - **File rules do not cover programs outside the sandbox**: MCP servers, hooks, and plugin
   commands run on the host. A file that is in git history can also be read from there.
-- **A question can mislead.** The box shows the exact line with control characters spelled
-  out, and never the model's own description of it as fact.
+- **A question can mislead.** The box shows the exact line, and never the model's own
+  description of it as fact. Characters that cannot be seen, or that turn the direction of the
+  text, are spelled out, and no glob the owner gives can hold one.
 - **An edited glob can be too wide.** The box shows what it covers, and "always" shows the
   entry before it is written.
 

@@ -453,6 +453,24 @@ async fn pieces_of_two_messages_may_take_turns() {
     assert_eq!(names(&read), ["between", "second", "first"]);
 }
 
+/// An empty piece holds no bytes, and what is kept of it takes room all the same.
+#[tokio::test]
+async fn only_so_many_messages_are_open_at_once_whatever_is_in_them() {
+    let open = |count: u64| (1..=count).map(|id| piece_line(id, "", false));
+    let most = OPEN_MOST as u64;
+    let message = encode_call(1, &RunSlash::new("last", ""));
+
+    let last = piece_line(most, &message, true);
+    let lines: String = open(most).chain([last]).collect();
+    let mut reader = Reader::new(lines.as_bytes(), ROOMY);
+    let read = reader.next().await.expect("they fit").expect("a message");
+    assert_eq!(names(&[read]), ["last"]);
+
+    let lines: String = open(most + 1).collect();
+    let refused = read_all(lines.as_bytes()).await;
+    assert!(matches!(refused, Err(WireError::MessageTooLong)));
+}
+
 #[tokio::test]
 async fn unfinished_messages_may_hold_the_limit_between_them_and_no_more() {
     let message = encode_call(1, &RunSlash::new("cost", ""));
@@ -715,6 +733,38 @@ async fn a_message_too_long_to_be_quick_keeps_its_place() {
     assert!(piece_of(&lines[3]).last);
 }
 
+/// An interrupt is for the messages before it, unless they are too long to wait for.
+#[tokio::test]
+async fn a_message_goes_past_long_ones_and_behind_the_short_ones_before_them() {
+    let outbound = Outbound::new();
+    let push = |lane, message: &str| outbound.push(lane, message.to_owned());
+    push(Lane::Ordered, "1");
+    assert_eq!(push(Lane::PastLong, "2").passed, None);
+    push(Lane::Ordered, "3");
+    let long = push(Lane::Ordered, &message_of(PIECE_SIZE + 1));
+    let short = push(Lane::Ordered, "4");
+    let past = push(Lane::PastLong, "5");
+    assert_eq!(past.passed, Some(long.number));
+    assert!(long.number < short.number && short.number < past.number);
+    let itself = push(Lane::PastLong, &message_of(PIECE_SIZE + 1));
+    assert_eq!(
+        itself.passed, None,
+        "it is no quicker than what it would pass"
+    );
+
+    let lines = lines_of(&outbound).await;
+
+    assert_eq!(lines[..4], ["1", "2", "3", "5"]);
+    let sent = |line: &String| match parse(line) {
+        Ok(Incoming::Tell { .. }) => piece_of(line).id,
+        _ => u64::MAX,
+    };
+    let rest: Vec<u64> = lines[4..].iter().map(sent).collect();
+    let (long, itself) = (long.number, itself.number);
+    assert_eq!(rest, [long, long, u64::MAX, itself, itself]);
+    assert_eq!(lines[6], "4");
+}
+
 /// An interrupt sent behind a big message is why the two lanes exist.
 #[tokio::test]
 async fn a_quick_message_waits_for_no_more_than_the_line_being_written() {
@@ -730,6 +780,8 @@ async fn a_quick_message_waits_for_no_more_than_the_line_being_written() {
     far.read_exact(&mut written).await.expect("part of a line");
 
     let urgent = encode_call(2, &Interrupt::default());
+    let behind = encode_call(3, &Interrupt::default());
+    outbound.push(Lane::PastLong, behind.clone());
     outbound.push(Lane::Quick, urgent.clone());
     outbound.close();
     far.read_to_end(&mut written).await.expect("the rest");
@@ -737,12 +789,13 @@ async fn a_quick_message_waits_for_no_more_than_the_line_being_written() {
 
     let lines: Vec<&[u8]> = written.split(|byte| *byte == b'\n').collect();
     assert!(
-        lines[1] == urgent.as_bytes(),
+        lines[1..3] == [urgent.as_bytes(), behind.as_bytes()],
         "the second line is another piece"
     );
     let read = read_all(&written).await.expect("read");
     let [
         Incoming::Call { id: 2, .. },
+        Incoming::Call { id: 3, .. },
         Incoming::Call { id: 1, params, .. },
     ] = read.as_slice()
     else {

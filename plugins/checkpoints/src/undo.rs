@@ -16,7 +16,7 @@ use servo_agent_sdk::{
 use crate::git::Refusal;
 use crate::hooks::{OUTSIDE_LABEL, checkout_root};
 use crate::settings::ID;
-use crate::shadow::{Kind, Row, Shadow};
+use crate::shadow::{Kind, Row, Shadow, history_was_removed};
 use crate::summary::{self, Notes};
 
 /// The `/undo` command. It holds nothing from registration: what the session's
@@ -148,7 +148,14 @@ impl SlashCommand for Undo {
         }
         // Nothing has been snapshotted until a call has run: do not create a
         // repository only to find it empty.
-        let nothing = "Nothing to undo yet: no tool call has changed a file in this session";
+        let removed = history_was_removed(&dir);
+        let nothing = match removed {
+            true => {
+                "Nothing to undo: this session's older restore points were removed to free \
+                 disk space, and no tool call has changed a file since"
+            }
+            false => "Nothing to undo yet: no tool call has changed a file in this session",
+        };
         if !dir.join("repo").is_dir() {
             services.notice(NoticeKind::Feedback, nothing);
             return Ok(());
@@ -207,7 +214,12 @@ impl SlashCommand for Undo {
                 i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
             });
         let items = rows.iter().map(|row| item(row, now)).collect();
-        let title = "Restore the files to just before:";
+        let title = match removed {
+            true => {
+                "Restore the files to just before (older points were removed to free disk space):"
+            }
+            false => "Restore the files to just before:",
+        };
         let Some(index) = services.pick(title, items).await? else {
             services.notice(NoticeKind::Feedback, "Nothing was changed");
             return Ok(());
@@ -248,6 +260,8 @@ impl SlashCommand for Undo {
                 return Ok(());
             }
         };
+        // It asked which change to take back, so what it prints is no sign by itself.
+        services.done();
         services.print(&summary::report(&row.label, &undone));
         if summary::changed_anything(&undone) {
             Notes::shared().leave(&dir, summary::note(&row.label, &undone));
