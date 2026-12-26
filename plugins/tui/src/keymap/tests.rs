@@ -13,7 +13,12 @@ fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
 #[test]
 fn every_default_key_parses_and_is_written_in_its_own_spelling() {
     for def in DEFS {
-        assert!(!def.keys.is_empty(), "{} has no key to start on", def.id);
+        // `Esc` closes an answer, and a second key for it is the person's to give.
+        assert!(
+            !def.keys.is_empty() || def.action == KeyAction::AsideClose,
+            "{} has no key to start on",
+            def.id
+        );
         for text in def.keys {
             let parsed = key(text);
             assert_eq!(
@@ -369,10 +374,12 @@ fn the_box_answers_to_its_default_keys() {
         (
             KeyCode::Char('c'),
             KeyModifiers::CONTROL,
-            KeyAction::AsideCancel,
+            KeyAction::AsideStop,
         ),
-        (KeyCode::Enter, none, KeyAction::AsideClose),
-        (KeyCode::Char(' '), none, KeyAction::AsideClose),
+        (KeyCode::Char('c'), none, KeyAction::AsideCopy),
+        (KeyCode::Char('p'), none, KeyAction::AsideInsert),
+        (KeyCode::Char('r'), none, KeyAction::AsideRetry),
+        (KeyCode::Char(' '), none, KeyAction::AsidePageDown),
         (KeyCode::Up, none, KeyAction::AsideScrollUp),
         (KeyCode::Char('k'), none, KeyAction::AsideScrollUp),
         (KeyCode::Down, none, KeyAction::AsideScrollDown),
@@ -396,6 +403,7 @@ fn a_key_bound_in_another_place_does_not_reach_the_box() {
     let ctrl = KeyModifiers::CONTROL;
     for (code, modifiers) in [
         (KeyCode::Tab, none),
+        (KeyCode::Enter, none),
         (KeyCode::Char('x'), none),
         (KeyCode::Char('o'), ctrl),
         (KeyCode::Char('e'), ctrl),
@@ -419,22 +427,22 @@ fn a_key_bound_in_another_place_does_not_reach_the_box() {
 
 /// What is held with a key the box has is ignored, as it is in a picker: the
 /// box has nothing to type into, and `Ctrl+Alt+C` is still the Ctrl+C that
-/// closes it.
+/// stops the question.
 #[test]
 fn what_is_held_with_a_key_of_the_box_does_not_take_it_away() {
     let keys = Keymap::default();
     let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
     assert_eq!(
         keys.aside(&press(KeyCode::Char('c'), ctrl_alt)),
-        Some(KeyAction::AsideCancel)
+        Some(KeyAction::AsideStop)
     );
     assert_eq!(
         keys.aside(&press(KeyCode::Esc, KeyModifiers::SHIFT)),
         Some(KeyAction::AsideCancel)
     );
     assert_eq!(
-        keys.aside(&press(KeyCode::Enter, KeyModifiers::SUPER)),
-        Some(KeyAction::AsideClose)
+        keys.aside(&press(KeyCode::Down, KeyModifiers::SUPER)),
+        Some(KeyAction::AsideScrollDown)
     );
 }
 
@@ -445,9 +453,10 @@ fn the_key_that_closes_the_box_is_named_from_the_map() {
     assert_eq!(Keymap::default().closing(), Some(key("esc")));
     let mut keys = Keymap::default_keys();
     keys[KeyAction::AsideCancel as usize].clear();
+    keys[KeyAction::AsideClose as usize] = vec![key("q")];
     assert_eq!(
         Keymap::from_keys(keys.clone()).closing(),
-        Some(key("enter")),
+        Some(key("q")),
         "the next key that closes it"
     );
     keys[KeyAction::AsideClose as usize].clear();

@@ -441,6 +441,20 @@ impl Input {
         self.settle();
     }
 
+    /// Add `text` after what is there, a blank line apart, and leave the cursor behind it.
+    /// It counts as pasted, since the person did not type it, and shows in full however long
+    /// it is, because it is there to be edited.
+    pub(crate) fn append(&mut self, text: &str) {
+        self.cursor = self.text.len();
+        let kept = self.text.trim_end().len();
+        if kept > 0 {
+            self.splice(kept, self.text.len(), "\n\n");
+            self.cursor = self.text.len();
+        }
+        self.hold(text, None);
+        self.settle();
+    }
+
     /// Attach `file` at the cursor: its placeholder and a space after it, so that what is
     /// typed next stands apart.
     pub(crate) fn attach(&mut self, file: Attachment) {

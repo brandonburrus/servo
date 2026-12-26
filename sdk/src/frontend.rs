@@ -1293,7 +1293,7 @@ pub trait FrontendServices: Send + Sync {
     /// For an answer that is not part of the conversation: nothing is added to it
     /// or to the log, and nothing is left behind once it is closed. A surface that
     /// can float it returns at once and owns `reply`, so the conversation goes on
-    /// drawing while the answer is out; closing it before the answer lands drops
+    /// drawing while the answer is out; giving it up before the answer lands drops
     /// `reply`, which is how a command's work is cancelled. The default waits for
     /// the answer and prints it with `title`, for a surface with nowhere to float
     /// one.

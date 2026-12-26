@@ -192,6 +192,8 @@ pub(crate) struct View<'a> {
     pub(crate) picker: Option<&'a Picker>,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<&'a Aside>,
+    /// What the status row says of an answer that is put away, or of what was done with one.
+    pub(crate) aside_word: Option<(String, Role)>,
     /// The page a command is showing over everything between the title and the
     /// status row, while it waits.
     pub(crate) page: Option<&'a Pager>,
@@ -394,6 +396,7 @@ impl<'a> From<&'a App> for View<'a> {
                 _ => None,
             },
             aside: app.aside.as_ref().filter(|_| up.is_none()),
+            aside_word: app.aside_word(),
             page: match up {
                 Some(Shown::Page { pager, .. }) => Some(pager),
                 _ => None,
@@ -583,7 +586,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         );
     }
     draw_prompt_adornments_below(frame, layout[6], view);
-    draw_status(frame, layout[7], view);
     // Last, so a box can never be painted over: a command's box is over the
     // transcript's own band, and the rows below it belong to the field and the
     // status line whether or not a command is asking something.
@@ -617,8 +619,15 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         crate::agents::draw(frame, band, screen, view.palette);
     }
     if let Some(open) = view.aside {
-        crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
+        // Down to the field, over the rows between it and the transcript.
+        let band = Rect {
+            height: layout[5].y.saturating_sub(layout[1].y),
+            ..layout[1]
+        };
+        crate::aside::draw(frame, band, open, view.palette);
     }
+    // After the answer, which says as it is drawn whether there is more of it to scroll to.
+    draw_status(frame, layout[7], view);
     if view.force_stop {
         settled.force_stop_shown = draw_force_stop(frame, layout[1], view);
     }
@@ -927,6 +936,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         };
         left.push(vec![Span::styled(said, palette.style(Role::Warn))]);
     }
+    if let Some((said, role)) = &view.aside_word {
+        left.push(vec![Span::styled(said.clone(), palette.style(*role))]);
+    }
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
@@ -1205,19 +1217,30 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
-    // The box's own top edge teaches the scroll keys once there is something to
-    // scroll, so the row has only the one thing that is true of every box to say.
-    // With no key that closes it the row teaches nothing: the field's keys are not
-    // what the next press does while the box is up.
-    if view.aside.is_some() {
-        return keys
-            .closing()
-            .map(|key| Hint {
-                keys: key.caps(),
-                verb: "Close",
-            })
-            .into_iter()
-            .collect();
+    // Only what the next key does: the field's keys are not that while an answer is up.
+    if let Some(open) = view.aside {
+        let state = match &open.state {
+            crate::aside::State::Pending => vec![hint(KeyAction::AsideStop, "Stop")],
+            crate::aside::State::Answered(_) => vec![
+                crate::picker::moving(keys, KeyAction::AsideScrollUp, KeyAction::AsideScrollDown)
+                    .filter(|_| open.overflows())
+                    .map(|cap| Hint {
+                        keys: vec![cap],
+                        verb: "Scroll",
+                    }),
+                hint(KeyAction::AsideCopy, "Copy"),
+                hint(KeyAction::AsideInsert, "Put in prompt"),
+            ],
+            crate::aside::State::Failed { .. } => vec![
+                open.retries()
+                    .and_then(|_| hint(KeyAction::AsideRetry, "Ask again")),
+            ],
+        };
+        let close = keys.closing().map(|key| Hint {
+            keys: key.caps(),
+            verb: "Close",
+        });
+        return state.into_iter().chain([close]).flatten().collect();
     }
     if let Some(open) = view.picker {
         let [previous, next, choose] = picker::keys_of(open.typing);

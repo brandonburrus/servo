@@ -217,7 +217,7 @@ one:
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).
   `/permissions` is in `plugins/commands/`. The contract is `spec/tech/permissions.md`.
-- `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
+- `aside.rs`: the sidebar an answer is shown in. `adornments.rs`: the prompt's edge pieces.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.
 

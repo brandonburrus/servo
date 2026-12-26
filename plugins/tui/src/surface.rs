@@ -49,6 +49,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::app::modal::{Reading, Row, Shown};
 use crate::app::{App, Block, Compactor};
+use crate::clipboard::Copied;
 use crate::editor::{self, Edited};
 use crate::frontend::here;
 use crate::history;
@@ -267,6 +268,9 @@ pub(crate) struct Shared {
     /// What the terminal was sent to tell the person something.
     #[cfg(test)]
     told: Mutex<Vec<String>>,
+    /// What the next copy comes to, since a test leaves the machine's clipboard alone.
+    #[cfg(test)]
+    pub(crate) copying: Mutex<Option<BoxFuture<'static, std::result::Result<Copied, String>>>>,
     /// Every frame drawn, as the text it showed, and a blank one for the terminal given
     /// back.
     #[cfg(test)]
@@ -309,6 +313,8 @@ impl Shared {
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
             told: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            copying: Mutex::new(None),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
         }
@@ -719,6 +725,28 @@ impl Shared {
     /// The turns the command that just ran asked to send, in the order it asked.
     pub(crate) fn take_submitted(&self) -> Vec<String> {
         self.submitted.take()
+    }
+
+    /// Copy an answer that is not in the conversation, and say what came of it in a few
+    /// words.
+    pub(crate) async fn copy_answer(&self, text: &str) -> String {
+        let (text, _) = crate::clipboard::plain(text);
+        match self.copy(&text).await {
+            Ok(Copied::Tool(_)) => "Copied the answer".to_owned(),
+            Ok(Copied::Terminal) => "Asked the terminal to copy the answer".to_owned(),
+            Err(error) => format!("Could not copy the answer: {error}"),
+        }
+    }
+
+    #[cfg(not(test))]
+    async fn copy(&self, text: &str) -> std::result::Result<Copied, String> {
+        crate::clipboard::copy(text).await
+    }
+
+    #[cfg(test)]
+    async fn copy(&self, _: &str) -> std::result::Result<Copied, String> {
+        let copying = self.copying.lock().unwrap().take();
+        copying.expect("the test says what a copy comes to").await
     }
 
     /// The reply the command that just ran floated a box for, which the loop owns

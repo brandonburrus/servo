@@ -2457,7 +2457,7 @@ async fn a_command_that_floats_a_box_returns_to_the_loop_at_once() {
 
     let app = shared.app();
     assert_eq!(
-        app.aside.as_ref().map(|open| open.title.as_str()),
+        app.aside.as_ref().map(|open| open.question.as_str()),
         Some("btw")
     );
     assert!(
@@ -2610,6 +2610,37 @@ async fn closing_the_box_drops_the_reply() {
     waiting.follow(&shared);
 
     assert!(was(), "the work behind the box was dropped with it");
+    assert!(!waiting.is_waiting());
+}
+
+/// A side question that is closed keeps its reply, holds up nothing that is sent after it,
+/// and is there when `/btw` opens it again. `Ctrl+C` is what drops the reply.
+#[tokio::test]
+async fn a_closed_side_question_keeps_its_reply_until_it_is_stopped() {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held = Dropped(Arc::clone(&dropped));
+    let (shared, _session) = floating(Box::pin(std::future::pending()));
+    shared.app().asking = Some("/btw why".to_owned());
+    let reply = async move {
+        let _held = held;
+        std::future::pending().await
+    };
+    shared.aside("why", Box::pin(reply)).await.expect("floated");
+    let mut waiting = Reply::default();
+    waiting.follow(&shared);
+    assert!(shared.app().aside_holds(), "the lines sent after it wait");
+
+    let key = |code, modifiers| shared.app().key(KeyEvent::new(code, modifiers));
+    key(KeyCode::Esc, KeyModifiers::NONE);
+    waiting.follow(&shared);
+    assert!(waiting.is_waiting(), "it goes on");
+    assert!(!shared.app().aside_holds(), "and nothing waits for it");
+
+    assert!(shared.app().reopen());
+    assert!(!shared.app().aside_holds(), "nor once it is open again");
+    key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    waiting.follow(&shared);
+    assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
     assert!(!waiting.is_waiting());
 }
 

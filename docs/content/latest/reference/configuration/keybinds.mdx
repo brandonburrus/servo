@@ -7,7 +7,7 @@ order: 40
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
 approval question, the permission question, the trust question, the owner
-question, the answer box, the force-stop question, or the list of agents. This
+question, the answer sidebar, the force-stop question, or the list of agents. This
 page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
@@ -135,7 +135,7 @@ while no action is bound to it.
 ### Scrolling everywhere
 
 The keys in this table that scroll also work in everything else that scrolls:
-pickers, pages, answer boxes, the `/agents` list, and the `/keybinds` list. They
+pickers, pages, the answer sidebar, the `/agents` list, and the `/keybinds` list. They
 move by a line, half a page, or a page of what is in front, or jump to either
 end. In a list they move the selection and stop at the ends.
 
@@ -325,29 +325,30 @@ discarding the draft, chosen options, or context. The turn and total duration
 timers are hidden while the question box is visible. Replay never reopens a
 resolved or cancelled question.
 
-## Answer box
+## Answer sidebar
 
 A command that shows an answer apart from the conversation, such as `/btw`,
-floats a box over the transcript. The box takes the keyboard while it is up:
-what you type is dropped, a paste is dropped, and the conversation behind it
-keeps running. Nothing the box shows is added to the transcript.
+opens a sidebar over the right of the transcript. The sidebar takes the keyboard
+while it is up: what you type is dropped, a paste is dropped, and the
+conversation behind it keeps running. Nothing it shows is added to the
+transcript.
 
 | Key | Action |
 |---|---|
-| `Esc` / `Ctrl+C` | Close the box. `Ctrl+C` closes only the box, and does not interrupt the turn running behind it. |
-| `Enter` / `Space` | Close the box. |
+| `Esc` | Close the sidebar. A [`/btw`](/reference/slash-commands/btw/) question goes on without it; another command's work stops. |
+| `Ctrl+C` | Stop the work while there is no answer yet, and close the sidebar otherwise. It does not interrupt the turn running behind it. |
+| `c` | Copy the answer as markdown. |
+| `p` | Add the answer to the text in your prompt and close the sidebar. Nothing is sent. |
+| `r` | Ask again after an error. |
 | `Up` / `k` | Scroll up one row. |
 | `Down` / `j` | Scroll down one row. |
-| `PageUp` / `PageDown` | Scroll by a page. |
+| `PageUp`, `PageDown` / `Space` | Scroll by a page. |
 | `Home` / `End` | Jump to the top or the bottom of the answer. |
 | [Scrolling keys](#scrolling-everywhere) | Scroll the answer by a row, half a page, or a page, or to either end. |
 
-The box's top edge names the key that closes it and, once the answer is longer
-than the box, the keys that scroll it, so it reads `Esc close` and then
-`Esc close · ↑↓ scroll`. Closing the box before the answer arrives stops the
-work that was producing it. A key held with `Shift`, `Ctrl`, or `Alt` does what
-the key it holds does when that key is bound, as in a picker, and every other
-key does nothing.
+The status row names the keys that work at the moment. A key held with `Shift`,
+`Ctrl`, or `Alt` does what the key it holds does when that key is bound, as in a
+picker, and every other key does nothing.
 
 ## Force-stop question
 
@@ -577,8 +578,8 @@ each action is a key or a list of keys:
     "previous": ["up", "k", "p"],
   },
   "aside": {
-    // The answer box has nothing to type into either. Close it with `q` as well.
-    "close": ["enter", "space", "q"],
+    // The answer sidebar has nothing to type into either. Close it with `q` as well.
+    "close": "q",
   },
 }
 ```
@@ -592,7 +593,7 @@ each action is a key or a list of keys:
   each.
 
 The status row's hints and the key lines on the top edge of a picker, of the
-answer box, and of the force-stop question show your keys: each names the first
+answer sidebar, and of the force-stop question show your keys: each names the first
 key of its action, and a hint for an action with no key is left out.
 
 ### Key syntax
@@ -704,18 +705,22 @@ editing actions.
 
 #### `aside`
 
-The answer box. `esc` and `ctrl+c` are one fixed action, so the box can always
-be closed and `Ctrl+C` never reaches the turn behind it. `close` is a second
-action that holds the other keys that close it, and it can be moved.
+The answer sidebar. `esc` and `ctrl+c` are fixed, so it can always be closed and
+`Ctrl+C` never reaches the turn behind it. `close` has no key until you give it
+one, and closes the sidebar as `esc` does.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
-| `cancel` | `esc`, `ctrl+c` | Fixed | Close the box. |
-| `close` | `enter`, `space` | | Close the box. |
+| `cancel` | `esc` | Fixed | Close the sidebar. |
+| `stop` | `ctrl+c` | Fixed | Stop the question, or close an answer. |
+| `close` | none | | Close the sidebar. |
+| `copy` | `c` | | Copy the answer. |
+| `insert` | `p` | | Put the answer in the prompt. |
+| `retry` | `r` | | Ask again after an error. |
 | `scroll_up` | `up`, `k` | | Scroll up one row. |
 | `scroll_down` | `down`, `j` | | Scroll down one row. |
 | `page_up` | `pageup` | | Scroll up by a page. |
-| `page_down` | `pagedown` | | Scroll down by a page. |
+| `page_down` | `pagedown`, `space` | | Scroll down by a page. |
 | `top` | `home` | | Jump to the top of the answer. |
 | `bottom` | `end` | | Jump to the bottom of the answer. |
 
@@ -755,7 +760,7 @@ The list `/agents` opens. A conversation opened from it uses the `prompt` and
   `aside`, `force_stop`, and `agents`, where nothing is typed.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
-  approval question, the answer box, the owner question, the force-stop
+  approval question, the answer sidebar, the owner question, the force-stop
   question, and the list of agents each have their own keys. The list, the questions, the box, and the
   force-stop question take over the keyboard while they are open, which is by
   design and never a conflict.
@@ -772,7 +777,7 @@ The list `/agents` opens. A conversation opened from it uses the `prompt` and
 
   While the completion list or the approval question is open, only the exact
   keys listed for it act on it, apart from `Esc` (and `Tab` on the list), so
-  `Shift+Up` still scrolls the transcript. A picker, the answer box, and the
+  `Shift+Up` still scrolls the transcript. A picker, the answer sidebar, and the
   force-stop question ignore held modifiers when the key itself is bound, so
   `Ctrl+J` moves down like `j`.
 

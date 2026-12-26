@@ -4,10 +4,15 @@ use servo_agent_sdk::Error;
 use super::*;
 use crate::keymap::Key;
 
+/// A side question that waits for its answer, asked with `/btw`.
+fn asked(question: &str) -> Aside {
+    Aside::pending("a title", Some(format!("/btw {question}")))
+}
+
 /// The reply that lands is what the box shows from then on.
 #[test]
 fn a_pending_box_shows_the_answer_that_lands() {
-    let mut open = Aside::pending("btw");
+    let mut open = asked("why");
     assert_eq!(open.state, State::Pending);
     open.answer(Ok("because it is lazy".to_owned()));
     assert_eq!(open.state, State::Answered("because it is lazy".to_owned()));
@@ -17,7 +22,7 @@ fn a_pending_box_shows_the_answer_that_lands() {
 /// would have been.
 #[test]
 fn a_pending_box_shows_the_failure_that_lands() {
-    let mut open = Aside::pending("btw");
+    let mut open = asked("why");
     open.answer(Err(Error::Other("no route".to_owned())));
     assert_eq!(
         open.state,
@@ -33,7 +38,7 @@ fn a_pending_box_shows_the_failure_that_lands() {
 /// box says what to do and not only what went wrong.
 #[test]
 fn a_failure_that_names_its_next_step_keeps_it() {
-    let mut open = Aside::pending("btw");
+    let mut open = asked("why");
     open.answer(Err(Error::Secret {
         problem: "the keychain is locked".to_owned(),
         hint: "unlock it and ask again".to_owned(),
@@ -54,24 +59,116 @@ fn press(code: KeyCode) -> KeyEvent {
 /// A box with an answer of `rows` rows that the last frame had room for
 /// `page` of.
 fn overflowing(rows: usize, page: usize) -> Aside {
-    let mut open = Aside::pending("btw");
+    let mut open = asked("why");
     open.answer(Ok("an answer".to_owned()));
     open.drew(Shown { rows, page });
     open
 }
 
-/// The keys that put the box away: the ones every box on the surface closes
-/// with, and Ctrl+C, which closes this one and does nothing more.
+/// `Esc` closes it and `Ctrl+C` stops it, and the keys that send or type a line do neither.
 #[test]
-fn escape_ctrl_c_enter_and_space_close_the_box() {
-    for key in [
-        press(KeyCode::Esc),
-        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-        press(KeyCode::Enter),
-        press(KeyCode::Char(' ')),
+fn escape_closes_ctrl_c_stops_and_enter_does_nothing() {
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for (key, outcome) in [
+        (press(KeyCode::Esc), Outcome::Close),
+        (ctrl_c, Outcome::Stop),
+        (press(KeyCode::Enter), Outcome::Stay),
     ] {
         let mut open = overflowing(30, 10);
-        assert!(open.key(Keymap::standard(), &key), "{key:?} closes the box");
+        assert_eq!(open.key(Keymap::standard(), &key), outcome, "{key:?}");
+        assert_eq!(open.top(), 0, "{key:?} does not scroll it");
+    }
+}
+
+/// An answer can be copied and put in the prompt, and only a failure asked again: a key
+/// that has nothing to work on yet does nothing.
+#[test]
+fn copy_insert_and_retry_work_only_on_what_they_are_for() {
+    let keys = ['c', 'p', 'r'].map(|letter| press(KeyCode::Char(letter)));
+    let outcomes = |open: &mut Aside| keys.map(|key| open.key(Keymap::standard(), &key));
+
+    let mut open = asked("why");
+    assert_eq!(outcomes(&mut open), [const { Outcome::Stay }; 3]);
+
+    open.answer(Ok("**because**".to_owned()));
+    assert_eq!(
+        outcomes(&mut open),
+        [
+            Outcome::Copy("**because**".to_owned()),
+            Outcome::Insert("**because**".to_owned()),
+            Outcome::Stay,
+        ]
+    );
+
+    open.answer(Err(Error::Other("no route".to_owned())));
+    assert_eq!(
+        outcomes(&mut open),
+        [
+            Outcome::Stay,
+            Outcome::Stay,
+            Outcome::Retry("/btw why".to_owned()),
+        ]
+    );
+}
+
+/// A side question is shown as it was typed, all of it, and another command's by the title
+/// it gave. Only a side question can be opened again.
+#[test]
+fn a_side_question_keeps_every_line_of_what_was_asked() {
+    let open = asked("first line\nsecond line");
+    assert_eq!(open.question, "first line\nsecond line");
+    assert!(open.reopens());
+
+    for line in [None, Some("/float a mutex".to_owned())] {
+        let open = Aside::pending("a title", line);
+        assert_eq!(open.question, "a title");
+        assert!(!open.reopens());
+    }
+}
+
+/// The age is one whole unit, and a tick asks for a frame only when it reads differently.
+#[test]
+fn the_age_counts_seconds_then_minutes_then_hours() {
+    let mut open = asked("why");
+    let mut at = |seconds| {
+        open.since = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(seconds))
+            .expect("the clock goes back that far");
+        open.age()
+    };
+    assert_eq!(at(0), "just now");
+    assert_eq!(at(12), "12s ago");
+    assert_eq!(at(250), "4m ago");
+    assert_eq!(at(7300), "2h ago");
+
+    open.answer(Ok("because".to_owned()));
+    assert!(!open.tick(), "it still reads 2h ago");
+    open.since = Instant::now();
+    assert!(
+        open.tick(),
+        "it reads just now, which is not what was drawn"
+    );
+}
+
+/// Half the width and at least fifty columns, against the right edge, and all of a terminal
+/// that is narrower than sixty. It is the band's height whatever it holds.
+#[test]
+fn the_sidebar_is_half_the_band_and_no_narrower_than_fifty_columns() {
+    for (width, x, wide) in [
+        (140, 70, 70),
+        (120, 60, 60),
+        (80, 30, 50),
+        (60, 10, 50),
+        (55, 0, 55),
+    ] {
+        for open in [
+            asked("why"),
+            answered("because"),
+            answered(&"a\n\n".repeat(80)),
+        ] {
+            let plan = plan(Rect::new(0, 1, width, 18), &open, palette()).expect("it fits");
+            assert_eq!(plan.area, Rect::new(x, 1, wide, 18), "at {width}");
+        }
     }
 }
 
@@ -87,11 +184,14 @@ fn the_scroll_keys_move_by_a_row_a_page_or_to_an_end() {
         (KeyCode::Char('k'), 0),
         (KeyCode::PageDown, 10),
         (KeyCode::PageUp, 0),
+        (KeyCode::Char(' '), 10),
+        (KeyCode::PageUp, 0),
         (KeyCode::End, 20),
         (KeyCode::Home, 0),
     ] {
-        assert!(
-            !open.key(Keymap::standard(), &press(code)),
+        assert_eq!(
+            open.key(Keymap::standard(), &press(code)),
+            Outcome::Stay,
             "{code:?} leaves the box up"
         );
         assert_eq!(open.top(), top, "{code:?}");
@@ -147,8 +247,9 @@ fn every_other_key_is_ignored() {
         KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT),
     ] {
-        assert!(
-            !open.key(Keymap::standard(), &key),
+        assert_eq!(
+            open.key(Keymap::standard(), &key),
+            Outcome::Stay,
             "{key:?} does not close the box"
         );
         assert_eq!(open.top(), 1, "{key:?} does not move it");
@@ -219,61 +320,25 @@ fn palette() -> &'static Palette {
 /// keys still close what is not there to see.
 #[test]
 fn a_band_with_no_room_for_a_box_has_no_plan() {
-    let open = answered("btw", "Because it is lazy.");
+    let open = answered("Because it is lazy.");
     assert!(
-        plan(Rect::new(0, 1, 7, 10), &open, Keymap::standard(), palette()).is_none(),
+        plan(Rect::new(0, 1, 7, 10), &open, palette()).is_none(),
         "too narrow"
     );
     assert!(
-        plan(Rect::new(0, 1, 80, 2), &open, Keymap::standard(), palette()).is_none(),
+        plan(Rect::new(0, 1, 80, 2), &open, palette()).is_none(),
         "too short"
     );
     assert!(
-        plan(Rect::new(0, 1, 8, 3), &open, Keymap::standard(), palette()).is_some(),
+        plan(Rect::new(0, 1, 8, 3), &open, palette()).is_some(),
         "the least that fits"
     );
 }
 
-fn answered(title: &str, text: &str) -> Aside {
-    let mut open = Aside::pending(title);
+fn answered(text: &str) -> Aside {
+    let mut open = asked("why");
     open.answer(Ok(text.to_owned()));
     open
-}
-
-/// The top edge is one width at every width, and a question too long for it is
-/// cut before the keys are.
-#[test]
-fn the_top_edge_is_the_boxs_width_and_cuts_the_question_before_the_keys() {
-    let title = "btw: what is the difference between a mutex and a semaphore?";
-    for width in 8..=120 {
-        let edge = top(
-            width,
-            title,
-            "Esc close \u{b7} \u{2191}\u{2193} scroll",
-            palette(),
-        );
-        assert_eq!(edge.width(), width, "at {width}");
-    }
-    let text = |width| -> String {
-        top(width, title, "Esc close", palette())
-            .spans
-            .iter()
-            .map(|span| span.content.clone())
-            .collect()
-    };
-    let narrow = text(40);
-    assert!(narrow.contains('…'), "the question is cut: {narrow}");
-    assert!(narrow.contains("Esc close"), "the keys are kept: {narrow}");
-    let tiny = text(12);
-    assert!(
-        !tiny.contains("Esc close"),
-        "no room for both: the question stays: {tiny}"
-    );
-    let roomy = text(100);
-    assert!(
-        roomy.contains(title) && roomy.contains("Esc close"),
-        "{roomy}"
-    );
 }
 
 /// What is held with a key the box has does not take it away, as in a picker:
@@ -281,35 +346,27 @@ fn the_top_edge_is_the_boxs_width_and_cuts_the_question_before_the_keys() {
 #[test]
 fn a_chord_on_a_key_of_the_box_is_that_key() {
     let mut open = overflowing(30, 10);
-    assert!(!open.key(
-        Keymap::standard(),
-        &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)
-    ));
+    let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
+    assert_eq!(open.key(Keymap::standard(), &ctrl_j), Outcome::Stay);
     assert_eq!(open.top(), 1);
-    assert!(open.key(
-        Keymap::standard(),
-        &KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL | KeyModifiers::ALT
-        )
-    ));
+    let ctrl_alt_c = KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    );
+    assert_eq!(open.key(Keymap::standard(), &ctrl_alt_c), Outcome::Stop);
 }
 
-/// The keys are the keymap's, not the box's own: a key a person moved is the one
-/// that closes it, and the one it replaced no longer does.
+/// The keys are the keymap's, not the box's own: a key a person gives the close action
+/// closes it, beside the one that always does.
 #[test]
-fn a_moved_close_key_closes_the_box_and_the_old_one_does_not() {
-    let q = Key::parse("q").unwrap();
+fn a_key_given_to_the_close_action_closes_the_box() {
     let mut keys = Keymap::default_keys();
-    keys[KeyAction::AsideClose as usize] = vec![q];
+    keys[KeyAction::AsideClose as usize] = vec![Key::parse("q").unwrap()];
     let keys = Keymap::from_keys(keys);
     let mut open = overflowing(30, 10);
-    assert!(open.key(&keys, &press(KeyCode::Char('q'))), "q closes it");
-    assert!(
-        !open.key(&keys, &press(KeyCode::Enter)),
-        "Enter no longer does"
-    );
-    assert!(open.key(&keys, &press(KeyCode::Esc)), "and Esc still does");
+    for code in [KeyCode::Char('q'), KeyCode::Esc] {
+        assert_eq!(open.key(&keys, &press(code)), Outcome::Close, "{code:?}");
+    }
 }
 
 /// The same for the keys that scroll, and for the ones that page and jump.
@@ -351,7 +408,11 @@ fn a_key_given_to_another_place_does_nothing_in_the_box() {
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
         press(KeyCode::Home),
     ] {
-        assert!(!open.key(&keys, &event), "{event:?} does not close it");
+        assert_eq!(
+            open.key(&keys, &event),
+            Outcome::Stay,
+            "{event:?} does not close it"
+        );
         assert_eq!(open.top(), 1, "{event:?} does not move it");
     }
 }
@@ -374,8 +435,9 @@ fn the_transcripts_scroll_keys_scroll_the_box() {
         (KeyCode::Home, control, 0),
     ] {
         let key = KeyEvent::new(code, modifiers);
-        assert!(
-            !open.key(Keymap::standard(), &key),
+        assert_eq!(
+            open.key(Keymap::standard(), &key),
+            Outcome::Stay,
             "{key:?} does not close it"
         );
         assert_eq!(open.top(), top, "{key:?}");
@@ -388,74 +450,6 @@ fn the_transcripts_scroll_keys_scroll_the_box() {
     assert_eq!(open.top(), 0, "a key that was moved away is not one");
     open.key(&keys, &KeyEvent::new(KeyCode::Char('t'), control));
     assert_eq!(open.top(), 5);
-}
-
-/// The top edge teaches the keys the box answers to, in the words the picker
-/// uses: the same on the defaults as it has always read, a moved key named, and
-/// a part whose action has no key left out.
-#[test]
-fn the_edge_names_the_keys_the_box_answers_to() {
-    let defaults = Keymap::default();
-    assert_eq!(keys_line(&defaults, false), "Esc close");
-    assert_eq!(
-        keys_line(&defaults, true),
-        "Esc close \u{b7} \u{2191}\u{2193} scroll"
-    );
-
-    let mut keys = Keymap::default_keys();
-    keys[KeyAction::AsideScrollUp as usize] = vec![Key::parse("ctrl+p").unwrap()];
-    keys[KeyAction::AsideScrollDown as usize] = vec![Key::parse("ctrl+n").unwrap()];
-    let moved = Keymap::from_keys(keys.clone());
-    assert_eq!(
-        keys_line(&moved, true),
-        "Esc close \u{b7} Ctrl+P/Ctrl+N scroll",
-        "no arrow is bound, so the keys are named"
-    );
-    assert_eq!(
-        keys_line(&moved, false),
-        "Esc close",
-        "nothing to scroll, nothing said about it"
-    );
-
-    keys[KeyAction::AsideScrollUp as usize].clear();
-    keys[KeyAction::AsideScrollDown as usize].clear();
-    assert_eq!(
-        keys_line(&Keymap::from_keys(keys.clone()), true),
-        "Esc close",
-        "a box with no scroll key does not teach one"
-    );
-
-    keys[KeyAction::AsideCancel as usize].clear();
-    keys[KeyAction::AsideClose as usize] = vec![Key::parse("q").unwrap()];
-    assert_eq!(
-        keys_line(&Keymap::from_keys(keys.clone()), true),
-        "q close",
-        "the other key that closes it is the one named when the usual ones are gone"
-    );
-    keys[KeyAction::AsideClose as usize].clear();
-    assert_eq!(keys_line(&Keymap::from_keys(keys), true), "");
-}
-
-/// A top edge with no keys to say is the question and a rule, as wide as the
-/// box, and the box is no wider for keys it does not teach.
-#[test]
-fn an_edge_with_no_keys_is_the_question_alone() {
-    for width in 8..=60 {
-        assert_eq!(
-            top(width, "btw", "", palette()).width(),
-            width,
-            "at {width}"
-        );
-    }
-    let said: String = top(30, "btw", "", palette())
-        .spans
-        .iter()
-        .map(|span| span.content.clone())
-        .collect();
-    assert!(
-        said.starts_with("╭ btw ") && !said.contains("close"),
-        "{said}"
-    );
 }
 
 /// The wheel is the box's only while there is more of the answer than it shows.

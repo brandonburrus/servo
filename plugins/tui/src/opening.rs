@@ -333,6 +333,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         | Action::Detach
                         | Action::Send(_)
                         | Action::Steer(_)
+                        | Action::Copy(_)
                         | Action::Slash(_)
                         | Action::InlineSkills { .. }
                         | Action::Shell(_)

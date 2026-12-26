@@ -1294,6 +1294,10 @@ pub(crate) const KEYBINDS: &str = "keybinds";
 /// screen; with anything after it, the command a plugin registered answers.
 pub(crate) const AGENTS: &str = "agents";
 
+/// The command that asks a side question. With nothing after it, the surface opens the
+/// last one again.
+pub(crate) const SIDE_QUESTION: &str = "btw";
+
 /// `/keybinds`: every key this surface answers, searchable and changeable.
 struct Keybinds;
 
