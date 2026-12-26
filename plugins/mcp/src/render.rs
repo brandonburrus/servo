@@ -1,5 +1,6 @@
 //! What the command prints: tool listings, tool help, and call results.
 
+use servo_agent_sdk::json::sorted;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -299,12 +300,12 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
                     push_line(
                         &mut body,
                         &escape_json(
-                            &json!({
+                            &sorted(json!({
                                 "type": "resource",
                                 "uri": uri,
                                 "mimeType": mime_type,
                                 "blob": elided(blob),
-                            })
+                            }))
                             .to_string(),
                         ),
                     );
@@ -315,14 +316,14 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
             ContentBlock::Image(image) => push_line(
                 &mut body,
                 &escape_json(
-                    &json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) })
+                    &sorted(json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) }))
                         .to_string(),
                 ),
             ),
             ContentBlock::Audio(audio) => push_line(
                 &mut body,
                 &escape_json(
-                    &json!({ "type": "audio", "mimeType": audio.mime_type, "data": elided(&audio.data) })
+                    &sorted(json!({ "type": "audio", "mimeType": audio.mime_type, "data": elided(&audio.data) }))
                         .to_string(),
                 ),
             ),
@@ -330,7 +331,8 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
         }
     }
     if !printed_text && let Some(structured) = &result.structured_content {
-        let pretty = serde_json::to_string_pretty(structured).expect("a JSON value serializes");
+        let pretty = serde_json::to_string_pretty(&sorted(structured.clone()))
+            .expect("a JSON value serializes");
         push_line(&mut body, &escape_json(&pretty));
     }
     if result.is_error == Some(true) {

@@ -5,6 +5,7 @@
 //! plugin's, so both read as `/worktree` does. The removal itself is
 //! [`Worktrees::remove`], as for a session.
 
+use servo_agent_sdk::json::sorted;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -164,7 +165,7 @@ fn ls(context: &Context, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
                 })
             })
             .collect();
-        format!("{}\n", serde_json::Value::Array(rows))
+        format!("{}\n", sorted(serde_json::Value::Array(rows)))
     } else {
         let headers = ["PATH", "BRANCH", "SERVO", "SESSION", "DIRTY", "UNMERGED"]
             .map(str::to_owned)

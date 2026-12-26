@@ -18,6 +18,7 @@ use servo_agent_core::{
     ConfigOverride, CorePlugin, LoadedConfig, PluginError, PluginSet, PluginSettings, Sources,
     admin,
 };
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     Dictation, Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
     PromptAdornment, PromptAdornmentSlot, RegisteredDictation, RegisteredPromptAdornment,
@@ -620,7 +621,7 @@ fn toggle_json(toggle: &PluginToggle) -> String {
         object.insert("changed".to_owned(), serde_json::json!(toggle.changed));
         object.insert("apply".to_owned(), serde_json::json!(toggle.apply.as_str()));
     }
-    value.to_string()
+    sorted(value).to_string()
 }
 
 fn render_toggle(toggle: &PluginToggle, enabled: bool) -> String {
@@ -767,7 +768,7 @@ impl Row {
             .iter()
             .map(|(id, priority)| serde_json::json!({ "id": id, "priority": priority }))
             .collect();
-        serde_json::json!({
+        sorted(serde_json::json!({
             "id": self.id,
             "version": self.version,
             "description": self.description,
@@ -788,7 +789,7 @@ impl Row {
             "providers": self.providers,
             "context_policies": self.context_policies,
             "external_commands": self.external_commands,
-        })
+        }))
         .to_string()
     }
 }

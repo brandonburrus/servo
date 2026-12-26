@@ -465,7 +465,7 @@ impl Report {
         if let Heading::Here { root } = &self.heading {
             report["scope"]["root"] = json!(root);
         }
-        report
+        servo_agent_sdk::json::sorted(report)
     }
 }
 
