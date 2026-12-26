@@ -386,3 +386,35 @@ fn with_nowhere_that_sessions_are_kept_there_is_nothing_to_tell() {
     let refused = super::report(&SessionId::from(TOP), &home.config, &home.kept).unwrap_err();
     assert!(refused.to_string().contains("nowhere"), "{refused}");
 }
+
+/// The screen opens on this, so fifty agents that did a fair amount of work are read in the
+/// tenth of a second that a person does not notice. This is a debug build on a machine that
+/// may be busy, so it has several times that.
+#[test]
+fn fifty_agents_are_read_at_once() {
+    let home = Home::new(Limits::default());
+    let mut top = Written::default().created().push(said("msg_1", "Look"));
+    for agent in 0..50 {
+        let (id, session) = (agent.to_string(), format!("agent_{agent}"));
+        top = top
+            .push(queued(&id, "reader", "Read", json!({})))
+            .push(spawned(&session, Some(&id)));
+        let mut log = Written::default().created();
+        for request in 0..40 {
+            log = log.request("turn_1", &format!("req_{request}"), 1);
+        }
+        home.write(&session, &log);
+    }
+    home.write(TOP, &top);
+
+    let began = std::time::Instant::now();
+    let report = home.report();
+    let took = began.elapsed();
+
+    assert_eq!(report.sessions.len(), 51);
+    assert_eq!(
+        report.entries.iter().map(|one| one.requests).sum::<u64>(),
+        2000
+    );
+    assert!(took.as_millis() < 500, "{took:?}");
+}
