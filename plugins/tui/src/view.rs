@@ -957,6 +957,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             screen.folder(),
             palette.style(Role::Dim),
         )]);
+        if let Some(editing) = view.editing {
+            left.push(vec![Span::styled(editing, palette.style(Role::Dim))]);
+        }
         let hints = control_hints(view);
         let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
         return draw_row(frame, area, GAP, left, keys);
@@ -1335,6 +1338,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         use crate::sessions::Mode;
         return match screen.mode() {
             Mode::List { any } => vec![
+                hint(KeyAction::SessionsNew, "New"),
                 hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
@@ -1354,6 +1358,21 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Save"),
                 hint(KeyAction::SessionsClose, "Back"),
             ],
+            Mode::Task => vec![
+                hint(KeyAction::Submit, "Start"),
+                keys.teachable(KeyAction::SubmitAlternate, view.enhanced_keys)
+                    .map(|key| Hint {
+                        keys: key.caps(),
+                        verb: "Start and open".into(),
+                    }),
+                hint(KeyAction::SessionsScope, "Folder"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Folder => vec![
+                hint(KeyAction::SessionsOpen, "Choose"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Starting => vec![hint(KeyAction::SessionsClose, "Back")],
             Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
         }
         .into_iter()
@@ -4954,25 +4973,34 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 }
 
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
-/// lines`.
+/// lines`. A resource says what it is called too, and that it was only named when it holds
+/// no text: `Resource · docs:guide://money, Money and rounding, 9 lines`.
 ///
 /// It is the row a file the message carried is, in the body's column and dim, so a
 /// line that carries both reads as one list. The path is what the row is for, so it
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
 fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
+    let resource = file.path.contains("://") || file.title.is_some();
     let size = match file.lines {
+        0 if resource => "not read".to_owned(),
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
     };
+    let what = if resource { "Resource" } else { "File" };
     let room = width.saturating_sub(MARK);
+    // A long title gives way before the size does, and the address before the title.
+    let title = file.title.as_deref().map_or_else(String::new, |title| {
+        format!(", {}", crate::list::fit(title, room / 3))
+    });
+    let size = format!("{title}, {size}");
     let path = crate::list::mid(
         &file.path,
-        room.saturating_sub("File · , ".chars().count() + size.len()),
+        room.saturating_sub(what.len() + " · ".chars().count() + crate::list::cells(&size)),
     );
     Line::from(vec![
         Span::raw(" ".repeat(MARK)),
-        Span::styled(clip(&format!("File · {path}, {size}"), room), ink.dim),
+        Span::styled(clip(&format!("{what} · {path}{size}"), room), ink.dim),
     ])
 }
 
@@ -5626,7 +5654,7 @@ fn runs(cells: &[(char, Style)]) -> Vec<Span<'static>> {
 }
 
 /// Which row and column the cursor is drawn at, in screen cells.
-fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
+pub(crate) fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
     let at = cursor.min(prompt.len());
     let mut row = 0usize;
     let mut line_at = 0usize;

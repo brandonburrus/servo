@@ -970,6 +970,18 @@ fn a_label_is_no_stop() {
     desk.hides("Refused");
 }
 
+/// Rows that stand under labels inside others say whose they are when a search shows them
+/// side by side.
+#[test]
+fn a_row_that_is_found_under_a_label_says_whose_it_is() {
+    let mut page = rules();
+    page.rows[2].within = Some(5);
+    page.rows[3].within = Some(5);
+    let mut desk = Desk::of(page, 140, 24);
+    desk.types("/make");
+    desk.shows(&["Reviews: make"]);
+}
+
 /// The keys of the row come before those of the page, both before the page's own letters,
 /// and a key that is the surface's own does what it always does.
 #[test]

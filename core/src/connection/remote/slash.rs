@@ -18,8 +18,8 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, Complete, FindInPage,
-    PageAnswered, PreviewAnswer, Print, ReadDetail, RunSlash, ShownContent, SlashEnded,
-    SlashOutcome, SlashState,
+    ModelPicked, PageAnswered, PreviewAnswer, Print, ReadDetail, RunSlash, ShownContent,
+    SlashEnded, SlashOutcome, SlashState,
 };
 use servo_agent_sdk::{
     AskResult, BrowserSource, CancellationToken, CommandDoc, CommandSpec, Completion, EmptyResult,
@@ -82,7 +82,11 @@ impl Slash {
             made.commands = commands
                 .unwrap_or_default()
                 .iter()
-                .filter(|slash| CommandSpec::is_valid_spelling(&slash.doc.name))
+                .filter(|slash| {
+                    let name = &slash.doc.name;
+                    CommandSpec::is_valid_spelling(name)
+                        || CommandSpec::is_valid_sourced_spelling(name)
+                })
                 .map(|slash| stand_in(session, slash.clone()))
                 .collect();
         }
@@ -107,8 +111,10 @@ impl Slash {
             | HostSaid::Progress(_)
             | HostSaid::Warn(_)
             | HostSaid::Submit(_)
+            | HostSaid::Fill(_)
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
+            | HostSaid::PickModel(..)
             | HostSaid::Page(..)
             | HostSaid::AskOnPage(..)
             | HostSaid::ChangePage(_)
@@ -484,6 +490,15 @@ fn serve<'a>(
         // The host has said that it takes turns, so there is nobody to tell that this
         // surface does not.
         HostSaid::Submit(turn) => return drop(services.submit(turn.text)),
+        HostSaid::Fill(fill) => {
+            if let Err(error) = services.fill_prompt(&fill.text) {
+                services.warn(&Warning::new(
+                    crate::permissions::plain_error(&error),
+                    format!("type {} yourself", fill.text.trim_end()),
+                ));
+            }
+            return;
+        }
         HostSaid::Ask(ask, answering) => async move {
             match services.ask(&ask.question).await {
                 Ok(answer) => answering.answer(&AskResult::new(answer)),
@@ -494,6 +509,13 @@ fn serve<'a>(
         HostSaid::Pick(pick, answering) => async move {
             match services.pick(&pick.title, pick.items).await {
                 Ok(row) => answering.answer(&PickResult::new(row)),
+                Err(error) => answering.refuse(&error),
+            }
+        }
+        .boxed(),
+        HostSaid::PickModel(asked, answering) => async move {
+            match services.pick_model(asked.offers).await {
+                Ok(pick) => answering.answer(&ModelPicked::new(pick)),
                 Err(error) => answering.refuse(&error),
             }
         }

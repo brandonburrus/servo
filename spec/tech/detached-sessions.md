@@ -382,7 +382,7 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
-| Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
+| Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload, applying a changed config | Host | `interrupt`, `shell`, `set`, `reload`, `apply` |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
 | Answering a question or a permission | Host | `answer`, with the scope, globs, or reason of a [permission answer](permissions.md#asking-the-owner) |
 | Opening, watching, messaging, and stopping an agent | Host | `open`, `history`, `send`, and `interrupt` with an `agent` |

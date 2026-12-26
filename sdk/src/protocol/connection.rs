@@ -27,9 +27,9 @@ use crate::frontend::{
     SwitchTo, Switched,
 };
 use crate::manager::Presentation;
-use crate::offers::ModelOffers;
+use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
-use crate::permissions::{PermissionAnswer, PermissionReport};
+use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, NoticeKind,
     PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
@@ -37,8 +37,8 @@ use crate::protocol::{
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
-    ApprovalReport, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport, StreamItem,
-    TurnOutcome,
+    ApprovalReport, ConfigApplied, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport,
+    StreamItem, TurnOutcome,
 };
 use crate::warning::Warning;
 
@@ -156,6 +156,8 @@ methods! {
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
+        Apply => "apply" -> ConfigApplied,
+        CheckPermissions => "permissions.check" -> PermissionCheck,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -174,6 +176,7 @@ methods! {
         Stop => "stop" -> EmptyResult,
         AskParams => "ui.ask" -> AskResult,
         PickParams => "ui.pick" -> PickResult,
+        PickModel => "ui.model" -> ModelPicked,
         ShowPage => "ui.page" -> EmptyResult,
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
@@ -185,6 +188,7 @@ methods! {
         Progress => "ui.progress",
         WarnParams => "ui.warn",
         SubmitParams => "ui.submit",
+        FillPrompt => "ui.fill",
         Aside => "ui.aside",
         ChangePage => "ui.page.show",
         SayOnPage => "ui.page.say",
@@ -861,6 +865,28 @@ pub enum Set {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Reload {}
+
+/// Have a config that was just changed apply, when the work that is running ends at the
+/// latest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Apply {}
+
+/// Ask what would happen to a line if the model ran it now. Nothing of it is run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckPermissions {
+    pub line: String,
+}
+
+impl CheckPermissions {
+    #[must_use]
+    pub fn new(line: impl Into<String>) -> Self {
+        Self { line: line.into() }
+    }
+}
 
 /// Answer the one request it names. A request that is not pending is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1665,6 +1691,22 @@ impl Progress {
     }
 }
 
+/// Put `text` in the field the person types in, as if they had typed it, unless something is
+/// in it. It comes once the command has succeeded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FillPrompt {
+    pub text: String,
+}
+
+impl FillPrompt {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
+    }
+}
+
 /// Show something apart from the conversation until the person closes it.
 ///
 /// It comes once with neither `text` nor `error`, while the answer is out, and
@@ -1697,6 +1739,37 @@ impl Aside {
         with_text => text: Option<String>,
         with_error => error: Option<String>,
     );
+}
+
+/// Show the models a slash command offers, and answer with the one the person chose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PickModel {
+    pub offers: ModelOffers,
+}
+
+impl PickModel {
+    #[must_use]
+    pub const fn new(offers: ModelOffers) -> Self {
+        Self { offers }
+    }
+}
+
+/// The model the person chose, or none when they backed out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ModelPicked {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<ModelPick>,
+}
+
+impl ModelPicked {
+    #[must_use]
+    pub const fn new(pick: Option<ModelPick>) -> Self {
+        Self { pick }
+    }
 }
 
 /// Show a page, and answer once the person has closed it.

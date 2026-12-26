@@ -8,14 +8,14 @@ use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{
-    Aside, AskOnPage, Call, ChangePage, Print, Progress, SayOnPage, ShowPage, SlashEnded,
-    SlashOutcome,
+    Aside, AskOnPage, Call, ChangePage, FillPrompt, PickModel, Print, Progress, SayOnPage,
+    ShowPage, SlashEnded, SlashOutcome,
 };
 use servo_agent_sdk::{
-    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, OpenPage, Page,
-    PageAct, PageAnswer, PageQuestion, PickItem, PickParams, PluginAdmin, Result, SessionControl,
-    SessionSurfaces, Sessions, StorageAdmin, SubmitParams, SwitchTo, Switched, WarnParams, Warning,
-    WorktreeAdmin,
+    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, ModelOffers, ModelPick,
+    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PickParams,
+    PluginAdmin, ProviderAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
+    SubmitParams, SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
 };
 use tokio::sync::mpsc;
 
@@ -31,6 +31,8 @@ pub(super) struct Services {
     person: Arc<Person>,
     /// Turns the command asked for, which are sent only if it succeeds.
     submitted: Mutex<Vec<String>>,
+    /// What the command has for the person to go on typing, sent like those.
+    fill: Mutex<Option<String>>,
     /// Whether the command said that it did what was asked of it.
     done: AtomicBool,
 }
@@ -46,6 +48,7 @@ impl Services {
                 stays: tokio::sync::Mutex::new(Some(ready)),
             }),
             submitted: Mutex::default(),
+            fill: Mutex::default(),
             done: AtomicBool::new(false),
         }
     }
@@ -62,7 +65,8 @@ impl Services {
         SlashEnded::new(SlashOutcome::Done).with_done(self.done.load(Ordering::Relaxed))
     }
 
-    /// Hand the client the turns the command asked for, now that it has succeeded.
+    /// Hand the client the turns and the text the command asked for, now that it has
+    /// succeeded.
     pub(super) fn send_submitted(&self) {
         let submitted = std::mem::take(
             &mut *self
@@ -73,6 +77,9 @@ impl Services {
         for text in submitted {
             self.link
                 .tell(&SubmitParams::new(self.link.session(), text));
+        }
+        if let Some(text) = lock(&self.fill).take() {
+            self.link.tell(&FillPrompt::new(text));
         }
     }
 }
@@ -203,6 +210,12 @@ impl FrontendServices for Services {
         Ok(())
     }
 
+    /// Whether the field is free is the client's to say, once it has the text.
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        *lock(&self.fill) = Some(text.to_owned());
+        Ok(())
+    }
+
     /// The work runs here and the box is the client's, so closing the box, or losing
     /// the client, is what stops the work.
     async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
@@ -240,6 +253,14 @@ impl FrontendServices for Services {
             Ok(reply) => reply.index.filter(|index| *index < rows),
             Err(_) => None,
         })
+    }
+
+    async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
+        match self.ask_person(&PickModel::new(offers)).await {
+            Ok(reply) => Ok(reply.pick),
+            Err(Unanswered::Left) => Ok(None),
+            Err(Unanswered::Refused(error)) => Err(error),
+        }
     }
 
     async fn page(&self, page: Page) -> Result<()> {
@@ -297,6 +318,10 @@ impl FrontendServices for Services {
 
     fn plugins(&self) -> Option<Arc<dyn PluginAdmin>> {
         self.host.frontend.plugins()
+    }
+
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.host.frontend.providers()
     }
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
