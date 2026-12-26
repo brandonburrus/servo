@@ -16,7 +16,7 @@ use servo_agent_sdk::{
     ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
     ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
     PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
-    QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession, RunningState,
+    Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession, RunningState,
     SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
     SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, Standing,
     StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
@@ -316,6 +316,14 @@ impl SessionLibrary for SlowHost {
 
     async fn stop(&self, _: &SessionId) -> Result<()> {
         self.gates.pass(Call::StopSession).await
+    }
+
+    async fn preview(&self, _: &SessionId) -> Result<Preview> {
+        Err(Error::Invalid("nothing is looked at here".to_owned()))
+    }
+
+    async fn send(&self, _: &SessionId, _: Input) -> Result<()> {
+        Err(Error::Invalid("nothing is sent here".to_owned()))
     }
 }
 

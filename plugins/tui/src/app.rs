@@ -1524,6 +1524,9 @@ pub(crate) struct App {
     force_stop_standing: Standing,
     /// Where the box that took the field's place started on the last draw.
     answer_top: Option<u16>,
+    /// Whether what the session asks stays behind the message that is being written, as it
+    /// does in the preview of a session.
+    pub(crate) held_back: bool,
 }
 
 /// The transcript's words for what activated the harness.
@@ -1663,6 +1666,7 @@ impl App {
             force_stop: false,
             force_stop_standing: Standing::default(),
             answer_top: None,
+            held_back: false,
         }
     }
 
@@ -1987,7 +1991,12 @@ impl App {
     /// them are built again, and the frozen rows a reader scrolled back to are
     /// dropped with them, since they are lines in the old styles too.
     pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
-        self.palette = Palette::for_terminal(theme);
+        self.set_palette(Palette::for_terminal(theme));
+    }
+
+    /// Draw with `palette` from now on, as [`App::set_theme`] does with a theme.
+    pub(crate) fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
         self.mark(0);
         self.refresh_frozen();
     }
@@ -2015,6 +2024,9 @@ impl App {
         if let Some(screen) = &mut self.agents {
             screen.settle();
         }
+        if let Some(screen) = &mut self.sessions {
+            screen.settle();
+        }
         // A box that this frame did not show stands anew once one does.
         let front = self.front();
         let shown = front != Front::ForceStop || settled.force_stop_shown;
@@ -2032,6 +2044,7 @@ impl App {
     /// What has the keyboard, which is what the view draws in front.
     pub(crate) fn front(&self) -> Front {
         match () {
+            () if self.held_back => Front::Prompt,
             () if self.startup.is_some() => Front::Startup,
             () if self.modal.is_some() => Front::Modal,
             () if self.approval.is_some() => Front::Approval,
@@ -2100,7 +2113,30 @@ impl App {
     pub(crate) fn caught_up(&mut self) {
         if let Some(standing) = self.standing() {
             standing.caught_up();
+        } else if self.front() == Front::Sessions
+            && let Some(screen) = &mut self.sessions
+        {
+            screen.caught_up();
         }
+    }
+
+    /// Whether the session asks something, its agents included.
+    pub(crate) fn asks(&self) -> bool {
+        self.approval.is_some()
+            || !self.permissions.is_empty()
+            || !self.agent_asks.is_empty()
+            || self.question.is_some()
+    }
+
+    /// As if what is in front had been read.
+    #[cfg(test)]
+    pub(crate) fn stands(&mut self) {
+        self.standing().expect("something waits to be read").stand();
+    }
+
+    /// Whether what is in front has stood long enough to be answered.
+    pub(crate) fn takes_an_answer(&mut self) -> bool {
+        self.standing().is_some_and(|standing| standing.settled())
     }
 
     /// Follow the newest row again, dropping the frozen transcript and the count
@@ -3792,6 +3828,7 @@ impl App {
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen
             | KeyAction::SessionsSearch
+            | KeyAction::SessionsPreview
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
             | KeyAction::SessionsMore

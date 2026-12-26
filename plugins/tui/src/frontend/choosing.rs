@@ -24,8 +24,10 @@ impl Attended<'_> {
             return false;
         }
         let project = self.session.cwd().or_else(|| here().ok());
-        let screen = Screen::new(project.unwrap_or_default(), Some(self.session.id()));
-        self.shared.app().sessions = Some(screen);
+        let (project, drafts) = (project.unwrap_or_default(), self.shared.drafts());
+        let app = &mut *self.shared.app();
+        let screen = Screen::new(app, project, Some(self.session.id()), drafts);
+        app.sessions = Some(screen);
         true
     }
 
@@ -33,8 +35,7 @@ impl Attended<'_> {
     pub(super) fn ask_of_a_session(&mut self, ask: Ask) {
         self.dirty = true;
         let Ask::Open(chosen) = ask else {
-            let library = self.shared.library();
-            return self.choosing.ask(ask, library.as_ref());
+            return self.choosing.ask(ask, &self.shared);
         };
         if self.running.is_some() {
             let mut app = self.shared.app();
@@ -64,18 +65,14 @@ impl Attended<'_> {
         if app.sessions.take().is_none() {
             return;
         }
-        app.input.accept_dictation();
-        if !app.input.is_empty() {
-            let kept = std::mem::take(&mut app.input);
-            drop(app);
-            self.drafts.insert(self.session.id(), kept);
-        }
+        let kept = std::mem::take(&mut app.input);
+        self.shared.drafts().keep(&self.session.id(), kept);
     }
 
     /// Give the session that is on screen now what was written in it before, ahead of what
     /// has been written since.
     pub(super) fn bring_draft(&mut self) {
-        let Some(mut kept) = self.drafts.remove(&self.session.id()) else {
+        let Some(mut kept) = self.shared.drafts().take(&self.session.id()) else {
             return;
         };
         let app = &mut *self.shared.app();

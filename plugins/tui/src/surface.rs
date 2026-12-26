@@ -60,6 +60,7 @@ use crate::notify::{Known, Presence};
 use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
+use crate::sessions::Drafts;
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
@@ -255,6 +256,8 @@ pub(crate) struct Shared {
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
     host: FrontendHost,
+    /// What was written and not sent in the sessions that are not on screen.
+    drafts: Drafts,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
@@ -304,6 +307,7 @@ impl Shared {
             dictate: AtomicBool::new(false),
             level: Mutex::new(level),
             host,
+            drafts: Drafts::default(),
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
             warned: AtomicBool::new(false),
@@ -878,6 +882,11 @@ impl Shared {
             true => Ok(()),
             false => Err(Error::Invalid(NOT_TRUSTED.to_owned())),
         }
+    }
+
+    /// What was written and not sent in the sessions that are not on screen.
+    pub(crate) fn drafts(&self) -> Drafts {
+        self.drafts.clone()
     }
 
     /// Every session there is, when the host can say.

@@ -91,6 +91,11 @@ impl Hosts {
         Self { client, ..self }
     }
 
+    /// The same hosts for a look at a session from somewhere else, which nobody is at.
+    pub(super) fn for_preview(&self) -> Self {
+        Self::new(self.home.clone(), self.program.clone()).of(ClientKind::Preview)
+    }
+
     /// Open the stored session `id` as it was left, for somebody who only has something to
     /// tell it.
     pub(crate) async fn open_stored(

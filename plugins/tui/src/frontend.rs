@@ -11,7 +11,6 @@
 //! the build registered, which runs beside the loop ([`command`]) and talks to the person
 //! instead: what it says is a block in the transcript, and none of it is logged.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -281,7 +280,6 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         choosing: crate::sessions::Watch::default(),
-        drafts: HashMap::new(),
         offers: Offers::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
@@ -302,6 +300,7 @@ async fn attend(
     // start: the session is open and has a log, so this is held until the
     // session is closed and its id printed rather than returned as a session
     // that never began, which would drop the only pointer to what the run kept.
+    attended.bring_draft();
     let failure = attended.run().await.err();
     attended.leave(failure).await
 }
@@ -337,8 +336,6 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the open `/sessions` screen is waiting on.
     choosing: crate::sessions::Watch,
-    /// What was written and not sent in the sessions that were left for another one.
-    drafts: HashMap<SessionId, crate::input::Input>,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
     /// What the session is being asked about the file that is being named.
@@ -412,8 +409,9 @@ impl Attended<'_> {
             }
             self.agents.follow(&self.shared.app(), self.session);
             let library = self.shared.library();
-            self.choosing
-                .follow(self.shared.app().sessions.as_ref(), library.as_ref());
+            self.arrived |= self
+                .choosing
+                .follow(self.shared.app().sessions.as_mut(), library.as_ref());
             self.follow_offers();
             self.follow_dictation();
             tokio::select! {
@@ -498,7 +496,11 @@ impl Attended<'_> {
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
-                    let (changed, refused) = self.choosing.heard(app.sessions.as_mut(), news);
+                    let (changed, refused) = self.choosing.heard(
+                        app.sessions.as_mut(),
+                        &self.shared.drafts(),
+                        news,
+                    );
                     if let Some(refused) = refused {
                         app.report(refused, "open /sessions to see how it stands");
                     }
@@ -1996,6 +1998,7 @@ mod contributed;
 mod dictation;
 mod notifying;
 mod permission;
+pub(crate) use permission::settle;
 mod placing;
 pub(crate) mod queue;
 mod refused;

@@ -43,7 +43,7 @@ use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
@@ -1177,6 +1177,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         use crate::sessions::Mode;
         return match screen.mode() {
             Mode::List { any } => vec![
+                hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
             ],
@@ -1188,6 +1189,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Stop"),
                 hint(KeyAction::SessionsClose, "Keep"),
             ],
+            Mode::Preview(foot) => preview_hints(keys, screen, foot),
             // The box says which keys it answers to.
             Mode::More => Vec::new(),
             Mode::Rename => vec![
@@ -1362,6 +1364,39 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
     hints
+}
+
+/// The keys of a preview. A question is answered as in its session, but for the key that
+/// refuses it there, which goes back here.
+fn preview_hints(
+    keys: &Keymap,
+    screen: &crate::sessions::Screen,
+    foot: crate::sessions::Foot,
+) -> Vec<Option<Hint>> {
+    use crate::sessions::Foot;
+    let hint = |action: KeyAction, verb: &'static str| {
+        keys.first(action).map(|key| Hint {
+            keys: key.caps(),
+            verb,
+        })
+    };
+    let back = hint(KeyAction::SessionsClose, "Back");
+    match foot {
+        Foot::Message { empty, held } => vec![
+            hint(KeyAction::AnswerAgent, "Question").filter(|_| held),
+            hint(KeyAction::Submit, if empty { "Open" } else { "Send" }),
+            back,
+        ],
+        Foot::TooLong => vec![hint(KeyAction::ApprovalChoose, "Open"), back],
+        Foot::Files | Foot::Question => {
+            let own = screen.preview().map(View::from);
+            let own = own.iter().flat_map(control_hints);
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb))
+                .map(Some)
+                .chain([back])
+                .collect()
+        }
+    }
 }
 
 /// The hint for moving a pick up and down, from the keys that do it.
@@ -2462,6 +2497,167 @@ pub(crate) fn draw_agent(
         }
     }
     settled
+}
+
+/// How a preview was drawn.
+pub(crate) struct Previewed {
+    pub(crate) settled: Settled,
+    /// Whether all of what it asks is on screen.
+    pub(crate) fits: bool,
+}
+
+/// Draw the conversation of another session in `app` over `area`, in a box whose foot is the
+/// field that sends to it, or what it asks.
+///
+/// `said` takes the activity row's place when there is something to say. A question that would
+/// have a part out of view is not drawn, and says so instead.
+pub(crate) fn draw_preview(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    top: Line<'static>,
+    said: Option<Line<'static>>,
+) -> Previewed {
+    let mut view = View::from(app);
+    view.shell = false;
+    // Only a file is named here: what else a list offers is for the open session.
+    view.menu.take_if(|menu| menu.source != Source::Files);
+    let (width, height) = (area.width as usize, area.height as usize);
+    let asking = view.startup.is_some();
+    let modal = asking || view.permission.is_some() || view.question.is_some();
+    let mut dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let mut menu = match modal {
+        true => 0,
+        false => view.menu.as_ref().map_or(0, |menu| menu.height() + 1),
+    };
+    // The top edge, the line above the field, and the field's own edges.
+    let frame_rows = 4;
+    let room = |taken: usize| height.saturating_sub(frame_rows + taken);
+    // The question is what has to be read, and then the text that is written.
+    if modal || room(dock + menu) < 3 {
+        dock = 0;
+    }
+    if room(menu) < 3 {
+        menu = 0;
+        view.menu = None;
+    }
+    let most = match modal {
+        true => room(0),
+        false => room(dock + menu + PREVIEW_FLOOR),
+    }
+    .max(1);
+    let fits = if asking {
+        let layout = startup_layout(&view, width, most);
+        let choices = view.startup.map_or(0, |question| question.choices.len());
+        let whole = |geometry: &ApprovalGeometry| geometry.max_scroll == 0;
+        layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
+    } else {
+        let whole = |ask| permission::fits(&view, ask, width, most);
+        view.permission.is_none_or(whole)
+    };
+    let rows = if !fits {
+        2.min(most)
+    } else if asking {
+        startup_rows(&view, width, most)
+    } else if let Some(ask) = view.permission {
+        permission::rows(&view, ask, width, most)
+    } else if modal {
+        question_rows(&view, width, most)
+    } else {
+        prompt_rows(view.prompt, width, send(&view).word.is_some(), most)
+    };
+    let layout = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(dock as u16),
+        Constraint::Length(1),
+        Constraint::Length(menu as u16),
+        Constraint::Length((rows + 2) as u16),
+    ])
+    .split(area);
+    let inside = |area: Rect| Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(top), layout[0]);
+    let mut settled = draw_transcript(frame, inside(layout[1]), &view);
+    settled.answer_top = modal.then_some(layout[5].y);
+    if dock > 0 {
+        draw_dock(frame, inside(layout[2]), &view);
+    }
+    match said {
+        Some(said) => {
+            let mut row = inside(layout[3]);
+            row.x += 1;
+            row.width = row.width.saturating_sub(1);
+            frame.render_widget(Paragraph::new(said), row);
+        }
+        None => draw_activity(frame, inside(layout[3]), &view),
+    }
+    if let Some(open) = &view.menu {
+        crate::menu::draw(frame, layout[4], open, view.palette);
+    }
+    let foot = layout[5];
+    if !fits {
+        draw_too_long(frame, foot, &view);
+    } else if asking {
+        draw_startup(frame, foot, &view, rows);
+    } else if let Some(ask) = view.permission {
+        permission::draw(frame, foot, &view, ask, rows, true);
+    } else if modal {
+        draw_question(frame, foot, &view, rows, true);
+    } else {
+        draw_prompt(frame, foot, &view, rows, true);
+    }
+    // Every part is a box of its own, and here they are the parts of one.
+    let dim = view.palette.style(Role::Dim);
+    let buffer = frame.buffer_mut();
+    let (left, right) = (area.x, area.right().saturating_sub(1));
+    for y in layout[1].y..layout[4].y {
+        for x in [left, right] {
+            buffer[(x, y)].set_symbol("│").set_style(dim);
+        }
+    }
+    for part in [layout[4], foot] {
+        if part.height > 0 {
+            buffer[(left, part.y)].set_symbol("├").set_style(dim);
+            buffer[(right, part.y)].set_symbol("┤").set_style(dim);
+        }
+    }
+    Previewed { settled, fits }
+}
+
+/// The rows of conversation that a preview keeps from the field.
+const PREVIEW_FLOOR: usize = 2;
+
+/// Draw that there is a question which does not fit.
+fn draw_too_long(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let width = area.width as usize;
+    let border = view.palette.style(Role::Dim);
+    let said = [
+        (
+            "It asks to run a command that does not fit here",
+            Role::Prose,
+        ),
+        ("Open the session to read all of it and answer", Role::Dim),
+    ];
+    let mut lines = vec![field_edge('╭', '╮', width, border)];
+    for (text, role) in said.into_iter().take(area.height.saturating_sub(2).into()) {
+        let text = Span::styled(
+            list::fit(text, width.saturating_sub(4)),
+            view.palette.style(role),
+        );
+        lines.push(list::row(
+            width,
+            vec![text],
+            Vec::new(),
+            false,
+            view.palette,
+        ));
+    }
+    lines.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.

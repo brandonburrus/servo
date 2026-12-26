@@ -58,6 +58,8 @@ pub(crate) struct Hosted {
     own: Mutex<Own>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
+    /// The session that is looked at here, for as long as it is.
+    pub(super) looked_at: Mutex<Weak<RemoteSession>>,
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
 }
@@ -69,6 +71,7 @@ impl Hosted {
             hosts,
             own: Mutex::new(own),
             open: Mutex::default(),
+            looked_at: Mutex::default(),
             told: Mutex::default(),
         }
     }
@@ -81,22 +84,17 @@ impl Hosted {
         dir: Option<&Path>,
         effort: Option<ReasoningEffort>,
     ) -> Result<Opened> {
-        let policy = match dir {
-            Some(dir) => self.manager.policy_in(dir),
-            None => self.manager.policy(),
-        };
         let asked = self.manager.first();
         let first = asked.is_some();
         let asked = asked.unwrap_or_default();
         let start = Start {
-            walk: self.manager.startup_walk(),
             permissions: asked.permissions.mode,
             effort,
             read_only: asked.read_only,
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
-            ..Start::plain(session, self.manager.given().clone(), policy)
+            ..self.start_in(session, dir)
         };
         let others = async {
             match first {
@@ -118,6 +116,18 @@ impl Hosted {
         Ok(Opened::new(session)
             .with_warnings(warnings)
             .with_notes(notes))
+    }
+
+    /// How `session`, which works in `dir` if that is known, is started here.
+    pub(super) fn start_in(&self, session: Asked, dir: Option<&Path>) -> Start {
+        let policy = match dir {
+            Some(dir) => self.manager.policy_in(dir),
+            None => self.manager.policy(),
+        };
+        Start {
+            walk: self.manager.startup_walk(),
+            ..Start::plain(session, self.manager.given().clone(), policy)
+        }
     }
 
     fn remember(&self, session: &Arc<RemoteSession>) {
@@ -354,8 +364,11 @@ impl SessionControl for Hosted {
         let Some(hosts) = self.hosts.all().await else {
             return Vec::new();
         };
+        let looked_at = self.looked_at.lock();
+        let looked_at = looked_at.unwrap_or_else(PoisonError::into_inner).upgrade();
+        let looked_at = looked_at.map(|session| session.id());
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        told.look(hosts)
+        told.look(hosts, looked_at.as_ref())
     }
 }
 

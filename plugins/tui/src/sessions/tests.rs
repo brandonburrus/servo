@@ -1,14 +1,17 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::{RunningState, SessionLibrary};
+use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions};
 use std::sync::Arc;
 
 use super::fake::{FakeLibrary, failed, finished, runs, saved};
 use super::*;
 use crate::app::{Action, App};
 use crate::history::History;
+use crate::surface::Shared;
 use crate::view::View;
+
+mod preview;
 
 /// 2026-12-26T12:00:00Z.
 const NOW: u64 = 1_798_286_400_000;
@@ -21,6 +24,8 @@ struct Surface {
     app: App,
     watch: Watch,
     library: Arc<FakeLibrary>,
+    /// What the watch is given to work with. Its app is not the one on screen.
+    shared: Arc<Shared>,
 }
 
 impl Surface {
@@ -36,12 +41,19 @@ impl Surface {
         let mut app = App::new("a/model".to_owned(), History::at(None));
         app.cwd = "~/src/servo".to_owned();
         app.branch = Some("main".to_owned());
-        app.sessions = Some(Screen::new(HERE.into(), Some(SessionId::new("open"))));
+        let open = Some(SessionId::new("open"));
+        let shared = Shared::detached_with(
+            App::new(String::new(), History::at(None)),
+            FrontendHost::new(Arc::clone(&library) as Arc<dyn Sessions>)
+                .with_library(Arc::clone(&library) as Arc<dyn SessionLibrary>),
+        );
+        app.sessions = Some(Screen::new(&app, HERE.into(), open, shared.drafts()));
         app.sessions.as_mut().expect("it is up").now_ms = NOW;
         Self {
             app,
             watch: Watch::default(),
             library,
+            shared: Arc::new(shared),
         }
     }
 
@@ -49,11 +61,14 @@ impl Surface {
     async fn turn(&mut self) -> Option<String> {
         let library = Arc::clone(&self.library) as Arc<dyn SessionLibrary>;
         self.watch
-            .follow(self.app.sessions.as_ref(), Some(&library));
+            .follow(self.app.sessions.as_mut(), Some(&library));
         let news = tokio::time::timeout(std::time::Duration::from_secs(5), self.watch.next())
             .await
             .expect("something is waited for");
-        self.watch.heard(self.app.sessions.as_mut(), news).1
+        let drafts = self.shared.drafts();
+        self.watch
+            .heard(self.app.sessions.as_mut(), &drafts, news)
+            .1
     }
 
     /// Passes of the loop until the frame shows `text`.
@@ -81,8 +96,7 @@ impl Surface {
         match self.app.key(KeyEvent::new(code, held)) {
             Action::Sessions(Ask::Open(chosen)) => Some(chosen),
             Action::Sessions(ask) => {
-                let library = Arc::clone(&self.library) as Arc<dyn SessionLibrary>;
-                self.watch.ask(ask, Some(&library));
+                self.watch.ask(ask, &self.shared);
                 None
             }
             _ => None,
@@ -449,7 +463,12 @@ async fn one_that_runs_is_opened_without_its_folder_and_a_saved_one_with_it() {
 #[tokio::test(start_paused = true)]
 async fn an_opening_at_the_start_can_be_left() {
     let mut surface = Surface::empty(a_day());
-    surface.app.sessions = Some(Screen::new(HERE.into(), None));
+    surface.app.sessions = Some(Screen::new(
+        &surface.app,
+        HERE.into(),
+        None,
+        Drafts::default(),
+    ));
     surface.turn().await;
     surface.turn().await;
     surface.press(KeyCode::Enter).expect("one is opened");

@@ -205,7 +205,7 @@ pub use hooks::{
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
-pub use library::{Ended, RunningSession, RunningState, SessionLibrary, StoredList};
+pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,

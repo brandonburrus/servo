@@ -6,9 +6,12 @@
 //! is what the loop waits on for it. It also comes up before there is a session, from
 //! [`crate::opening::choose`].
 
+mod drafts;
 mod draw;
 #[cfg(test)]
 pub(crate) mod fake;
+mod looking;
+mod preview;
 mod rows;
 mod watch;
 
@@ -18,13 +21,16 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use servo_agent_sdk::{Ended, Error, PickItem, Result, RunningSession, SessionId, SessionMeta};
 
-use crate::app::{notch, plain};
+use crate::app::{App, notch, plain};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
 use crate::picker::{self, Picker};
 
+pub(crate) use drafts::Drafts;
 pub(crate) use draw::draw;
+pub(crate) use preview::{Answer, Foot, Sending};
+use preview::{Did, Look, Preview};
 use rows::{Group, Row};
 pub(crate) use watch::{Told, Watch};
 
@@ -32,9 +38,21 @@ pub(crate) use watch::{Told, Watch};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     Open(Chosen),
-    Stop { id: SessionId, title: String },
-    Rename { id: SessionId, name: String },
+    Stop {
+        id: SessionId,
+        title: String,
+    },
+    Rename {
+        id: SessionId,
+        name: String,
+    },
     Seen(SessionId),
+    Send(Box<Sending>),
+    Answer {
+        id: SessionId,
+        title: String,
+        answer: Answer,
+    },
 }
 
 /// The session that is to be opened.
@@ -68,6 +86,8 @@ pub(crate) enum Mode {
     More,
     /// The new name of a session.
     Rename,
+    /// One session in place of the list, and what is at its foot.
+    Preview(Foot),
     /// A session is being opened, and whether that can be left.
     Opening { left: bool },
 }
@@ -143,15 +163,26 @@ pub(crate) struct Screen {
     room: Cell<usize>,
     /// Whether the person has moved to a row, which then keeps the cursor.
     moved: bool,
+    /// The session that is shown in place of the list.
+    preview: Option<Box<Preview>>,
     over: Option<Over>,
     notice: Option<Notice>,
+    /// How the surface draws and edits, for the preview.
+    look: Look,
+    drafts: Drafts,
     now_ms: u64,
     ticks: u8,
 }
 
 impl Screen {
-    /// The screen for `project`, over the session `current` if there is one.
-    pub(crate) fn new(project: PathBuf, current: Option<SessionId>) -> Self {
+    /// The screen on the surface of `app` for `project`, over the session `current` if there
+    /// is one.
+    pub(crate) fn new(
+        app: &App,
+        project: PathBuf,
+        current: Option<SessionId>,
+        drafts: Drafts,
+    ) -> Self {
         Self {
             current,
             project,
@@ -165,8 +196,11 @@ impl Screen {
             first: Cell::default(),
             room: Cell::new(1),
             moved: false,
+            preview: None,
             over: None,
             notice: None,
+            look: Look::of(app),
+            drafts,
             now_ms: crate::agents::now_ms(),
             ticks: 0,
         }
@@ -178,6 +212,9 @@ impl Screen {
 
     pub(crate) fn mode(&self) -> Mode {
         let any = self.selected().is_some();
+        if let (None, Some(preview)) = (&self.over, &self.preview) {
+            return Mode::Preview(preview.foot());
+        }
         match &self.over {
             None if self.searching => Mode::Search { any },
             None => Mode::List { any },
@@ -190,8 +227,16 @@ impl Screen {
         }
     }
 
+    /// The surface of the session that is shown in place of the list.
+    pub(crate) fn preview(&self) -> Option<&App> {
+        self.preview.as_deref().map(Preview::app)
+    }
+
     /// The folder of the session under the cursor, for the status row.
     pub(crate) fn folder(&self) -> String {
+        if let Some(preview) = &self.preview {
+            return preview.place.clone();
+        }
         self.selected()
             .map_or_else(String::new, |row| row.place.clone())
     }
@@ -226,6 +271,7 @@ impl Screen {
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
         self.notice = None;
         match &mut self.over {
+            None if self.preview.is_some() => self.key_preview(keymap, key),
             None => self.key_list(keymap, key),
             // Over a session it is only waited for. At a start, whoever goes back is not
             // taken to the one that opens.
@@ -310,6 +356,7 @@ impl Screen {
             Some(KeyAction::SessionsPrevious) => self.step(false),
             Some(KeyAction::SessionsNext) => self.step(true),
             Some(KeyAction::SessionsOpen) => return self.open(),
+            Some(KeyAction::SessionsPreview) if self.search_ends() => self.previews(),
             Some(KeyAction::SessionsScope) => return self.act(Act::Scope),
             Some(KeyAction::SessionsStop) => return self.act(Act::Stop),
             Some(KeyAction::SessionsMore) => self.more(keymap),
@@ -334,6 +381,71 @@ impl Screen {
             }
         }
         Outcome::Stay
+    }
+
+    /// Whether the caret is at the end of the search, where a key that moves it to the right
+    /// has nothing to do there.
+    fn search_ends(&self) -> bool {
+        self.search.cursor() == self.search.text().len()
+    }
+
+    /// Show the session under the cursor in place of the list.
+    fn previews(&mut self) {
+        let Some(row) = self.selected() else {
+            return;
+        };
+        if self.is_current(&row.id) {
+            return self.refuse("This session is open in this terminal. Press Enter to go to it");
+        }
+        self.preview = Some(Box::new(Preview::new(
+            row.id.clone(),
+            row.title.clone(),
+            (row.cwd.clone(), row.place.clone()),
+            row.runs,
+            self.look.clone(),
+            self.drafts.clone(),
+        )));
+        // Going back is to the same session.
+        self.moved = true;
+    }
+
+    fn key_preview(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
+        let Some(preview) = &mut self.preview else {
+            return Outcome::Stay;
+        };
+        let did = preview.key(keymap, key);
+        let (id, title) = (preview.id.clone(), preview.title.clone());
+        let dir = (!preview.runs()).then(|| preview.cwd.clone());
+        match did {
+            Did::Stay => Outcome::Stay,
+            Did::Back => {
+                self.preview = None;
+                Outcome::Stay
+            }
+            Did::Refuse(why) => {
+                self.refuse(why);
+                Outcome::Stay
+            }
+            Did::Open => self.opens(Chosen { id, title, dir }),
+            Did::Send {
+                input,
+                steer,
+                draft,
+            } => {
+                if dir.is_some() {
+                    self.say(format!("Starting {title}"));
+                }
+                Outcome::Ask(Ask::Send(Box::new(Sending {
+                    id,
+                    title,
+                    dir,
+                    input,
+                    steer,
+                    draft,
+                })))
+            }
+            Did::Answer(answer) => Outcome::Ask(Ask::Answer { id, title, answer }),
+        }
     }
 
     fn step(&mut self, down: bool) {
@@ -379,6 +491,10 @@ impl Screen {
             title: row.title.clone(),
             dir: (!row.runs).then(|| row.cwd.clone()),
         };
+        self.opens(chosen)
+    }
+
+    fn opens(&mut self, chosen: Chosen) -> Outcome {
         self.over = Some(Over::Opening(chosen.title.clone()));
         Outcome::Ask(Ask::Open(chosen))
     }
@@ -455,6 +571,9 @@ impl Screen {
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
+        if let Some(preview) = self.preview.as_mut().filter(|_| self.over.is_none()) {
+            return preview.paste(text);
+        }
         // A field of one line.
         let text = text.lines().collect::<Vec<_>>().join(" ");
         match &mut self.over {
@@ -470,6 +589,9 @@ impl Screen {
 
     /// Move the cursor, which stops at the ends. Says whether that moved it.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        if let Some(preview) = &mut self.preview {
+            return self.over.is_none() && preview.wheel(event);
+        }
         let Some(down) = notch(event) else {
             return false;
         };
@@ -490,8 +612,25 @@ impl Screen {
         let ticked = self.now_ms / 60_000 != now_ms / 60_000;
         self.now_ms = now_ms;
         self.ticks = self.ticks.wrapping_add(1);
+        if let Some(preview) = &mut self.preview {
+            return preview.spin();
+        }
         let turns = self.rows.iter().any(Row::turns) && self.ticks.is_multiple_of(EVERY);
         ticked || turns
+    }
+
+    /// Take where the last draw left the preview.
+    pub(crate) fn settle(&mut self) {
+        if let Some(preview) = &mut self.preview {
+            preview.settle();
+        }
+    }
+
+    /// Nothing waits to be read, as [`App::caught_up`] says it.
+    pub(crate) fn caught_up(&mut self) {
+        if let Some(preview) = &mut self.preview {
+            preview.caught_up();
+        }
     }
 
     /// Take the sessions that run now. Says whether that changed anything.
@@ -550,6 +689,12 @@ impl Screen {
             (None, true) => self.picked.min(self.rows.len().saturating_sub(1)),
             (None, false) => other().unwrap_or(0),
         };
+        if let Some(preview) = &mut self.preview
+            && let Some(row) = self.rows.iter().find(|row| row.id == preview.id)
+        {
+            preview.title.clone_from(&row.title);
+            preview.listed = row.runs;
+        }
     }
 
     /// Say what came of what was asked.
@@ -564,6 +709,24 @@ impl Screen {
             Told::Renamed(Ok(name)) => self.say(format!("It is called {} now", plain(&name))),
             Told::Renamed(Err(error)) => {
                 self.refuse(&format!("It was not renamed: {}", why(&error)))
+            }
+            Told::Sent { sent: Ok(()), .. } => self.notice = None,
+            Told::Sent {
+                id,
+                title,
+                draft,
+                sent: Err(error),
+            } => {
+                self.refuse(&format!("{title} did not take it: {}", why(&error)));
+                match self.preview.as_mut().filter(|preview| preview.id == id) {
+                    Some(preview) => preview.give_back(draft),
+                    None => self.drafts.give_back(&id, draft),
+                }
+            }
+            Told::Answered { title, came } => {
+                if let Some(problem) = came.problem() {
+                    self.refuse(&format!("{title}: {problem}"));
+                }
             }
             Told::Seen(Ok(())) => {}
             Told::Seen(Err(error)) => {

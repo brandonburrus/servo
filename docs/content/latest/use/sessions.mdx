@@ -85,7 +85,21 @@ saved sessions of this project, worktrees included. `Tab` shows those of every p
 Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session. To find
 one by title or folder, press `/` and type a few letters. `Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
 
-To go straight to a session, add words from its title:
+### Answer a session from the list
+
+You do not have to go to a session to see what it wants. Press `Right` on it, and its
+conversation takes the place of the list.
+
+Say `Billing export` asks to run `git push origin main`. The preview shows its last reply
+with the question below it. Pick an answer and press `Enter`, and that session goes on while
+you stay where you were. `Esc` goes back to the list and leaves the question open.
+
+When nothing is asked, there is a message field instead. Type `run the tests again` and press
+`Enter` to send it. A saved session starts again for your message.
+
+### Go straight to a session
+
+Add words from its title:
 
 <Prompt>
   /sessions parser bug

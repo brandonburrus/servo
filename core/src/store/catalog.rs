@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::resume;
+use servo_agent_sdk::{HistoryPage, resume};
 
 use super::*;
 
@@ -272,6 +272,12 @@ impl SessionStore {
     /// answered, not an error: the caller decides what an absent record means.
     pub fn committed(&self, id: &SessionId) -> Result<Vec<Event>, StoreError> {
         Ok(read_log(&self.dir(id)?)?.events)
+    }
+
+    /// The page of about `limit` of the newest events of a session, read as
+    /// [`SessionStore::committed`] reads them.
+    pub fn newest(&self, id: &SessionId, limit: usize) -> Result<HistoryPage, StoreError> {
+        Ok(crate::events::newest_page(self.committed(id)?, limit))
     }
 
     /// The sessions a session started as children, in the order its log names

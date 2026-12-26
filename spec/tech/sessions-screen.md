@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Sessions screen
-description: "The /sessions screen: every running session and this project's saved ones in one place, and switching without stopping anything. Previews, answers, and new sessions are planned."
+description: "The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, and a preview that sends and answers. New sessions are planned."
 tags: [spec, tech, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Sessions screen
 
-**Status**: The list, opening, and switching are built (`S581`, `S582`). [The preview](#preview) (`S583`) and
-[starting a session](#starting-a-session) with `tui.start` (`S584`) are planned · **Owner**: @brandonburrus
+**Status**: The list, opening, switching, and [the preview](#preview) are built (`S581`, `S582`, `S583`).
+[Starting a session](#starting-a-session) with `tui.start` (`S584`) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F139`) · **Decisions**: [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 Sessions run without a terminal, so the owner needs one place that says what is running, what needs
@@ -125,8 +125,6 @@ ends by itself after 10 minutes, and one that was never used ends at once and le
 
 ## Preview
 
-**Planned** (`S583`).
-
 `→` shows the selected session in place of the list. In a search it does so at
 the end of the text.
 
@@ -136,33 +134,38 @@ the end of the text.
 │ I've finished the export and all 41 tests pass. The branch is ready to   │
 │ push.                                                                    │
 │                                                                          │
+│ ◜ Waiting for permission...                                              │
+├─ Run this command? ──────────────────────────────────────────────────────┤
+│ Command: git push origin main                                            │
 │                                                                          │
-│ ? Run this command?                                                      │
-│                                                                          │
-│   $ git push origin main                                                 │
-│                                                                          │
-│   No                                                                     │
+│ › No                                                                     │
 │   Once                                                                   │
 │   This session                                                           │
-│                                                                          │
+│   Always                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────╯
- ~/billing                                           Enter Answer  Esc Back
+ ~/billing                       ↑/↓ Move  Tab Reason  Enter Choose  Esc Back
 ```
 
-- **It shows** the last reply, the command that runs with the end of its output, queued messages, and
-  below them either a message field or the question that waits.
+- **It shows** the conversation from its end, as the session itself does: the last reply, the command that
+  runs with the end of its output, and queued messages. Below them is either a message field or the
+  question that waits. The keys and the wheel that scroll a session scroll here too.
 - **The message field** sends to that session. `Enter` queues the message for after the turn or steers
-  the turn, by the same setting as in the session. `@` files work. A slash command or `!` needs the
-  session open, and the preview says so. A half-written message stays with its session.
+  the turn, by the same setting as in the session. In an empty field it opens the session. `@` files work.
+  A slash command or `!` needs the session open: the preview says so, and a second `Enter` opens it with
+  the line in its prompt. A half-written message stays with its session. One that the session does not
+  take is in the field again, with the reason.
 - **A question takes the place of the message field**, the oldest first, with a count when there are
   more. It is the same box as in the session, with the same choices, glob editing included, and the
   agent that asked. `No` is selected first.
 - **Nothing is approved with a part out of view.** When the box does not fit, the preview says so, and
   `Enter` opens the session instead.
-- **A saved session** shows its last messages. Sending one a message starts it again.
+- **A saved session** shows its last messages, at most the newest 4,000 events. Nothing is started to read
+  them. Sending one a message starts it again, after its project is trusted.
+- **The session that is open in this terminal** has no preview, and the screen says so.
 
 **Keys in the preview belong to what is in it.** The arrows move within the question or the text, `Esc`
-goes back to the list, and only there do they move between sessions.
+and `Ctrl+C` go back to the list, and only there do they move between sessions. Neither one refuses a
+question, as `Esc` does in its session: going back leaves it open.
 
 - **A question never takes over a key press.** One that arrives while the owner is writing waits, with a
   line that says so, until `Ctrl+Y`, as in the session. A new question starts at `No` and ignores
@@ -225,11 +228,11 @@ keep a `Ctrl` key by default, so that they work in a search too.
   is part of the log, so a host that still holds the session is not disturbed. Commands cannot write
   them, and a fork does not copy them. [Storage](storage.md) may later keep them in `storage.json`.
 - **A surface asks a `SessionLibrary` for all of this**, which `FrontendHost` offers. It lists what runs
-  and what is stored, marks as seen, renames, and stops. `sessions.seen` of [`servo rpc`](rpc.md) uses
+  and what is stored, marks as seen, renames, stops, gives a preview, and sends a message. `sessions.seen` of [`servo rpc`](rpc.md) uses
   it too.
-- **Only the preview will connect to a host**, one at a time, after the selection has rested for 150
-  ms. So a list of fifty sessions opens no connections. Only then can it be known that a host does
-  not answer, and the preview says so.
+- **Only the preview connects to a host**, one at a time, for as long as it is open. So a list of fifty
+  sessions opens no connections. Only then can it be known that a host does not answer, and the preview
+  says so and tries again. When the host ends, the preview goes on with what is stored.
 - The screen runs in the client. It needs no session of its own, so `servo session` starts no host.
 
 ## Failure modes
@@ -247,7 +250,7 @@ keep a `Ctrl` key by default, so that they work in a search too.
 |---|---|---|
 | Opening with 50 running and 5,000 saved sessions | At most 150 ms | In-process test |
 | A change of state shows | At most 2 s | End-to-end test |
-| Opening a preview | p95 at most 200 ms after the selection rests | End-to-end test |
+| Opening a preview | p95 at most 200 ms | End-to-end test |
 | Processor use while open with 50 sessions | At most 1% of one core | `scripts/tui-bench.py` |
 
 These are goals. No benchmark measures them yet.
@@ -255,7 +258,8 @@ These are goals. No benchmark measures them yet.
 ## Testing
 
 End-to-end tests cover each way in, the trust question, and switching with unsent text
-(`testing/e2e/tests/hosts/choosing.rs`). The rest of the built parts has tests in the crates
+(`testing/e2e/tests/hosts/choosing.rs`), and reading, writing, and answering in a preview
+(`testing/e2e/tests/hosts/previewing.rs`). The rest of the built parts has tests in the crates
 (`plugins/tui/src/sessions/`, `cli/src/sessions/`). The rows of the planned parts are their acceptance test.
 
 | Area | Cases |
