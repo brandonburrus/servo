@@ -145,8 +145,9 @@ forks.
   list that was shown.
 - **It only adds what is new.** A second `take` brings what changed since the first.
 - **`--undo` reverses the last take**, all or none, and the changes can be taken again.
-- **The two sessions are held still.** A session holds a second lock, `turn.lock`, while it runs a turn. `take`
-  holds both, so it is refused while either is running one, in any process, and a turn started
+- **The two sessions are held still.** A session holds a second lock, `turn.lock`, while it runs a turn.
+  Turns share it, because a `/btw` question runs beside the turn it is about. `take`
+  holds both alone, so it is refused while either is running one, in any process, and a turn started
   meanwhile waits. Nothing is held while the question is open, so what is new is compared again after a yes. A running job or agent in either is named in the question, since it may be
   writing files.
 - **The source's model is told** which files came from the fork, with the owner's next message. The

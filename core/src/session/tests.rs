@@ -2557,6 +2557,26 @@ async fn a_turn_waits_while_its_files_are_changed_from_outside() {
     assert!(take().is_some(), "it is free once the turn is over");
 }
 
+/// A side question runs in the folder of the session it is about, beside its turn.
+#[tokio::test]
+async fn turns_of_one_folder_do_not_wait_for_each_other() {
+    use crate::store::TurnLock;
+    let temp = tempfile::tempdir().expect("temp");
+    let first = TurnLock::wait(temp.path()).await.expect("a share");
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        TurnLock::wait(temp.path()),
+    )
+    .await
+    .expect("no wait")
+    .expect("a share");
+
+    drop(first);
+    assert!(TurnLock::take(temp.path()).expect("a lock").is_none());
+    drop(second);
+    assert!(TurnLock::take(temp.path()).expect("a lock").is_some());
+}
+
 /// Asking for the model already in use is not a change, so it costs no event
 /// and no new provider.
 #[tokio::test]
