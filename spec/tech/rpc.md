@@ -151,6 +151,12 @@ with the reply in `answers`:
 | `workspaces.list` | none | Each project of a stored session, and each that was named: `root`, `name`, `icon`, `color`, `trusted`, for the main checkout as it is now, and `missing` when the folder is gone. A worktree is still asked about on its own |
 | `workspaces.set` | `root`, and `name?`, `icon?`, `color?`. `null` goes back to the default | `{}` |
 
+- **`workspaces.create`** takes `path`, `name?`, and `git`, and answers `root`. It makes the folder, runs `git init`
+  there when `git` is `true`, without a commit, and trusts it, since it is empty. It refuses what
+  `sessions.make_project` refuses.
+- **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
+  `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
+  the plugin is inactive there.
 - **They are kept in `~/.servo/workspaces.json`**, by root, as `grants.json` is. `icon` and `color` are
   names from fixed lists. An unknown one is shown as the default and kept as it is.
 - **The file joins the [protected paths](executors.md)**, so that no sandboxed command can give a folder
@@ -229,6 +235,17 @@ Each takes `cwd` or `handle` where the answer depends on the project.
 | `usage` | As `servo usage --json` |
 | `storage`, `storage.trim` | As [`servo storage`](storage.md) |
 | `doctor` | As `servo doctor --json` |
+
+*Proposed*: **`config.set` and `config.unset` take `scope`**, `user` when left out, or `project` for the `.servo.json` at the
+project's root. That one:
+
+- **is refused with `untrusted`** for a project that is not trusted, and with the usual config error for a key that a
+  project may not set or a value that is looser than the owner's. Nothing is written then.
+- **keeps the project trusted.** Servo compares the project's digest with the trusted one just before it writes, and
+  stores the new digest only when its own change is all that differs. Otherwise the next start asks, as after any edit.
+  This is for an owner who edits in an app. A write by a command in a session still ends trust. It amends
+  [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md), so it gets an ADR once the owner agrees.
+- **approves an MCP server** that it adds or changes, for that exact definition.
 
 ## The conversation as blocks
 

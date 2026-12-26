@@ -74,8 +74,9 @@ still under review, and this spec says what it does.
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
   a repository with all of its worktrees, or a folder.
 - **`Chats` is the first group.** A [chat](#chats) belongs to no workspace.
-- **A row is a mark and a title.** The mark says whether the session needs the owner, works, is
-  finished, has failed, or has nothing to do. One that needs the owner also has the line of the
+- **A row is a title with a mark on each side.** The one at the right edge says whether the session needs
+  the owner, works, is finished, or has failed, and is not there when it has nothing to do. The one at the
+  left is the [pull request](#pull-requests) of its branch. One that needs the owner also has the line of the
   [sessions screen](sessions-screen.md). The time shows under the pointer.
 - **A closed group with a session that needs the owner** has its mark on the group.
 - **A workspace shows its 10 latest sessions**, with one that needs the owner or works always among
@@ -86,15 +87,22 @@ still under review, and this spec says what it does.
   by last activity, name, or status. The filters are status, branch, and where a session was started:
   the app, a terminal, or an automation. The same menu shows times always, closes or opens every
   group, and marks everything as read. These choices belong to the app, not to Servo.
-- **A context menu** on a session renames, pins, archives, exports, keeps, stops, marks as seen, and
-  deletes it.
+- **A context menu** on a session pins, renames, stops, exports, keeps, marks as seen, archives, and
+  deletes it, and opens its pull request. Pinning is only there, and not on the row.
 - **Rows do not move** while the pointer is over the sidebar.
+
+### Pull requests
+
+A session whose branch has a pull request on GitHub shows that at the left of its row, with an icon for each
+state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and title show under
+the pointer. *Proposed*: [Servo looks them up](rpc.md#about-workspaces) with the owner's `gh`, for trusted
+projects only, and a failed lookup shows nothing.
 
 ### Workspaces
 
 A workspace has a name, an icon, and a color, and the owner can change each. The name starts as the
-folder's, the icon as a folder, and the color as gray. The color is on both the icon and the name,
-here and in the toolbar. A setting turns icons and colors off.
+folder's, the icon as a folder, and the color as gray. The color is on the icon, here and in
+the toolbar, and never on the name. A setting turns icons and colors off.
 
 - *Proposed*: **14 colors**, gray among them, each with a shade for light and for dark that has a
   contrast of at least 4.5 to 1 on the sidebar.
@@ -120,13 +128,22 @@ and is in [search](#search-everything) too. *Proposed*:
 - **Git starts without a commit**, so those files show as new and the owner makes the first one.
 - **It waits for the turn to end.** The button is off while the chat works or has a job running.
 
+### A new project
+
+`New project…` stands in the menu that picks a workspace, below those there are. It asks for the same three things as a
+chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
+session that is being written starts there. *Proposed*: [`workspaces.create`](rpc.md#about-workspaces).
+
 ### A new session
 
 The message field is in the middle of the conversation, and moves to its place with the first message.
-Under it, where cost and context will be, the owner picks the workspace, `Chats`, or another folder.
+Under it, where cost and context will be, the owner picks the workspace, `Chats`, [a new project](#a-new-project), or another folder.
 The branch button says where the work will happen, such as `New worktree from main`. The panel shows
 the files of the chosen workspace, so lines can be attached before the first message. Nothing is
 stored before that, as in the terminal.
+
+**One tip is at the bottom**, of the kind that the terminal shows in an empty conversation, with the app's
+own shortcuts. Each new session shows the next one, and a setting turns them off.
 
 ### Search everything
 
@@ -140,6 +157,11 @@ owner and those used last. What was said in a session is searched once `F23` shi
 - **It follows Apple's Human Interface Guidelines** for macOS 26. Liquid Glass is on what floats:
   the sidebar, the panel, the field, menus, and buttons. Text and code are on solid ground, and glass
   is never on glass.
+- **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
+  Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
+  those of macOS.
+- **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
+  in the settings.
 - **The colors are the terminal's**, in dark and in light ([DESIGN](../DESIGN.md)). The theme is
   light, dark, or the system's. How solid the window is can be set, and `Reduce transparency` makes
   it solid.
@@ -162,8 +184,9 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
   first message or command.
 - **Text can be selected across blocks and copied** as Markdown or plain. Code has a copy button and
-  colors. A picture is shown, a `mermaid` diagram is drawn as text shows it in the terminal, and a
-  link opens in the browser after the app shows where it leads when the text says otherwise.
+  colors. A picture is shown, and a link opens in the browser after the app shows where it leads when the
+  text says otherwise.
+- **[Markdown](#markdown) is drawn in full**, diagrams included.
 - **`Cmd+F` finds text** in the whole conversation, older blocks included.
 - **The field** is one line and grows to half the window. A `+` at its left attaches files and
   inserts mentions, skills, and commands. `Return` sends, `Shift+Return` starts a new line, and
@@ -192,6 +215,18 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
   recalled text is unchanged, from the history that the terminal shares.
 
+### Markdown
+
+Replies and Markdown files are drawn the same way: GitHub's Markdown, with tables, task lists, alerts, footnotes,
+strikethrough, and `#123` as a link in a project on GitHub.
+
+- *Proposed*: **a `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
+  app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
+  fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
+  does not parse. A diagram wider than its place scrolls and can be opened in a window.
+- **HTML is shown as text**, and a picture from the network is a link. A page that the model read could
+  otherwise have it load an address with something in it.
+
 ### Voice
 
 A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
@@ -218,7 +253,10 @@ shown, the oldest first, with `1 of 3` when more wait.
   agent that asks if it is one, and the rule or mode that raised the question, which is marked in
   it. A long one scrolls inside the card. Until its end has been reached, only `No` works. Reading
   it to the end with VoiceOver counts.
-- **The choices are those of [permissions](permissions.md#asking-the-owner)**, in its words. `No` also refuses
+- **The card says what and why, and then shows the command.** The first line is what the command does, in the
+  description that the model gave it. The second has the folder, and the rule, mode, or reviewer that asks.
+- **The choices are those of [permissions](permissions.md#asking-the-owner)**, in its words. `No` is alone at the
+  left. `Always`, `This session`, and `Once` are at the right, with `Once` the prominent one. `No` also refuses
   a sandbox rerun, which the terminal calls `Deny` today.
 - **A card never takes the keyboard by itself.** `Cmd+J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
@@ -239,6 +277,9 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
   colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened.
+- **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
+  setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
+  formatted file stands for its lines.
 - **The tree is at the right of the file**, can be closed, and a setting moves it to the left.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
@@ -274,30 +315,34 @@ once, and one that waits for the next session says so.
 
 *Proposed*, the pages:
 
-| Page | Holds |
-|---|---|
-| General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, the shortcut of the quick window, updates, and the `servo` link |
-| Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors |
-| Notifications | Which events tell the owner, what a notification shows, and approving from one |
-| Voice | On or off, toggle or hold, language, and the installed model |
-| Models | The model and effort of new sessions, the backup, the one for titles and summaries, and the providers |
-| Permissions | The mode, its reviewer, the rules for commands and files, the sandbox, and the network |
-| Agents and limits | How many agents and how deep, limits on cost and turns, and compaction |
-| MCP servers | Each server with its state, tools, and sign-in |
-| Plugins and skills | Each with where it comes from, and whether it is on |
-| Workspaces | Each with its name, icon, color, trust, and whether new sessions get a worktree |
-| Storage | What sessions take, how long they are kept, and trimming |
+| Page | Holds | For one project |
+|---|---|---|
+| General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, updates, and the `servo` link | No |
+| Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors, and how Markdown files open | No |
+| Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
+| Voice | On or off, toggle or hold, language, and the installed model | No |
+| Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | Yes |
+| Providers | Each provider with its state, address, key, and models, and adding one | No |
+| Permissions | The mode, its reviewer, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
+| Budgets | What was spent, and the limits on cost, tokens, requests, and turns | Only lower |
+| Agents | How many agents and how deep | Only lower |
+| MCP servers | Each server with its state, tools, and sign-in | Yes |
+| Plugins and skills | Each plugin with whether it is on, and each skill with where it comes from | No |
+| Workspaces | Each with its name, icon, color, trust, and whether new sessions get a worktree | No |
+| Storage | What sessions take, how long they are kept, and trimming | No |
 
 - **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
   rpc`](rpc.md#about-servo). What only the app knows, such as its theme and the file tree's side, is
   in its own preferences.
-- **Models, permissions, agents, MCP servers, and plugins can be set for one workspace.** A menu at
-  the top of the page chooses all of them or one. A value that differs is marked, with a button that
-  goes back to the shared one. *Open*: Servo has no place for such a value today. A project's
-  `.servo.json` is part of the repository, can only [tighten](config.md) most settings, and asks about
-  trust again when it changes. The proposal is a layer of the owner's own, in their Servo home and by
-  project root, between their config and the project's. It needs an ADR first. Until then these pages
-  change the shared values only.
+- **A project can have defaults of its own**, in the first release. A menu at the top of a page that allows it chooses
+  `All workspaces`, which is the owner's config, or one project, which is its `.servo.json`. The page says that this file is
+  for everyone who works on the project. A value that differs is marked, with a button that removes it from the
+  file.
+- **Providers are the owner's alone**, since a project could otherwise [send a key
+  elsewhere](config.md). The same goes for the reviewer and for turning plugins on or off.
+- **On a page that a project can only make stricter**, the looser choices cannot be pressed.
+- **A project has to be trusted first**, and stays trusted when [the app writes its file](rpc.md#about-servo). An
+  MCP server that the owner adds here is approved by that.
 - **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
 - **A key is typed into a secure field**, goes to the keychain, and is never shown again.
 
@@ -455,7 +500,7 @@ meet the scrolling target before the rest is built on it.
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
-| Settings | Each page against `servo config`; a value for one workspace and back; one that a flag decides; no key in a log |
+| Settings | Each page against `servo config`; a value for one project and back, with the project still trusted; one that a flag decides; no key in a log |
 | Window | Each part of the way in the toolbar; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |
@@ -481,6 +526,7 @@ only when the app or the protocol changes, within the 10 minute cap.
 | Sessions are grouped by workspace | The owner's choice, after the Copilot app. Other groupings are one menu away |
 | Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
 | The file tree is there before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
+| Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |
 | No default for the global shortcut | `Ctrl+Option+Space` and its like are taken by VoiceOver and by switching keyboards |

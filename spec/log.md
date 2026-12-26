@@ -7,6 +7,10 @@
   window. Proposed for it, and waiting for the owner: `files.*`, `workspaces.*`, `inspect.*`, and `voice.*` in
   [`servo rpc`](tech/rpc.md), [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and how a chat becomes a
   project. The owner chose that a chat works in a folder of its own ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+- The owner decided for the [Mac app's settings](tech/mac-app.md#settings) that providers are global, and that a project has defaults of
+  its own in `.servo.json`, in the first release. After their review of the canvas a session's row has its pull request at the left and its status at
+  the right, Markdown is drawn in full, and color is on icons and states only. Proposed for it: `workspaces.create`,
+  `workspaces.pulls`, `scope` in `config.set`, `model.effort`, and `mermaid` drawn by its own library (`S879`).
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.

@@ -150,6 +150,14 @@ reference in the middle of a line or a second one opens the list for its own wor
 - **A number outside the cached pages** is not offered but still resolves: a
   reference is looked up by its number, not by what the list holds.
 
+### Pull requests by branch
+
+*Proposed*, for the [Mac app](mac-app.md#pull-requests). The plugin reads `repos/<owner>/<name>/pulls` with `state=all`,
+`sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: `gh` from the host, a trusted
+project only, and 5 minutes in memory. It keeps those whose head is a branch of this repository, by the branch's name, and
+of each its number, title, address, and whether it is a draft, open, merged, or closed. A branch whose pull request is
+older than those 100 shows none.
+
 ## Resolving when the turn starts
 
 The session resolves a message's references when the turn that carries it starts, as it reads

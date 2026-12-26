@@ -16,15 +16,16 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F66 — Mac app** (M14) (P3) (after `F157`, `F139`, `F125`, `F75`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/mac-app.md))
   - [ ] **S182** — Drive Servo from a native Mac app through `servo rpc`, linking no crate of Servo's and carrying a `servo` of its own version.
   - [ ] **S183** — Open a session that a terminal has open, and the other way around, with both able to type and to answer.
-  - [ ] **S722** — Show every session in a sidebar, grouped by workspace with those pinned first, or by status, with filters, in windows and tabs, where closing one stops nothing.
+  - [ ] **S722** — Show every session in a sidebar, grouped by workspace with those pinned first, or by status, with filters and the pull request of each branch, in windows and tabs, where closing one stops nothing.
   - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, and questions and approvals that no stray key can answer.
   - [ ] **S188** — Attach files by drop and paste, and show pictures.
   - [ ] **S323** — Show changes with hunks, colors, and one or two columns, comment on lines, and show the tree of agents and the background jobs.
   - [ ] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change.
-  - [ ] **S871** — Give a workspace a name, an icon, and a color, start chats that belong to none, and make a chat a project.
+  - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
   - [ ] **S872** — Find sessions, files, commands, and settings from one field with a shortcut.
   - [ ] **S873** — Dictate into the message field with the voice plugin.
-  - [ ] **S874** — Change every setting of Servo and of the app in a settings window, for all workspaces or for one.
+  - [ ] **S874** — Change every setting of Servo and of the app in a settings window, for all workspaces or, where a project may, for one in its `.servo.json`.
+  - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
   - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
