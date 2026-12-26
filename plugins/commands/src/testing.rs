@@ -1,5 +1,6 @@
 //! The session, managers, and surface the commands are tested against.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -7,11 +8,12 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
-    FrontendServices, Inspection, ListFilter, ModelInfo, NoticeKind, Page, PickItem, PluginAdmin,
-    PriceTable, PromptAdornment, PromptReport, ReasoningInfo, ReloadReport, Result, ResumeOpts,
-    ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned, StatusContribution,
-    SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
+    FrontendServices, Inspection, ListFilter, ModelInfo, NoticeKind, OpenPage, Page, PageAct,
+    PageAnswer, PageQuestion, PickItem, PluginAdmin, PriceTable, PromptAdornment, PromptReport,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
+    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
+    TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -628,8 +630,43 @@ pub(crate) struct Said {
     pub(crate) pages: Mutex<Vec<Page>>,
     /// Whether the surface can show a page.
     pub(crate) paging: bool,
+    /// What the person does on the pages that stay up, and closes each at the end of.
+    up: Arc<Up>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
+}
+
+/// What happens on the pages a command keeps up.
+#[derive(Default)]
+struct Up {
+    /// What the person does, a `None` closing the page. They close it once this is empty.
+    acts: Mutex<VecDeque<Option<PageAct>>>,
+    answers: Mutex<VecDeque<Option<PageAnswer>>>,
+    asked: Mutex<Vec<PageQuestion>>,
+    shown: Mutex<Vec<Page>>,
+    said: Mutex<Vec<String>>,
+}
+
+struct UpPage(Arc<Up>);
+
+#[async_trait]
+impl OpenPage for UpPage {
+    async fn next(&self) -> Option<PageAct> {
+        self.0.acts.lock().unwrap().pop_front().flatten()
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        self.0.asked.lock().unwrap().push(question);
+        self.0.answers.lock().unwrap().pop_front().flatten()
+    }
+
+    fn show(&self, page: Page) {
+        self.0.shown.lock().unwrap().push(page);
+    }
+
+    fn say(&self, text: &str) {
+        self.0.said.lock().unwrap().push(text.to_owned());
+    }
 }
 
 impl Said {
@@ -652,8 +689,41 @@ impl Said {
             surfaces: None,
             pages: Mutex::new(Vec::new()),
             paging: true,
+            up: Arc::default(),
             done: AtomicUsize::new(0),
         }
+    }
+
+    /// The same surface, where the person does each action on the row it names, and
+    /// closes the page where there is a `None`.
+    pub(crate) fn acting(self, acts: &[Option<(&str, &str)>]) -> Self {
+        let acts = acts
+            .iter()
+            .map(|act| act.map(|(action, row)| PageAct::new(action, vec![row.to_owned()])));
+        self.up.acts.lock().unwrap().extend(acts);
+        self
+    }
+
+    /// The same surface, where what is asked on a page is answered with these in turn, and
+    /// the person goes back from anything after them.
+    pub(crate) fn answering(self, answers: Vec<PageAnswer>) -> Self {
+        let answers = answers.into_iter().map(Some);
+        self.up.answers.lock().unwrap().extend(answers);
+        self
+    }
+
+    pub(crate) fn asked(&self) -> Vec<PageQuestion> {
+        self.up.asked.lock().unwrap().clone()
+    }
+
+    /// Every page that was opened or shown in place of one, in order.
+    pub(crate) fn shown(&self) -> Vec<Page> {
+        self.up.shown.lock().unwrap().clone()
+    }
+
+    /// What was said on the pages.
+    pub(crate) fn told(&self) -> Vec<String> {
+        self.up.said.lock().unwrap().clone()
     }
 
     pub(crate) fn config<M: Sessions + ConfigAdmin + 'static>(manager: Arc<M>) -> Self {
@@ -795,6 +865,11 @@ impl FrontendServices for Said {
             .expect("the record is not poisoned")
             .push(page);
         Ok(())
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        self.up.shown.lock().unwrap().push(page);
+        Ok(Box::new(UpPage(Arc::clone(&self.up))))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {

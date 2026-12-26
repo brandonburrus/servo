@@ -59,7 +59,6 @@ fn the_plugins_that_are_off_are_at_the_bottom() {
     );
     let marks: Vec<&str> = browser.rows.iter().map(|row| &*row.mark.text).collect();
     assert_eq!(marks, ["", "✓", "✓", "–", "–"]);
-    assert_eq!(browser.start, 1);
     assert!(page.plugin(0).is_none(), "the heading is no plugin");
     assert_eq!(page.plugin(4).unwrap().id, "voice");
     assert!(page.plugin(5).is_none());
@@ -143,4 +142,24 @@ fn a_search_finds_a_plugin_by_its_commands_and_settings() {
     assert_eq!(page.find("language"), [4]);
     assert_eq!(page.find("one thing"), [1, 2, 3, 4]);
     assert!(page.find("built").is_empty());
+}
+
+#[test]
+fn a_row_says_what_can_be_done_to_it() {
+    let browser = page().browser();
+    let can: Vec<Vec<&str>> = browser
+        .rows
+        .iter()
+        .map(|row| row.actions.iter().map(|action| &*action.label).collect())
+        .collect();
+    assert_eq!(
+        can,
+        [
+            vec![],
+            vec!["Turn off", "Settings"],
+            vec![],
+            vec!["Turn on"],
+            vec!["Turn on", "Settings"],
+        ]
+    );
 }

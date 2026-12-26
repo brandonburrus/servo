@@ -71,7 +71,6 @@ fn what_the_person_set_comes_before_the_subjects() {
             "Hook timeouts",
         ]
     );
-    assert_eq!(browser.start, 1, "it opens on a setting");
     let voice = place(&browser, "Voice");
     assert_eq!(
         names(&browser, Some(voice)),
@@ -99,8 +98,7 @@ fn a_plugin_lists_only_what_it_reads() {
         names(&browser, None),
         ["voice.hook_timeout_s", "voice.language", "voice.record"]
     );
-    assert_eq!(browser.start, 0);
-    assert_eq!(page.setting(1).unwrap().key, "voice.language");
+    assert_eq!(page.called("voice.language").unwrap().key, "voice.language");
 }
 
 #[test]
@@ -264,7 +262,7 @@ fn a_typed_value_is_read_as_what_the_setting_takes() {
 #[test]
 fn a_change_says_when_it_counts() {
     let change = |changed| ConfigChange::new("theme", ConfigApply::Reload).with_changed(changed);
-    let said = |set, reached| said(&change(true), set, reached);
+    let said = |set, reached| said(&change(true), set, Some(reached));
 
     assert_eq!(said(true, Reached::Now), "Saved theme");
     assert_eq!(
@@ -280,11 +278,30 @@ fn a_change_says_when_it_counts() {
         "theme is back to its default, for when you start Servo again"
     );
     assert_eq!(
-        super::said(&change(false), true, Reached::Now),
+        super::said(&change(false), true, None),
         "theme already is that"
     );
     assert_eq!(
-        super::said(&change(false), false, Reached::Now),
+        super::said(&change(false), false, None),
         "theme already is its default"
     );
+}
+
+#[test]
+fn a_row_says_what_can_be_done_to_it() {
+    let page = Settings::new(some(), &Scope::All);
+    let browser = page.browser();
+    let can = |row: &BrowserRow| -> Vec<String> {
+        row.actions.iter().map(|action| action.id.clone()).collect()
+    };
+    assert_eq!(browser.rows[1].id, "yours:theme");
+    assert_eq!(can(&browser.rows[1]), [CHANGE, DEFAULT]);
+    assert_eq!(
+        can(&browser.rows[place(&browser, "voice.language")]),
+        [CHANGE]
+    );
+    assert_eq!(can(&browser.rows[place(&browser, "Voice")]), [""; 0]);
+    assert_eq!(page.called("yours:theme").unwrap().key, "theme");
+    assert_eq!(page.called("theme").unwrap().key, "theme");
+    assert!(page.called("Voice").is_none());
 }

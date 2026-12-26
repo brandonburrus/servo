@@ -4,9 +4,11 @@
 use serde_json::Value;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, ConfigApply,
-    ConfigChange, ConfigSetting, ConfigSettingKind, PagePart, Role, Sheet, display_safe,
+    ConfigChange, ConfigSetting, ConfigSettingKind, PageAction, PageChoice, PageField, PageKey,
+    PagePart, PageQuestion, Role, Sheet, display_safe,
 };
 
+use crate::apply::Reached;
 use crate::text::{many, padded, plain};
 
 /// Every plugin has one of these, so they stand together and not in each subject.
@@ -107,8 +109,14 @@ impl Settings {
         }
     }
 
+    /// The setting of the row called `id`.
+    pub(crate) fn called(&self, id: &str) -> Option<&ConfigSetting> {
+        let key = id.strip_prefix(YOURS).unwrap_or(id);
+        self.settings.iter().find(|setting| setting.key == key)
+    }
+
     /// The setting a row stands for, unless it is a heading or a subject.
-    pub(crate) fn setting(&self, row: usize) -> Option<&ConfigSetting> {
+    fn setting(&self, row: usize) -> Option<&ConfigSetting> {
         match self.lines.get(row)? {
             Line::Yours(at) | Line::Setting(at) => self.settings.get(*at),
             Line::Label(_) | Line::Subject(_) => None,
@@ -123,10 +131,15 @@ impl Settings {
                 Line::Label(text) => {
                     label = Some(at);
                     BrowserRow::new(*text, BrowserCell::default(), vec![0])
-                        .with_kind(BrowserRowKind::Head)
+                        .with_kind(BrowserRowKind::Label)
                         .with_sheets(Vec::new())
                 }
-                Line::Yours(setting) => setting_row(&self.settings[*setting]).with_under(label),
+                Line::Yours(setting) => {
+                    let setting = &self.settings[*setting];
+                    setting_row(setting)
+                        .with_id(format!("{YOURS}{}", setting.key))
+                        .with_under(label)
+                }
                 Line::Subject(subject) => {
                     let (name, within) = &self.subjects[*subject];
                     let count = many(within.len(), "setting");
@@ -146,14 +159,11 @@ impl Settings {
             };
             rows.push(row);
         }
-        // The first one that is not a heading.
-        let start = usize::from(label.is_some());
         Browser::new(
             vec![BrowserView::new("Settings", Vec::new())],
             Vec::new(),
             rows,
         )
-        .with_start(start)
     }
 
     fn subject_of(&self, setting: usize) -> Option<usize> {
@@ -211,6 +221,14 @@ impl Settings {
     }
 }
 
+/// What [`PageAct::action`](servo_agent_sdk::PageAct::action) calls what can be done.
+pub(crate) const CHANGE: &str = "change";
+pub(crate) const DEFAULT: &str = "default";
+
+/// What the row of a setting is called before its key where the ones the person set stand
+/// together, because it has another row where it belongs.
+const YOURS: &str = "yours:";
+
 /// The columns a name has before what it is.
 const WIDE: usize = 28;
 
@@ -220,14 +238,24 @@ fn setting_row(setting: &ConfigSetting) -> BrowserRow {
         (None, Some(_)) => BrowserCell::new("●", Role::Accent),
         (None, None) => BrowserCell::default(),
     };
+    let mut actions = vec![PageAction::new(CHANGE, Some(PageKey::Enter), "Change")];
+    if setting.set.is_some() {
+        actions.push(PageAction::new(
+            DEFAULT,
+            Some(PageKey::Letter('u')),
+            "Use the default",
+        ));
+    }
     let about = first_sentence(&setting.about);
     BrowserRow::new(
         format!("{}{about}", padded(&setting.key, WIDE)),
         mark,
         vec![0],
     )
+    .with_id(setting.key.clone())
     .with_name(Some(setting.key.clone()))
     .with_title(Some(setting.key.clone()))
+    .with_actions(actions)
 }
 
 /// The first part of a key.
@@ -320,6 +348,28 @@ pub(crate) fn edit(setting: &ConfigSetting) -> Edit {
     }
 }
 
+/// The question that changes `setting`.
+pub(crate) fn question(setting: &ConfigSetting, edit: &Edit) -> PageQuestion {
+    let about = vec![PagePart::note(first_sentence(&setting.about))];
+    let question = PageQuestion::new(&setting.key).with_text(about);
+    match edit {
+        Edit::Pick {
+            choices,
+            default,
+            start,
+        } => {
+            let choices = choices.iter().enumerate().map(|(at, choice)| {
+                let note = if Some(at) == *default { "default" } else { "" };
+                PageChoice::new(choice).with_note(note.to_owned())
+            });
+            question.with_choices(choices.collect()).with_start(*start)
+        }
+        Edit::Write(text) => question
+            .with_field(Some(PageField::new(text)))
+            .with_verb(Some("Save".to_owned())),
+    }
+}
+
 /// `text` as the JSON that sets the setting to it, or why it is not one of its values.
 ///
 /// This says only what can be said without the rest of the config, which is what refuses
@@ -344,35 +394,16 @@ pub(crate) fn typed(kind: &ConfigSettingKind, text: &str) -> Result<String, Stri
     }
 }
 
-/// When a change that was written reaches this session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reached {
-    Now,
-    /// When the turn that runs has ended.
-    AfterTurn,
-    Later(ConfigApply),
-}
-
-impl Reached {
-    /// What follows the change on the line that says it, if anything does.
-    pub(crate) fn tail(self) -> &'static str {
-        match self {
-            Self::Now => "",
-            Self::AfterTurn => ", for when this turn ends",
-            Self::Later(ConfigApply::Restart) => ", for when you start Servo again",
-            Self::Later(_) => ", for your next session",
-        }
-    }
-}
-
-/// What the page says after a write. `set` is whether it set the key or took it out.
-pub(crate) fn said(change: &ConfigChange, set: bool, reached: Reached) -> String {
+/// What the page says after a write. `set` is whether it set the key or took it out,
+/// and `reached` when it counts, where that is known.
+pub(crate) fn said(change: &ConfigChange, set: bool, reached: Option<Reached>) -> String {
+    let tail = reached.map_or("", Reached::tail);
     let key = display_safe(&change.key);
     match (change.changed, set) {
         (false, true) => format!("{key} already is that"),
         (false, false) => format!("{key} already is its default"),
-        (true, true) => format!("Saved {key}{}", reached.tail()),
-        (true, false) => format!("{key} is back to its default{}", reached.tail()),
+        (true, true) => format!("Saved {key}{}", tail),
+        (true, false) => format!("{key} is back to its default{}", tail),
     }
 }
 

@@ -2,15 +2,20 @@
 //! turning one on or off asks and says.
 
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, PagePart,
-    PluginListing, Role, Sheet,
+    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, PageAction,
+    PageKey, PagePart, PluginListing, Role, Sheet,
 };
 
 use crate::text::{listed, padded, plain};
 
+/// What [`PageAct::action`](servo_agent_sdk::PageAct::action) calls what can be done.
+pub(crate) const TURN: &str = "turn";
+pub(crate) const SETTINGS: &str = "settings";
+
 /// The columns a name has before what it does.
 const WIDE: usize = 15;
 
+#[derive(Clone)]
 pub(crate) struct Plugins {
     /// The ones that are on, then the ones that are off.
     plugins: Vec<PluginListing>,
@@ -24,14 +29,19 @@ impl Plugins {
         Self { plugins, keys }
     }
 
+    /// The plugin of the row called `id`.
+    pub(crate) fn called(&self, id: &str) -> Option<&PluginListing> {
+        self.plugins.iter().find(|plugin| plugin.id == id)
+    }
+
     /// The plugin of a row, unless it is the heading over them.
-    pub(crate) fn plugin(&self, row: usize) -> Option<&PluginListing> {
+    fn plugin(&self, row: usize) -> Option<&PluginListing> {
         self.plugins.get(row.checked_sub(1)?)
     }
 
     pub(crate) fn browser(&self) -> Browser {
         let head = BrowserRow::new("Built in", BrowserCell::default(), vec![0])
-            .with_kind(BrowserRowKind::Head)
+            .with_kind(BrowserRowKind::Label)
             .with_sheets(Vec::new());
         let plugins = self.plugins.iter().map(|plugin| {
             let mark = match plugin.enabled {
@@ -40,6 +50,8 @@ impl Plugins {
             };
             let does = plain(&plugin.description);
             BrowserRow::new(format!("{}{does}", padded(&plugin.id, WIDE)), mark, vec![0])
+                .with_id(plugin.id.clone())
+                .with_actions(self.actions(plugin))
                 .with_name(Some(plugin.id.clone()))
                 .with_title(Some(plugin.id.clone()))
                 .with_quiet(!plugin.enabled)
@@ -50,7 +62,19 @@ impl Plugins {
             Vec::new(),
             std::iter::once(head).chain(plugins).collect(),
         )
-        .with_start(1)
+    }
+
+    fn actions(&self, plugin: &PluginListing) -> Vec<PageAction> {
+        let turn = match plugin.enabled {
+            true => "Turn off",
+            false => "Turn on",
+        };
+        let turn = PageAction::new(TURN, Some(PageKey::Enter), turn);
+        let turn = (!plugin.enabled || needed(plugin).is_none()).then_some(turn);
+        let settings = !self.settings(plugin).is_empty();
+        let settings =
+            settings.then(|| PageAction::new(SETTINGS, Some(PageKey::Letter('s')), "Settings"));
+        turn.into_iter().chain(settings).collect()
     }
 
     /// The settings `plugin` reads, but not the one that every plugin has.

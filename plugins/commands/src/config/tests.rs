@@ -2,8 +2,8 @@ use std::sync::Mutex;
 
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, ListFilter, PriceTable, ResumeOpts, SessionSurfaces,
-    Sessions, ThemeAdmin, ThemeList,
+    ConfigAdmin, ConfigApply, ConfigSetting, ConfigSettingKind, CreateOpts, EndReason, ListFilter,
+    PageAnswer, PriceTable, ResumeOpts, SessionSurfaces, Sessions, ThemeAdmin, ThemeList,
 };
 
 use super::*;
@@ -18,6 +18,7 @@ struct ConfigManager {
     value: Option<serde_json::Value>,
     change: ConfigChange,
     refusal: Option<String>,
+    settings: Vec<ConfigSetting>,
     calls: Mutex<Vec<ConfigCall>>,
 }
 
@@ -44,6 +45,7 @@ impl ConfigManager {
             value: None,
             change: written(ConfigApply::Reload),
             refusal: None,
+            settings: Vec::new(),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -120,6 +122,10 @@ impl ConfigAdmin for ConfigManager {
         Ok(self.entries.clone())
     }
 
+    async fn config_settings(&self, _: &Arc<dyn SessionHandle>) -> Result<Vec<ConfigSetting>> {
+        Ok(self.settings.clone())
+    }
+
     async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
         self.record(ConfigCall::Get(key.to_owned()))?;
         Ok(self.value.clone())
@@ -142,6 +148,9 @@ impl ConfigAdmin for ConfigManager {
         value: &str,
     ) -> Result<ConfigChange> {
         self.record(ConfigCall::Set(key.to_owned(), value.to_owned()))?;
+        if value == "13" {
+            return Err(Error::Invalid(format!("`{key}` is\nbad luck")));
+        }
         Ok(self.changed(key))
     }
 
@@ -166,7 +175,7 @@ fn entry(key: &str, value: serde_json::Value) -> ConfigEntry {
     ConfigEntry::new(key.to_owned(), value)
 }
 
-/// `/config` with nothing after it lists every leaf the user config file
+/// `/config ls` lists every leaf the user config file
 /// sets: the key as it is typed and the value as compact JSON, both as code.
 #[tokio::test]
 async fn config_lists_each_key_the_user_config_sets_with_its_value() {
@@ -186,7 +195,7 @@ async fn config_lists_each_key_the_user_config_sets_with_its_value() {
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
-        .run("", &surface, Fake::ready())
+        .run("ls", &surface, Fake::ready())
         .await
         .expect("the listing runs");
 
@@ -203,9 +212,9 @@ async fn config_lists_each_key_the_user_config_sets_with_its_value() {
     assert_eq!(manager.calls(), vec![ConfigCall::List]);
 }
 
-/// `ls` and `list` are other ways to ask for the same listing.
+/// `ls` and `list` are two ways to ask for the same listing.
 #[tokio::test]
-async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
+async fn config_ls_and_list_list_the_same_keys() {
     let manager = Arc::new(ConfigManager {
         entries: vec![entry("model.default", serde_json::json!("a/b"))],
         ..ConfigManager::new()
@@ -214,7 +223,7 @@ async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
     let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
-    for args in ["", "ls", "  list  "] {
+    for args in ["ls", "  list  "] {
         config
             .run(args, &surface, Fake::ready())
             .await
@@ -222,13 +231,9 @@ async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
     }
 
     let said = surface.said();
-    assert_eq!(said.len(), 3, "{said:?}");
-    assert_eq!(said[1], said[0], "`ls` is the bare listing");
-    assert_eq!(said[2], said[0], "`list` is the bare listing");
-    assert_eq!(
-        manager.calls(),
-        vec![ConfigCall::List, ConfigCall::List, ConfigCall::List]
-    );
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[1], said[0]);
+    assert_eq!(manager.calls(), vec![ConfigCall::List, ConfigCall::List]);
 }
 
 /// A user config that cannot be read is the command's failure, said in the
@@ -265,7 +270,7 @@ async fn config_list_of_a_user_config_that_sets_nothing_says_so() {
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
-        .run("", &surface, Fake::ready())
+        .run("ls", &surface, Fake::ready())
         .await
         .expect("an empty listing is not an error");
 
@@ -287,7 +292,7 @@ async fn config_list_keeps_a_pipe_in_a_value_inside_its_cell() {
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
-        .run("", &surface, Fake::ready())
+        .run("ls", &surface, Fake::ready())
         .await
         .expect("the listing runs");
 
@@ -298,22 +303,12 @@ async fn config_list_keeps_a_pipe_in_a_value_inside_its_cell() {
     );
 }
 
-/// `/config` says how it is typed, that it touches the user config file and no
-/// other, that a refused write leaves the file alone, and that it says when a
-/// change applies instead of applying it.
+/// `/config` says how it is typed, and that it touches no file but the user's.
 #[test]
-fn config_names_the_one_file_it_writes_and_when_a_change_applies() {
+fn config_names_the_one_file_it_writes() {
     assert_eq!(Config.usage(), "[command]");
-    let said = Config.details();
-    for promised in [
-        "`~/.servo/config.json`",
-        "`$SERVO_CONFIG`",
-        "never a project `.servo.json`",
-        "validated first and refused without touching the file",
-        "never applies it to the running session",
-        "a quoted key segment holding a space is split",
-    ] {
-        assert!(said.contains(promised), "{promised}: {said}");
+    for part in ["~/.servo/config.json", "never a project's `.servo.json`"] {
+        assert!(Config.details().contains(part), "{part}");
     }
 }
 
@@ -460,85 +455,48 @@ async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
     );
 }
 
-/// A write says which file it wrote and when the change applies, and a
-/// change a running session picks up on `/reload` says to run it: the
-/// command itself never reloads the session.
+/// A write says when it counts, and the session takes one that it can at once.
 #[tokio::test]
-async fn a_set_that_applies_after_reload_says_to_run_reload() {
+async fn a_set_says_when_it_counts() {
+    for (apply, says) in [
+        (ConfigApply::Reload, "Saved voice.record"),
+        (
+            ConfigApply::NextSession,
+            "Saved voice.record, for your next session",
+        ),
+        (
+            ConfigApply::Restart,
+            "Saved voice.record, for when you start Servo again",
+        ),
+    ] {
+        let surface = Said::config(Arc::new(ConfigManager {
+            change: written(apply),
+            ..ConfigManager::new()
+        }));
+
+        assert!(does_its_work("config", "set voice.record hold", &surface, Fake::ready()).await);
+
+        assert_eq!(surface.said(), [says]);
+        assert_eq!(surface.warnings().is_empty(), apply != ConfigApply::Reload);
+    }
+}
+
+/// What was written stays written when the session cannot take it.
+#[tokio::test]
+async fn a_set_the_session_cannot_take_is_still_saved() {
     let surface = Said::config(Arc::new(ConfigManager::new()));
-    let commands = builtins(PriceTable::default());
-    let config = named(&commands, "config").expect("`/config` is a command");
 
-    config
-        .run("set model.default a/b", &surface, Fake::ready())
-        .await
-        .expect("setting a key is not an error");
-
-    assert_eq!(
-        surface.said(),
-        vec![
-            "**Set model.default**\n\n\
-                 - Config: wrote /home/me/.servo/config.json\n\
-                 - Applies: after /reload\n\
-                 \nRun /reload to pick it up in this session."
-                .to_owned()
-        ]
-    );
-    assert!(surface.replaced().is_none(), "the session was not reloaded");
-}
-
-/// A change only a new session reads says so and names the commands that
-/// open one, rather than offering a `/reload` that would not pick it up.
-#[tokio::test]
-async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
-    let surface = Said::config(Arc::new(ConfigManager {
-        change: written(ConfigApply::NextSession),
-        ..ConfigManager::new()
-    }));
-    let commands = builtins(PriceTable::default());
-    let config = named(&commands, "config").expect("`/config` is a command");
-
-    config
-        .run("set tui.bash_verbosity output", &surface, Fake::ready())
-        .await
-        .expect("setting a key is not an error");
+    does_its_work(
+        "config",
+        "set voice.record hold",
+        &surface,
+        Fake::reload_failing(),
+    )
+    .await;
 
     assert_eq!(
         surface.said(),
-        vec![
-            "**Set tui.bash_verbosity**\n\n\
-                 - Config: wrote /home/me/.servo/config.json\n\
-                 - Applies: next session\n\
-                 \nIt applies to the next session (/new or /resume)."
-                .to_owned()
-        ]
-    );
-}
-
-/// A change read once per process says that only a restart picks it up.
-#[tokio::test]
-async fn a_set_that_applies_after_a_restart_says_to_restart() {
-    let surface = Said::config(Arc::new(ConfigManager {
-        change: written(ConfigApply::Restart),
-        ..ConfigManager::new()
-    }));
-    let commands = builtins(PriceTable::default());
-    let config = named(&commands, "config").expect("`/config` is a command");
-
-    config
-        .run("set telemetry.enabled false", &surface, Fake::ready())
-        .await
-        .expect("setting a key is not an error");
-
-    assert_eq!(
-        surface.said(),
-        vec![
-            "**Set telemetry.enabled**\n\n\
-                 - Config: wrote /home/me/.servo/config.json\n\
-                 - Applies: restart\n\
-                 \nRestart servo for it to take effect."
-                .to_owned()
-        ]
+        ["Saved voice.record, but this session goes on without it: the config could not be read"]
     );
 }
 
@@ -560,30 +518,7 @@ async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
 
     assert_eq!(
         surface.said(),
-        vec!["model.default already holds that value".to_owned()]
-    );
-}
-
-/// A manager that wrote without reporting where says that no path was
-/// reported rather than naming one it does not have.
-#[tokio::test]
-async fn a_set_with_no_reported_path_says_none_was_reported() {
-    let surface = Said::config(Arc::new(ConfigManager {
-        change: written(ConfigApply::Reload).with_config_path(None),
-        ..ConfigManager::new()
-    }));
-    let commands = builtins(PriceTable::default());
-    let config = named(&commands, "config").expect("`/config` is a command");
-
-    config
-        .run("set model.default a/b", &surface, Fake::ready())
-        .await
-        .expect("setting a key is not an error");
-
-    let said = surface.said();
-    assert!(
-        said[0].contains("\n- Config: no path was reported\n"),
-        "{said:?}"
+        vec!["model.default already is that".to_owned()]
     );
 }
 
@@ -632,13 +567,7 @@ async fn config_unset_removes_the_key_and_says_when_that_applies() {
     );
     assert_eq!(
         surface.said(),
-        vec![
-            "**Removed model.default**\n\n\
-                 - Config: wrote /home/me/.servo/config.json\n\
-                 - Applies: after /reload\n\
-                 \nRun /reload to pick it up in this session."
-                .to_owned()
-        ]
+        vec!["model.default is back to its default".to_owned()]
     );
 }
 
@@ -660,7 +589,7 @@ async fn config_unset_of_a_key_that_was_not_set_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["tui.bash_verbosity was not set".to_owned()]
+        vec!["tui.bash_verbosity already is its default".to_owned()]
     );
 }
 
@@ -711,7 +640,7 @@ async fn config_set_writes_while_a_turn_is_running() {
         )]
     );
     assert!(
-        surface.said()[0].starts_with("**Set model.default**"),
+        surface.said()[0].starts_with("Saved model.default"),
         "{:?}",
         surface.said()
     );
@@ -809,4 +738,142 @@ async fn a_value_the_manager_refuses_is_not_work_done() {
             .expect_err("the manager refuses");
         assert!(!surface.heard_done(), "/config {args}");
     }
+}
+
+/// A page over a recording key that the person set to `hold`, and a depth nobody set.
+fn page() -> (Arc<ConfigManager>, Said) {
+    let setting = |key: &str, kind| ConfigSetting::new(key, "About it.", kind, ConfigApply::Reload);
+    let record = ConfigSettingKind::Choice(vec!["toggle".into(), "hold".into()]);
+    let manager = Arc::new(ConfigManager {
+        settings: vec![
+            setting("agents.max_depth", ConfigSettingKind::Number)
+                .with_default(Some(serde_json::json!(2))),
+            setting("voice.record", record)
+                .with_default(Some(serde_json::json!("toggle")))
+                .with_set(Some(serde_json::json!("hold"))),
+        ],
+        ..ConfigManager::new()
+    });
+    (Arc::clone(&manager), Said::config(manager))
+}
+
+async fn run(surface: &Said) {
+    let commands = builtins(PriceTable::default());
+    let config = named(&commands, "config").expect("`/config` is a command");
+    config.run("", surface, Fake::ready()).await.expect("runs");
+}
+
+#[tokio::test]
+async fn a_bare_config_opens_the_settings() {
+    let (manager, surface) = page();
+
+    run(&surface).await;
+
+    let shown = surface.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].title, "Settings");
+    assert_eq!(manager.calls(), [], "looking changes nothing");
+}
+
+#[tokio::test]
+async fn a_choice_is_saved_and_the_page_shown_anew() {
+    let (manager, surface) = page();
+    let surface = surface
+        .acting(&[Some(("change", "yours:voice.record"))])
+        .answering(vec![PageAnswer::Chosen(1)]);
+
+    run(&surface).await;
+
+    let asked = &surface.asked()[0];
+    assert_eq!(asked.title, "voice.record");
+    assert_eq!(asked.start, 1, "it starts on what is set");
+    assert_eq!(asked.choices[0].note, "default");
+    assert_eq!(asked.choices[1].note, "");
+    assert_eq!(
+        manager.calls(),
+        [ConfigCall::Set("voice.record".into(), "\"hold\"".into())]
+    );
+    assert_eq!(surface.told(), ["Saved voice.record"]);
+    assert_eq!(surface.shown().len(), 2);
+}
+
+#[tokio::test]
+async fn going_back_to_the_default_takes_the_key_out() {
+    for (action, answers) in [
+        ("default", Vec::new()),
+        ("change", vec![PageAnswer::Chosen(0)]),
+    ] {
+        let (manager, surface) = page();
+        let surface = surface
+            .acting(&[Some((action, "voice.record"))])
+            .answering(answers);
+
+        run(&surface).await;
+
+        assert_eq!(manager.calls(), [ConfigCall::Unset("voice.record".into())]);
+        assert_eq!(surface.told(), ["voice.record is back to its default"]);
+    }
+}
+
+#[tokio::test]
+async fn a_wrong_value_keeps_the_field_open_with_the_reason() {
+    let (manager, surface) = page();
+    let typed = |text: &str| PageAnswer::Typed(text.to_owned());
+    let surface = surface
+        .acting(&[Some(("change", "agents.max_depth"))])
+        .answering(vec![typed("deep"), typed("13"), typed("3")]);
+
+    run(&surface).await;
+
+    let asked = surface.asked();
+    let held = |at: usize| asked[at].field.as_ref().unwrap().text.as_str();
+    assert_eq!((held(0), &asked[0].error), ("2", &None));
+    assert_eq!(held(1), "deep");
+    assert_eq!(asked[1].error.as_deref(), Some("This has to be a number"));
+    assert_eq!(held(2), "13");
+    assert!(
+        asked[2]
+            .error
+            .as_deref()
+            .unwrap()
+            .ends_with("agents.max_depth is bad luck"),
+        "{:?}",
+        asked[2].error
+    );
+    assert_eq!(surface.told(), ["Saved agents.max_depth"]);
+    assert_eq!(manager.calls().len(), 2, "what is no number is not tried");
+}
+
+#[tokio::test]
+async fn going_back_from_the_question_changes_nothing() {
+    let (manager, surface) = page();
+    let surface = surface.acting(&[
+        Some(("change", "voice.record")),
+        Some(("change", "nowhere")),
+        Some(("dance", "voice.record")),
+    ]);
+
+    run(&surface).await;
+
+    assert_eq!(manager.calls(), []);
+    assert_eq!(surface.shown().len(), 1);
+    assert_eq!(surface.told(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_default_that_cannot_be_gone_back_to_says_why() {
+    let manager = ConfigManager {
+        refusal: Some("the file is locked".into()),
+        ..ConfigManager::new()
+    };
+    let manager = Arc::new(ConfigManager {
+        settings: page().0.settings.clone(),
+        ..manager
+    });
+    let surface = Said::config(manager).acting(&[Some(("default", "voice.record"))]);
+
+    run(&surface).await;
+
+    assert!(surface.told()[0].ends_with("the file is locked"));
+    assert_eq!(surface.shown().len(), 1);
 }

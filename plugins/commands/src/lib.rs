@@ -6,6 +6,7 @@
 //! surface that draws its transcript with another toolkit, and in a process that links
 //! none.
 
+mod apply;
 mod config;
 mod effort;
 mod fork;

@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, PluginApply, PluginContributionsListing, PluginListing,
-    PluginToggle, Result, SessionHandle, SlashCommand,
+    CommandDoc, Error, FrontendServices, NoticeKind, PluginApply, PluginContributionsListing,
+    PluginListing, Result, SessionHandle, SlashCommand,
 };
 
 mod page;
+mod screen;
 
 /// `/plugin`: list installed plugins and enable or disable one.
 pub(super) struct Plugin;
@@ -23,39 +24,34 @@ impl SlashCommand for Plugin {
     }
 
     fn summary(&self) -> &str {
-        "List installed plugins, or enable or disable one"
+        "See what each plugin does, and turn it on or off"
     }
 
     fn details(&self) -> &str {
-        "Lists plugins, or turns one on or off.\n\n\
-         - No argument, `ls`, or `list`: every installed plugin, its state, and what it contributes\n\
-         - `enable` and `disable` write the user config and report the plugin's contributions\n\
-         - Refused for a required plugin, the active frontend, or one providing the selected provider, executor, or context policy\n\
-         - A change applies after `/reload`, or in the next session for a frontend"
+        "Opens a page of the plugins, with what each one adds and the settings it reads.\n\n\
+         - `Enter` turns the selected one on, or off after asking, and `s` opens its settings\n\
+         - `/` finds one by its name or by a command it adds\n\
+         - `enable` and `disable` do the same without the page, and `ls` or `list` prints the plugins\n\
+         - The session uses a change at once, or in the next session for the interface itself\n\
+         - What this session can't do without stays on"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
         vec![
             CommandDoc::new("ls", "List installed plugins")
                 .with_aliases(vec!["list".to_owned()])
-                .with_details("With no argument, /plugin does the same."),
+                .with_details("Prints them as a table, with their state and what they add."),
             CommandDoc::new("enable", "Enable an installed plugin")
                 .with_usage("<name>")
                 .with_details(
-                    "Writes the user config for the named plugin and reports its rebuilt \
-                     contributions. Refused for a required plugin, the active frontend plugin, \
-                     or a plugin providing the selected provider, executor, or context policy. \
-                     Changes to its own contributions arrive after `/reload`; a plugin that \
-                     owns a frontend takes effect in the next session.",
+                    "Writes the user config, and the session uses the plugin at once. One that \
+                     supplies the interface comes on in the next session.",
                 ),
             CommandDoc::new("disable", "Disable an installed plugin")
                 .with_usage("<name>")
                 .with_details(
-                    "Writes the user config for the named plugin and reports its rebuilt \
-                     contributions. Refused for a required plugin, the active frontend plugin, \
-                     or a plugin providing the selected provider, executor, or context policy. \
-                     Changes to its own contributions arrive after `/reload`; a plugin that \
-                     owns a frontend takes effect in the next session.",
+                    "Writes the user config, and the session goes on without the plugin at once. \
+                     Refused for one that Servo or this session can't do without.",
                 ),
         ]
     }
@@ -64,7 +60,7 @@ impl SlashCommand for Plugin {
         &self,
         args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let words: Vec<&str> = args.split_whitespace().collect();
         let Some(plugins) = services.plugins() else {
@@ -73,23 +69,32 @@ impl SlashCommand for Plugin {
             ));
         };
         match words.as_slice() {
-            [] | ["ls" | "list"] => {
+            [] => screen::screen(services, plugins.as_ref(), &session).await,
+            ["ls" | "list"] => {
                 let rows = plugins.plugins().await?;
                 services.print(&plugins_markdown(&rows));
                 Ok(())
             }
             ["enable", name] => {
                 let toggle = plugins
-                    .set_plugin_enabled_for_session(&_session, name, true)
+                    .set_plugin_enabled_for_session(&session, name, true)
                     .await?;
-                services.print(&toggle_markdown(&toggle));
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &screen::reached(services, &session, &toggle).await,
+                );
                 Ok(())
             }
             ["disable", name] => {
                 let toggle = plugins
-                    .set_plugin_enabled_for_session(&_session, name, false)
+                    .set_plugin_enabled_for_session(&session, name, false)
                     .await?;
-                services.print(&toggle_markdown(&toggle));
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    &screen::reached(services, &session, &toggle).await,
+                );
                 Ok(())
             }
             _ => Err(Error::Invalid(
@@ -123,11 +128,7 @@ fn plugins_markdown(rows: &[PluginListing]) -> String {
             apply_markdown(row)
         );
     }
-    text.push_str(
-        "\nEnable or disable with `/plugin enable <name>` or `/plugin disable <name>`. \
-         A plugin's own contributions apply after `/reload`; a frontend plugin applies \
-         in the next session.",
-    );
+    text.push_str("\nTurn one on or off with `/plugin enable <name>` or `/plugin disable <name>`.");
     text
 }
 
@@ -201,48 +202,6 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
 
 fn code_list(items: &[String]) -> Vec<String> {
     items.iter().map(|item| item.to_string()).collect()
-}
-
-/// What `/plugin enable` or `/plugin disable` did.
-fn toggle_markdown(toggle: &PluginToggle) -> String {
-    let row = &toggle.plugin;
-    let state = match (row.enabled, row.required) {
-        (true, true) => "enabled (required)",
-        (true, false) => "enabled",
-        (false, _) => "disabled",
-    };
-    let mut text = format!("**Plugin {}** {} — {state}\n\n", row.id, row.version);
-    let _ = writeln!(
-        text,
-        "- Contributions: {}",
-        contributions_markdown(&row.contributions)
-    );
-    match (&toggle.config_path, toggle.changed) {
-        (Some(path), true) => {
-            let _ = writeln!(text, "- Config: wrote {path}");
-        }
-        (Some(path), false) => {
-            let _ = writeln!(text, "- Config: {path} was already up to date");
-        }
-        (None, _) => text.push_str("- Config: no path was reported\n"),
-    }
-    let _ = writeln!(text, "- Applies: {}", toggle.apply.as_str());
-    if toggle.changed {
-        match toggle.apply {
-            PluginApply::Reload => {
-                text.push_str("\nRun /reload to rebuild the plugin set for this session.");
-            }
-            PluginApply::NextSession => {
-                text.push_str(
-                    "\nThis plugin owns a frontend, so the change takes effect in the next \
-                     session. Run /reload to rebuild the rest of the plugin set for this \
-                     session.",
-                );
-            }
-            _ => {}
-        }
-    }
-    text
 }
 
 #[cfg(test)]
