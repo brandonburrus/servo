@@ -74,7 +74,14 @@ pub(crate) fn tool_lines<'a>(
 #[cfg(test)]
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
     let narrow = Narrow::default();
-    tool_list_matching(server, transport, tools, 0, &|_| false, with_usage, narrow)
+    tool_list_matching(
+        server,
+        transport,
+        (tools, 0),
+        &|_| false,
+        with_usage,
+        narrow,
+    )
 }
 
 /// Which tools a listing shows.
@@ -110,13 +117,12 @@ fn close_names<'a>(pattern: &str, tools: &'a [Tool]) -> Vec<&'a str> {
 
 /// The listing, narrowed as `narrow` asks. Unless every tool was asked for, at most
 /// [`LISTING_LIMIT`] are printed, with the remaining count and how to see them after.
-/// `resources` is how many the server has, for a line that says so.
+/// With the tools comes how many resources the server has, for a line that says so.
 /// `refused` says which tools this session, a read-only one, cannot call.
 pub(crate) fn tool_list_matching(
     server: &str,
     transport: &str,
-    tools: &[Tool],
-    resources: usize,
+    (tools, resources): (&[Tool], usize),
     refused: &dyn Fn(&Tool) -> bool,
     with_usage: bool,
     narrow: Narrow<'_>,

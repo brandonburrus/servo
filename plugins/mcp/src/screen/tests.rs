@@ -337,7 +337,7 @@ async fn the_page_opens_before_the_servers_are_up_and_fills_in() {
 
         let details = desk.person.details("server broken");
         assert!(
-            details.contains("the fixture refused to start"),
+            details.contains("The fixture refused to start"),
             "{details}"
         );
         let actions = |name: &str| {

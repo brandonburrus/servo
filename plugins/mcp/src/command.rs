@@ -208,8 +208,7 @@ impl McpCommand {
         Outcome::ok(render::tool_list_matching(
             self.server.name(),
             self.server.entry().def.transport.kind(),
-            &tools,
-            self.server.offers().resources.len(),
+            (&tools, self.server.offers().resources.len()),
             &|tool| hold.is_some_and(|hold| hold.marks(tool)),
             with_usage,
             narrow,
