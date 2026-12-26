@@ -77,7 +77,7 @@ mod sidecars;
 mod unsaved;
 
 pub(crate) use blobs::read_blob_in;
-use blobs::{blob_matches, blob_name};
+use blobs::{blob_matches, blob_name, blob_path_in};
 #[cfg(test)]
 use codec::RawRecords;
 #[cfg(feature = "fuzz")]

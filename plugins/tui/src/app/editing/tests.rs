@@ -434,7 +434,7 @@ fn a_line_that_undo_brought_back_names_what_was_typed_in_it() {
         panic!("a message");
     };
     let named = std::iter::once(5..10).collect::<Vec<std::ops::Range<usize>>>();
-    assert_eq!(app.wire(&line).expand, named);
+    assert_eq!(app.wire(&line).0.expand, named);
 }
 
 /// Vim editing cuts a file's label from the draft and puts it into the message, which the
@@ -442,14 +442,9 @@ fn a_line_that_undo_brought_back_names_what_was_typed_in_it() {
 #[test]
 fn a_label_that_is_put_into_a_message_brings_its_file() {
     let mut app = over_vim(&[]);
-    let names = std::iter::once(8..12).collect();
+    let names = std::iter::once(8..13).collect();
     app.queue
-        .listed(vec![waits("1", "look at /okf").with_expand(names)]);
-    app.candidates = vec![Candidate {
-        name: "okf".to_owned(),
-        kind: crate::menu::Kind::Skill,
-        ..Candidate::default()
-    }];
+        .listed(vec![waits("1", "look at @a.md").with_expand(names)]);
     app.input.attach(png());
     presses(&mut app, KeyCode::Esc);
     types(&mut app, "dd");
@@ -459,7 +454,7 @@ fn a_label_that_is_put_into_a_message_brings_its_file() {
     types(&mut app, "P");
     assert!(app.input.text().starts_with("[Image: shot.png]"));
 
-    let Action::Queue(Ask::PutBack { input, line }) = enters(&mut app) else {
+    let Action::Queue(Ask::PutBack { input, line, .. }) = enters(&mut app) else {
         panic!("it goes back");
     };
     assert!(!input.text.contains("shot.png"), "{:?}", input.text);
@@ -469,7 +464,7 @@ fn a_label_that_is_put_into_a_message_brings_its_file() {
         .iter()
         .map(|name| &input.text[name.clone()])
         .collect();
-    assert_eq!(named, ["/okf"]);
+    assert_eq!(named, ["@a.md"]);
     let ticket = app.sent_again(line, &input);
     let back = app.queue.taken_back(ticket).expect("it was sent");
     assert_eq!(back.line.draft.attachments(), [png()]);
@@ -486,10 +481,10 @@ fn a_message_with_a_file_is_not_changed_to_a_command() {
         match (labelled, &mut app.editing) {
             (true, _) => app.input.attach(png()),
             (false, Some(editing)) => {
-                let Message::Queued { input, .. } = &mut editing.message else {
+                let Message::Queued { bare, .. } = &mut editing.message else {
                     panic!("it was queued");
                 };
-                input.attachments.push(png());
+                bare.push(png());
             }
             (false, None) => panic!("it is open"),
         }
