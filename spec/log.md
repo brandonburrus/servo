@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/btw` answers in a [sidebar](DESIGN.md#aside-sidebar) (`F181`): `Esc` closes it without stopping the question,
+  `/btw` with nothing after it opens the last one again, and an answer can be copied or put in the prompt
+  ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The owner approved it as a mock.
 - `/plugin` and `/config` open pages (`S863`, [surfaces](tech/surfaces.md), [settings](tech/config.md#editing-from-a-session)),
   as the owner approved from a mock. What they change applies at once ([ADR-0101](adr/0101-a-change-made-in-a-session-applies-at-once.md),
   amending ADR-0023). The binary now holds the generated config schema, because the settings are listed from it.

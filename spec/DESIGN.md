@@ -933,48 +933,52 @@ inferred from the words, and the kinds never trade places.
   surface draws and moves it. It offers every checkout of the repository, and a row from another
   checkout starts its detail with that checkout's folder name.
 
-### Aside box
+### Aside sidebar
 
 - **An answer that is not part of the conversation.** `/btw` and any command that
-  calls `FrontendServices::aside` float one: the picker's box (rounded dim border,
-  title on the top edge, centred in the band, cleared underneath, measured once per
-  frame) holding text instead of rows. Nothing is added to the transcript and
-  nothing is left behind once it closes, so the rows under it are exactly the rows
-  that were there.
-- **The line that asked is not echoed.** `/btw` leaves no `◆` line behind it, so
-  closing the box leaves the screen as it was. Up recalls the line.
-- **The conversation keeps drawing.** The box is drawn over a transcript that is
-  still live: a turn running behind it keeps streaming, and its rows move under the
-  box without moving the box.
-- **Three states, one frame.** Pending shows the spinner glyphs of the readout and
-  the question on the top edge; answered shows the reply rendered as markdown the
-  way a reply is; failed shows the failure in the run's vocabulary (`▲ Error:` in
-  `ALERT`, wrapped at the body column, then `✦ Hint:` in `DIM`). The box does not
-  resize between them more than its content demands.
-- **The top edge carries the keys**, as the picker's does, built from the keymap:
-  `Esc close` while it is pending, and `Esc close · ↑↓ scroll` once the answer
-  overflows. The question is truncated with `…` before the keys are.
-- **It never takes the screen.** It is never taller than the band and never over the
-  status row; an answer longer than the box scrolls, and the window shows on the
+  calls `FrontendServices::aside` open one: a panel with a rounded dim border over the
+  right of the transcript, cleared underneath, holding text instead of rows. Nothing is
+  added to the transcript, and closing it leaves the rows that were there.
+- **The line that asked is not echoed.** `/btw` leaves no `◆` line behind it. Up recalls
+  the line.
+- **One size, from the terminal alone.** It goes from the title row down to the prompt
+  field, over the dock and the activity row, and is half the width but at least 50
+  columns. Below 60 columns it takes them all. It does not resize when the answer lands.
+- **The conversation keeps drawing.** The transcript beside it is still live and is
+  not wrapped again to make room. The prompt field stays in view with its draft, and
+  without its caret.
+- **What it is, then what was asked.** `Side question` in bold `PROSE` (`Answer` for any
+  other command) with the age in `FAINT` against the right edge (`just now`, `12s ago`,
+  `4m ago`), over a `FAINT` rule. These two rows stay while the rest scrolls, and are left
+  out when the panel has fewer than seven rows. Under them is the whole question in
+  `STEER`, a blank row, and what came of it.
+- **Three states.** Pending shows the spinner glyphs of the readout and `Thinking`, and no
+  age; answered shows the reply rendered as markdown the way a reply is; failed shows the
+  failure in the run's vocabulary (`▲ Error:` in `ALERT`, wrapped at the body column, then
+  `✦ Hint:` in `DIM`). An answer longer than the panel scrolls, and the window shows on the
   bottom edge as `1–10 of 24` in `FAINT`, the picker's mark.
+- **The status row teaches its keys, not the field's**, built from the keymap:
+  `Ctrl+C Stop  Esc Close` while pending, `c Copy  p Put in prompt  Esc Close` once
+  answered, with `↑↓ Scroll` first when the answer overflows, and `r Ask again  Esc Close`
+  after a failure.
 - **Keys:** these are the defaults of the `aside` context's actions, and they move
-  like any binding. `Esc` and `Ctrl+C` (`aside.cancel`, fixed) and `Enter` and
-  `Space` (`aside.close`) close; Up/Down and `j`/`k` scroll a row; PgUp/PgDn a page;
-  Home/End the ends. The [scroll keys](tech/surfaces.md#scroll-keys) scroll it too.
-  Nothing else is taken, and nothing else reaches the field.
-  Ctrl+C closes the box and nothing more: it does not interrupt the turn running
-  behind it, and the field's caret is not drawn while the box is up.
-- **The status row teaches the box's key, not the field's.** While it is up the
-  row ends with `Esc Close` and drops the keys the box swallows (`Newline`,
-  `Expand`).
+  like any binding, except the first two. `Esc` closes and `Ctrl+C` stops a question that
+  is out, or closes an answer. `c` copies the answer as markdown, `p` adds it to the draft
+  in the prompt, a blank row apart, and closes, and `r` asks again after a failure.
+  Up/Down and `j`/`k` scroll a row; PgUp/PgDn and `Space` a page; Home/End the ends. The
+  [scroll keys](tech/surfaces.md#scroll-keys) scroll it too. `Enter` does nothing, and
+  nothing else reaches the field or the turn running behind it.
 - **It is modal, except to a question that holds a command.** A sandbox rerun or a
-  permission question that arrives while it is up is answered first, and the box is
+  permission question that arrives while it is up is answered first, and the panel is
   still there after.
-- **The wheel scrolls the answer** while there is more of it than the box shows,
+- **The wheel scrolls the answer** while there is more of it than the panel shows,
   and the transcript behind when the whole answer is in view.
-- **Closing before the answer lands cancels it.** The surface owns the future the
-  answer comes from, and dropping it stops the work. A session switch, a replacing
-  box and leaving the surface drop it too.
+- **Closing a side question does not stop it**
+  ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The status row then says
+  `/btw is still thinking` in `DIM`, and once it lands `/btw has your answer` in `STEER` or
+  `/btw could not answer` in `WARN`, until `/btw` with nothing after it opens it again.
+- **What was done is said on the status row until the next key**, in `DIM`: `Copied the
+  answer`, `The answer is in your prompt. Nothing was sent`, `Stopped the side question`.
 
 ### Owner question box
 
@@ -1175,7 +1179,7 @@ the line already ran once and was stopped at a guarded file.
   `No binding matches that`.
 - **The actions are grouped by where they work**, each group under its name in `DIM`
   (`Prompt`, `Transcript`, `Completion list`, `Picker`, `Approval question`,
-  `Answer box`, `Owner question`, `Force-stop question`, `Agents`, `Diff`,
+  `Answer sidebar`, `Owner question`, `Force-stop question`, `Agents`, `Diff`,
   `Sessions`), with a blank row
   between two groups in a box of 14 rows or more. The rows are in the order of the
   table, never the order the code branches, and a group that a search leaves empty has

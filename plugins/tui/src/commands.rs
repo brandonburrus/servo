@@ -1045,6 +1045,10 @@ pub(crate) const SESSIONS: [&str; 2] = ["sessions", "resume"];
 /// screen; with anything after it, the command a plugin registered answers.
 pub(crate) const AGENTS: &str = "agents";
 
+/// The command that asks a side question. With nothing after it, the surface opens the
+/// last one again.
+pub(crate) const SIDE_QUESTION: &str = "btw";
+
 /// The name `/diff` is routed by: the surface opens its own screen for it.
 pub(crate) const DIFF: &str = "diff";
 

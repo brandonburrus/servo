@@ -565,6 +565,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::Detach
         | Action::Send(_)
         | Action::Steer(_)
+        | Action::Copy(_)
         | Action::Slash(_)
         | Action::InlineSkills { .. }
         | Action::Shell(_)
