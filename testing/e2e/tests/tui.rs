@@ -1101,7 +1101,9 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     surface.wait_for("\u{25c7} builder");
     // The first list can be from before the last start.
     surface.wait_for("\u{25c7} looker");
-    // The newest is first, and the arrows go on through the others' details.
+    // The newest is first, and the arrows go on through the others' details. The cursor stays
+    // on the row it was on when that one came in late, so it goes there by Home.
+    surface.type_at("\u{1b}[H");
     surface.type_at("\r");
     surface.wait_for("Agents \u{203a} looker");
     surface.wait_for_row("State", &["Waiting to start"]);
