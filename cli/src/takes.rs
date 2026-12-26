@@ -91,6 +91,7 @@ pub(crate) const RESUME: Flag = Flag {
     names: &["--resume", "-r"],
     value: Given::Optional(Value::Session),
 };
+pub(crate) const SESSIONS: Flag = switch(&["--sessions", "-s"]);
 pub(crate) const WORKTREE: Flag = Flag {
     names: &["--worktree"],
     value: Given::Attached(Value::Text),

@@ -876,8 +876,10 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
 ];
 
 fn invoked(line: &str) -> args::Invocation {
-    args::parse_invocation(line.split_whitespace().map(OsString::from))
-        .unwrap_or_else(|fail| panic!("{line}: {fail}"))
+    let mut invocation = args::parse_invocation(line.split_whitespace().map(OsString::from))
+        .unwrap_or_else(|fail| panic!("{line}: {fail}"));
+    invocation.browses(false);
+    invocation
 }
 
 /// The words that name `verb`: `session inspect request`.

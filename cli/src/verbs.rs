@@ -19,7 +19,7 @@ use crate::completions;
 use crate::takes::{
     self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, FROM, JSON, LISTS_SESSIONS, MODEL, NAME,
     NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME,
-    SCOPE, SIMPLE, Takes, Value, always, switch, takes,
+    SCOPE, SESSIONS, SIMPLE, Takes, Value, always, switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -388,6 +388,7 @@ pub(crate) static BARE: Verb = Verb {
             always(&["-c"], Value::Text),
             CWD,
             RESUME,
+            SESSIONS,
             PROMPT,
             PERMISSIONS,
             MODEL,
@@ -464,7 +465,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "running", "json", "limit"]),
+        parse: args::session,
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,

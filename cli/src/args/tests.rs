@@ -1237,14 +1237,13 @@ fn inspect_request_needs_a_session_and_a_number() {
 }
 
 #[test]
-fn a_bare_session_lists_and_ls_says_the_same() {
+fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
         running: false,
         json: false,
         limit: None,
     });
-    assert_eq!(parse_args(&["session"]).unwrap(), listed);
     assert_eq!(parse_args(&["session", "ls"]).unwrap(), listed);
     assert_eq!(
         parse_args(&["session", "--all", "--json"]).unwrap(),
@@ -3643,4 +3642,53 @@ fn resolved_is_for_reading_config_and_not_for_changing_it() {
         assert_eq!(parse_args(&argv).unwrap(), get, "{argv:?}");
     }
     assert!(parse_args(&["config", "unset", "model", "--resolved"]).is_err());
+}
+
+/// `servo session` alone is the list on a terminal and what `ls` prints anywhere else.
+#[test]
+fn a_bare_session_is_a_list_to_look_at_or_to_print() {
+    let read = |args: &[&str], browse| {
+        let args = args.iter().map(std::ffi::OsString::from);
+        let mut invocation = parse_invocation(args).expect("it parses");
+        invocation.browses(browse);
+        invocation.command
+    };
+    let list = Command::Tui(TerminalArgs {
+        sessions: true,
+        ..TerminalArgs::default()
+    });
+    let printed = parse_args(&["session", "ls"]).unwrap();
+    assert_eq!(read(&["session"], true), list);
+    assert_eq!(read(&["session"], false), printed);
+    assert_eq!(read(&["--cwd", "/work", "session"], true), list);
+    for args in [&["session", "ls"][..], &["session", "--all"]] {
+        assert_eq!(read(args, true), parse_args(args).unwrap(), "{args:?}");
+    }
+    for args in [&["-s"][..], &["--sessions"], &["-s", "--cwd", "/work"]] {
+        assert_eq!(read(args, false), list, "{args:?}");
+    }
+}
+
+#[test]
+fn the_list_of_sessions_takes_no_other_option_and_no_command() {
+    for args in [
+        &["-s", "-m", "a/model"][..],
+        &["-r", "-s"],
+        &["-s", "--simple"],
+        &["-s", "-p", "fix it"],
+        &["--name", "docs", "--sessions"],
+    ] {
+        let error = parse_args(args).unwrap_err();
+        assert!(
+            error.problem.contains("only --cwd goes with it"),
+            "{args:?}: {}",
+            error.problem
+        );
+    }
+    let error = parse_args(&["-s", "run", "fix it"]).unwrap_err();
+    assert!(
+        error.problem.contains("no command can follow it"),
+        "{}",
+        error.problem
+    );
 }
