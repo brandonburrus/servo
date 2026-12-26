@@ -738,6 +738,14 @@ pub trait Sessions: Send + Sync + 'static {
     /// Copy a stored session up to a finished turn into a new stored session.
     /// The source is read without its lock; the fork is not opened.
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    /// What there is to choose before a fork, what is new in one, how one of its files
+    /// differs, and bringing that into the source or putting it back (fork-worktrees.md).
+    /// `seen` is `ForkChanges::seen` of what the person was shown.
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart>;
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges>;
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff>;
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken>;
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken>;
     /// Closing a handle that is already closed does nothing.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
     /// Take the surface away from a session nobody asked to end. Default: `close` it.
@@ -1024,6 +1032,9 @@ pub trait SessionOps: SessionRef {
     /// character, and for a session whose log has no `session.created` yet. Defaults
     /// to an error.
     async fn rename(&self, title: &str) -> Result<()>;
+    /// Commit `fork.taken` or `fork.untaken` to the log of this session, a fork, for
+    /// whoever moved the files. Defaults to an error.
+    async fn record_take(&self, take: ForkTake) -> Result<()>;
     /// The messages an edit can name (each says whether it made tool calls), the last
     /// request's input tokens and how many edits that count includes
     /// (`measured_edits`), the model's context window, the edits so far, and

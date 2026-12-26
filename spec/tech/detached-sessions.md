@@ -383,6 +383,7 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
 | Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
+| Recording that a fork's changes were taken from outside it | Host | `session.take`, which does not wait for a turn ([forks](fork-worktrees.md#bringing-work-back)) |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
 | Answering a question or a permission | Host | `answer`, with the scope, globs, or reason of a [permission answer](permissions.md#asking-the-owner) |
 | Opening, watching, messaging, and stopping an agent | Host | `open`, `history`, `send`, and `interrupt` with an `agent` |

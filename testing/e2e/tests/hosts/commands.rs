@@ -46,7 +46,7 @@ fn a_fork_has_a_host_of_its_own_beside_that_of_the_session_it_was_made_from() {
     let source = home.host();
 
     terminal.type_at("/fork 1\r");
-    terminal.wait_for("at turn 1 into");
+    terminal.wait_for("Forked at turn 1. This is the copy");
     let (from, fork) = both(&home, &source);
     assert_eq!(from.pid, source.pid, "nothing ended it");
     terminal.type_at("say it another way\r");

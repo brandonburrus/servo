@@ -23,9 +23,9 @@ use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, PermissionId, PermissionMode, QuestionId,
-    QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
-    StoppedBy, TurnId, TurnReason, UnsentInput,
+    ContextInfo, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId, PermissionMode,
+    QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot,
+    SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use async_trait::async_trait;
 
@@ -456,6 +456,15 @@ pub trait SessionOps: SessionRef {
     async fn rename(&self, _title: &str) -> Result<()> {
         Err(crate::Error::Invalid(
             "this session handle cannot be renamed".to_owned(),
+        ))
+    }
+    /// Record in the log of this session, which is a fork, that its changes were taken, or
+    /// put back. It changes no file: whoever does that calls this.
+    ///
+    /// Like a name, it needs no turn to be idle.
+    async fn record_take(&self, _take: ForkTake) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle records nothing that is taken from it".to_owned(),
         ))
     }
     /// What the session's context holds: the messages an edit can name, how many

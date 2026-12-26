@@ -1,6 +1,6 @@
 //! A person goes from one session to another in the same terminal, and what they leave goes on.
 
-use servo_agent_e2e::common::agents::git;
+use servo_agent_e2e::common::agents::{self, git};
 
 use super::stopping::{all_at_work, workers};
 use super::terminal::Terminal;
@@ -68,7 +68,7 @@ fn a_session_is_forked_in_the_middle_of_a_turn_which_goes_on() {
     terminal.type_at("say more\r");
     terminal.wait_for("word-3.");
     terminal.type_at("/fork\r");
-    terminal.wait_for("at turn 1 into");
+    terminal.wait_for("Forked at turn 1. This is the copy");
     terminal.wait_for("goes on: 1 turn.");
     let (_, fork) = both(&home, &source);
     terminal.type_at("say it another way\r");
@@ -139,5 +139,60 @@ fn a_worktree_is_left_at_work_and_removed_with_the_session_in_it() {
     eventually("the session in it ended", || !runs(inside.pid));
     assert!(runs(first.pid), "it works somewhere else");
     quit(&mut terminal);
+    home.stop_all();
+}
+
+/// The changes of a fork are taken in the original while the fork is open in another
+/// terminal, whose process writes that down.
+#[test]
+fn what_a_fork_did_is_taken_while_it_is_open_in_another_terminal() {
+    let home = Home::new();
+    let mock = Mock::start(vec![
+        says("An answer."),
+        agents::runs("echo made > made.txt"),
+        says("The fork made it."),
+    ]);
+    let mut fork = in_a_repository(&home, &mock);
+    let made = home.path().join("proj/made.txt");
+    fork.type_at("say something\r");
+    fork.wait_for("An answer.");
+    fork.wait_until_idle();
+    let source = home.host();
+    fork.type_at("/fork\r");
+    fork.wait_for("This is the copy, on branch agents/");
+    fork.type_at("make it\r");
+    fork.wait_for("The fork made it.");
+    fork.wait_until_idle();
+    let copy = home
+        .hosts()
+        .into_iter()
+        .find(|host| host.session != source.session);
+    let copy = copy.expect("the fork has a process");
+    assert!(!made.exists());
+
+    let program = harness::binary("servo-fixture");
+    let resume = format!("-r={}", source.session);
+    let mut original = Terminal::of(&program, home.path(), &mock, &[&resume], |command| {
+        command.cwd(home.path().join("proj"));
+    });
+    original.wait_for("An answer.");
+    original.wait_until_ready();
+    original.type_at("/fork take\r");
+    original.wait_for("Take from a fork");
+    original.wait_for("1 file");
+    original.press_until("\r", "All changes");
+    original.catch_up();
+    original.type_at("t");
+    original.wait_for("Took 1 file from agents/");
+    assert_eq!(std::fs::read_to_string(&made).expect("a file"), "made\n");
+    assert!(runs(copy.pid), "it was open all along");
+
+    fork.type_at("/fork take\r");
+    fork.wait_for("has no changes that you do not have.");
+    fork.type_at("/fork take --undo\r");
+    fork.wait_for("Put back 1 file in ");
+    assert!(!made.exists());
+    drop(original);
+    drop(fork);
     home.stop_all();
 }

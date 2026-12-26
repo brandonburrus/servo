@@ -239,6 +239,7 @@ A session that opens in a terminal starts like this:
 | `shell` | `command` | `shell_id` |
 | `set` | One of `model` (`provider/model`), `effort` (`null` for the model's default), `name`, `mode` (`all`, `auto`, or `manual`) | `{}` |
 | `reload` | None | What changed |
+| `session.take` | `kind`: `taken` with `snapshot`, `to`, and `files`, or `untaken` with `snapshot`. For a fork whose changes the client just copied, or put back, itself. | `{}`, once `fork.taken` or `fork.untaken` is in the log |
 | `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
 | `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
 | `slash.cancel` | None | `{}` |

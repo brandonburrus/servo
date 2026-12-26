@@ -1,10 +1,10 @@
 use serde_json::json;
 use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{PriceTable, ResumeTarget};
+use servo_agent_sdk::{ChangeStatus, ChangedFile, ForkStart, PriceTable, ResumeTarget};
 
 use super::*;
 use crate::builtins;
-use crate::testing::{Fake, Manager, Said, does_its_work, named};
+use crate::testing::{Fake, Manager, Said, does_its_work, named, shown};
 
 /// `/fork` copies this session at its latest finished turn, opens the copy,
 /// and shows it, saying how to come back to the source.
@@ -34,7 +34,11 @@ async fn a_fork_is_made_opened_and_shown() {
     );
     assert_eq!(
         surface.said(),
-        vec!["Forked fake at turn 2 into forked; /resume fake goes back to the source".to_owned(),]
+        vec![
+            "Forked at turn 2. This is the copy. It works in the same folder.\n\
+             /resume fake goes back."
+                .to_owned()
+        ]
     );
 }
 
@@ -71,7 +75,8 @@ async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
     assert_eq!(
         surface.said(),
         vec![
-            "Forked fake at turn 1 (interrupted) into forked; /resume fake goes back to the source"
+            "Forked at turn 1 (interrupted). This is the copy. It works in the same folder.\n\
+             /resume fake goes back."
                 .to_owned()
         ]
     );
@@ -220,14 +225,24 @@ async fn a_fork_says_where_it_works() {
             "1",
             own,
             vec!["Its worktree is not trusted.".to_owned()],
-            "Forked fake at turn 1 (interrupted) into forked, in /trees/otter on branch otter; \
-             /resume fake goes back to the source\nIts worktree is not trusted.",
+            "Forked at turn 1 (interrupted). This is the copy, on branch otter\n\
+             Folder: /trees/otter\nFiles: as they are now\nIts worktree is not trusted.\n\
+             /resume fake goes back. /fork take brings changes back.",
         ),
         (
             "--here 1",
             ForkWorkspace::here("/work"),
             Vec::new(),
-            "Forked fake at turn 1 (interrupted) into forked; /resume fake goes back to the source",
+            "Forked at turn 1 (interrupted). This is the copy. It works in the same folder.\n\
+             /resume fake goes back.",
+        ),
+        (
+            "1",
+            ForkWorkspace::here("/work"),
+            vec!["It works in the same folder as its source, because git is busy.".to_owned()],
+            "Forked at turn 1 (interrupted). This is the copy.\n\
+             It works in the same folder as its source, because git is busy.\n\
+             /resume fake goes back.",
         ),
     ];
     for (args, place, notes, said) in cases {
@@ -246,19 +261,20 @@ async fn a_fork_says_where_it_works() {
     }
 }
 
-/// Run `/fork` with `args` where there is `start` to choose from, taking the row `takes`.
-/// Gives back the surface and the files each fork was asked with.
+/// Run `/fork` with `args` where there is `start` to choose from, with Enter on the row
+/// `takes`. Gives back the surface and the files each fork was asked with.
 async fn choosing(
     args: &str,
     start: ForkStart,
-    takes: Option<usize>,
+    takes: Option<&'static str>,
 ) -> (Said, Vec<Option<ForkFiles>>) {
     let manager = Arc::new(Manager {
         fork_start: start,
         ..Manager::opening(&[])
     });
-    let mut surface = Said::over(manager.clone());
-    surface.takes = takes;
+    let surface = Said::over(manager.clone());
+    let acts = takes.map(|row| ("fork", row));
+    surface.acts.lock().expect("not poisoned").extend(acts);
     let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
     command
@@ -277,73 +293,72 @@ fn changed(names: &[(&str, ChangeStatus)]) -> ForkStart {
     ForkStart::new(1).with_changed(files)
 }
 
-/// The files of the turn come first, and what changed since is named. Backing out, by the
-/// row or by leaving the menu, makes nothing.
+/// The files of the turn come first, and each choice names what changed since. Leaving the
+/// page makes nothing.
 #[tokio::test]
 async fn a_fork_asks_which_files_it_gets_when_they_changed() {
     let start = changed(&[
         ("src/a.rs", ChangeStatus::Modified),
-        ("b\u{1b}.rs", ChangeStatus::Added),
+        ("b.rs", ChangeStatus::Added),
         ("c.md", ChangeStatus::Deleted),
     ]);
     for (row, files) in [
-        (Some(0), vec![Some(ForkFiles::Turn)]),
-        (Some(1), vec![Some(ForkFiles::Now)]),
-        (Some(2), Vec::new()),
+        (Some("turn"), vec![Some(ForkFiles::Turn)]),
+        (Some("now"), vec![Some(ForkFiles::Now)]),
         (None, Vec::new()),
     ] {
         let (surface, asked) = choosing("1", start.clone(), row).await;
         assert_eq!(asked, files, "{row:?}");
         assert_eq!(surface.switched().is_empty(), files.is_empty(), "{row:?}");
-        assert_eq!(
-            *surface.offered.lock().expect("not poisoned"),
-            ["Fork from turn 1: 3 files have changed since then"]
-        );
-        let rows = surface.rows.lock().expect("not poisoned").clone();
-        let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
-        assert_eq!(
-            labels,
-            ["Files as of turn 1", "Files as they are now", "Cancel"]
-        );
-        let named = rows[1].1.clone().expect("what changed");
-        assert!(named.starts_with("M src/a.rs, A b"), "{named}");
-        assert!(named.ends_with(", D c.md"), "{named}");
-        assert!(!named.contains('\u{1b}'), "{named}");
+        let up = surface.up.lock().expect("not poisoned");
+        let (title, rows, read) = shown(&up[0]);
+        assert_eq!(title, "Fork from turn 1");
+        assert_eq!(rows, ["Files as of turn 1", "Files as they are now"]);
+        assert!(read[1][0].contains("may remember older versions"));
+        for read in read {
+            let named = [
+                "3 files changed since turn 1",
+                "Changed: src/a.rs",
+                "New: b.rs",
+                "Deleted: c.md",
+            ];
+            assert_eq!(read[1..], named);
+        }
     }
-}
-
-#[tokio::test]
-async fn only_the_first_files_that_changed_are_named() {
-    let names: Vec<String> = (0..9).map(|name| format!("{name}")).collect();
-    let files: Vec<_> = names
-        .iter()
-        .map(|name| (name.as_str(), ChangeStatus::Modified))
-        .collect();
-    let (surface, _) = choosing("1", changed(&files), None).await;
-    let rows = surface.rows.lock().expect("not poisoned").clone();
-    assert_eq!(
-        rows[1].1.as_deref(),
-        Some("M 0, M 1, M 2, M 3, M 4, M 5, 3 more")
-    );
 }
 
 /// Without a copy of the turn's files there is one answer, and why.
 #[tokio::test]
 async fn files_that_are_not_known_are_not_offered() {
     let start = ForkStart::new(1).with_unknown(Some("they were removed".to_owned()));
-    let (surface, asked) = choosing("1", start, Some(0)).await;
+    let (surface, asked) = choosing("1", start, Some("now")).await;
     assert_eq!(asked, [Some(ForkFiles::Now)]);
-    let rows = surface.rows.lock().expect("not poisoned").clone();
+    let up = surface.up.lock().expect("not poisoned");
+    let (_, rows, read) = shown(&up[0]);
+    assert_eq!(rows, ["Files as they are now"]);
     assert_eq!(
-        rows,
-        [
-            (
-                "Files as they are now".to_owned(),
-                Some("The files as of turn 1 are not known: they were removed".to_owned())
-            ),
-            ("Cancel".to_owned(), None)
-        ]
+        read,
+        [[
+            "The files as of turn 1 are not known: they were removed. The copy starts with your \
+             files as they are now, uncommitted changes included."
+        ]]
     );
+}
+
+/// A surface with no pages says how to answer without one.
+#[tokio::test]
+async fn files_are_chosen_on_the_line_where_there_are_no_pages() {
+    let manager = Arc::new(Manager {
+        fork_start: changed(&[("a", ChangeStatus::Modified)]),
+        ..Manager::opening(&[])
+    });
+    let surface = Said::over(manager.clone()).without_pages();
+    let commands = builtins(PriceTable::default());
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+    let refused = command.run("", &surface, Fake::worked()).await;
+    let error = refused.expect_err("nothing was chosen").to_string();
+    assert!(error.contains("--files turn"), "{error}");
+    assert!(manager.forked().is_empty());
 }
 
 /// `--files` answers the question before it is asked.
@@ -356,7 +371,7 @@ async fn files_named_on_the_line_are_not_asked_about() {
     ] {
         let (surface, asked) = choosing(args, start.clone(), None).await;
         assert_eq!(asked, [Some(files)], "{args}");
-        assert!(surface.offered.lock().expect("not poisoned").is_empty());
+        assert!(surface.up.lock().expect("not poisoned").is_empty());
     }
 }
 
@@ -376,7 +391,7 @@ async fn a_fork_says_that_its_files_are_those_of_the_turn() {
         .await
         .expect("a fork is not an error");
     assert!(
-        surface.said()[0].contains("on branch otter, with the files as of that turn;"),
+        surface.said()[0].contains("\nFiles: as they were at the end of turn 2\n"),
         "{:?}",
         surface.said()
     );
@@ -453,6 +468,14 @@ async fn turns_are_narrowed_by_number_or_by_the_words_of_the_message() {
         let numbers: String = offers(typed).await.into_iter().map(|row| row.0).collect();
         assert_eq!(numbers, found, "{typed:?}");
     }
+}
+
+#[tokio::test]
+async fn take_is_offered_as_it_is_typed_and_no_turn_after_it() {
+    let first = |rows: Vec<(String, String, String)>| rows.first().map(|row| row.0.clone());
+    assert_eq!(first(offers("ta").await).as_deref(), Some("take"));
+    assert_eq!(first(offers("take").await).as_deref(), Some("take"));
+    assert!(offers("take ").await.is_empty());
 }
 
 #[tokio::test]

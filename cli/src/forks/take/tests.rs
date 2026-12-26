@@ -43,11 +43,12 @@ impl World {
         }
     }
 
-    fn told(&self, work: impl FnOnce(Fork<'_>, Say<'_>) -> Result<(), Fail>) -> Ended {
+    fn told(&self, work: impl FnOnce(Fork<'_>, Log<'_>, Say<'_>) -> Result<(), Fail>) -> Ended {
         let given = Given::default();
         let mut said = Vec::new();
-        let fork = Fork::open(&self.store, &self.fork, &given)?;
-        work(fork, &mut |line| {
+        let id = SessionId::from(self.fork.as_str());
+        let (fork, log) = Fork::closed(&self.store, &id, &given)?;
+        work(fork, log, &mut |line| {
             said.push(line);
             Ok(())
         })?;
@@ -55,22 +56,22 @@ impl World {
     }
 
     fn take(&self) -> Ended {
-        self.told(|fork, say| fork.take(None, say))
+        self.told(|fork, log, say| fork.take_unasked(log, say))
     }
 
     fn untake(&self) -> Ended {
-        self.told(|fork, say| fork.untake(say))
+        self.told(|fork, log, say| told_back(&fork.untake(log)?, say))
     }
 
     /// Take, with `answer` to the question, which is given back with what was said.
     fn asked(&self, mut answer: impl FnMut() -> &'static str) -> (String, Ended) {
         let mut question = String::new();
-        let ended = self.told(|fork, say| {
+        let ended = self.told(|fork, log, say| {
             let mut ask = |asked: &str| {
                 question = asked.to_owned();
                 Ok(answer().to_owned())
             };
-            fork.take(Some(&mut ask), say)
+            fork.take_asked(log, &mut ask, say)
         });
         (question, ended)
     }

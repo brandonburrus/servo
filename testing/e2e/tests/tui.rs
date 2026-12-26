@@ -26,6 +26,8 @@ mod attachments;
 mod auto;
 #[path = "tui/diff.rs"]
 mod diff;
+#[path = "tui/forks.rs"]
+mod forks;
 #[path = "tui/pages.rs"]
 mod pages;
 #[path = "tui/permissions.rs"]
@@ -3924,7 +3926,7 @@ fn a_turn_to_fork_is_chosen_from_the_list_under_the_prompt() {
     surface.type_at("\u{1b}[B\u{1b}[B\r");
     surface.wait_for("/fork 1");
     surface.type_at("\r");
-    surface.wait_for("at turn 1 into");
+    surface.wait_for("Forked at turn 1. This is the copy");
     surface.wait_until_idle();
 
     surface.type_at("\u{3}");
@@ -6869,7 +6871,7 @@ fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
     let source = only_session(scratch.path());
 
     surface.type_at("/fork 1\r");
-    surface.wait_for("at turn 1 into");
+    surface.wait_for("Forked at turn 1. This is the copy");
     surface.wait_for(SETTLED);
     turn(&mut surface, "another way", "the fork's answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
