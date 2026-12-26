@@ -645,6 +645,7 @@ pub(crate) const VERBS: &[Verb] = &[
                 always(&["--api"], APIS),
                 always(&["--model", "-m"], Value::Text),
                 switch(&["--default"]),
+                switch(&["--reviewer"]),
                 always(&["--key-env"], Value::Text),
                 switch(&["--key-stdin"]),
                 switch(&["--no-check"]),

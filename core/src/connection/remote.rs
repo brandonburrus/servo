@@ -17,21 +17,22 @@ use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
-    Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges, ReadData,
-    ReadFileChanges, ReadModels, Reload, RunShell, SendInput, SendUnsent, Set, Settled, State,
-    SteerInput, Stop, TakeQueued,
+    Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
+    DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges,
+    ReadData, ReadFileChanges, ReadModels, ReadSpending, Reload, RunShell, SendInput, SendUnsent,
+    Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
-    Completions, Delivery, Error, Event, EventPayload, EventSink as _, EventStream, FileDiff,
-    HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionId, PermissionMode,
-    PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
-    QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing,
-    StatusContribution, StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId,
-    TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
+    Completions, ConfigApplied, Delivery, Error, Event, EventPayload, EventSink as _, EventStream,
+    FileDiff, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck,
+    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptAdornment,
+    PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result,
+    SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    SlashCommandEntry, Spawned, SpendingReport, Standing, StatusContribution, StoredSession,
+    StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome, TurnReason, WarnParams,
+    WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -855,6 +856,10 @@ impl SessionDriver for RemoteSession {
             .ok_or_else(|| cannot("report its permissions"))
     }
 
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck> {
+        self.call(CheckPermissions::new(line)).await
+    }
+
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         self.call(Set::Mode(mode)).await.map(drop)
     }
@@ -980,6 +985,7 @@ impl SessionDriver for RemoteSession {
                 provider,
                 model,
                 api,
+                ..
             } if provider == now_provider && model == now_model => Some(api.clone()),
             _ => None,
         });
@@ -998,6 +1004,10 @@ impl SessionDriver for RemoteSession {
         self.call(Reload::default()).await
     }
 
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        self.call(Apply::default()).await
+    }
+
     async fn run_shell(&self, command: &str) -> Result<CallId> {
         self.typed_in().take();
         Ok(self.call(RunShell::new(command)).await?.shell_id)
@@ -1009,6 +1019,10 @@ impl SessionDriver for RemoteSession {
 
     async fn changes(&self, view: &ChangeView) -> Result<ChangeSet> {
         self.call(ReadChanges::new(view.clone())).await
+    }
+
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        Ok(self.call(ReadSpending::default()).await?.report)
     }
 
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {

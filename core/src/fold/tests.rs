@@ -876,6 +876,9 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
                 provider: "first".to_owned(),
                 model: "one".to_owned(),
                 api: "chat_completions".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         ),
         committed(
@@ -884,6 +887,9 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
                 provider: "second".to_owned(),
                 model: "two".to_owned(),
                 api: "chat_completions".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         ),
     ];

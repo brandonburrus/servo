@@ -4,7 +4,7 @@ use servo_agent_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, InspectedStep,
     PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal, display_safe,
 };
-use servo_agent_sdk::{Role, protocol::ExecOutcome};
+use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
 use super::beside::refused_by;
 use super::figures::{many, time};
@@ -264,6 +264,25 @@ pub(super) fn told(step: &InspectedStep) -> Told {
     let Some(own) = own else {
         return Told::new(&step.text);
     };
+    // The conversation says that the model does not answer. Here is what was wrong with it.
+    if let EventPayload::ModelChanged {
+        provider,
+        model,
+        from: Some(from),
+        error_kind,
+        ..
+    } = &own.payload
+    {
+        let outage = error_kind.as_ref().map_or("failed", ErrorKind::outage);
+        let left = &from.provider;
+        return Told::new(format!(
+            "Model changed to {provider}/{model}: {left} {outage}"
+        ))
+        .problem(Role::Warn);
+    }
+    if let Some(note) = own.payload.backup_note(None) {
+        return Told::new(first(&note)).problem(Role::Warn);
+    }
     match &own.payload {
         EventPayload::SessionResumed { .. } => Told::new("The session was resumed"),
         EventPayload::SessionReloaded { .. } => Told::new("Plugins and config were loaded again"),

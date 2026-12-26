@@ -95,20 +95,23 @@ fn contributions(can_undo: &'static [bool]) -> Contributions {
 
 fn reviewing(reviewer: &Scripted, can_undo: &'static [bool]) -> Reviewing {
     Reviewing {
-        judge: crate::decision::Judge {
-            choice: crate::ModelChoice {
-                provider: "test".to_owned(),
-                model: "jev".to_owned(),
-                api: "systemone".to_owned(),
+        judges: crate::decision::Judges::new(
+            crate::decision::Judge {
+                choice: crate::ModelChoice {
+                    provider: "test".to_owned(),
+                    model: "jev".to_owned(),
+                    api: "systemone".to_owned(),
+                },
+                kind: crate::decision::JudgeKind::Decision {
+                    model: Arc::new(NoModel),
+                    cutoff: crate::config::Cutoff::new(0.22).expect("in range"),
+                    cutoff_set: false,
+                    window: None,
+                },
+                retry: crate::RetryPolicy::immediate(),
             },
-            kind: crate::decision::JudgeKind::Decision {
-                model: Arc::new(NoModel),
-                cutoff: crate::config::Cutoff::new(0.22).expect("in range"),
-                cutoff_set: false,
-                window: None,
-            },
-            retry: crate::RetryPolicy::immediate(),
-        },
+            Vec::new(),
+        ),
         reviewer: Arc::new(reviewer.clone()),
         undo_checks: contributions(can_undo).undo_checks().into(),
         chosen_by: "model.permissions".to_owned(),

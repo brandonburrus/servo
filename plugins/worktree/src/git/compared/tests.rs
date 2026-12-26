@@ -368,6 +368,7 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
     let found = agent(&compared).expect("compares");
     assert_eq!(said_of(&found.files), ["A export +2 -0"], "not mine");
     assert_eq!(found.from, From::Agent { there: true });
+    assert_eq!(found.root.as_deref(), Some(&*path), "its own copy");
     assert!(matches!(
         compared.hunks(&found.files[0]),
         Ok(FileDiff::Hunks { .. })
@@ -379,6 +380,7 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
     let found = agent(&compared).expect("compares");
     assert_eq!(said_of(&found.files), ["A export +2 -0"]);
     assert_eq!(found.from, From::Agent { there: false });
+    assert_eq!(found.root, None);
 
     run(&world.repo, &["branch", "-D", "agents/csv"]);
     assert!(agent(&compared).unwrap_err().problem.contains("gone"));

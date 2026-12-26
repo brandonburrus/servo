@@ -32,6 +32,7 @@ fn connections(fake: &Arc<Fake>) -> Arc<Connections> {
             project_root: Some(PathBuf::from("/project")),
             lock_dir: None,
             pid_dir: None,
+            cache_dir: None,
         },
         &SecretsHandle::new(),
         fake.clone(),
@@ -1382,4 +1383,49 @@ fn an_entry_is_offered_only_for_a_name_it_can_spell_out() {
         };
         assert_eq!(error.hint(), hint);
     }
+}
+
+#[tokio::test]
+async fn resources_are_listed_with_the_address_that_reads_them() {
+    let command = command(&Arc::new(Fake::offering()));
+    let listed = run(&command, &["--resources"]).await;
+    assert_eq!(
+        listed.stdout,
+        "fixture: 3 resources\n\n\
+         api://{name}   Any API page\n\
+         guide://logo   logo\n\
+         guide://money  Money and rounding: How prices are stored and rounded.\n\n\
+         Put a value in place of each {name} to read one of those.\n"
+    );
+    let found = run(&command, &["--resources", "--grep", "ROUND"]).await;
+    assert!(found.stdout.starts_with("fixture: 1 of 3 resources\n"));
+    let read = run(&command, &["--read", "guide://money"]).await;
+    assert_eq!(read.stdout, "# Money\n\nRound once, on the total.\n");
+    let logo = run(&command, &["--read", "guide://logo"]).await;
+    assert_eq!(logo.stdout, "[image/png, 8 bytes, not read]\n");
+    let missing = run(&command, &["--read", "guide://none"]).await;
+    assert_eq!(missing.exit_code, 1);
+    assert!(missing.stderr.contains("there is no resource guide://none"));
+    let usage = run(&command, &["--read"]).await;
+    assert_eq!(usage.exit_code, 2);
+}
+
+#[tokio::test]
+async fn the_listing_says_that_there_are_resources_and_only_then() {
+    let with = run(&command(&Arc::new(Fake::offering())), &[]).await;
+    let says = "It has 3 resources to read; run mcp-fixture --resources to list them";
+    assert!(with.stdout.contains(says), "{}", with.stdout);
+    let without = run(&command(&Arc::new(Fake::serving())), &[]).await;
+    assert!(!without.stdout.contains("--resources"));
+    let none = run(&command(&Arc::new(Fake::serving())), &["--resources"]).await;
+    assert_eq!(none.stdout, "fixture: 0 resources\n");
+}
+
+#[tokio::test]
+async fn reading_a_resource_changes_nothing() {
+    let command = command(&Arc::new(Fake::offering()));
+    let effect = command.effect(&argv(&["--read", "guide://money"])).await;
+    assert_eq!(effect, CommandEffect::Session);
+    let effect = command.effect(&argv(&["--resources"])).await;
+    assert_eq!(effect, CommandEffect::Session);
 }

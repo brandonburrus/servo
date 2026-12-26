@@ -34,26 +34,23 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
-use futures::StreamExt as _;
 use futures::future::{BoxFuture, OptionFuture};
-use futures::stream::FuturesUnordered;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    ListFilter, ModelOffers, ModelPick, NoticeKind, NotifyMethod, OwnerNotice, Page, PickItem,
-    PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
+    ListFilter, ModelOffers, ModelPick, NoticeKind, NotifyMethod, OpenPage, OwnerNotice, Page,
+    PickItem, PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
     SessionHandle, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
     StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::app::modal::{Reading, Row, Shown};
+use crate::app::modal::{PageId, Row, Shown};
 use crate::app::{App, Block, Compactor};
-use crate::browser::{Ask, Browser, Got};
-use crate::clipboard;
+use crate::clipboard::{self, Copied};
 use crate::editor::{self, Edited};
 use crate::frontend::here;
 use crate::history;
@@ -61,13 +58,14 @@ use crate::keybinds::Editor;
 use crate::menu::{Candidate, Kind};
 use crate::models::{self, Models};
 use crate::notify::{Known, Presence};
-use crate::pager::Pager;
 use crate::picker::{self, Picker};
 use crate::seen;
 use crate::sessions::Drafts;
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
+
+mod page;
 
 /// The terminal a surface draws on.
 ///
@@ -244,9 +242,34 @@ impl Signals {
     }
 }
 
+/// The app and the bell that has it drawn, for what goes on beside the loop.
+#[derive(Clone)]
+pub(crate) struct Board {
+    app: Arc<Mutex<App>>,
+    /// Told when something beside the loop changed what is to be shown.
+    changed: Arc<Notify>,
+}
+
+impl Board {
+    fn new(app: App) -> Self {
+        Self {
+            app: Arc::new(Mutex::new(app)),
+            changed: Arc::default(),
+        }
+    }
+
+    pub(crate) fn app(&self) -> MutexGuard<'_, App> {
+        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn ask_for_frame(&self) {
+        self.changed.notify_one();
+    }
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
-    app: Mutex<App>,
+    board: Board,
     screen: Mutex<Screen>,
     terminal: Mutex<Tty>,
     keys: Mutex<Keyboard>,
@@ -256,6 +279,8 @@ pub(crate) struct Shared {
     dictations: Mutex<Vec<Arc<dyn Dictation>>>,
     /// Set by a command that asked for a recording, until it has returned.
     dictate: AtomicBool,
+    /// What a command has for the prompt, held until it has returned.
+    fill: Mutex<Option<String>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -271,14 +296,15 @@ pub(crate) struct Shared {
     submitted: Submitted,
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
-    /// Told when something beside the loop changed what is to be shown.
-    changed: Arc<Notify>,
     frames: Mutex<Frames>,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
     /// What the terminal was sent to tell the person something.
     #[cfg(test)]
     told: Mutex<Vec<String>>,
+    /// What the next copy comes to, since a test leaves the machine's clipboard alone.
+    #[cfg(test)]
+    pub(crate) copying: Mutex<Option<BoxFuture<'static, std::result::Result<Copied, String>>>>,
     /// Every frame drawn, as the text it showed, and a blank one for the terminal given
     /// back.
     #[cfg(test)]
@@ -300,7 +326,7 @@ impl Shared {
         let level = app.commands;
         let app = adopted(app, &commands, level);
         Self {
-            app: Mutex::new(app),
+            board: Board::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: Mutex::new(Keyboard::reading(keys)),
@@ -309,6 +335,7 @@ impl Shared {
             statuses: Mutex::new(Vec::new()),
             dictations: Mutex::new(Vec::new()),
             dictate: AtomicBool::new(false),
+            fill: Mutex::default(),
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
@@ -317,11 +344,12 @@ impl Shared {
             warned: AtomicBool::new(false),
             submitted: Submitted::default(),
             parked: Mutex::new(None),
-            changed: Arc::new(Notify::new()),
             frames: Mutex::new(Frames::new()),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
             told: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            copying: Mutex::new(None),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
         }
@@ -337,6 +365,33 @@ impl Shared {
     /// end-to-end editors never read stdin, so no test covers that: open the line
     /// with `EDITOR=vi` by hand after changing this path.
     pub(crate) async fn edit(&self, draft: &str) -> std::result::Result<Edited, (String, String)> {
+        self.with_editor(
+            async |editor| editor::run(editor, draft).await,
+            "check $VISUAL/$EDITOR names an editor that can start and save the draft file, then try again",
+        )
+        .await
+    }
+
+    /// Open `file` at `line` in the person's editor, as [`Shared::edit`] opens a draft.
+    pub(crate) async fn edit_file(
+        &self,
+        file: &Path,
+        line: Option<u64>,
+    ) -> std::result::Result<Edited, (String, String)> {
+        self.with_editor(
+            async |editor| editor::open(editor, file, line).await,
+            "check $VISUAL/$EDITOR names an editor that can start",
+        )
+        .await
+    }
+
+    /// Run `work` with the person's editor and with the terminal given to it. `hint` is
+    /// what to do when it could not be run.
+    async fn with_editor(
+        &self,
+        work: impl AsyncFnOnce(&str) -> std::result::Result<Edited, String>,
+        hint: &str,
+    ) -> std::result::Result<Edited, (String, String)> {
         let Some(editor) = editor::resolve(|name| std::env::var(name).ok()) else {
             return Err((
                 "neither $VISUAL nor $EDITOR names an editor".to_owned(),
@@ -347,7 +402,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .suspend();
-        let edited = editor::run(&editor, draft).await;
+        let edited = work(&editor).await;
         let resumed = self
             .screen
             .lock()
@@ -373,12 +428,7 @@ impl Shared {
                 "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
             )
         })?;
-        edited.map_err(|problem| {
-            (
-                problem,
-                "check $VISUAL/$EDITOR names an editor that can start and save the draft file, then try again".to_owned(),
-            )
-        })
+        edited.map_err(|problem| (problem, hint.to_owned()))
     }
 
     /// A surface that draws into nothing and owns no terminal, for a test that
@@ -405,7 +455,7 @@ impl Shared {
 
     /// The app, for a caller that might be holding nothing else.
     pub(crate) fn app(&self) -> MutexGuard<'_, App> {
-        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.board.app()
     }
 
     /// Ask the terminal how it reports keys, once the first frame is up.
@@ -469,12 +519,12 @@ impl Shared {
     /// Have the loop draw what changed, which it does at its next tick: a command that
     /// prints a hundred lines is one frame, as a reply that comes in a hundred pieces is.
     pub(crate) fn ask_for_frame(&self) {
-        self.changed.notify_one();
+        self.board.ask_for_frame();
     }
 
     /// Wait until something beside the loop asked for a frame.
     pub(crate) async fn frame_asked(&self) {
-        self.changed.notified().await;
+        self.board.changed.notified().await;
     }
 
     /// Give the terminal back for good, whatever still holds this surface.
@@ -523,6 +573,14 @@ impl Shared {
     /// Whether the command that has returned asked for a recording.
     pub(crate) fn take_dictate(&self) -> bool {
         self.dictate.swap(false, Ordering::AcqRel)
+    }
+
+    /// What the command that has returned had for the prompt.
+    pub(crate) fn take_fill(&self) -> Option<String> {
+        self.fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
     }
 
     /// The first status a plugin reports, as a single clean line.
@@ -589,7 +647,8 @@ impl Shared {
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
                 // Ahead of the frame, which is written when this returns.
-                let (pictures, unsent) = crate::pictures::show(frame.buffer_mut(), &self.changed);
+                let (pictures, unsent) =
+                    crate::pictures::show(frame.buffer_mut(), &self.board.changed);
                 more = unsent;
                 if !pictures.is_empty() {
                     screen.tell(&pictures);
@@ -745,6 +804,28 @@ impl Shared {
     /// The turns the command that just ran asked to send, in the order it asked.
     pub(crate) fn take_submitted(&self) -> Vec<String> {
         self.submitted.take()
+    }
+
+    /// Copy an answer that is not in the conversation, and say what came of it in a few
+    /// words.
+    pub(crate) async fn copy_answer(&self, text: &str) -> String {
+        let (text, _) = clipboard::plain(text);
+        match self.copy(&text).await {
+            Ok(Copied::Tool(_)) => "Copied the answer".to_owned(),
+            Ok(Copied::Terminal) => "Asked the terminal to copy the answer".to_owned(),
+            Err(error) => format!("Could not copy the answer: {error}"),
+        }
+    }
+
+    #[cfg(not(test))]
+    async fn copy(&self, text: &str) -> std::result::Result<Copied, String> {
+        clipboard::copy(text).await
+    }
+
+    #[cfg(test)]
+    async fn copy(&self, _: &str) -> std::result::Result<Copied, String> {
+        let copying = self.copying.lock().unwrap().take();
+        copying.expect("the test says what a copy comes to").await
     }
 
     /// The reply the command that just ran floated a box for, which the loop owns
@@ -1125,7 +1206,16 @@ impl FrontendServices for Shared {
                 self.app()
                     .by_command(|app| app.compacted(Compactor::Command, message));
             }
-            NoticeKind::Feedback => self.app().by_command(|app| app.feedback(message)),
+            NoticeKind::Feedback => {
+                let mut app = self.app();
+                if let Some(screen) = &mut app.diff {
+                    screen.told(message, false);
+                }
+                if let Some(screen) = &mut app.cost {
+                    screen.told(message, false);
+                }
+                app.by_command(|app| app.feedback(message));
+            }
             _ => return,
         }
         self.ask_for_frame();
@@ -1202,7 +1292,7 @@ impl FrontendServices for Shared {
                 // The provider is written down by now, so a session that cannot take it yet
                 // is not a setup that failed.
                 match session.reload().await {
-                    Ok(_) => offers = session.models(false).await?,
+                    Ok(_) => offers = models::like(&offers, session.models(false).await?),
                     Err(error) => {
                         let name = on.as_deref().unwrap_or_default();
                         self.warn(&Warning::new(
@@ -1255,86 +1345,49 @@ impl FrontendServices for Shared {
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
-        let (heard, mut keys) = mpsc::unbounded_channel();
-        let mut pager = Pager::new(page, self.height());
-        let sheets = pager.browser().map(Browser::sheets);
-        if let Some(browser) = pager.browser_mut() {
-            let _ = heard.send(Reading::Asked(browser.wants()));
-        }
-        let closed = async move {
-            // The detail of the row opened last. One that was left is nothing to wait for.
-            let mut reading = OptionFuture::default();
-            let mut asked = FuturesUnordered::new();
-            let mut copying = OptionFuture::default();
-            loop {
-                tokio::select! {
-                    key = keys.recv() => match key {
-                        Some(Reading::Opened(row, detail)) => {
-                            let read = move || (row, detail.text().into_owned());
-                            reading = Some(tokio::task::spawn_blocking(read)).into();
-                        }
-                        Some(Reading::Asked(asks)) => {
-                            for ask in asks {
-                                let Some(sheets) = sheets.clone() else {
-                                    continue;
-                                };
-                                asked.push(tokio::task::spawn_blocking(move || match ask {
-                                    Ask::Sheet(row, sheet) => {
-                                        Got::Sheet(row, sheet, sheets.read(row, sheet))
-                                    }
-                                    Ask::Find(text) => {
-                                        let rows = sheets.find(&text);
-                                        Got::Found(text, rows)
-                                    }
-                                }));
-                            }
-                        }
-                        Some(Reading::Copied(text)) => {
-                            let copy = async move { (text.lines().count(), clipboard::copy(&text).await) };
-                            copying = Some(Box::pin(copy)).into();
-                        }
-                        Some(Reading::Closed) => return true,
-                        None => return false,
-                    },
-                    Some(got) = asked.next() => {
-                        match got.map_err(tokio::task::JoinError::try_into_panic) {
-                            Ok(got) => self.app().page_got(got),
-                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
-                            Err(Err(_)) => return false,
-                        }
-                        self.ask_for_frame();
-                    }
-                    Some((lines, copied)) = &mut copying => {
-                        copying = OptionFuture::default();
-                        self.app().page_told(match copied {
-                            Ok(_) if lines == 1 => "Copied 1 line".to_owned(),
-                            Ok(_) => format!("Copied {lines} lines"),
-                            Err(why) => format!("Could not copy: {why}"),
-                        });
-                        self.ask_for_frame();
-                    }
-                    Some(read) = &mut reading => {
-                        reading = OptionFuture::default();
-                        // What fails in the command's own code fails the command.
-                        match read.map_err(tokio::task::JoinError::try_into_panic) {
-                            Ok((row, text)) => self.app().page_read(row, &text),
-                            Err(Ok(panic)) => std::panic::resume_unwind(panic),
-                            Err(Err(_)) => return false,
-                        }
-                        self.ask_for_frame();
-                    }
-                }
-            }
-        };
-        if self.wait_at(Shown::Page { pager, heard }, closed).await {
-            seen::printed();
+        let id = PageId::next();
+        let tint = self.app().diff_tint;
+        let (shown, readings) = page::shown(id, page, self.height(), tint);
+        let closed = page::attend(self.board.clone(), id, readings, None);
+        match self.wait_at(shown, closed).await {
+            Ok(true) => seen::printed(),
+            Ok(false) => {}
+            // What fails in the command's own code fails the command.
+            Err(panic) => std::panic::resume_unwind(panic),
         }
         Ok(())
+    }
+
+    /// Show the page and go on. One that nothing can be done on counts as looked at, like
+    /// one that was closed. The command says itself what came of any other.
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        if !page::has_actions(&page) {
+            seen::printed();
+        }
+        Ok(Box::new(page::Up::open(
+            self.board.clone(),
+            page,
+            self.height(),
+        )))
     }
 
     fn submit(&self, text: String) -> Result<()> {
         seen::done();
         self.submitted.push(text);
+        Ok(())
+    }
+
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        if !self.app().beneath_modal(|app| app.input.is_empty()) {
+            return Err(Error::Invalid(
+                "something is in the prompt already".to_owned(),
+            ));
+        }
+        seen::done();
+        *self
+            .fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(text.to_owned());
         Ok(())
     }
 

@@ -282,6 +282,7 @@ async fn attend(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        cost: crate::cost::Watch::default(),
         diff: crate::diff::Watch::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
@@ -339,6 +340,8 @@ struct Attended<'a> {
     reply: Reply,
     /// What the open `/agents` screen is waiting on.
     agents: crate::agents::Watch,
+    /// What the open `/cost` screen is waiting on.
+    cost: crate::cost::Watch,
     /// What the open `/diff` screen is waiting on.
     diff: crate::diff::Watch,
     /// What the open `/sessions` screen is waiting on.
@@ -419,6 +422,7 @@ impl Attended<'_> {
             }
             self.agents.follow(&self.shared.app(), self.session);
             self.diff.follow(&mut self.shared.app(), self.session);
+            self.cost.follow(&self.shared.app(), self.session);
             let library = self.shared.library();
             self.arrived |= self
                 .choosing
@@ -446,12 +450,14 @@ impl Attended<'_> {
                         self.shared.app().paste(&text);
                         self.dirty = true;
                     }
-                    // The wheel moves the transcript or what is over it, and only
-                    // that: a click is not a thing this surface has a target for, so
-                    // it asks for no frame.
+                    // The wheel moves the transcript or what is over it. A click is for
+                    // the rows of a page or of the `/agents` list, and anywhere else it
+                    // asks for no frame.
                     Some(Input::Mouse(mouse)) => {
-                        if self.shared.app().wheel(&mouse) {
-                            self.dirty = true;
+                        let clicked = self.shared.app().click(&mouse);
+                        match clicked {
+                            Some(action) => self.act(action).await?,
+                            None => self.dirty |= self.shared.app().wheel(&mouse),
                         }
                     }
                     // A different size is a different transcript: the terminal
@@ -516,17 +522,24 @@ impl Attended<'_> {
                 news = self.diff.next() => {
                     self.arrived |= crate::diff::heard(&mut self.shared.app(), news);
                 }
+                news = self.cost.next() => {
+                    self.arrived |= crate::cost::heard(&mut self.shared.app(), news);
+                }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
-                    let (changed, refused) = self.choosing.heard(
+                    let heard = self.choosing.heard(
                         app.sessions.as_mut(),
                         &self.shared.drafts(),
                         news,
                     );
-                    if let Some(refused) = refused {
+                    if let Some(refused) = heard.refused {
                         app.report(refused, "open /sessions to see how it stands");
                     }
-                    self.arrived |= changed;
+                    drop(app);
+                    self.arrived |= heard.changed;
+                    if let Some(chosen) = heard.open {
+                        self.ask_of_a_session(crate::sessions::Ask::Open(chosen));
+                    }
                 }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
@@ -603,7 +616,8 @@ impl Attended<'_> {
             && !self.monitor.calls.busy(self.session)
             && self.monitor.watching.is_none()
             && self.monitor.settling.is_none()
-            && !self.reply.is_waiting()
+            // One that was closed goes on without holding what is sent after it.
+            && !(self.reply.is_waiting() && self.shared.app().aside_holds())
             && self.session.wait_idle().now_or_never().is_some()
     }
 
@@ -920,6 +934,7 @@ impl Attended<'_> {
                 refresh_background(&self.shared, &**self.session);
             }
             Came::Permitted(taken) => self.permitted(taken),
+            Came::Copied(said) => self.shared.app().aside_note = Some(said),
             Came::Saved(warnings) => {
                 // Not through the services, which speak for the command that is running.
                 let mut app = self.shared.app();
@@ -962,7 +977,12 @@ impl Attended<'_> {
                 self.dirty = true;
             }
             Action::Shell(command) => self.send_placed(Outgoing::Shell(command)),
+            Action::Open(at) => {
+                open_file(&self.shared, &at).await;
+                self.dirty = true;
+            }
             Action::Slash(line) => self.run_slash(line),
+            Action::Inspect(call) => self.run_inspect(&call),
             Action::InlineSkills { line, steer } => {
                 let (input, mentions) = self.shared.app().wire(&line);
                 self.send_with(Outgoing::Skills { input, steer }, mentions);
@@ -982,7 +1002,22 @@ impl Attended<'_> {
             Action::Quit => self.shared.app().leave = true,
             Action::Detach => self.detach(),
             Action::Agents(ask) => {
-                self.agents.ask(ask, self.session);
+                match ask {
+                    crate::agents::Ask::Start { name, line } => {
+                        let (shared, session) =
+                            (Arc::clone(&self.shared), Arc::clone(self.session));
+                        let started = crate::agents::start::run(shared, session, line);
+                        self.agents.starts(name, Box::pin(started));
+                    }
+                    ask => self.agents.ask(ask, self.session),
+                }
+                self.dirty = true;
+            }
+            Action::Copy(text) => {
+                let shared = Arc::clone(&self.shared);
+                self.call(Kind::Refresh, |_| async move {
+                    Came::Copied(shared.copy_answer(&text).await)
+                });
                 self.dirty = true;
             }
             Action::ShowSessions => {
@@ -1625,6 +1660,7 @@ struct Reply {
 impl Reply {
     /// Take what a command parked, and let go of what no box is waiting for.
     ///
+    /// A side question that was closed is still wanted, since `/btw` opens it again.
     /// Asked of the app rather than told by whatever closed the box: a key, a
     /// session switch and a second box each end one in a different place, and a
     /// reply kept for a box that is gone would go on spending what it was asked to.
@@ -1633,7 +1669,7 @@ impl Reply {
         if let Some(parked) = shared.take_aside() {
             self.waiting = Some(parked);
         }
-        if !shared.app().aside_open() {
+        if !shared.app().wants_answer() {
             self.waiting = None;
         }
     }
@@ -1675,6 +1711,21 @@ pub(crate) async fn edit_line(shared: &Shared) {
             "check $VISUAL/$EDITOR exits 0 and can save the draft, then try again",
         ),
         Err((problem, hint)) => shared.app().report(problem, hint),
+    }
+}
+
+/// Open a changed file in the editor, and say on the `/diff` screen when that fails.
+async fn open_file(shared: &Shared, at: &crate::diff::At) {
+    let opened = match at.file.is_file() {
+        true => match shared.edit_file(&at.file, at.line).await {
+            Ok(Edited::Saved(_)) => Ok(()),
+            Ok(Edited::Failed(why)) => Err(why),
+            Err((problem, hint)) => Err(format!("{problem}: {hint}")),
+        },
+        false => Err("There is no such file any more".to_owned()),
+    };
+    if let Some(screen) = &mut shared.app().diff {
+        screen.edited(opened);
     }
 }
 
@@ -1793,7 +1844,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
 }
 
 /// The name and the arguments of a `/name args` line.
-fn route(line: &str) -> (String, &str) {
+pub(crate) fn route(line: &str) -> (String, &str) {
     let rest = line.trim_start().trim_start_matches('/');
     match rest.split_once(char::is_whitespace) {
         Some((name, args)) => (name.to_lowercase(), args.trim()),
