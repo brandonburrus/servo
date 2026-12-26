@@ -72,10 +72,11 @@ are:
 - Your current folder and branch stay visible while you work, and update as you
   switch branches.
 - `servo session ls` includes a `BRANCH` column.
-- `/worktree` reports the main repository, the branch, and any other session in
-  the same checkout.
-- `/worktree ls` lists every worktree of the repository, including ones you
-  created outside Servo, and who is working in each.
+- `/worktree` opens a page of the repository's worktrees, including ones you
+  created outside Servo. It shows who is working in each and what is not
+  committed there. Press `Enter` to go to that session, or to start one in a
+  worktree nobody is using.
+- `/worktree ls` prints the same worktrees as a table.
 
 Run `/branch <name>` to switch branches in place without changing the
 conversation. Servo refuses a switch that would strand uncommitted changes or
@@ -98,7 +99,8 @@ ones git ignores, make no difference.
 
 `/worktree rm` removes a worktree Servo made. It first shows what you would
 lose, then asks from a list that starts on **Keep**. Uncommitted changes are
-deleted only if you pick **Remove**. Servo refuses when another live session is
+deleted only if you pick **Remove**. On the `/worktree` page, `x` does the same for
+a worktree nobody is using. Servo refuses when another live session is
 working in the worktree.
 
 You can remove the worktree you are in. Servo opens a session in the main
@@ -121,7 +123,7 @@ do the same from your shell.
 
 - A worktree is a separate checkout and branch for one session.
 - Create one with `servo --worktree`, `/worktree new`, or `worktree.auto`.
-- `/worktree ls` and `servo session ls` show where each session works.
+- `/worktree` and `servo session ls` show where each session works.
 - A worktree of a trusted project is trusted while its config, skill, and agent
   definition files match the main checkout's.
 - `/worktree rm` asks before it removes, and unmerged branches are kept.

@@ -9,8 +9,8 @@ use crate::protocol::{
 };
 use crate::{
     AgentInfo, AgentLoad, AgentSent, AgentState, BrowserCell, BrowserColumn, BrowserRow,
-    BrowserRowKind, BrowserSource, BrowserView, Completion, PagePart, PageRow, PermissionEntry,
-    PermissionModeSource, ProjectMode, Role, StoredSession,
+    BrowserRowKind, BrowserSource, BrowserView, ChangeStatus, Completion, LineCounts, PagePart,
+    PageRow, PermissionEntry, PermissionModeSource, ProjectMode, Role, StoredSession,
 };
 use crate::{PageAction, PageChoice, PageField, PageKey, PagePreview};
 
@@ -653,6 +653,17 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
             open: true,
             parts: vec![PagePart::text("fix")],
         },
+        PagePart::heading_of("1 file changes", LineCounts::new(1, 2)),
+        PagePart::File {
+            path: "a.rs".into(),
+            status: ChangeStatus::Modified,
+            note: "Changed back".into(),
+            counts: Some(LineCounts::new(1, 2)),
+        },
+        PagePart::Diff {
+            path: "a.rs".into(),
+            diff: FileDiff::Binary,
+        },
     ];
     shaped(
         &DetailText::parts(parts),
@@ -668,6 +679,15 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
                 "type": "fold", "name": "User", "preview": "fix", "size": "1 token", "new": true,
                 "open": true, "parts": [{"type": "text", "text": "fix"}],
             },
+            {
+                "type": "heading", "text": "1 file changes", "tone": "prose",
+                "counts": {"added": 1, "removed": 2},
+            },
+            {
+                "type": "file", "path": "a.rs", "status": "modified", "note": "Changed back",
+                "counts": {"added": 1, "removed": 2},
+            },
+            {"type": "diff", "path": "a.rs", "diff": {"kind": "binary"}},
         ]}),
     );
 }

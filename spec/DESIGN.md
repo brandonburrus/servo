@@ -1381,6 +1381,12 @@ its rules hold here, with these of its own:
 - **A page with one view has no line of views.** An empty one says why in the command's words, or
   `There is nothing here`.
 
+- **A changed file on a page** is a row of its own: `+`, `~`, or `✗`, the path, what becomes of it in
+  `DIM`, and then its counts, added in `USER` and removed in `ALERT`, each in a column of its own. A
+  path that does not fit is cut in its middle. The totals stand beside the heading over them.
+- **Changed lines on a page are drawn as in [`/diff`](#the-diff-screen)**, with the same numbers, code
+  colours, and tint. In `/undo`, `-` is what goes away and `+` is what comes back.
+
 ##### Acting on a page
 
 - **The status row teaches the actions of the row and of the page**, four at most, after moving and

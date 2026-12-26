@@ -7,10 +7,11 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, PagePart, Sheet};
+use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
-use super::lay::{self, Act, Ink, Layout, Strip, Way};
+use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way};
 use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
+use crate::changed::draw::{Window, drawn_lines};
 use crate::list::{GAP, cells, fit, seam};
 use crate::palette_style::PaletteStyle;
 
@@ -594,13 +595,20 @@ impl Pen<'_> {
             return (Vec::new(), 0);
         };
         let furthest = layout.lines.len().saturating_sub(room);
-        if browser.parts().is_some() && browser.seek.replace(false) {
+        if browser.read().is_some() && browser.seek.replace(false) {
             let find = browser.find.to_lowercase();
             let says = |line: &Strip| {
                 line.iter()
                     .any(|(text, _)| text.to_lowercase().contains(&find))
             };
-            let at = layout.lines.iter().position(says);
+            let changed = layout.changed.iter().filter_map(|changed| {
+                let lines = changed.body.lines()?;
+                let row = lines.saying(&find)?;
+                let within = lines.starts(lines.room(changed.width), |starts| starts[row]);
+                Some(changed.lines.start + within)
+            });
+            let at = layout.lines.iter().position(says).into_iter();
+            let at = at.chain(changed).min();
             if let Some(at) = at.filter(|at| !find.is_empty() && at + 2 >= room) {
                 browser.scroll.set(at.saturating_sub(4));
             }
@@ -619,10 +627,39 @@ impl Pen<'_> {
             for (text, ink) in line {
                 spans.extend(self.lit(text, self.inked(*ink)));
             }
+            let changed = layout
+                .changed
+                .iter()
+                .find(|changed| changed.lines.contains(&at));
+            if let Some(changed) = changed {
+                spans.extend(self.changed_line(changed, at));
+            }
             let on = target.is_some() && target == browser.focus && browser.open;
             drawn.push(self.filled(spans, width, on));
         }
         (drawn, layout.lines.len())
+    }
+
+    /// The line `at` of the layout, one of a file's changed lines.
+    fn changed_line(&self, changed: &Changed, at: usize) -> Vec<Span<'static>> {
+        let Some(lines) = changed.body.lines() else {
+            return Vec::new();
+        };
+        let window = Window {
+            from: at - changed.lines.start,
+            room: 1,
+            width: changed.width,
+        };
+        let drawn = drawn_lines(lines, &window, None, self.browser.tint, self.palette);
+        let Some(row) = drawn.into_iter().next() else {
+            return Vec::new();
+        };
+        let taken: usize = row.spans.iter().map(Span::width).sum();
+        let rest = Span::raw(" ".repeat(changed.width.saturating_sub(taken)));
+        let spans = row.spans.into_iter().chain([rest]);
+        spans
+            .flat_map(|span| self.lit(&span.content, row.fill.patch(span.style)))
+            .collect()
     }
 
     fn inked(&self, ink: Ink) -> Style {
@@ -638,18 +675,14 @@ impl Pen<'_> {
         let browser = self.browser;
         let mut layout = Layout::default();
         let Some(row) = browser.row(browser.at) else {
-            let nothing = [PagePart::note("There is nothing here")];
-            let says = match browser.page.empty.is_empty() {
-                true => &nothing,
-                false => browser.page.empty.as_slice(),
-            };
             let way = Way {
                 width,
                 all: false,
                 turned: &browser.turned,
                 lines: false,
+                read: &browser.empty,
             };
-            return Layout::of(says, &way);
+            return Layout::of(&way);
         };
         let faint = Ink {
             role: Role::Faint,
@@ -675,7 +708,7 @@ impl Pen<'_> {
             layout.push(vec![(fit(&text, width), tone)]);
         }
         layout.push(Vec::new());
-        let Some(parts) = browser.parts() else {
+        let Some(read) = browser.read() else {
             return layout;
         };
         let way = Way {
@@ -683,11 +716,16 @@ impl Pen<'_> {
             all: browser.all && matches!(browser.sheet(), Sheet::Request | Sheet::Review),
             turned: &browser.turned,
             lines: browser.raw == Raw::Lines,
+            read,
         };
-        let mut said = Layout::of(parts, &way);
+        let mut said = Layout::of(&way);
         // The title has the line over a heading that comes first.
         let from = layout.lines.len();
         layout.lines.append(&mut said.lines);
+        for mut changed in said.changed {
+            changed.lines = changed.lines.start + from..changed.lines.end + from;
+            layout.changed.push(changed);
+        }
         for mut target in said.targets {
             target.line += from;
             layout.targets.push(target);

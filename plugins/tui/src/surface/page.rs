@@ -13,7 +13,7 @@ use tokio::task::{AbortHandle, JoinError, spawn_blocking};
 
 use super::Board;
 use crate::app::modal::{PageId, Reading, Shown};
-use crate::browser::{Ask, Browser, Got};
+use crate::browser::{Ask, Browser, Got, Read};
 use crate::clipboard;
 use crate::pager::Pager;
 use crate::seen;
@@ -26,9 +26,13 @@ pub(super) fn shown(
     id: PageId,
     page: Page,
     height: u16,
+    tint: bool,
 ) -> (Shown, mpsc::UnboundedReceiver<Reading>) {
     let (heard, readings) = mpsc::unbounded_channel();
     let mut pager = Box::new(Pager::new(page, height));
+    if let Some(browser) = pager.browser_mut() {
+        browser.set_tint(tint);
+    }
     let asks = pager.wants();
     let sheets = pager.browser().map(Browser::sheets);
     let _ = heard.send(Reading::Asked(sheets, asks));
@@ -60,14 +64,14 @@ pub(super) async fn attend(
                     asked.push(spawn_blocking(move || {
                         let got = match (ask, &sheets) {
                             (Ask::Sheet(row, sheet), Some(sheets)) => {
-                                Got::Sheet(row, sheet, sheets.read(row, sheet))
+                                Got::Sheet(row, sheet, Read::of(sheets.read(row, sheet)))
                             }
                             (Ask::Find(text), Some(sheets)) => {
                                 let rows = sheets.find(&text);
                                 Got::Found(text, rows)
                             }
                             (Ask::Preview(preview, text), _) => {
-                                let says = preview.read(&text);
+                                let says = Read::of(preview.read(&text));
                                 Got::Previewed(text, says)
                             }
                             (Ask::Sheet(..) | Ask::Find(_), None) => return None,
@@ -151,7 +155,8 @@ pub(super) struct Up {
 impl Up {
     pub(super) fn open(board: Board, page: Page, height: u16) -> Self {
         let id = PageId::next();
-        let (shown, readings) = shown(id, page, height);
+        let tint = board.app().diff_tint;
+        let (shown, readings) = shown(id, page, height, tint);
         let (tell, acts) = mpsc::unbounded_channel();
         let (fails, panicked) = oneshot::channel();
         let attending = attend(board.clone(), id, readings, Some(tell.clone()));

@@ -1276,7 +1276,8 @@ impl FrontendServices for Shared {
     /// and the transcript keeps the turn that asked for it.
     async fn page(&self, page: Page) -> Result<()> {
         let id = PageId::next();
-        let (shown, readings) = page::shown(id, page, self.height());
+        let tint = self.app().diff_tint;
+        let (shown, readings) = page::shown(id, page, self.height(), tint);
         let closed = page::attend(self.board.clone(), id, readings, None);
         match self.wait_at(shown, closed).await {
             Ok(true) => seen::printed(),

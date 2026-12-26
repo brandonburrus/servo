@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- `/undo` shows the files a restore changes and their lines before it asks
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)), and `/worktree` is a page of the worktrees
+  ([worktree commands](tech/surfaces.md#worktree-commands)) (`S836`). The owner approved both as mocks, and three
+  additions to a page's parts: line counts on a heading, a changed file, and changed lines ([design](DESIGN.md#a-page-to-look-through)).
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
