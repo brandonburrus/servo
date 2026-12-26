@@ -14,6 +14,10 @@
 - Proposed for the [Mac app](tech/mac-app.md#outside-the-window), with the canvas: where a notification keeps its answers, the three
   looks and the menu of the menu bar item, the quick window's list and its shortcut, and the steps of the first start. A
   project cannot set the backup model, which stays the owner's.
+- The owner reviewed the [Mac app's canvas](tech/mac-app.md) again: each workspace has a settings page of its own below the
+  others, skills and plugins are apart, permission modes say what they do, the context goes from green to red, and sessions can be filtered by
+  pull request. It also takes over the terminal's new prompts, turn summary, `/cost`, `/undo`, and `/btw`. Proposed for it, and
+  waiting for the owner: [`agents.*`](tech/rpc.md#about-agents) with a page that writes `~/.servo/agents/`, and `budget.set`.
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.

@@ -57,8 +57,14 @@ still under review, and this spec says what it does.
   list to switch, to start a new one, and to move into a worktree.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
-- **The context is a ring** that fills. A click shows what takes the space, with `Compact` and `Open
-  inspector`.
+- **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
+  says for each other model what reading the conversation again costs, once. A provider's name is beside the model
+  only when two usable models read the same.
+- **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
+  settings](#settings), where the reviewer is chosen.
+- **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
+  red from 90%. A click shows what takes the space, with `Compact` and `Open inspector`, and the
+  [session's budget](#cost-and-budget).
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
@@ -81,11 +87,11 @@ still under review, and this spec says what it does.
 - **A closed group with a session that needs the owner** has its mark on the group.
 - **A workspace shows its 10 latest sessions**, with one that needs the owner or works always among
   them, and the rest on a click. One without a session says so.
-- **Under the pointer a workspace has three buttons**: its name, icon, and color, `Create from…`,
+- **Under the pointer a workspace has three buttons**: [its settings](#settings), `Create from…`,
   and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
 - **One menu groups, sorts, and filters.** Groups are by workspace, by status, or none. The order is
-  by last activity, name, or status. The filters are status, branch, and where a session was started:
-  the app, a terminal, or an automation. The same menu shows times always, closes or opens every
+  by last activity, name, or status. The filters are status, branch, the state of its pull request (draft, open,
+  merged, closed, or none), and where a session was started: the app, a terminal, or an automation. The same menu shows times always, closes or opens every
   group, and marks everything as read. These choices belong to the app, not to Servo.
 - **A context menu** on a session pins, renames, stops, exports, keeps, marks as seen, archives, and
   deletes it, and opens its pull request. Pinning is only there, and not on the row.
@@ -100,7 +106,8 @@ projects only, and a failed lookup shows nothing.
 
 ### Workspaces
 
-A workspace has a name, an icon, and a color, and the owner can change each. The name starts as the
+A workspace has a name, an icon, and a color, and the owner can change each on [its page of the
+settings](#settings). The name starts as the
 folder's, the icon as a folder, and the color as gray. The color is on the icon, here and in
 the toolbar, and never on the name. A setting turns icons and colors off.
 
@@ -136,7 +143,8 @@ session that is being written starts there. *Proposed*: [`workspaces.create`](rp
 
 ### A new session
 
-The message field is in the middle of the conversation, and moves to its place with the first message.
+The message field is in the middle of the conversation, under `New session in` and the workspace's name, and moves to
+its place with the first message.
 Under it, where cost and context will be, the owner picks the workspace, `Chats`, [a new project](#a-new-project), or another folder.
 The branch button says where the work will happen, such as `New worktree from main`. The panel shows
 the files of the chosen workspace, so lines can be attached before the first message. Nothing is
@@ -149,7 +157,8 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 `Cmd+K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
-owner and those used last. What was said in a session is searched once `F23` ships. The arrows and
+owner and those used last. What was said in a session is searched once `F23` ships, and a match shows its line and
+opens the session there. The arrows and
 `Return` choose, and `Esc` closes it.
 
 ### How it looks and moves
@@ -190,7 +199,11 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   that says how much is new.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
-  right under the pointer. The time of what runs now is always there.
+  right under the pointer. The time of what runs now is always there. One folded command shows its description.
+- **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
+- **The question stays in view.** While an answer is longer than the window, the message it answers is pinned at the top,
+  and a click goes back to it.
+- **A message has buttons under the pointer**: undo from here, fork from here, and copy.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
   first message or command.
 - **Text can be selected across blocks and copied** as Markdown or plain. Code has a copy button and
@@ -198,6 +211,9 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   text says otherwise.
 - **[Markdown](#markdown) is drawn in full**, diagrams included.
 - **`Cmd+F` finds text** in the whole conversation, older blocks included.
+- **The empty field asks something**, in the words that the terminal uses: by time of day and on weekends in a new
+  session, `Where to from here?` and its like between turns, and `Anything to add?` while one runs. A chat has its own.
+  The words change with a turn and never while the owner looks at them.
 - **The field** is one line and grows to half the window. A `+` at its left attaches files and
   inserts mentions, skills, and commands. `Return` sends, `Shift+Return` starts a new line, and
   `Cmd+Return` does the other of steering and queueing while a turn runs. Undo, spelling, and
@@ -212,9 +228,10 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
   `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and `/inspect` and
-  `/system-prompt` the [inspector](#the-inspector). `/btw` answers in a panel beside the
-  conversation. `/theme` and `/keybinds` say that they are the terminal's.
-- **A reply has a button that copies it**, and a finished turn a menu that forks from there.
+  `/system-prompt` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
+  [its dialog](#undo), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
+- **A reply has a button that copies it.**
+- **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
 - **Files are attached** by dropping or pasting them, or with a button. They are shown as small
   pictures that can be removed. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md).
@@ -224,6 +241,27 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
   recalled text is unchanged, from the history that the terminal shares.
+
+### Cost and budget
+
+The cost under the field opens [`/cost`](visibility.md#cost) in the place of the conversation and the panel: a list by
+agent, by message, or by model, and beside it what the chosen one cost, what that went on, its tokens, and what the cache saved.
+`See each step` goes on to the [inspector](#the-inspector).
+
+**A session can have a budget.** The context's menu and the cost show what is spent of it, in the colors of the context, or
+offer to set one. *Proposed*: it is [set for this session alone](rpc.md#what-the-session-connection-gains), counts its
+agents, and stops a turn as the [limits](config.md) in the config do. A session starts with the limit of the config.
+
+### Undo
+
+`Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
+and time, and shows for the chosen one which files change and how, each open to its lines, before anything does.
+`Restore` changes the files. The conversation stays, and Servo is told what was undone.
+
+### A side question
+
+`/btw` opens a panel over the right side of the window. Its answer is not part of the conversation. Hiding the panel
+keeps the answer, and `Put in message` copies it to the field. It can be asked while a turn runs.
 
 ### Markdown
 
@@ -281,9 +319,10 @@ shown, the oldest first, with `1 of 3` when more wait.
 
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
   and the branch. Files are in a tree, with changes in one column or two, colored, and pictures side
-  by side. The owner selects lines, and comments on them or attaches them. The comments go to the
-  field as they do in the terminal. A menu goes back to an earlier state, as `/undo` does. The app
-  edits no file itself.
+  by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  lines, and comments on them or attaches them. The comments go to the field as they do in the terminal. A menu goes back
+  to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
+  of views. The app edits no file itself.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
   colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
   reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened.
@@ -328,18 +367,24 @@ once, and one that waits for the next session says so.
 | Page | Holds | For one project |
 |---|---|---|
 | General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, updates, and the `servo` link | No |
-| Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors, and how Markdown files open | No |
+| Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | Yes, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
-| Permissions | The mode, its reviewer, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
+| Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | Only lower |
-| Agents | How many agents and how deep | Only lower |
+| Agents | [The owner's agents](#agents), and how many run and how deep | Only lower |
+| Skills | Each skill with where it comes from | No |
+| Plugins | Each plugin with whether it is on, those that are off last | No |
 | MCP servers | Each server with its state, tools, and sign-in | Yes |
-| Plugins and skills | Each plugin with whether it is on, and each skill with where it comes from | No |
-| Workspaces | Each with its name, icon, color, trust, and whether new sessions get a worktree | No |
 | Storage | What sessions take, how long they are kept, and trimming | No |
+| One for each workspace | Its name, icon, color, folder, trust, and whether new sessions get a worktree | It is one |
+
+**The workspaces stand below the pages**, under their own heading, each with its icon and color. The settings button of a
+workspace in the sidebar opens the window there. The page also links to what the project sets for itself on the pages
+that allow it, and `Remove from Servo` hides the workspace with its
+sessions until one is started there. It deletes nothing.
 
 - **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
   rpc`](rpc.md#about-servo). What only the app knows, such as its theme and the file tree's side, is
@@ -355,6 +400,18 @@ once, and one that waits for the next session says so.
   MCP server that the owner adds here is approved by that.
 - **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
 - **A key is typed into a secure field**, goes to the keychain, and is never shown again.
+- **An MCP server is added step by step**: its name, whether it runs on the web or on this Mac, its address or command, and
+  how it signs in. Servo connects and shows what the server offers before anything is saved.
+
+### Agents
+
+The page lists the [definitions](subagents.md#definition-files) that Servo finds: the owner's, and below them each project's with its name.
+*Proposed*:
+
+- **`New agent` asks for** a name, when to use it, the model, whether it can change files (`Yes`, `In a worktree`, or `No`), a cost
+  to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too.
+- **The owner's agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
+  file. A project's agents are shown, and open in the owner's editor.
 
 ## Outside the window
 
@@ -518,10 +575,11 @@ meet the scrolling target before the rest is built on it.
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
-| Settings | Each page against `servo config`; a value for one project and back, with the project still trusted; one that a flag decides; no key in a log |
+| Settings | Each page against `servo config`; an agent made, renamed, and deleted, one with fields the page does not show, and a name that exists; a value for one project and back, with the project still trusted; one that a flag decides; no key in a log |
 | Window | Each part of the way in the toolbar; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |
+| Cost, undo, and side questions | A model without a price; a budget set, raised, and reached; a restore point whose files changed since; a restore while a turn runs; a side question during a turn, hidden and shown again |
 | Being asked | Each kind; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
 | Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |

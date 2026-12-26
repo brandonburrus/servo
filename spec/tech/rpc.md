@@ -149,7 +149,7 @@ with the reply in `answers`:
 | Method | Params | Answer |
 |---|---|---|
 | `workspaces.list` | none | Each project of a stored session, and each that was named: `root`, `name`, `icon`, `color`, `trusted`, for the main checkout as it is now, and `missing` when the folder is gone. A worktree is still asked about on its own |
-| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`. `null` goes back to the default | `{}` |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. `null` goes back to the default. A hidden one is left out of the list, with its sessions, until a session is started there | `{}` |
 
 - **`workspaces.create`** takes `path`, `name?`, and `git`, and answers `root`. It makes the folder, runs `git init`
   there when `git` is `true`, without a commit, and trusts it, since it is empty. It refuses what
@@ -222,6 +222,23 @@ in the helper, which has to gain the level that `voice.level` reports.
 had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md) never says it and
 refuses these calls from a page, so a phone that is signed in cannot turn on this machine's microphone.
 `voice.start` is for a person's click or key only.
+
+### About agents
+
+*Proposed.* The owner's [definitions](subagents.md#definition-files), for a settings page.
+
+| Method | Params | Answer |
+|---|---|---|
+| `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `read_only`, `worktree`, `limits`, `path`, and whether it is the owner's or the project's |
+| `agents.read` | `path` from the list | The same with its `instructions` and a `hash` |
+| `agents.write` | `name`, the fields above, `instructions`, and the `hash` read, or none for a new one | Its `path` |
+| `agents.delete` | `path`, `hash` | `{}` |
+
+- **Only files directly in `~/.servo/agents/` are written or deleted.** A project's are part of what its trust covers, and are
+  left to an editor.
+- **A field that is not among the params stays in the file** as it is. A `hash` that no longer fits is refused with
+  `changed`, and so is a new one whose name exists there.
+- **The folder joins the [protected paths](executors.md)**, so that no sandboxed command can write the instructions of an agent.
 
 ### About Servo
 
@@ -317,6 +334,7 @@ shows the same conversation.
 | `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
 | `send_id?` in `send` and `steer` | An ID the client made, kept in the log. A second message with it is not sent, and gets the answer of the first |
 | `excerpts?` in `send` and `steer` | *Proposed*: [lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
+| `budget.set` | *Proposed*: `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
 | `data` for changes and cost | What `Changes` shows. They come with `F125`, as [planned](detached-sessions.md#the-connection). `Agents` reads the group `state` has |
 | `view.*` | The blocks above |

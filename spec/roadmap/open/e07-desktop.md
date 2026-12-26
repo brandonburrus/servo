@@ -24,7 +24,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
   - [ ] **S872** — Find sessions, files, commands, and settings from one field with a shortcut.
   - [ ] **S873** — Dictate into the message field with the voice plugin.
-  - [ ] **S874** — Change every setting of Servo and of the app in a settings window, for all workspaces or, where a project may, for one in its `.servo.json`.
+  - [ ] **S874** — Change every setting of Servo and of the app in a settings window, for all workspaces or, where a project may, for one in its `.servo.json`, with a page for each workspace and the owner's agents.
+  - [ ] **S881** — Show what a session cost and the budget it has, what undoing would change, side questions, and the backup model at work.
   - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
   - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
