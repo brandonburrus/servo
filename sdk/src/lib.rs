@@ -79,6 +79,7 @@ mod manager;
 mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
+#[cfg(feature = "protocol")]
 mod names;
 #[cfg(feature = "plugin")]
 mod offers;
@@ -251,7 +252,7 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
-#[cfg(feature = "plugin")]
+#[cfg(feature = "protocol")]
 pub use names::ModelNames;
 #[cfg(feature = "plugin")]
 pub use offers::{
@@ -319,6 +320,7 @@ pub use review::{
     FlagEntry, OwnerRefusal, Probabilities, Question, REVIEW_PURPOSE, Review, ReviewPlace,
     ReviewRequest, ReviewedScript, Reviewer, Said, Speaker, UndoCheck,
 };
+#[cfg(feature = "plugin")]
 pub use rows::{
     ROW_ENV_PREFIX, Row, RowEntry, RowPart, RowScript, RowTemplate, RowTemplateError, RowValue,
     Rows,
