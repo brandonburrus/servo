@@ -21,6 +21,7 @@ crossterm.workspace = true
 futures.workspace = true
 jiff.workspace = true
 jsonc-parser.workspace = true
+nix = { workspace = true, features = ["fs"] }
 pulldown-cmark.workspace = true
 ratatui.workspace = true
 serde.workspace = true

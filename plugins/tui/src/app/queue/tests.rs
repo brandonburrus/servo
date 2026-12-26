@@ -9,7 +9,7 @@ use crate::app::permission::tests::{app, event};
 use crate::app::{Action, App, Block, Status};
 use crate::held::{Ahead, Line};
 use crate::input::Draft;
-use crate::view::View;
+use crate::view::{Docked, View};
 
 fn waits(id: &str, reads: &str, text: &str) -> QueuedInput {
     QueuedInput::new(QueueId::new(id), TurnId::new(reads), text)
@@ -50,7 +50,7 @@ fn ends(app: &mut App, id: &str) {
 /// What the dock shows under each heading.
 fn docked(app: &App) -> (Vec<String>, Vec<String>) {
     let view = View::from(app);
-    let said = |lines: &[&str]| lines.iter().map(|line| (*line).to_owned()).collect();
+    let said = |lines: &[Docked<'_>]| lines.iter().map(|line| line.text().to_owned()).collect();
     (said(&view.steering), said(&view.queued))
 }
 
@@ -332,7 +332,7 @@ fn enter(app: &mut App) -> Action {
 
 /// The files that go to the session with `line`.
 fn sends_files(app: &mut App, line: &str) -> Vec<String> {
-    let files = app.wire(line).attachments;
+    let files = app.wire(line).0.attachments;
     files.iter().map(|file| file.name().to_owned()).collect()
 }
 

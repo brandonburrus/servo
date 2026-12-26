@@ -3,9 +3,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, Error, ExecutorContext, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE,
-    Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links, lock_beside,
+    CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR,
+    PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -340,7 +340,7 @@ impl Layout {
         };
         let mut protected = Vec::new();
         if let Some(home) = &context.home {
-            for relative in [".ssh", ".gnupg", "Library/Keychains"] {
+            for relative in HOME_PROTECTED {
                 protected.push(follow(&home.join(relative)));
             }
         }

@@ -12,6 +12,7 @@ mod agents;
 mod ansi;
 mod app;
 mod aside;
+mod attach;
 mod browser;
 mod calls;
 mod clipboard;

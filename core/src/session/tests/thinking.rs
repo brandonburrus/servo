@@ -101,6 +101,57 @@ struct Run {
     shown: Keeps,
 }
 
+/// Resolves any `provider/model` to the encoder this test holds, on its API.
+struct FixedModels {
+    encoder: Arc<dyn Provider>,
+    api: String,
+    dialect: servo_agent_sdk::Dialect,
+}
+
+impl std::fmt::Debug for FixedModels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FixedModels")
+            .field("api", &self.api)
+            .field("dialect", &self.dialect)
+            .finish_non_exhaustive()
+    }
+}
+
+impl crate::session::Providers for FixedModels {
+    fn resolve(&self, spec: &str) -> servo_agent_sdk::Result<crate::session::ResolvedProvider> {
+        let (provider, model) = spec
+            .split_once('/')
+            .expect("a model is named provider/model");
+        Ok((
+            Arc::clone(&self.encoder),
+            crate::session::ModelChoice {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                api: self.api.clone(),
+            },
+            crate::config::ReasoningProfile {
+                dialect: self.dialect,
+                ..Default::default()
+            },
+        ))
+    }
+}
+
+/// The warnings the log holds.
+fn warnings(run: &Run) -> Vec<(String, String, String)> {
+    run.events()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::Warning {
+                code,
+                message,
+                hint,
+            } => Some((code, message, hint.unwrap_or_default())),
+            _ => None,
+        })
+        .collect()
+}
+
 fn thought(signature: &str) -> ModelDelta {
     let opaque = json!({"type": "thinking", "signature": signature});
     ModelDelta::Reasoning(
@@ -236,9 +287,17 @@ impl Run {
 
     /// Close the session and open it again from its log.
     fn resume(&mut self) {
+        self.resume_on("anthropic", "claude-opus-5-6");
+    }
+
+    /// Close the session and open it again on another model.
+    fn resume_on(&mut self, provider: &str, model: &str) {
+        let mut settings = Self::settings(&self.dir, &self.open);
+        settings.provider = provider.to_owned();
+        settings.model = model.to_owned();
         let log = crate::recover::StoredLog::new(self.events());
         self.session = Session::resume(
-            Self::settings(&self.dir, &self.open),
+            settings,
             prompt(&self.open),
             Arc::clone(&self.provider) as Arc<dyn Provider>,
             Shell::new(
@@ -249,6 +308,21 @@ impl Run {
             &log,
             ResumeFindings::default(),
         );
+    }
+
+    /// Switch every model to the test's encoder on its API, with `dialect`.
+    async fn switch_on(&mut self, spec: &str, dialect: servo_agent_sdk::Dialect) {
+        let encoder: Arc<dyn Provider> = self.provider.clone();
+        let api = self.session.settings.api.clone();
+        self.session.settings.providers = Some(Arc::new(FixedModels {
+            encoder,
+            api,
+            dialect,
+        }));
+        self.session
+            .set_model(spec)
+            .await
+            .expect("the model resolves");
     }
 
     async fn say(&mut self, text: &str) -> super::super::Turn {
@@ -940,4 +1014,212 @@ async fn provider_data_with_a_secret_in_it_is_neither_shown_nor_recorded() {
         assert!(shown.contains(r#""signature":"b""#), "{api}: {shown}");
         assert!(!shown.contains("session-secret"), "{api}: {shown}");
     }
+}
+
+/// What a switch leaves out is said once, when it happens, and a switch whose
+/// new model still reads every earlier thought says nothing.
+#[tokio::test]
+async fn a_switch_says_once_what_thinking_it_leaves_out() {
+    for (api, target, kept) in [
+        ("messages", "anthropic/another", true),
+        ("messages", "work/claude-opus-5-6", false),
+        ("responses", "anthropic/another", false),
+        ("responses", "work/claude-opus-5-6", false),
+        ("generate_content", "anthropic/another", false),
+        ("generate_content", "work/claude-opus-5-6", false),
+        ("interactions", "anthropic/another", true),
+        ("interactions", "work/claude-opus-5-6", false),
+        ("chat_completions", "anthropic/another", true),
+    ] {
+        let mut run = Run::on(api, ["a", "b", "c"].map(|name| says(name, name)));
+        run.say("one").await;
+        run.switch_on(target, servo_agent_sdk::Dialect::default())
+            .await;
+        let said = warnings(&run);
+        assert_eq!(
+            said.len(),
+            usize::from(!kept),
+            "{api} -> {target}: {said:?}"
+        );
+        if let [(code, message, hint)] = said.as_slice() {
+            assert_eq!(code, "thinking_omitted", "{api} -> {target}");
+            assert!(message.contains("earlier thinking"), "{message}");
+            assert!(message.contains("not being sent"), "{message}");
+            let (provider, model) = target.split_once('/').expect("provider/model");
+            assert!(
+                message.contains(provider),
+                "it names the provider: {message}"
+            );
+            assert!(message.contains(model), "it names the model: {message}");
+            assert!(!hint.is_empty(), "{api} -> {target}");
+        }
+        run.say("two").await;
+        assert_eq!(
+            warnings(&run).len(),
+            usize::from(!kept),
+            "one warning per switch: {api} -> {target}"
+        );
+    }
+}
+
+/// No earlier thought means nothing was left out.
+#[tokio::test]
+async fn a_switch_without_earlier_thinking_says_nothing() {
+    let plain = || {
+        vec![
+            Ok(ModelDelta::Text(TextDelta::new("plain"))),
+            Ok(finish(FinishReason::STOP)),
+        ]
+    };
+    let mut run = Run::on("responses", [plain(), plain()]);
+    run.say("one").await;
+    run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+        .await;
+    assert!(warnings(&run).is_empty());
+    run.say("two").await;
+    assert!(warnings(&run).is_empty());
+}
+
+/// Switching back sends the old model's thinking again, and says so only for
+/// what it leaves out.
+#[tokio::test]
+async fn switching_back_sends_earlier_thinking_again() {
+    let mut run = Run::on(
+        "responses",
+        [
+            says("a", "one"),
+            says("b", "two"),
+            says("c", "three"),
+            says("d", "four"),
+        ],
+    );
+    run.say("one").await;
+    run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+        .await;
+    assert_eq!(warnings(&run).len(), 1);
+    run.say("two").await;
+    run.switch_on(
+        "anthropic/claude-opus-5-6",
+        servo_agent_sdk::Dialect::default(),
+    )
+    .await;
+    assert_eq!(
+        warnings(&run).len(),
+        2,
+        "the other model's thinking is left out now"
+    );
+    run.say("three").await;
+    assert_eq!(run.signatures(), [vec![], vec![], vec!["a"]]);
+
+    let plain = || {
+        vec![
+            Ok(ModelDelta::Text(TextDelta::new("plain"))),
+            Ok(finish(FinishReason::STOP)),
+        ]
+    };
+    let mut quiet = Run::on("responses", [says("a", "one"), plain(), says("c", "three")]);
+    quiet.say("one").await;
+    quiet
+        .switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+        .await;
+    assert_eq!(warnings(&quiet).len(), 1);
+    quiet.say("two").await;
+    quiet
+        .switch_on(
+            "anthropic/claude-opus-5-6",
+            servo_agent_sdk::Dialect::default(),
+        )
+        .await;
+    assert_eq!(
+        warnings(&quiet).len(),
+        1,
+        "nothing was made by the other model to leave out"
+    );
+    quiet.say("three").await;
+    assert_eq!(quiet.signatures(), [vec![], vec![], vec!["a"]]);
+}
+
+/// What an edit takes out after a switch is not what the switch left out.
+#[tokio::test]
+async fn an_edit_after_a_switch_that_keeps_thinking_is_not_the_switch_leaving_it_out() {
+    for api in ["messages", "interactions", "chat_completions"] {
+        let mut run = Run::on(api, ["a", "b", "c"].map(|name| says(name, name)));
+        run.session
+            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        run.say("one").await;
+        run.say("two").await;
+        run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+            .await;
+        let edit = ContextEdit::new(ContextOp::Drop, vec![run.replies()[0].clone()], None);
+        run.session
+            .emitter()
+            .commit(CommittedPayload::ContextEdit { edit });
+        run.say("three").await;
+        assert!(warnings(&run).is_empty(), "{api}: {:?}", warnings(&run));
+    }
+}
+
+/// A model switch that changes the dialect or a hook changes the prompt is
+/// still said once, on the first request that leaves thinking out.
+#[tokio::test]
+async fn a_hook_that_changes_the_prompt_on_a_switch_says_once_what_it_leaves_out() {
+    let mut run = Run::new([says("a", "one"), says("b", "two"), says("c", "three")]);
+    run.say("one").await;
+    run.session.settings.hooks = vec![pointed(
+        "note",
+        servo_agent_sdk::HookPoint::ModelRequest,
+        |event: &mut TestEvent<'_>| {
+            let TestEvent::ModelRequest { request } = event else {
+                panic!("asked at another point");
+            };
+            request.system_prompt.push_str(" A note naming the model.");
+            Ok(TestOutcome::Continue)
+        },
+    )];
+    run.session.hooks = super::super::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+        .await;
+    assert!(
+        warnings(&run).is_empty(),
+        "the preview keeps every earlier thought"
+    );
+    run.say("two").await;
+    assert_eq!(warnings(&run).len(), 1);
+    assert_eq!(warnings(&run)[0].0, "thinking_omitted");
+    run.say("three").await;
+    assert_eq!(warnings(&run).len(), 1, "said once for the switch");
+}
+
+/// A Chat Completions switch whose new dialect stops echoing says so; one whose
+/// dialect still echoes does not.
+#[tokio::test]
+async fn a_chat_completions_switch_says_when_its_echo_stops() {
+    for (echo, warned) in [
+        (servo_agent_sdk::ReasoningEcho::None, true),
+        (servo_agent_sdk::ReasoningEcho::Undeclared, false),
+    ] {
+        let mut run = Run::on("chat_completions", [says("a", "one"), says("b", "two")]);
+        run.say("one").await;
+        let dialect = servo_agent_sdk::Dialect::default().with_reasoning_echo(echo);
+        run.switch_on("anthropic/another", dialect).await;
+        assert_eq!(warnings(&run).len(), usize::from(warned), "{echo:?}");
+        run.say("two").await;
+        assert_eq!(warnings(&run).len(), usize::from(warned), "{echo:?}");
+    }
+}
+
+/// Resuming on another model is a switch too, and says what it leaves out.
+#[tokio::test]
+async fn resuming_on_another_model_says_once_what_it_leaves_out() {
+    let mut run = Run::on(
+        "responses",
+        [says("a", "one"), says("b", "two"), says("c", "three")],
+    );
+    run.say("one").await;
+    run.resume_on("anthropic", "another");
+    assert_eq!(warnings(&run).len(), 1);
+    run.say("two").await;
+    assert_eq!(warnings(&run).len(), 1);
+    let none: Vec<String> = Vec::new();
+    assert_eq!(run.signatures(), [none.clone(), none]);
 }
