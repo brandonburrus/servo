@@ -34,7 +34,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Accepted, amends 0013, amended by 0026, 0028, 0029, 0042, 0046 | 2026-12-17 |
 | 0021 | [Config keys and plugin ids use underscores](0021-underscore-config-keys-and-plugin-ids.md) | Accepted, amends 0011 | 2026-12-17 |
 | 0022 | [Publish the context files plugin](0022-publish-the-context-files-plugin.md) | Accepted, amends 0013, 0016, 0020, amended by 0026, 0029, 0042 | 2026-12-17 |
-| 0023 | [Config commands write the user file only, and -c is a per-invocation layer](0023-config-commands-and-overrides.md) | Accepted, amends 0011 | 2026-12-18 |
+| 0023 | [Config commands write the user file only, and -c is a per-invocation layer](0023-config-commands-and-overrides.md) | Accepted, amends 0011, amended by 0101 | 2026-12-18 |
 | 0024 | [Publish the skills plugin, and give plugins the workspace](0024-publish-the-skills-plugin.md) | Accepted, amends 0013, 0014, 0016, amended by 0026, 0029, 0034, 0042, 0046 | 2026-12-17 |
 | 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Accepted, amends 0011, 0015 | 2026-12-17 |
 | 0026 | [Publish the MCP plugin](0026-publish-the-mcp-plugin.md) | Accepted, amends 0013, 0016, 0020, 0022, 0024, amended by 0029, 0042 | 2026-12-17 |
@@ -107,3 +107,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Proposed, amends 0043 | 2026-12-25 |
+| 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023 | 2026-12-26 |

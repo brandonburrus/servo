@@ -79,8 +79,7 @@ impl Plugin for Budgeting {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Session budgets: stops further turns and model requests at the turns, requests, \
-             tokens, or cost limits the owner sets",
+            "Stops a session at the cost or token limits you set.",
         )
         .with_narrow(NARROW_RULES)
     }

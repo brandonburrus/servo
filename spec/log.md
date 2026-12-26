@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/plugin` and `/config` open pages (`S863`, [surfaces](tech/surfaces.md), [settings](tech/config.md#editing-from-a-session)),
+  as the owner approved from a mock. What they change applies at once ([ADR-0101](adr/0101-a-change-made-in-a-session-applies-at-once.md),
+  amending ADR-0023). The binary now holds the generated config schema, because the settings are listed from it.
 - `/undo` shows the files a restore changes and their lines before it asks
   ([checkpoints](tech/plugin-system.md#checkpoints-plugin)), and `/worktree` is a page of the worktrees
   ([worktree commands](tech/surfaces.md#worktree-commands)) (`S836`). The owner approved both as mocks, and three

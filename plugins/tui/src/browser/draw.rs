@@ -209,10 +209,7 @@ impl Pen<'_> {
             rows.iter()
                 .position(|row| row.kind == BrowserRowKind::Whole && row.within == level)
         };
-        let named = |row: usize| {
-            let row = &rows[row];
-            row.name.clone().unwrap_or_else(|| row.text.clone())
-        };
+        let named = |row: usize| called(&rows[row]).to_owned();
         // The words, the row they lead to, and how short they may get.
         let under = browser.trail.iter();
         let mut path: Vec<(String, Option<usize>, usize)> =
@@ -232,7 +229,12 @@ impl Pen<'_> {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
         if let Some(row) = row {
-            path.push((row.text.trim_start().to_owned(), Some(browser.at), SHORT));
+            // One that stands for a level is what that level is called one step before.
+            let text = match row.kind {
+                BrowserRowKind::Whole => &row.text,
+                _ => called(row),
+            };
+            path.push((text.trim_start().to_owned(), Some(browser.at), SHORT));
         }
         if let Some(sent) = browser.sent {
             let whom = match sent {
@@ -521,7 +523,7 @@ impl Pen<'_> {
             && let Some(level) = row.within
         {
             let whose = &browser.page.rows[level];
-            let whose = fit(&format!("{}: ", whose.text), room / 2);
+            let whose = fit(&format!("{}: ", called(whose)), room / 2);
             room -= cells(&whose);
             line.push(self.span(whose, whose_tone()));
         }
@@ -699,7 +701,7 @@ impl Pen<'_> {
         if row.within != browser.within
             && let Some(level) = row.within
         {
-            let text = format!("In {}. Go into it ›", browser.page.rows[level].text);
+            let text = format!("In {}. Go into it ›", called(&browser.page.rows[level]));
             layout.target(Act::Into);
             let tone = Ink {
                 role: whose_tone(),
@@ -732,6 +734,11 @@ impl Pen<'_> {
         }
         layout
     }
+}
+
+/// What a row is called where it is not the one that says its text.
+fn called(row: &BrowserRow) -> &str {
+    row.name.as_ref().unwrap_or(&row.text)
 }
 
 /// The colour of what belongs to another level. No other words on a page have it.
