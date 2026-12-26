@@ -2198,7 +2198,11 @@ fn a_missing_model_is_the_only_error_without_one() {
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let error = error(&sources, None);
     assert_eq!(error.problem(), "model is not set");
-    assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    assert!(
+        error.hint().contains("run servo to set a provider up"),
+        "{}",
+        error.hint()
+    );
 }
 
 #[test]
