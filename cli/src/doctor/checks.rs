@@ -124,6 +124,7 @@ fn key_value(key: &KeySource) -> Value {
     let (kind, name) = match key {
         KeySource::Env(name) => ("env", name),
         KeySource::Secret(name) => ("secret", name),
+        KeySource::Unneeded => return json!({ "kind": "none" }),
     };
     json!({ "kind": kind, "name": name })
 }
@@ -551,6 +552,7 @@ pub(crate) fn credentials_check(
     for role in &config.roles {
         let key = effective_role_key(role);
         let (id, kind, name) = match &key {
+            KeySource::Unneeded => continue,
             KeySource::Env(name) => (KeyId::Env(name.clone()), "env", name.clone()),
             KeySource::Secret(name) => (KeyId::Secret(name.clone()), "secret", name.clone()),
         };
@@ -661,11 +663,12 @@ pub(crate) fn credentials_check(
                 .or_else(|| Some("use servo secret ls to check the stored secret".to_owned())),
         )
     } else if checks.is_empty() {
-        (
-            Status::Pass,
-            "no model roles resolved; no credentials required".to_owned(),
-            None,
-        )
+        let summary = if config.roles.is_empty() {
+            "no model roles resolved; no credentials required"
+        } else {
+            "the models in use run on this machine and need no credentials"
+        };
+        (Status::Pass, summary.to_owned(), None)
     } else {
         let summary = match passed.len() {
             1 => "the environment credential is set".to_owned(),

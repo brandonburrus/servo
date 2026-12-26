@@ -340,7 +340,8 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
             let told = root.join("told");
             let program = scripted(&root, &format!("echo running; cat > '{}'", told.display()));
             let found = ProjectContent::resolve(&project).expect("a project");
-            let found = json!({ found.root().as_path().to_str().expect("utf8"): found.files() });
+            let found =
+                json!({ found.root().as_path().to_str().expect("utf8"): { "Ok": found.files() } });
 
             for (accept, policy) in [
                 (false, ProjectConfigPolicy::IgnoreUntrusted),

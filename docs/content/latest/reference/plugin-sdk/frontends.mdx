@@ -113,7 +113,7 @@ line to submit as if the person had typed it), `attachments` (files for the prom
 field, which wait there with nothing sent), `notice` (a line to show for as long as
 the frontend is open, whichever session it shows), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`,
-`submit_while_running`, and `editing_mode`, as the user's own config sets them), and `theme`, the
+`submit_while_running`, `editing_mode`, and `notifications`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -129,6 +129,7 @@ process starts, so it is the same in every workspace the surface opens
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
+| `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
@@ -233,6 +234,7 @@ than it uses. Slash commands reach the same capabilities through
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
 | `WorktreeAdmin` | `with_worktrees` | `worktrees()` | Removing a worktree |
 | `StorageAdmin` | `with_storage` | `storage()` | What stored sessions take on disk, trimming them, and keeping one |
+| `ProviderAdmin` | `with_providers` | `providers()` | Listing, checking, adding, testing, and removing the providers in the user config |
 
 ```rust
 #[async_trait]
@@ -363,10 +365,16 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, `submit_while_running`, and `editing_mode`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, and `notifications`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
+
+`Notifications` is what the person is told while they look elsewhere: `method` (a
+`NotifyMethod`), whether each of `needs_you`, `error`, and `finished` is wanted, and `min_work_s`.
+Its `notice(payload)` returns the `OwnerNotice` that a `session.attention` event is worth to
+them, or `None`. `OwnerNotices` keeps notices five seconds apart, and `OwnerNotice::heading`
+makes a title safe to show. The frontend decides whether the person is away.
 
 ### Worktrees
 
@@ -401,6 +409,27 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
   is the one the request names. `keep` protects a session and its agents, or stops,
   and answers whether that changed anything. `readable_size` spells a size the way
   Servo does.
+
+### Providers
+
+`ProviderAdmin` lets a surface set up providers. No answer holds a key.
+
+- `providers` lists the configured ones, with where each key comes from in words. It
+  reads no key and asks no provider.
+- `needs_setup` is `true` when no model is configured that a new session would ask.
+- `choices` answers a `ProviderChoices`: the built-in providers first, then those the
+  public catalog knows. `keeps_keys` is `false` where there is no keychain to store a
+  typed key in, so ask for a variable there.
+- `check` takes a `ProviderSetup` and asks that provider for its models, which is also
+  how the key is checked. It is free, and writes nothing.
+- `add` writes the setup to the user config in one step, and a `SetupKey::Given` to
+  the keychain.
+- `remove` takes a provider out, with its stored key. Ask the person before you call it.
+- `test` asks a configured provider for its models, and answers in Markdown.
+
+A slash command that wants the guided setup calls `set_up_provider` on its
+`FrontendServices`. It answers what the person set up, or `None` when they left it.
+The default is an error, for a surface with no guided setup.
 
 ### Administration
 
@@ -527,6 +556,7 @@ pub trait SessionDriver: SessionOps {
     async fn wait_idle(&self) -> Result<TurnOutcome>;
     async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    async fn models(&self, refresh: bool) -> Result<ModelOffers>;
     async fn reload(&self) -> Result<ReloadReport>;
     async fn run_shell(&self, command: &str) -> Result<CallId>;
     async fn system_prompt(&self) -> Result<PromptReport>;
@@ -570,6 +600,14 @@ in `/`. The first call starts reading the folder, and no call waits for that. Wh
 `reading` is `true`, ask again to get what has been found since. Hidden files, files
 `.gitignore` names, and files the sandbox protects are left out. To finish a slash
 command's arguments, call its `completions`.
+
+`models(refresh)` answers a `ModelOffers`: the model in use, the default one, about how
+many tokens the conversation holds, and one `ProviderOffers` for each configured
+provider. Its `state` says where its models come from, or why it cannot be used now,
+such as `KeyMissing`. Each `OfferedModel` has its price, context window, effort levels,
+and what it reads, where those are known. The answer comes from the kept lists, so it
+only waits for a provider that was never asked. With `refresh` every provider is asked
+again.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`

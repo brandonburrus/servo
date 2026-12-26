@@ -82,6 +82,16 @@ impl Messages {
     }
 }
 
+impl Messages {
+    /// Whether the key also goes where every other API of the endpoint takes it.
+    /// OpenRouter documents only that place, for this API too.
+    fn wants_bearer(&self) -> bool {
+        let openrouter = reqwest::Url::parse(&self.base_url)
+            .is_ok_and(|url| url.host_str() == Some("openrouter.ai"));
+        openrouter && !self.headers.contains_key("authorization")
+    }
+}
+
 /// Refuse the parameters this API does not have, or no longer has. It answers each
 /// with a 400 on every turn, and the refusal here names the setting to remove.
 pub(super) fn refuse_removed_params(body: &Map<String, Value>) -> Result<()> {
@@ -202,6 +212,11 @@ impl Provider for Messages {
             .headers(self.headers.clone())
             .header("anthropic-version", API_VERSION)
             .header("x-api-key", &self.api_key);
+        let request = if self.wants_bearer() {
+            request.headers(crate::provider::bearer(&self.api_key)?)
+        } else {
+            request
+        };
         let timeouts = Timeouts::default();
         http::send::<decode::Decoder>(request, &url, wire, cancel, &self.secrets, timeouts).await
     }

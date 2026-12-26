@@ -176,6 +176,28 @@ async fn nothing_is_fetched_for_a_fact_that_is_stated_or_not_needed() {
     assert_eq!(asked.load(Ordering::SeqCst), 0);
 }
 
+/// A person sees prices in the session, so theirs waits, once and not for long.
+#[tokio::test]
+async fn a_first_session_with_a_person_waits_for_the_catalog() {
+    let dir = tempfile::tempdir().expect("temp");
+    let (url, asked) = models_dev(Some(catalog(None)));
+    let open = OpenOptions::interactive;
+    let (told, again) = after_asking(model(dir.path(), None, None), &url, open()).await;
+    assert!(again && !told.config.catalog.is_empty());
+    let (_, again) = after_asking(told, &url, open()).await;
+    assert!(!again);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_catalog_that_takes_too_long_is_not_waited_for() {
+    let dir = tempfile::tempdir().expect("temp");
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}/", silent.local_addr().expect("an address"));
+    let came = fetched(url, dir.path().join("c.json"), Duration::from_millis(50)).await;
+    assert!(!came);
+}
+
 fn limited(limits: SpendLimits) -> OpenOptions {
     OpenOptions::headless().with_limits(limits)
 }

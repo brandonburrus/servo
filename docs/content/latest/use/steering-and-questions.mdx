@@ -116,6 +116,29 @@ again.
 Long command output, reasoning, and replies are folded. Press `Ctrl+O` to open
 or close the newest one in view.
 
+## Know when Servo needs you
+
+Start a long task, switch to another window, and Servo tells you when to come back: when a
+question or a command waits for your answer, when a turn fails, and when work that took at
+least 30 seconds is done. If agents work for you, you hear once, after the last one.
+
+Ghostty, kitty, WezTerm, and iTerm2 show a notification with the session's title. Any other
+terminal rings its bell, and so does tmux. Nothing is sent while the terminal is in front.
+
+To be told only when something waits for you or went wrong, leave `finished` out:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "notifications": { "on": ["needs_you", "error"] }
+  }
+}
+```
+
+If nothing appears, check that your system allows notifications from the terminal, or set
+`"method": "bell"`. The [reference](/reference/configuration/config-json/#notifications) lists
+every setting.
+
 ## Use slash commands
 
 Lines that start with `/` control the terminal interface instead of reaching the
@@ -209,6 +232,7 @@ while keeping your draft, chosen options, and context.
   needs your permission or a rerun.
 - Press `Ctrl+P` to change whether commands run at once, are reviewed by a model, or
   wait for your answer.
+- Look away while Servo works: it tells you when it needs you or is done.
 - Use `Tab` to add optional context to a choice question.
 - Slash commands such as `/model` and `/sandbox` change the session itself.
 

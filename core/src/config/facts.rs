@@ -9,7 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use servo_agent_sdk::{ListedModel, ReasoningEcho, ReasoningEffort};
 
-use super::{Endpoint, FactSource, ModelCatalog, ModelListings, Part, Rejections, RequestParam};
+use super::{
+    Endpoint, FactSource, ModelCatalog, ModelListings, Part, ProviderConfig, Rejections,
+    RequestParam,
+};
 
 /// The settled facts about one model, each with the source it came from. What
 /// neither source states is unknown, which refuses nothing.
@@ -84,12 +87,12 @@ impl KnownFacts {
     }
 }
 
-/// The facts about `model` of the provider named `provider`, served from
+/// The facts about `model` of `provider`, given by its name and entry, served from
 /// `endpoint`.
 pub(super) fn known(
     catalog: &ModelCatalog,
     listings: &ModelListings,
-    provider: &str,
+    provider: (&str, &ProviderConfig),
     endpoint: Option<&Endpoint>,
     model: &str,
 ) -> KnownFacts {
@@ -103,11 +106,13 @@ pub(super) fn known(
 pub(crate) fn published(
     catalog: &ModelCatalog,
     listings: &ModelListings,
-    provider: &str,
+    provider: (&str, &ProviderConfig),
     endpoint: Option<&Endpoint>,
     model: &str,
 ) -> KnownFacts {
-    let listing = endpoint.and_then(|endpoint| listings.read(endpoint));
+    let (name, entry) = provider;
+    let provider = entry.catalog_name(name);
+    let listing = endpoint.and_then(|endpoint| listings.read(&entry.list_endpoint(endpoint)));
     let listed = listing.as_ref().and_then(|listing| listing.model(model));
     let unlisted = ListedModel::default();
     let listed = listed.unwrap_or(&unlisted);

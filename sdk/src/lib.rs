@@ -72,6 +72,8 @@ mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
 #[cfg(feature = "plugin")]
+mod offers;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -85,6 +87,8 @@ mod process;
 mod prompt;
 #[cfg(feature = "plugin")]
 mod provider;
+#[cfg(feature = "plugin")]
+mod providers;
 #[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
@@ -145,7 +149,9 @@ pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
 #[cfg(feature = "protocol")]
-pub use attention::{AttentionKind, OwnerNeed, OwnerNotice, OwnerNotices, Standing};
+pub use attention::{
+    AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
+};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
@@ -210,6 +216,10 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, split_mentions};
+#[cfg(feature = "plugin")]
+pub use offers::{
+    ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
+};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
@@ -249,6 +259,11 @@ pub use protocol::*;
 pub use provider::{
     EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
     redacted_url, secret_header_values,
+};
+#[cfg(feature = "plugin")]
+pub use providers::{
+    ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
 };
 #[cfg(feature = "plugin")]
 pub use review::{
