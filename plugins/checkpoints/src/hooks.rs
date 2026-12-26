@@ -6,28 +6,30 @@
 //! frontend drives (a child, which the call that started it already covers) takes
 //! none.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput, UndoCheck,
-    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
+    SessionEndInput, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
+    TurnStartHook, TurnStartInput, UndoCheck, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    UserMessagePatch, readable_size,
 };
+use tokio::sync::watch;
 
 use crate::git::Refusal;
 use crate::settings::Settings;
-use crate::shadow::{Kind, PRUNE_DUE, Shadow};
-use crate::summary::Notes;
+use crate::shadow::{Kind, PRUNE_DUE, Shadow, Taken};
+use crate::summary::{Notes, list};
 
 /// The label of a row made of changes nobody checkpointed.
 pub(crate) const OUTSIDE_LABEL: &str = "Changes since the last checkpoint";
 
 /// The longest a prompt or a call's label is kept: it is one line of a picker.
-const LABEL_CHARS: usize = 60;
+pub(crate) const LABEL_CHARS: usize = 60;
 
 /// The checkout a session's snapshots are of: the nearest ancestor of its working
 /// directory that holds a `.git` entry, or the directory itself when none does.
@@ -74,15 +76,29 @@ struct State {
     shadow: Slot,
     /// The first line of the message that opened this turn.
     prompt: Option<String>,
+    /// Whether that message came from somewhere else, and not from the person.
+    outside: bool,
+    /// Whether a turn runs. The message that opens one comes before its start, and a
+    /// message steered into it comes after.
+    running: bool,
     /// The owner has spoken since the last call ran.
     spoke: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
+    /// Keeping the files as they are at an end of the turn. Its first command waits for
+    /// the start to be kept, and its first request does not.
+    keeping: Option<tokio::task::JoinHandle<()>>,
     /// The snapshot before the latest call was taken, so the shadow holds how things
     /// stood then.
     current: bool,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
+    /// Whether the last call was not recorded, because there was no room.
+    stopped: bool,
+    /// Whether it was said that there is none.
+    said_stopped: bool,
+    /// Whether it was said that a file is too large.
+    said_too_large: bool,
 }
 
 /// Run blocking work off the turn's thread. `None` when the work panicked, which a
@@ -129,6 +145,13 @@ impl Shared {
     /// drives, a directory that is not a git checkout (one warning, once), or
     /// a git that would not run (the same).
     async fn shadow(&self, ctx: &SessionCtx) -> Option<Arc<Shadow>> {
+        self.open(ctx, true).await
+    }
+
+    /// [`shadow`](Self::shadow), which says why there is none only when it is `asked` for.
+    /// A turn that runs no command has nothing to undo, so it leaves saying that to the
+    /// first one that does.
+    async fn open(&self, ctx: &SessionCtx, asked: bool) -> Option<Arc<Shadow>> {
         // A child session has no handle on itself. The call that started it is a
         // call of its parent's, and the snapshot after that call holds whatever
         // the child changed.
@@ -160,6 +183,7 @@ impl Shared {
                     Some(shadow),
                 )
             }
+            _ if !asked => return None,
             Some(Ok(None)) => {
                 ctx.warn(
                     &format!(
@@ -181,6 +205,114 @@ impl Shared {
         };
         ctx.with_state(|state: &mut State| state.shadow = slot);
         found
+    }
+
+    /// Why nothing more may be stored in `shadow`, if that is so. The oldest restore points
+    /// go when that is what it takes, but none made since the owner's latest message. When
+    /// they `spoke` after the newest one, that is all of them.
+    ///
+    /// The host takes an answer to trim that is not followed for one that did not help, so
+    /// whoever asks has to trim.
+    async fn no_room(&self, ctx: &SessionCtx, shadow: &Arc<Shadow>, spoke: bool) -> Option<String> {
+        let mut helped = true;
+        loop {
+            let asked = ctx.clone();
+            let bytes = match blocking(move || asked.storage()).await {
+                Some(StorageRoom::Trim(bytes)) if helped => bytes,
+                // The host has something else to go once there is nothing here, or says stop.
+                Some(StorageRoom::Trim(_)) => {
+                    return Some("there is no more room for them".to_owned());
+                }
+                Some(StorageRoom::Stop(why)) => return Some(why),
+                Some(_) => return None,
+                None => return Some("the space that is left could not be measured".to_owned()),
+            };
+            let freed = self
+                .work(ctx, shadow.clone(), "dropping the oldest", move |shadow| {
+                    shadow.drop_oldest(bytes, spoke)
+                })
+                .await;
+            helped = freed.is_some_and(|freed| freed > 0);
+        }
+    }
+
+    /// Take one snapshot, when there is room for it, and remember what it means for the
+    /// next. Whether it was taken.
+    async fn snapshot(
+        &self,
+        ctx: &SessionCtx,
+        what: &str,
+        spoke: bool,
+        take: impl FnOnce(&Shadow, bool) -> std::result::Result<Taken, Refusal> + Send + 'static,
+    ) -> bool {
+        let Some(shadow) = self.shadow(ctx).await else {
+            return false;
+        };
+        if let Some(why) = self.no_room(ctx, &shadow, spoke).await {
+            self.say_stopped(ctx, &why);
+            return false;
+        }
+        let missed = ctx.with_state(|state: &mut State| std::mem::take(&mut state.stopped));
+        let taken = self
+            .work(ctx, shadow, what, move |shadow| take(shadow, missed))
+            .await;
+        let Some(Taken { too_large, .. }) = taken else {
+            return false;
+        };
+        self.say_too_large(ctx, &too_large);
+        true
+    }
+
+    /// Keep the files as they are at one end of a turn, when the disk has room for it.
+    /// `job` is told whether it has.
+    async fn keep_turn(
+        &self,
+        ctx: &SessionCtx,
+        shadow: Arc<Shadow>,
+        what: &str,
+        job: impl FnOnce(&Shadow, bool) -> std::result::Result<Vec<String>, Refusal> + Send + 'static,
+    ) {
+        let spoke = ctx.with_state(|state: &mut State| state.spoke);
+        // A turn may run no command, so the first one that does says that there is none.
+        let room = self.no_room(ctx, &shadow, spoke).await.is_none();
+        let too_large = self
+            .work(ctx, shadow, what, move |shadow| job(shadow, room))
+            .await;
+        self.say_too_large(ctx, &too_large.unwrap_or_default());
+    }
+
+    /// Say, once, that nothing is recorded, and remember it for the next snapshot.
+    fn say_stopped(&self, ctx: &SessionCtx, why: &str) {
+        let first = ctx.with_state(|state: &mut State| {
+            state.stopped = true;
+            !std::mem::replace(&mut state.said_stopped, true)
+        });
+        if first {
+            ctx.warn(
+                &format!(
+                    "checkpoints have stopped, because {why}. /undo does not cover changes \
+                     made until there is room again"
+                ),
+                "run servo storage to see what takes the space",
+            );
+        }
+    }
+
+    /// Say, once, that `files` are left out because of their size.
+    fn say_too_large(&self, ctx: &SessionCtx, files: &[String]) {
+        let said = |state: &mut State| std::mem::replace(&mut state.said_too_large, true);
+        if files.is_empty() || ctx.with_state(said) {
+            return;
+        }
+        let limit = readable_size(self.settings.max_file_size);
+        ctx.warn(
+            &format!(
+                "checkpoints leave out files larger than {limit}, so /undo does not cover \
+                 them: {}",
+                list(files)
+            ),
+            "raise checkpoints.max_file_size to have them covered",
+        );
     }
 
     /// Run one piece of git work on the shadow and say, once, if it failed.
@@ -232,7 +364,8 @@ impl UndoCheck for Undoable {
 /// The hooks one plugin registers, in the order it registers them.
 pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     vec![
-        RegisteredHook::turn_start(crate::ID, Arc::new(Reset)),
+        RegisteredHook::turn_start(crate::ID, Arc::new(Reset(shared.clone()))),
+        RegisteredHook::turn_end(crate::ID, Arc::new(TurnEnd(shared.clone()))),
         RegisteredHook::user_message(crate::ID, Arc::new(Prompt)),
         RegisteredHook::tool_before(crate::ID, Arc::new(Before(shared.clone()))),
         RegisteredHook::tool_after(crate::ID, Arc::new(After(shared.clone()))),
@@ -240,8 +373,63 @@ pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     ]
 }
 
-/// A new turn forgets the last one's prompt and calls.
-struct Reset;
+/// The sessions, by the plugin's directory in each, whose last turn is over and its end
+/// not kept yet. Whoever reads or moves the files of that turn waits for it.
+static ENDING: LazyLock<watch::Sender<HashSet<PathBuf>>> = LazyLock::new(watch::Sender::default);
+
+/// One entry of [`ENDING`], which goes however the work ends.
+struct Ending(PathBuf);
+
+impl Ending {
+    fn of(dir: PathBuf) -> Self {
+        ENDING.send_modify(|ending| {
+            ending.insert(dir.clone());
+        });
+        Self(dir)
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        ENDING.send_modify(|ending| {
+            ending.remove(&self.0);
+        });
+    }
+}
+
+/// Wait until the end of the last turn is kept, for the session whose plugin directory is
+/// `dir`.
+pub(crate) async fn ended(dir: &Path) {
+    let _ = ENDING
+        .subscribe()
+        .wait_for(|ending| !ending.contains(dir))
+        .await;
+}
+
+/// Wait until the files are kept as they were when the turn started. A command would
+/// change them under it.
+pub(crate) async fn started(ctx: &SessionCtx) {
+    let keeping = ctx.with_state(|state: &mut State| state.keeping.take());
+    if let Some(keeping) = keeping {
+        let _ = keeping.await;
+    }
+}
+
+/// Do `work` once what is being kept already is, without holding up the turn.
+fn keep(ctx: &SessionCtx, work: impl Future<Output = ()> + Send + 'static) {
+    ctx.with_state(|state: &mut State| {
+        let before = state.keeping.take();
+        state.keeping = Some(tokio::spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            work.await;
+        }));
+    });
+}
+
+/// A new turn forgets the last one's calls, and keeps the files as they are.
+struct Reset(Arc<Shared>);
 
 #[async_trait]
 impl TurnStartHook for Reset {
@@ -250,11 +438,70 @@ impl TurnStartHook for Reset {
     }
 
     async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
-        ctx.with_state(|state: &mut State| {
-            state.prompt = None;
+        let prompt = ctx.with_state(|state: &mut State| {
+            state.running = true;
             state.calls.clear();
+            state.prompt.clone().filter(|_| !state.outside)
         });
+        if !checkout_root(ctx.cwd()).join(".git").exists() {
+            return Ok(TurnStartAnswer::Continue);
+        }
+        // The first one reads every file of the checkout, so the model is asked meanwhile.
+        if let Some(shadow) = self.0.open(ctx, false).await {
+            let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+            keep(ctx, async move {
+                shared
+                    .keep_turn(
+                        &own,
+                        shadow,
+                        "recording the start of a turn",
+                        move |shadow, room| match room {
+                            true => shadow.turn_started(prompt.as_deref()),
+                            false => shadow.turn_not_kept().map(|()| Vec::new()),
+                        },
+                    )
+                    .await;
+            });
+        }
         Ok(TurnStartAnswer::Continue)
+    }
+}
+
+/// Keep the files as the turn left them.
+struct TurnEnd(Arc<Shared>);
+
+#[async_trait]
+impl TurnEndHook for TurnEnd {
+    async fn call(&self, _input: TurnEndInput, ctx: &SessionCtx) -> Result<TurnEndAnswer> {
+        // One that was stopped before it started has no start to compare its end with.
+        let shadow = ctx.with_state(|state: &mut State| {
+            state.prompt = None;
+            match (std::mem::take(&mut state.running), &state.shadow) {
+                (true, Slot::On(shadow, _)) => Some(Arc::clone(shadow)),
+                _ => None,
+            }
+        });
+        // The session is not idle before this returns, and a person who undoes the turn
+        // the moment it ends would be told that it still runs.
+        if let (Some(shadow), Some(dir)) = (shadow, ctx.plugin_dir()) {
+            let ending = Ending::of(dir);
+            let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+            keep(ctx, async move {
+                shared
+                    .keep_turn(
+                        &own,
+                        shadow,
+                        "recording the end of a turn",
+                        |shadow, room| match room {
+                            true => shadow.turn_ended(),
+                            false => Ok(Vec::new()),
+                        },
+                    )
+                    .await;
+                drop(ending);
+            });
+        }
+        Ok(TurnEndAnswer::Continue)
     }
 }
 
@@ -280,12 +527,14 @@ impl UserMessageHook for Prompt {
             state.spoke = true;
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
-            if state.prompt.is_none() {
-                state.prompt = match &input.from {
-                    Some(from) => first_line(&format!("from {from}: {}", text.trim_start())),
-                    None => first_line(&text),
-                };
+            if state.running {
+                return;
             }
+            state.outside = input.from.is_some();
+            state.prompt = match &input.from {
+                Some(from) => first_line(&format!("from {from}: {}", text.trim_start())),
+                None => first_line(&text),
+            };
         });
         // Text from somewhere else is shown to the model as nobody's here, so a note in it
         // would not be believed: it waits for the owner's next message.
@@ -334,34 +583,38 @@ impl ToolBeforeHook for Before {
             state.current = false;
             state.calls.insert(id, label);
         });
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            let (prompt, spoke) = ctx.with_state(|state: &mut State| {
-                (state.prompt.clone(), std::mem::take(&mut state.spoke))
-            });
-            // The first snapshot of a session is its baseline, and a later one is a
-            // row only when something moved the tree since the last call.
-            let done = self
-                .0
-                .work(
-                    ctx,
-                    shadow,
-                    "looking for changes since the last call",
-                    move |shadow| {
-                        shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
-                        // After it, so what the owner had changed themselves is not
-                        // part of what taking the run back would undo.
-                        if spoke {
-                            shadow.mark_message()?;
-                        }
-                        Ok(())
-                    },
-                )
-                .await;
-            ctx.with_state(|state: &mut State| {
-                state.current = done.is_some();
-                state.spoke |= done.is_none() && spoke;
-            });
-        }
+        started(ctx).await;
+        let (prompt, spoke) = ctx.with_state(|state: &mut State| {
+            (state.prompt.clone(), std::mem::take(&mut state.spoke))
+        });
+        // The first snapshot of a session is its baseline, and a later one is a
+        // row only when something moved the tree since the last call.
+        let done = self
+            .0
+            .snapshot(
+                ctx,
+                "looking for changes since the last call",
+                spoke,
+                move |shadow, missed| {
+                    // What was missed may be the run's own, so it is kept with the run.
+                    if spoke && missed {
+                        shadow.mark_message()?;
+                    }
+                    let taken =
+                        shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
+                    // After it, so what the owner had changed themselves is not
+                    // part of what taking the run back would undo.
+                    if spoke && !missed {
+                        shadow.mark_message()?;
+                    }
+                    Ok(taken)
+                },
+            )
+            .await;
+        ctx.with_state(|state: &mut State| {
+            state.current = done;
+            state.spoke |= !done && spoke;
+        });
         Ok(ToolBeforeAnswer::unchanged())
     }
 }
@@ -378,16 +631,24 @@ impl ToolAfterHook for After {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         let output = input.output;
         let id = output.call_id.as_str().to_owned();
-        let (label, prompt) =
-            ctx.with_state(|state: &mut State| (state.calls.remove(&id), state.prompt.clone()));
+        let (label, prompt, spoke) = ctx.with_state(|state: &mut State| {
+            (state.calls.remove(&id), state.prompt.clone(), state.spoke)
+        });
         let label = label.unwrap_or_else(|| "bash call".to_owned());
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            self.0
-                .work(ctx, shadow, "recording a call's changes", move |shadow| {
-                    shadow.snapshot(Kind::Call, &label, Some(&id), prompt.as_deref())
-                })
-                .await;
-        }
+        self.0
+            .snapshot(
+                ctx,
+                "recording a call's changes",
+                spoke,
+                move |shadow, missed| {
+                    // Without the snapshot before the call, not all of it is the call's.
+                    match missed {
+                        true => shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref()),
+                        false => shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref()),
+                    }
+                },
+            )
+            .await;
         Ok(ToolAfterAnswer::unchanged())
     }
 }
@@ -405,6 +666,7 @@ impl SessionEndHook for End {
         if ctx.session().is_none() {
             return Ok(SessionEndAnswer::Continue);
         }
+        started(ctx).await;
         let Some(dir) = ctx.plugin_dir() else {
             return Ok(SessionEndAnswer::Continue);
         };

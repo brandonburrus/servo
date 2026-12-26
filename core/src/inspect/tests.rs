@@ -65,6 +65,7 @@ fn started(call_id: &str, command: &str) -> CommittedPayload {
         command: command.to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 

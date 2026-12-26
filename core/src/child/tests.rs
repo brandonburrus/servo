@@ -2429,6 +2429,43 @@ async fn a_handle_inside_a_command_names_the_session_in_the_log() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A warning a command wants kept is in the log, redacted, under the code it was given.
+#[tokio::test]
+async fn a_handle_inside_a_command_keeps_a_warning_in_the_log() {
+    let dir = tempdir("child-warning");
+    let record = std::sync::Arc::new(Record::default());
+    let current = CurrentSession {
+        lineage: Lineage {
+            hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(Identity::created())
+                .with_redaction(RedactionBoundary::new(
+                    Some(std::sync::Arc::new(GivenRedactor)),
+                    None,
+                )),
+            emitter: Emitter::new(record.clone()),
+            ..lineage(&dir)
+        },
+    };
+
+    current
+        .log_warning(
+            "compaction",
+            &servo_agent_sdk::Warning::new("refused sk-secret", "try again"),
+        )
+        .await
+        .expect("a warning");
+
+    assert_eq!(
+        record.payloads(),
+        vec![EventPayload::Warning {
+            code: "compaction".to_owned(),
+            message: "refused [redacted]".to_owned(),
+            hint: Some("try again".to_owned()),
+        }]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A name that is nothing, or not one line, commits nothing.
 #[tokio::test]
 async fn a_name_that_cannot_be_a_title_commits_nothing() {

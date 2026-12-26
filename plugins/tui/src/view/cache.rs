@@ -565,8 +565,11 @@ impl Rendered {
     /// Whether `settings` wrap or fold the rows kept differently, so that they
     /// sit at other row numbers.
     pub(super) fn reflows(&self, settings: &Settings) -> bool {
-        self.settings
-            .is_some_and(|old| old.width != settings.width || old.transcript != settings.transcript)
+        self.settings.is_some_and(|old| {
+            old.width != settings.width
+                || old.transcript != settings.transcript
+                || old.ink.pictures != settings.ink.pictures
+        })
     }
 
     /// Whether rows drawn with `settings` share nothing with the ones kept.

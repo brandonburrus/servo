@@ -16,6 +16,8 @@ use servo_agent_sdk::{ReasoningBlock, TextBlock};
 /// and adds input and viewport state.
 pub(crate) struct Conversation {
     pub(crate) canonical: Transcript,
+    /// The folder the session is kept in, which has the images that were sent.
+    pub(crate) folder: Option<PathBuf>,
     pub(crate) blocks: Blocks,
     pub(crate) model: String,
     pub(crate) effort: Option<String>,
@@ -86,6 +88,9 @@ pub(crate) struct Conversation {
     /// The failed request this turn has said, so the session's record of the turn
     /// failing for that reason is not drawn as a second problem.
     pub(crate) model_failure: Option<String>,
+    /// Why a compaction a command asked for failed, once that is on the screen. The log
+    /// gets a warning that says the same.
+    pub(crate) compaction_failure: Option<String>,
 }
 
 /// A hosted command that a rollup names apart from the command that ran it.
@@ -176,6 +181,7 @@ impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
             canonical: Transcript::default(),
+            folder: None,
             blocks: Blocks::default(),
             model,
             effort: None,
@@ -224,6 +230,7 @@ impl Conversation {
             compacting: Compacting::default(),
             own: Own::default(),
             model_failure: None,
+            compaction_failure: None,
         }
     }
 
@@ -1051,6 +1058,13 @@ impl Conversation {
             {
                 false
             }
+            EventPayload::Warning { code, message, .. }
+                if code == NoticeKind::Compaction.as_str()
+                    && self.compaction_failure.as_ref() == Some(&message) =>
+            {
+                self.compaction_failure = None;
+                false
+            }
             EventPayload::Warning {
                 code,
                 message,
@@ -1228,7 +1242,7 @@ impl Conversation {
             _ => None,
         });
         let words = words.collect::<Vec<_>>().join("\n");
-        let files = content.iter().filter_map(Attachment::of);
+        let files = content.iter().filter_map(|part| Attachment::of(part, None));
         let files: Vec<String> = files
             .map(|file| file.name.unwrap_or_else(|| "a file".to_owned()))
             .collect();
@@ -1271,7 +1285,11 @@ impl Conversation {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        let attachments: Vec<Attachment> = content.iter().filter_map(Attachment::of).collect();
+        let folder = self.folder.as_deref();
+        let attachments: Vec<Attachment> = content
+            .iter()
+            .filter_map(|part| Attachment::of(part, folder))
+            .collect();
         let (typed, files) = match split_mentions(&text) {
             Some((typed, files)) => (typed.into_owned(), files),
             None => (text.clone(), Vec::new()),
@@ -2257,6 +2275,9 @@ impl Conversation {
 
     /// Why a compaction failed, where the note that said it was running stood.
     pub(crate) fn compaction_failed(&mut self, by: Compactor, message: String, hint: String) {
+        if by == Compactor::Command {
+            self.compaction_failure = Some(message.clone());
+        }
         let warning = Block::Warning {
             message: message.clone(),
             hint: hint.clone(),
@@ -2400,6 +2421,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
                 command,
                 timeout_s,
                 shell: None,
+                allowed: None,
             },
             true,
         ),

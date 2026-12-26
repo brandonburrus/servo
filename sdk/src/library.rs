@@ -1,0 +1,172 @@
+//! Every session there is, for a surface that lets a person choose among them: the ones that
+//! run, each in a process of its own, and the stored ones.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+
+use crate::attention::AttentionKind;
+use crate::manager::Listing;
+use crate::protocol::SessionId;
+use crate::session::{HistoryPage, SessionHandle};
+use crate::{Input, Result};
+
+/// What a running session does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunningState {
+    /// Something waits for the owner's answer.
+    NeedsYou,
+    Working,
+    /// It is open and has nothing to do.
+    Idle,
+}
+
+/// How the work in a session ended while no surface showed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Ended {
+    /// When, as RFC 3339 UTC.
+    pub at: String,
+    /// [`AttentionKind::Finished`] or [`AttentionKind::Error`].
+    pub kind: AttentionKind,
+    /// The first words of the last reply, or what went wrong. It holds no secret and
+    /// nothing a terminal would act on, and is empty when nothing was said.
+    pub line: String,
+}
+
+impl Ended {
+    #[must_use]
+    pub fn new(at: impl Into<String>, kind: AttentionKind, line: impl Into<String>) -> Self {
+        Self {
+            at: at.into(),
+            kind,
+            line: line.into(),
+        }
+    }
+}
+
+/// A session that runs in a process of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunningSession {
+    pub id: SessionId,
+    pub title: Option<String>,
+    /// The folder it works in, as it is: clean it before you draw it.
+    pub cwd: PathBuf,
+    pub state: RunningState,
+    /// Since when it is in `state`, as RFC 3339 UTC.
+    pub since: String,
+    /// What it asks, does, or said last. It holds no secret.
+    pub line: Option<String>,
+    /// How many of its agents are at work.
+    pub agents: u32,
+    /// How many surfaces show it.
+    pub surfaces: u32,
+    /// What its work came to, until the owner has seen that.
+    pub ended: Option<Ended>,
+}
+
+impl RunningSession {
+    /// The session `id`, which works in `cwd` and is in `state` since `since`.
+    #[must_use]
+    pub fn new(
+        id: SessionId,
+        cwd: impl Into<PathBuf>,
+        state: RunningState,
+        since: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            title: None,
+            cwd: cwd.into(),
+            state,
+            since: since.into(),
+            line: None,
+            agents: 0,
+            surfaces: 0,
+            ended: None,
+        }
+    }
+
+    with_fields!(
+        with_title => title: Option<String>,
+        with_line => line: Option<String>,
+        with_agents => agents: u32,
+        with_surfaces => surfaces: u32,
+        with_ended => ended: Option<Ended>,
+    );
+}
+
+/// Every stored session, those that run included.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct StoredList {
+    /// The sessions, newest activity first, and what could not be read.
+    pub listing: Listing,
+    /// What the work in some of them came to that the owner has not seen, for at most seven
+    /// days.
+    pub ended: Vec<(SessionId, Ended)>,
+}
+
+impl StoredList {
+    /// The sessions of `listing`, with nothing in them that is still to be seen.
+    #[must_use]
+    pub fn new(listing: Listing) -> Self {
+        Self {
+            listing,
+            ended: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_ended => ended: Vec<(SessionId, Ended)>,
+    );
+}
+
+/// A session as it is seen from another one.
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum Preview {
+    /// It runs. What is sent and answered through this reaches it, but nobody counts as
+    /// being there for it: it goes on, waits, and ends as if nobody looked. Only a time
+    /// limit of `session.on_ask_detached` does not run out meanwhile. Drop it to stop
+    /// looking.
+    Running(Arc<dyn SessionHandle>),
+    /// It does not run, and these are its last events.
+    Stored(HistoryPage),
+}
+
+impl fmt::Debug for Preview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Running(session) => f.debug_tuple("Running").field(&session.id()).finish(),
+            Self::Stored(page) => f.debug_tuple("Stored").field(&page.events.len()).finish(),
+        }
+    }
+}
+
+/// The sessions of this Servo home, whichever process has them.
+#[async_trait]
+pub trait SessionLibrary: Send + Sync + 'static {
+    /// The sessions that run now. None of them is asked, so one that hangs holds nothing up,
+    /// and this is quick enough to be asked every second.
+    async fn running(&self) -> Result<Vec<RunningSession>>;
+    /// The stored sessions of every project. It takes longer the more there are, so ask
+    /// beside a loop, and again only when one has changed.
+    async fn stored(&self) -> Result<StoredList>;
+    /// Remember that the owner has seen the session as it is now. Opening one does this too.
+    async fn mark_seen(&self, id: &SessionId) -> Result<()>;
+    /// Give the session a name, also while it runs, and return the name as it is kept.
+    async fn rename(&self, id: &SessionId, name: &str) -> Result<String>;
+    /// End a session that runs. One that does not is left as it is.
+    async fn stop(&self, id: &SessionId) -> Result<()>;
+    /// Look at a session without opening it. A host that does not answer is an error, after
+    /// some seconds.
+    async fn preview(&self, id: &SessionId) -> Result<Preview>;
+    /// Send a message to a session without opening it. One that does not run is started for
+    /// it, so its project has to be settled first, as for one that is opened.
+    async fn send(&self, id: &SessionId, input: Input) -> Result<()>;
+}

@@ -9,13 +9,17 @@
 //! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
 
 mod activity;
+mod changes;
 mod commands;
 pub mod git;
 pub mod settings;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    HelpTopic, Manifest, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+    SlashCommandOptions,
+};
 
 use commands::{BranchCommand, WorktreeCommand};
 pub use commands::{Counts, Removal, assess, counts_of, removed_message};
@@ -36,7 +40,7 @@ impl Plugin for Worktree {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Git worktrees: /worktree, /branch, and a checkout of its own per session",
+            "Git worktrees: /worktree, /branch, and what is not committed for /diff",
         )
     }
 
@@ -52,12 +56,20 @@ impl Plugin for Worktree {
         let root = host
             .servo_home()
             .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
-        registry.slash_command(Arc::new(WorktreeCommand::from_host(
-            root,
-            settings.default_prefix,
-            host,
-        )));
-        registry.slash_command(Arc::new(BranchCommand::from_host(host)));
+        registry.change_source(Arc::new(changes::Commits { root: root.clone() }));
+        registry.register(RegisteredHook::session_end(ID, Arc::new(changes::Tidy)));
+        registry.slash_command_with(
+            Arc::new(WorktreeCommand::from_host(
+                root,
+                settings.default_prefix,
+                host,
+            )),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
+        registry.slash_command_with(
+            Arc::new(BranchCommand::from_host(host)),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
         // Shown while the host adds or removes a worktree through this library.
         registry.status(Arc::new(activity::Status));
         Ok(())

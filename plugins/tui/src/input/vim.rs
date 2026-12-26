@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use self::motion::{Find, Motion, Object, Reach};
 #[cfg(test)]
 use super::Draft;
-use super::{Clip, Input, columns};
+use super::{Clip, Input, ReadId, columns};
 
 /// The most steps that can be undone and redone together.
 const STEPS: usize = 100;
@@ -251,7 +251,9 @@ impl Input {
     pub(crate) fn edited(&mut self, text: String) {
         let was = self.draft();
         if self.vim.is_none() {
+            let labels = std::mem::take(&mut self.labels);
             self.replace(text);
+            self.labels = labels;
             return self.mark_files(was);
         }
         self.keep_change();
@@ -259,11 +261,11 @@ impl Input {
         // Only what differs is the step's, which is where undoing it goes. What was pasted is
         // plain text now, so it differs whatever it says, and so does the label of a file until
         // it is marked again.
-        let first = self
-            .pastes
-            .first()
-            .map_or(self.text.len(), |paste| paste.range.start);
-        let last = self.pastes.last().map_or(0, |paste| paste.range.end);
+        let mut pasted = self.pastes.iter().filter(|paste| !paste.recalled);
+        let first = pasted.next();
+        let last = pasted.next_back().or(first);
+        let first = first.map_or(self.text.len(), |paste| paste.range.start);
+        let last = last.map_or(0, |paste| paste.range.end);
         let same = |(a, b): &(char, char)| a == b;
         let start: usize = self.text[..first]
             .chars()
@@ -636,7 +638,7 @@ impl Input {
         let clip = self.clip(range);
         if let Some(vim) = &self.vim {
             let mut kept = vim.hands.kept();
-            kept.register = clip;
+            kept.register = clip.at_rest();
             kept.lines = lines;
         }
         self.trim();
@@ -720,7 +722,7 @@ impl Input {
         };
         let (entered, typed) = (vim.entered.take(), vim.typed.clone());
         if let Some(mut change) = entered.filter(|_| vim.track.is_some()) {
-            change.typed = self.clip(typed);
+            change.typed = self.clip(typed).at_rest();
             if let Some(vim) = &self.vim {
                 vim.hands.kept().change = Some(change);
             }
@@ -824,6 +826,37 @@ impl Input {
         self.trim();
     }
 
+    /// Give up the place that was held for `read` in what can be undone and redone as well,
+    /// where `new` goes. In the text it was at `place`, if it was still there.
+    pub(super) fn land_in_history(
+        &mut self,
+        read: ReadId,
+        new: &Clip,
+        place: Option<Range<usize>>,
+    ) {
+        let Some(vim) = &mut self.vim else {
+            return;
+        };
+        if let Some(place) = &place {
+            let moved = |at: usize| match at {
+                at if at <= place.start => at,
+                at if at < place.end => place.start + new.text.len(),
+                at => at - place.len() + new.text.len(),
+            };
+            vim.typed = moved(vim.typed.start)..moved(vim.typed.end);
+        }
+        land_in(&mut vim.redo, read, new, place.clone());
+        // What changed since the last step is one that is not finished.
+        let is_open = vim.track.is_some();
+        vim.undo.extend(vim.track.take());
+        let steps = vim.undo.len();
+        land_in(&mut vim.undo, read, new, place);
+        if is_open && (steps == 0 || !vim.undo.is_empty()) {
+            vim.track = vim.undo.pop();
+        }
+        self.trim();
+    }
+
     /// Drop what the history has no room for: the steps farthest from the text as it is now,
     /// and only then what `.` and the register hold.
     fn trim(&mut self) {
@@ -864,6 +897,39 @@ impl Input {
                 break;
             }
         }
+    }
+}
+
+/// Put `new` where the place of `read` is in each of `steps`, whose last one is nearest to the
+/// text. In the text it was at `place`.
+///
+/// Every step has its place in the text as that was right after it, so the place is followed
+/// from one to the next. Those that change a part of it are of no use any more, nor is what is
+/// behind them.
+fn land_in(steps: &mut Vec<Step>, read: ReadId, new: &Clip, mut place: Option<Range<usize>>) {
+    for nth in (0..steps.len()).rev() {
+        let step = &mut steps[nth];
+        let (from, to, was) = (step.at, step.at + step.now, step.was.text.len());
+        let found = step.was.land(read, new);
+        let found = found.map(|found| from + found.start..from + found.end);
+        place = match place {
+            None => found,
+            Some(before) if before.end <= from => {
+                step.at = from - before.len() + new.text.len();
+                Some(before)
+            }
+            Some(after) if after.start >= to => {
+                Some(after.start - step.now + was..after.end - step.now + was)
+            }
+            Some(within) if from <= within.start && within.end <= to => {
+                step.now = step.now - within.len() + new.text.len();
+                found
+            }
+            Some(_) => {
+                steps.drain(..=nth);
+                return;
+            }
+        };
     }
 }
 
