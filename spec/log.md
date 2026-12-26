@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/btw` answers in a [sidebar](DESIGN.md#aside-sidebar) (`F181`): `Esc` closes it without stopping the question,
+  `/btw` with nothing after it opens the last one again, and an answer can be copied or put in the prompt
+  ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The owner approved it as a mock.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted

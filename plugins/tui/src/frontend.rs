@@ -603,7 +603,8 @@ impl Attended<'_> {
             && !self.monitor.calls.busy(self.session)
             && self.monitor.watching.is_none()
             && self.monitor.settling.is_none()
-            && !self.reply.is_waiting()
+            // One that was closed goes on without holding what is sent after it.
+            && !(self.reply.is_waiting() && self.shared.app().aside_holds())
             && self.session.wait_idle().now_or_never().is_some()
     }
 
@@ -920,6 +921,7 @@ impl Attended<'_> {
                 refresh_background(&self.shared, &**self.session);
             }
             Came::Permitted(taken) => self.permitted(taken),
+            Came::Copied(said) => self.shared.app().aside_note = Some(said),
             Came::Saved(warnings) => {
                 // Not through the services, which speak for the command that is running.
                 let mut app = self.shared.app();
@@ -983,6 +985,13 @@ impl Attended<'_> {
             Action::Detach => self.detach(),
             Action::Agents(ask) => {
                 self.agents.ask(ask, self.session);
+                self.dirty = true;
+            }
+            Action::Copy(text) => {
+                let shared = Arc::clone(&self.shared);
+                self.call(Kind::Refresh, |_| async move {
+                    Came::Copied(shared.copy_answer(&text).await)
+                });
                 self.dirty = true;
             }
             Action::ShowSessions => {
@@ -1625,6 +1634,7 @@ struct Reply {
 impl Reply {
     /// Take what a command parked, and let go of what no box is waiting for.
     ///
+    /// A side question that was closed is still wanted, since `/btw` opens it again.
     /// Asked of the app rather than told by whatever closed the box: a key, a
     /// session switch and a second box each end one in a different place, and a
     /// reply kept for a box that is gone would go on spending what it was asked to.
@@ -1633,7 +1643,7 @@ impl Reply {
         if let Some(parked) = shared.take_aside() {
             self.waiting = Some(parked);
         }
-        if !shared.app().aside_open() {
+        if !shared.app().wants_answer() {
             self.waiting = None;
         }
     }
@@ -1793,7 +1803,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
 }
 
 /// The name and the arguments of a `/name args` line.
-fn route(line: &str) -> (String, &str) {
+pub(crate) fn route(line: &str) -> (String, &str) {
     let rest = line.trim_start().trim_start_matches('/');
     match rest.split_once(char::is_whitespace) {
         Some((name, args)) => (name.to_lowercase(), args.trim()),

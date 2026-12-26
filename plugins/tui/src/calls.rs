@@ -103,6 +103,8 @@ pub(crate) enum Came {
         before: u64,
         page: Result<HistoryPage>,
     },
+    /// What came of copying an answer that is not in the conversation.
+    Copied(String),
     /// The command came to an end.
     Ran(Ran),
 }

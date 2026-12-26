@@ -8139,8 +8139,8 @@ fn wait_for_requests(mock: &Mock, count: usize) {
 }
 
 /// The whole side-question journey against the real binary and a scripted model: a
-/// question typed after a turn is answered in a box that closes with Esc, the
-/// request carries the conversation and the same tools plus the question, and
+/// question typed after a turn is answered in a sidebar that closes with Esc and that `/btw`
+/// opens again without asking anything, the request carries the conversation and the same tools plus the question, and
 /// neither the question nor the answer is in the transcript the next turn sends, in
 /// the log, or in a session of their own.
 #[test]
@@ -8167,6 +8167,10 @@ fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
         "the line that asked is still on screen:\n{}",
         surface.screen.text()
     );
+    surface.type_at("/btw\r");
+    surface.wait_for("you asked whether the build is green");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("you asked whether the build is green");
 
     turn(&mut surface, "and now", "all clear");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
@@ -8270,10 +8274,46 @@ fn a_side_question_asked_over_a_running_turn_leaves_the_turn_alone() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Closing the box before the answer lands cancels the question, and the surface
+/// Esc before the answer lands leaves the question out: the prompt is free meanwhile, the
+/// status row says when it is answered, and `/btw` opens it to put the answer in the prompt.
+#[test]
+fn a_side_question_that_was_closed_is_answered_and_put_in_the_prompt() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("the build is green"),
+        Reply {
+            delay_ms: 1_500,
+            ..says("it was flaky once")
+        },
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    turn(&mut surface, "is the build green", "the build is green");
+
+    surface.type_at("/btw is it flaky\r");
+    wait_for_requests(&mock, 2);
+    surface.type_at("\u{1b}");
+    surface.wait_for("/btw is still thinking");
+    surface.type_at("my draft");
+    surface.wait_for("/btw has your answer");
+    assert!(!surface.screen.text().contains("it was flaky once"));
+
+    for _ in "my draft".chars() {
+        surface.type_at("\u{7f}");
+    }
+    surface.type_at("/btw\r");
+    surface.wait_for("Put in prompt");
+    surface.type_at("p");
+    surface.wait_for("Nothing was sent");
+    assert!(surface.screen.text().contains("it was flaky once"));
+    assert_eq!(mock.received(), 2, "nothing was asked of the model for it");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// Ctrl+C before the answer lands cancels the question, and the surface
 /// carries on: the next turn is answered and its request holds nothing of it.
 #[test]
-fn closing_the_box_before_the_answer_arrives_cancels_the_question() {
+fn ctrl_c_before_the_answer_arrives_cancels_the_question() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![
         says("the build is green"),
@@ -8286,7 +8326,8 @@ fn closing_the_box_before_the_answer_arrives_cancels_the_question() {
 
     surface.type_at("/btw is it flaky\r");
     wait_for_requests(&mock, 2);
-    surface.type_at("\u{1b}");
+    surface.type_at("\u{3}");
+    surface.wait_for("Stopped the side question");
 
     turn(&mut surface, "and now", "all clear");
     assert!(

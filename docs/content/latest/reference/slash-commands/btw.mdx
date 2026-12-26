@@ -1,23 +1,28 @@
 ---
 title: /btw
-description: "Ask the model a side question about the conversation, answered in a box that leaves no trace."
+description: "Ask the model a side question about the conversation, answered in a sidebar that leaves no trace."
 order: 34
 ---
 
 `/btw` asks the model one question about the conversation so far and shows the
-answer in a box over the terminal. The question and the answer are never added
-to the conversation: the model does not see them on its next turn, the session
-log does not hold them, and closing the box leaves the screen as it was.
+answer in a sidebar over the right of the terminal. The question and the answer
+are never added to the conversation: the model does not see them on its next
+turn, and the session log does not hold them.
 
 It comes from the [btw plugin](/reference/built-in-plugins/btw/) and exists only
 while that plugin is enabled. With `btw.disabled: true`, `/btw` is an unknown
 command.
 
 ```text
-/btw <question>
+/btw [question]
 ```
 
-With no question it says what it needs and does nothing. It has no aliases.
+| Form | What it does |
+|---|---|
+| `/btw <question>` | Asks a new question, which takes the place of the last one. |
+| `/btw` | Opens the last question again, with its answer. |
+
+With no question asked yet, `/btw` says how to ask one. It has no aliases.
 
 The line you type is not shown in the conversation. It is kept in your prompt
 history like any line, so `Up` brings it back.
@@ -25,30 +30,44 @@ history like any line, so `Up` brings it back.
 ## While a turn is running
 
 `/btw` works while the model is answering, which is when a question usually
-comes up. The turn keeps running and keeps drawing behind the box, and it is not
+comes up. The turn keeps running and keeps drawing beside the sidebar, and it is not
 disturbed: its next request is the same one it would have sent. The question is
 answered from what the session has committed so far, so a command that is still
 running, and the reply that asked for it, are not part of what the model is
 shown.
 
-## The box
+## The sidebar
 
-The box shows a spinner and the question while the model works, then the answer
-rendered as markdown, or the error if the question could not be answered. An
-answer taller than the box scrolls. While the box is open it takes every key.
+The sidebar shows your question and how long ago you asked it, then the answer
+rendered as markdown, or the error if the question could not be answered. It
+takes half the width of the terminal and at least 50 columns. A terminal
+narrower than 60 columns gives it the whole width. An answer taller than the
+sidebar scrolls. While the sidebar is open it takes every key.
 
 | Key | Action |
 |---|---|
-| `Esc` / `Ctrl+C` / `Enter` / `Space` | Close the box. |
+| `Esc` | Close the sidebar. A question without an answer yet goes on. |
+| `Ctrl+C` | Stop a question that has no answer yet. Close the sidebar when it has one. |
+| `c` | Copy the answer as markdown. |
+| `p` | Add the answer to the text in your prompt and close the sidebar. Nothing is sent. |
+| `r` | Ask again after an error. |
 | `Up` / `k`, `Down` / `j` | Scroll one row. |
-| `PageUp` / `PageDown` | Scroll a page. |
-| `Home` / `End` | Jump to the top or the bottom of the answer. |
+| `PageUp`, `PageDown` / `Space` | Scroll a page. |
+| `Home` / `End` | Jump to the top or the bottom. |
 
-`Ctrl+C` closes the box and nothing else: it does not interrupt the turn running
-behind it. Closing the box before the answer arrives cancels the question. These
-are the defaults of the `aside` context, so you can move them with
-[`/keybinds`](/reference/configuration/keybinds/#answer-box), except `Esc` and
-`Ctrl+C`, which always close it.
+`Ctrl+C` does not interrupt the turn running behind the sidebar. These are the
+defaults of the `aside` context, so you can move them with
+[`/keybinds`](/reference/configuration/keybinds/#answer-sidebar), except `Esc`
+and `Ctrl+C`.
+
+## After you close it
+
+You can go on working while the model thinks. The bottom row says
+`/btw is still thinking`, and then `/btw has your answer` or
+`/btw could not answer`. Type `/btw` to open it.
+
+Servo keeps the last question in the terminal's memory only. It is gone once you
+ask another, change sessions, or leave the terminal.
 
 ## What the model can do
 
@@ -75,8 +94,8 @@ text.
 
 A session that has not sent a message or finished a command you ran with `!` has
 nothing to ask about, and `/btw` says so: send the question as a message
-instead. A model or network error is shown in the box where the answer would
-have been.
+instead. A model or network error is shown in the sidebar where the answer would
+have been, and `r` asks again.
 
 ## Related
 

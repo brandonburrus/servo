@@ -210,6 +210,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         menu: None,
         picker: None,
         aside: None,
+        aside_word: None,
         page: None,
         startup: None,
         question: None,
@@ -2794,9 +2795,14 @@ fn floating<'a>(blocks: &'a [Block], status: &'a Status, open: &'a Aside) -> Vie
     }
 }
 
-/// A box whose reply has landed.
-fn answered(title: &str, text: &str) -> Aside {
-    let mut open = Aside::pending(title);
+/// A side question whose reply has not landed.
+fn asked(question: &str) -> Aside {
+    Aside::pending("a title", Some(format!("/btw {question}")))
+}
+
+/// One whose reply has landed.
+fn answered(question: &str, text: &str) -> Aside {
+    let mut open = asked(question);
     open.answer(Ok(text.to_owned()));
     open
 }
@@ -2821,7 +2827,7 @@ fn long_answer() -> String {
 fn an_aside_over_a_painted_page_leaves_no_hole_in_it() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw", "Because blue light scatters the most.");
+    let open = answered("why", "Because blue light scatters the most.");
     let view = floating(&blocks, &status, &open);
     let probe = probe_at(&view, 80, 24);
     let holes: Vec<(usize, usize)> = (0..24)
@@ -2842,30 +2848,30 @@ fn an_aside_over_a_painted_page_leaves_no_hole_in_it() {
 fn a_pending_aside_floats_a_spinner_under_its_question() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = Aside::pending("btw: why is the sky blue?");
+    let open = asked("why is the sky blue?");
     let view = floating(&blocks, &status, &open);
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
 }
 
-/// A short answer is a small box: as wide as the line it holds and the keys
-/// that close it, centred in the band rather than hung from its top.
+/// A short answer is in a sidebar of the same size as any other: from the title to the field,
+/// with the transcript beside it as it was.
 #[test]
-fn a_short_answer_floats_in_a_box_no_wider_than_it_needs() {
+fn a_short_answer_is_in_a_sidebar_of_the_usual_size() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw", "Because blue light scatters the most.");
+    let open = answered("why", "Because blue light scatters the most.");
     let view = floating(&blocks, &status, &open);
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
 }
 
 /// An answer longer than the band is scrolled through, and the window it is on
-/// sits on the bottom edge. The top edge teaches the scroll keys once there is
+/// sits on the bottom edge. The status row teaches the scroll keys once there is
 /// something to scroll.
 #[test]
 fn a_long_answer_shows_its_first_rows_and_where_it_is() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw: why is the sky blue?", &long_answer());
+    let open = answered("why is the sky blue?", &long_answer());
     let view = floating(&blocks, &status, &open);
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
 }
@@ -2876,7 +2882,7 @@ fn a_long_answer_shows_its_first_rows_and_where_it_is() {
 fn a_long_answer_scrolled_to_the_end_shows_its_last_rows() {
     let blocks = conversation();
     let status = Status::Idle;
-    let mut open = answered("btw: why is the sky blue?", &long_answer());
+    let mut open = answered("why is the sky blue?", &long_answer());
     // The first frame is what tells the box how many rows it has to scroll.
     drawn_at(&floating(&blocks, &status, &open), 80, 24);
     open.key(
@@ -2893,7 +2899,7 @@ fn a_long_answer_scrolled_to_the_end_shows_its_last_rows() {
 fn a_failed_aside_says_what_failed_in_the_failure_vocabulary() {
     let blocks = conversation();
     let status = Status::Idle;
-    let mut open = Aside::pending("btw: why is the sky blue?");
+    let mut open = asked("why is the sky blue?");
     open.answer(Err(servo_agent_sdk::Error::Secret {
         problem: "the keychain is locked".to_owned(),
         hint: "unlock it, then ask again".to_owned(),
@@ -2920,69 +2926,53 @@ fn a_failed_aside_says_what_failed_in_the_failure_vocabulary() {
     );
 }
 
-/// At forty columns the question is what gives way, before the keys do, and the
-/// answer wraps inside the box.
+/// At forty columns the sidebar is as wide as the terminal, and the question wraps in it.
 #[test]
 fn the_aside_reads_at_forty_columns() {
     let blocks = conversation();
     let status = Status::Idle;
     let open = answered(
-        "btw: what is the difference between a mutex and a semaphore?",
+        "what is the difference between a mutex and a semaphore?",
         "A mutex is held by one thread at a time; a semaphore counts how many may hold it.",
     );
     let view = floating(&blocks, &status, &open);
     insta::assert_snapshot!(drawn_at(&view, 40, 24));
 }
 
-/// The box is the band's, and only the band's: it is never over the status row,
-/// the field, or the title, and when the answer is taller than the band the box
-/// is the band.
+/// The sidebar goes from the title down to the field and covers neither, nor the status row.
 #[test]
-fn the_box_keeps_to_the_transcripts_band() {
+fn the_sidebar_goes_from_the_title_to_the_field() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw", &long_answer());
+    let open = answered("why", &long_answer());
     let view = floating(&blocks, &status, &open);
     let frame = probe_at(&view, 80, 14);
-    // The title is row 0; the status row is the last; the field's three rows and
-    // the blank under it and the readout above it are the surface's own.
     assert!(frame.row(0).contains("~/src/servo"), "{}", frame.row(0));
     assert!(
         frame.row(13).contains("claude-sonnet-5"),
         "{}",
         frame.row(13)
     );
-    assert!(frame.row(9).starts_with('╭'), "{}", frame.row(9));
-    // The box is a cell in from the edge on every side it has room to be.
-    let edge = |y: usize, glyph: char| frame.row(y).trim_start().starts_with(glyph);
-    let first = (0..14).find(|y| edge(*y, '╭')).expect("a box is drawn");
-    assert_eq!(first, 1, "a box taller than the band fills it from its top");
-    assert!(edge(7, '╰'), "and to its bottom: {}", frame.row(7));
+    assert!(frame.row(9).starts_with('╭'), "the field: {}", frame.row(9));
+    let edge = |y: usize| frame.row(y).chars().nth(30);
+    assert_eq!(edge(1), Some('╭'), "{}", frame.row(1));
+    assert_eq!(edge(8), Some('╰'), "{}", frame.row(8));
 }
 
-/// The box is centred in the band: the same short answer in a tall band sits
-/// halfway down it, with the same number of rows of transcript either side.
+/// The size is the band's to say and not the answer's: pending, short and long are one box.
 #[test]
-fn a_short_box_is_centred_in_the_band() {
+fn the_sidebar_keeps_its_size_when_the_answer_lands() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw", "Because it is lazy.");
-    let view = floating(&blocks, &status, &open);
-    let frame = probe_at(&view, 80, 30);
-    let top = (0..30)
-        .find(|y| frame.row(*y).trim_start().starts_with('╭') && frame.row(*y).contains("btw"))
-        .expect("the box's top edge");
-    let bottom = (top..30)
-        .find(|y| frame.row(*y).trim_start().starts_with('╰'))
-        .expect("the box's bottom edge");
-    // The band is row 1 down to the last row above the readout, which is the
-    // seventh from the bottom.
-    let band = (1, 30 - 7);
-    assert_eq!(
-        top - band.0,
-        band.1 - bottom,
-        "as much band above the box as below it"
-    );
+    let edges = |open: &Aside| {
+        let frame = probe_at(&floating(&blocks, &status, open), 120, 24);
+        let row = |glyph| (1..20).find(|y| frame.row(*y).chars().nth(60) == Some(glyph));
+        (row('╭'), row('╰'))
+    };
+    let usual = edges(&asked("why"));
+    assert!(usual.0.is_some() && usual.1.is_some(), "{usual:?}");
+    assert_eq!(edges(&answered("why", "Because.")), usual);
+    assert_eq!(edges(&answered("why", &long_answer())), usual);
 }
 
 /// The field's caret is not drawn while the box is up, because the keys are the
@@ -2991,7 +2981,7 @@ fn a_short_box_is_centred_in_the_band() {
 fn the_field_shows_no_caret_while_the_box_is_up() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = Aside::pending("btw");
+    let open = asked("why");
     let caret = |view: &View<'_>| {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("a buffer");
         terminal
@@ -3018,7 +3008,7 @@ fn closing_the_box_leaves_every_row_as_it_was() {
     let blocks = conversation();
     let status = Status::Idle;
     let before = drawn_at(&queued_view(&blocks, &status, &[]), 80, 24);
-    let open = answered("btw", "Because it is lazy.");
+    let open = answered("why", "Because it is lazy.");
     let during = drawn_at(&floating(&blocks, &status, &open), 80, 24);
     assert_ne!(before, during, "the box is drawn over it");
     let after = drawn_at(&queued_view(&blocks, &status, &[]), 80, 24);
@@ -3026,19 +3016,20 @@ fn closing_the_box_leaves_every_row_as_it_was() {
 }
 
 /// The box is measured again on every frame, so a resize while it is open
-/// repaints at the new width, and every edge and row is the box's one width.
+/// repaints at the new width, and every edge and row is the box's one width. Below sixty
+/// columns that is the terminal's.
 #[test]
 fn every_row_of_the_box_is_one_width_at_every_terminal_width() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw: why is the sky blue?", &long_answer());
+    let open = answered("why is the sky blue?", &long_answer());
     // An empty field is one row at every width, so the band stays where it is.
     let view = View {
         prompt: "",
         cursor: 0,
         ..floating(&blocks, &status, &open)
     };
-    for width in 12..=120u16 {
+    for width in 12..=59u16 {
         let frame = probe_at(&view, width, 24);
         // The band is rows 1 to 17 at this height: the transcript's own rows
         // start with a mark or a space, so what starts with a box glyph in it is
@@ -3060,35 +3051,51 @@ fn every_row_of_the_box_is_one_width_at_every_terminal_width() {
     }
 }
 
-/// The box is the picker's language: a dim border, the question in the prose
-/// tone, the keys dim beside it, the window faint on the bottom edge, and the
-/// spinner in the accent the readout's is drawn in.
+/// The question is in the tone of what a person sends, the heading in the prose tone over a
+/// faint rule, the border dim, the window faint on the bottom edge, and the spinner in the
+/// accent the readout's is drawn in.
 #[test]
-fn the_box_is_drawn_in_the_pickers_tones() {
+fn the_sidebar_is_drawn_in_the_surfaces_tones() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw", &long_answer());
+    let open = answered("why is it", &long_answer());
     let frame = probe_at(&floating(&blocks, &status, &open), 80, 24);
     let find = |text: &str| {
         (0..24)
             .find_map(|y| column(frame.row(y), text).map(|x| (x, y)))
             .unwrap_or_else(|| panic!("{text:?} is drawn"))
     };
-    let (corner, y) = find("╭ btw");
-    assert_eq!(frame.hue(corner, y), hue(Role::Dim), "the border");
-    let (question, y) = find("btw");
-    assert_eq!(frame.hue(question, y), hue(Role::Prose), "the question");
-    let (keys, y) = find("Esc close");
-    assert_eq!(frame.hue(keys, y), hue(Role::Dim), "the keys");
-    let (window, y) = find("1\u{2013}15 of 19");
+    let (heading, y) = find("Side question");
+    assert_eq!(frame.hue(heading, y), hue(Role::Prose), "the heading");
+    assert_eq!(frame.hue(heading - 2, y), hue(Role::Dim), "the border");
+    assert_eq!(frame.hue(heading, y + 1), hue(Role::Faint), "the rule");
+    let (age, y) = find("just now");
+    assert_eq!(frame.hue(age, y), hue(Role::Faint), "the age");
+    let (question, y) = find("why is it");
+    assert_eq!(frame.hue(question, y), hue(Role::Steer), "the question");
+    let (window, y) = find(" of ");
     assert_eq!(frame.hue(window, y), hue(Role::Faint), "the window");
 
-    let pending = Aside::pending("btw");
+    let pending = asked("why");
     let frame = probe_at(&floating(&blocks, &status, &pending), 80, 24);
     let (spinner, y) = (0..24)
         .find_map(|y| column(frame.row(y), "◜").map(|x| (x, y)))
         .expect("the spinner is drawn");
     assert_eq!(frame.hue(spinner, y), hue(Role::Accent), "the spinner");
+}
+
+/// What became of a side question that was closed is on the status row.
+#[test]
+fn the_status_row_says_what_became_of_a_closed_side_question() {
+    let blocks = conversation();
+    let status = Status::Idle;
+    let view = View {
+        aside_word: Some(("/btw has your answer".to_owned(), Role::Steer)),
+        ..queued_view(&blocks, &status, &[])
+    };
+    let frame = probe_at(&view, 80, 24);
+    let x = column(frame.row(23), "/btw has your answer").expect("it is said");
+    assert_eq!(frame.hue(x, 23), hue(Role::Steer));
 }
 
 /// The pending box has a spinner of its own that the tick turns, so the
@@ -3097,7 +3104,7 @@ fn the_box_is_drawn_in_the_pickers_tones() {
 fn the_pending_spinner_turns_with_the_boxes_own_ticks() {
     let blocks = conversation();
     let status = Status::Idle;
-    let mut open = Aside::pending("btw");
+    let mut open = asked("why");
     let first = drawn_at(&floating(&blocks, &status, &open), 80, 24);
     assert!(first.contains('◜'), "{first}");
     for _ in 0..WEDGE {
@@ -3107,36 +3114,34 @@ fn the_pending_spinner_turns_with_the_boxes_own_ticks() {
     assert!(next.contains('◝') && !next.contains('◜'), "{next}");
 }
 
-/// An answer with nothing in it is still a box, not a sliver: one blank row
-/// between its edges.
+/// The status row teaches what the next key does, so while the sidebar is up it teaches
+/// the sidebar's keys for the state it is in, and not the field's.
 #[test]
-fn an_empty_answer_is_still_a_box() {
+fn the_status_row_teaches_the_keys_of_each_state() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = answered("btw", "");
-    let frame = probe_at(&floating(&blocks, &status, &open), 80, 24);
-    let top = (0..24)
-        .find(|y| frame.row(*y).trim_start().starts_with('╭') && frame.row(*y).contains("btw"))
-        .expect("the box's top edge");
-    let below = |at: usize| frame.row(top + at).trim_start().chars().next();
-    assert_eq!(below(1), Some('│'), "one row between the edges");
-    assert_eq!(below(2), Some('╰'));
-}
+    let row = |open: &Aside| {
+        let drawn = drawn_at(&floating(&blocks, &status, open), 100, 24);
+        drawn.lines().last().unwrap_or_default().to_owned()
+    };
+    let pending = row(&asked("why"));
+    assert!(pending.ends_with("Ctrl+C Stop  Esc Close"), "{pending}");
+    assert!(!pending.contains("Newline"), "{pending}");
 
-/// The status row teaches what the next key does, so while the box is up it
-/// teaches the box's close key and not the field's.
-#[test]
-fn the_status_row_teaches_closing_the_box() {
-    let blocks = conversation();
-    let status = Status::Idle;
-    let open = Aside::pending("btw");
-    let drawn = drawn_at(&floating(&blocks, &status, &open), 80, 24);
-    let row = drawn.lines().last().unwrap_or_default();
-    assert!(row.contains("Esc Close"), "{row}");
+    let short = row(&answered("why", "Because."));
     assert!(
-        !row.contains("Newline"),
-        "the field's keys step back: {row}"
+        short.ends_with("c Copy  p Put in prompt  Esc Close") && !short.contains("Scroll"),
+        "{short}"
     );
+    let long = row(&answered("why", &long_answer()));
+    assert!(
+        long.ends_with("↑↓ Scroll  c Copy  p Put in prompt  Esc Close"),
+        "{long}"
+    );
+    let mut failed = asked("why");
+    failed.answer(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+    let failed = row(&failed);
+    assert!(failed.ends_with("r Ask again  Esc Close"), "{failed}");
 }
 
 /// The keymap a test gives the view: the defaults with `moved` laid over them.
@@ -3157,7 +3162,7 @@ fn keymap_with(moved: &[(KeyAction, &[&str])]) -> Keymap {
 fn the_status_row_names_the_approval_over_the_box_and_answer_waiting_behind_it() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = Aside::pending("btw");
+    let open = asked("why");
     let question = StartupQuestion::new(
         "refused",
         "Run the whole command again?",
@@ -3182,7 +3187,7 @@ fn the_status_row_names_the_approval_over_the_box_and_answer_waiting_behind_it()
 fn the_status_row_names_the_key_that_closes_the_box() {
     let blocks = conversation();
     let status = Status::Idle;
-    let open = Aside::pending("btw");
+    let open = asked("why");
     let last = |keys: &Keymap| {
         let view = View {
             keys,
@@ -3211,42 +3216,6 @@ fn the_status_row_names_the_key_that_closes_the_box() {
     assert!(!row.contains("Newline"), "and not the field's: {row}");
 }
 
-/// The box's top edge carries the keys the keymap holds: the defaults read as the
-/// snapshots do, and a key that moved is the one named.
-#[test]
-fn the_top_edge_names_the_keys_the_keymap_holds() {
-    let blocks = conversation();
-    let status = Status::Idle;
-    let open = answered("btw", &long_answer());
-    let edge = |keys: &Keymap| {
-        let view = View {
-            keys,
-            ..floating(&blocks, &status, &open)
-        };
-        drawn_at(&view, 80, 24)
-            .lines()
-            .find(|row| row.contains("╭ btw"))
-            .expect("the box's top edge")
-            .to_owned()
-    };
-    assert!(
-        edge(Keymap::standard()).contains("btw  Esc close \u{b7} \u{2191}\u{2193} scroll "),
-        "{}",
-        edge(Keymap::standard())
-    );
-    let moved = keymap_with(&[
-        (KeyAction::AsideScrollUp, &["ctrl+p"]),
-        (KeyAction::AsideScrollDown, &["ctrl+n"]),
-        (KeyAction::AsideCancel, &[]),
-        (KeyAction::AsideClose, &["q"]),
-    ]);
-    let row = edge(&moved);
-    assert!(
-        row.contains("btw  q close \u{b7} Ctrl+P/Ctrl+N scroll "),
-        "{row}"
-    );
-}
-
 /// The frame an app is in carries its box, so what is drawn is the app's own.
 #[test]
 fn the_view_of_an_app_carries_the_box_it_has_open() {
@@ -3257,7 +3226,7 @@ fn the_view_of_an_app_carries_the_box_it_has_open() {
     assert!(View::from(&app).aside.is_none());
     app.float("btw");
     assert_eq!(
-        View::from(&app).aside.map(|open| open.title.as_str()),
+        View::from(&app).aside.map(|open| open.question.as_str()),
         Some("btw")
     );
 }
@@ -7494,7 +7463,7 @@ fn a_narrowed_screen_lists_only_what_matches_and_counts_it() {
     };
     let drawn = drawn_at(&narrowed, 80, 24);
     assert!(
-        drawn.contains("Transcript") && drawn.contains("Answer box"),
+        drawn.contains("Transcript") && drawn.contains("Answer sidebar"),
         "each match is under its place: {drawn}"
     );
     assert!(!drawn.contains("Prompt"), "with no empty headings: {drawn}");
@@ -7530,7 +7499,7 @@ fn the_screen_lists_the_keys_of_the_floated_answer() {
     };
     let drawn = drawn_at(&listed, 100, 24);
     assert!(
-        drawn.contains(&format!("8 of {}", crate::keymap::DEFS.len())),
+        drawn.contains(&format!("12 of {}", crate::keymap::DEFS.len())),
         "the count: {drawn}"
     );
     for label in [
@@ -7546,8 +7515,8 @@ fn the_screen_lists_the_keys_of_the_floated_answer() {
         assert!(drawn.contains(label), "{label}: {drawn}");
     }
     assert!(
-        drawn.contains("Esc, Ctrl+C"),
-        "the keys that close it: {drawn}"
+        drawn.contains("Copy the answer") && drawn.contains("Put the answer in the prompt"),
+        "what can be done with it: {drawn}"
     );
     assert!(
         drawn.contains("Fixed"),

@@ -7038,7 +7038,7 @@ fn floating_an_aside_adds_no_block_to_the_transcript() {
 
     assert_eq!(app.blocks.len(), before, "the box is not a block");
     let open = app.aside.as_ref().expect("a box is open");
-    assert_eq!(open.title, "btw");
+    assert_eq!(open.question, "btw");
     assert_eq!(open.state, crate::aside::State::Pending);
 }
 
@@ -7053,7 +7053,7 @@ fn a_second_aside_replaces_the_first() {
     app.float("two");
 
     let open = app.aside.as_ref().expect("a box is open");
-    assert_eq!(open.title, "two");
+    assert_eq!(open.question, "two");
     assert_eq!(open.state, crate::aside::State::Pending);
 }
 
@@ -7118,42 +7118,190 @@ fn closing_the_box_leaves_the_view_as_it_was() {
     assert_eq!(app.input.text(), "ok", "the field has the keys back");
 }
 
-/// Enter closes the box rather than sending whatever the field holds.
+/// Enter neither closes the box nor sends what the field holds.
 #[test]
-fn enter_closes_the_box_and_sends_nothing() {
+fn enter_leaves_the_box_up_and_sends_nothing() {
     let mut app = app();
     app.input.insert("a draft");
     app.float("btw");
 
     assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
 
+    assert!(app.aside.is_some());
+    assert_eq!(app.input.text(), "a draft");
+}
+
+/// An app with the side question `/btw why` out.
+fn asking() -> App {
+    let mut app = app();
+    app.asking = Some("/btw why".to_owned());
+    app.float("/btw why");
+    app
+}
+
+fn aside_says(app: &App) -> Option<String> {
+    app.aside_word().map(|(said, _)| said)
+}
+
+/// Esc closes a side question without giving it up: the status row says where it is, and
+/// it opens again as it is by then.
+#[test]
+fn a_side_question_that_was_closed_goes_on_and_opens_again() {
+    let mut app = asking();
+    assert_eq!(aside_says(&app), None, "it is on screen");
+
+    key(&mut app, KeyCode::Esc);
     assert!(app.aside.is_none());
+    assert!(app.wants_answer(), "the loop keeps the reply");
+    assert_eq!(aside_says(&app).as_deref(), Some("/btw is still thinking"));
+
+    app.landed(Ok("because".to_owned()));
+    assert!(app.aside.is_none(), "it does not open by itself");
+    assert_eq!(aside_says(&app).as_deref(), Some("/btw has your answer"));
+
+    assert!(app.reopen());
+    assert_eq!(aside_says(&app), None);
     assert_eq!(
-        app.input.text(),
-        "a draft",
-        "the draft is still in the field"
+        app.aside.as_ref().map(|open| open.state.clone()),
+        Some(crate::aside::State::Answered("because".to_owned()))
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(aside_says(&app), None, "it was read");
+    assert!(app.reopen(), "and is still kept");
+}
+
+/// A failure that lands behind a closed box is said too, and asked again from there.
+#[test]
+fn a_side_question_that_failed_is_asked_again_with_the_line_that_asked_it() {
+    let mut app = asking();
+    key(&mut app, KeyCode::Esc);
+    app.landed(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+    assert_eq!(aside_says(&app).as_deref(), Some("/btw could not answer"));
+
+    app.reopen();
+    assert_eq!(
+        pressed(&mut app, KeyCode::Char('r')),
+        Action::Slash("/btw why".to_owned())
     );
 }
 
-/// Ctrl+C closes the box and nothing more: it does not interrupt the turn
-/// running behind it, and once the box is gone it is Ctrl+C again.
+/// Another command's answer goes when it is closed, and there is no last question then.
 #[test]
-fn ctrl_c_closes_the_box_and_does_not_interrupt_the_turn() {
+fn only_a_side_question_is_kept() {
     let mut app = app();
+    app.asking = Some("/float".to_owned());
+    app.float("btw");
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.wants_answer());
+    assert!(!app.reopen());
+}
+
+/// A new question takes the place of the last one, closed or not.
+#[test]
+fn a_new_side_question_replaces_the_one_that_was_closed() {
+    let mut app = asking();
+    app.landed(Ok("because".to_owned()));
+    key(&mut app, KeyCode::Esc);
+    app.asking = Some("/btw how".to_owned());
+    app.float("/btw how");
+    app.landed(Ok("like this".to_owned()));
+    key(&mut app, KeyCode::Esc);
+
+    app.reopen();
+    let open = app.aside.as_ref().expect("it is up");
+    assert_eq!(open.question, "how");
+    assert_eq!(
+        open.state,
+        crate::aside::State::Answered("like this".to_owned())
+    );
+}
+
+/// `p` adds the answer under what was being written, sends nothing, and leaves the answer
+/// where `/btw` finds it. It goes in whole, however long, since it is there to be edited.
+#[test]
+fn the_answer_is_put_under_the_draft_and_not_sent() {
+    let long = "a line\n".repeat(30) + "the end";
+    for (draft, whole) in [
+        ("", long.clone()),
+        ("a draft \n", format!("a draft\n\n{long}")),
+    ] {
+        let mut app = asking();
+        app.input.insert(draft);
+        app.landed(Ok(long.clone()));
+
+        assert_eq!(pressed(&mut app, KeyCode::Char('p')), Action::None);
+
+        assert_eq!(app.input.text(), whole);
+        assert!(app.input.held().is_empty(), "no placeholder");
+        assert_eq!(
+            aside_says(&app).as_deref(),
+            Some("The answer is in your prompt. Nothing was sent")
+        );
+        chars(&mut app, "!");
+        assert_eq!(
+            app.input.text(),
+            format!("{whole}!"),
+            "the cursor is behind it"
+        );
+        assert_eq!(aside_says(&app), None, "the next key takes the note away");
+        assert!(app.reopen());
+    }
+}
+
+/// An answer that opens with a slash is words for the model and not a command, since the
+/// person did not type it.
+#[test]
+fn an_answer_put_in_the_prompt_is_never_a_command() {
+    let mut app = asking();
+    app.landed(Ok("/quit ends the session".to_owned()));
+    key(&mut app, KeyCode::Char('p'));
+
+    assert!(
+        matches!(pressed(&mut app, KeyCode::Enter), Action::Send(_)),
+        "it is sent as a message"
+    );
+}
+
+/// Copying leaves the box up.
+#[test]
+fn copying_the_answer_asks_for_the_answer_as_it_was_written() {
+    let mut app = asking();
+    app.landed(Ok("**because**".to_owned()));
+    assert_eq!(
+        pressed(&mut app, KeyCode::Char('c')),
+        Action::Copy("**because**".to_owned())
+    );
+    assert!(app.aside.is_some());
+}
+
+/// Ctrl+C gives a question up that is still out, does not interrupt the turn running behind
+/// it, and once the box is gone it is Ctrl+C again. Over an answer it only closes it.
+#[test]
+fn ctrl_c_stops_the_question_and_does_not_interrupt_the_turn() {
+    let mut app = asking();
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: TurnId::from("turn_1"),
     }));
-    app.float("btw");
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
 
     assert_eq!(app.key(ctrl_c), Action::None);
-    assert!(app.aside.is_none(), "the box is closed");
+    assert!(!app.wants_answer(), "the question is given up");
+    assert_eq!(
+        aside_says(&app).as_deref(),
+        Some("Stopped the side question")
+    );
+    assert!(!app.reopen());
 
     assert_eq!(
         app.key(ctrl_c),
         Action::Interrupt,
         "the next one is the turn's"
     );
+
+    let mut app = asking();
+    app.landed(Ok("because".to_owned()));
+    app.key(ctrl_c);
+    assert!(app.aside.is_none() && app.reopen(), "an answer is kept");
 }
 
 /// The box has its own frame counter, advanced on the tick while the reply is
@@ -7371,7 +7519,7 @@ fn a_frame_tells_the_box_how_much_it_drew() {
 }
 
 /// The box answers to the keymap, not to keys of its own: the key a person gave
-/// the close action closes it, and the one it replaced no longer does.
+/// the close action closes it.
 #[test]
 fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
     let mut app = keyed(r#"{ "aside": { "close": "q" } }"#);
@@ -7381,7 +7529,7 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
         app.key(keyed_press(KeyCode::Enter, KeyModifiers::NONE)),
         Action::None
     );
-    assert!(app.aside.is_some(), "Enter was moved off closing it");
+    assert!(app.aside.is_some(), "Enter does not close it");
     assert_eq!(
         app.key(keyed_press(KeyCode::Char('q'), KeyModifiers::NONE)),
         Action::None

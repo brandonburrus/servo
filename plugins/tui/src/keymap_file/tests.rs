@@ -117,16 +117,11 @@ fn a_picker_takes_a_letter_where_the_field_cannot() {
 /// The floated answer has nothing to type into, so a letter is bindable there
 /// as it is in a picker, and an action that moves takes its keys with it.
 #[test]
-fn the_box_takes_a_letter_and_a_moved_close_key_closes_it() {
+fn the_box_takes_a_letter_for_a_second_key_that_closes_it() {
     let (keymap, warnings) = from_text(r#"{ "aside": { "close": ["q"] } }"#);
     assert!(warnings.is_empty(), "{warnings:?}");
     let aside = |code| keymap.aside(&press(code, KeyModifiers::NONE));
     assert_eq!(aside(KeyCode::Char('q')), Some(KeyAction::AsideClose));
-    assert_eq!(
-        aside(KeyCode::Enter),
-        None,
-        "the entry replaced `enter`, which no longer closes the box"
-    );
     assert_eq!(
         aside(KeyCode::Esc),
         Some(KeyAction::AsideCancel),
@@ -172,7 +167,10 @@ fn two_actions_of_the_box_cannot_both_run_a_key() {
         "{said}"
     );
     assert_eq!(written(&keymap, KeyAction::AsideScrollDown), ["down", "j"]);
-    assert_eq!(written(&keymap, KeyAction::AsidePageDown), ["pagedown"]);
+    assert_eq!(
+        written(&keymap, KeyAction::AsidePageDown),
+        ["pagedown", "space"]
+    );
 
     let (keymap, warnings) = from_text(r#"{ "aside": { "page_down": ["pagedown", "j"] } }"#);
     let said = one_warning(&warnings);
@@ -193,7 +191,7 @@ fn the_keys_that_always_close_the_box_cannot_be_moved_or_given_away() {
         one_warning(&warnings).contains("aside.cancel is fixed and cannot be changed"),
         "{warnings:?}"
     );
-    assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc", "ctrl+c"]);
+    assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc"]);
     for text in ["esc", "ctrl+c"] {
         let (keymap, warnings) =
             from_text(&format!(r#"{{ "aside": {{ "scroll_up": "{text}" }} }}"#));
@@ -213,13 +211,13 @@ fn a_change_to_a_key_of_the_box_makes_a_file_the_loader_reads_back() {
     let (_, keymap) = written_then_read(
         "",
         &[
-            (KeyAction::AsidePageDown, vec![key("n"), key("space")]),
-            (KeyAction::AsideClose, vec![key("enter")]),
+            (KeyAction::AsidePageDown, vec![key("n")]),
+            (KeyAction::AsideClose, vec![key("space")]),
         ],
     );
-    assert_eq!(written(&keymap, KeyAction::AsidePageDown), ["n", "space"]);
-    assert_eq!(written(&keymap, KeyAction::AsideClose), ["enter"]);
-    assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc", "ctrl+c"]);
+    assert_eq!(written(&keymap, KeyAction::AsidePageDown), ["n"]);
+    assert_eq!(written(&keymap, KeyAction::AsideClose), ["space"]);
+    assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc"]);
 }
 
 #[test]

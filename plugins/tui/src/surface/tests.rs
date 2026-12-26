@@ -456,7 +456,7 @@ async fn an_aside_returns_without_waiting_for_the_reply() {
     assert!(matches!(returned, Some(Ok(()))), "it did not wait");
     let app = shared.app();
     let open = app.aside.as_ref().expect("the box is up");
-    assert_eq!(open.title, "btw");
+    assert_eq!(open.question, "btw");
     assert_eq!(open.state, crate::aside::State::Pending);
     assert!(app.blocks.is_empty(), "nothing is said in the transcript");
     drop(app);
@@ -495,7 +495,7 @@ async fn a_second_aside_drops_the_reply_of_the_first() {
             .app()
             .aside
             .as_ref()
-            .map(|open| open.title.clone())
+            .map(|open| open.question.clone())
             .as_deref(),
         Some("two")
     );
