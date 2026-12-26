@@ -37,7 +37,9 @@ before this change?** in a list that starts on **Keep**. Pick **Restore** to go
 ahead. **Keep** and `Esc` change nothing.
 
 The list holds at most `checkpoints.max_history` rows, 50 by default. Older ones
-have been dropped and cannot be restored.
+have been dropped and cannot be restored. When Servo removed a session's older
+points [to free disk space](/reference/commands/storage/), the title of the list
+says so.
 
 ## What it restores
 
@@ -118,7 +120,8 @@ before that undo. The same applies to the changes Servo saved first.
   changed. Resume the session with `/resume`, or start a new one, to switch
   every hook back on;
 - the session has no restore points yet, because no tool call has changed a file
-  in it, or because it is not in a git checkout, where checkpoints are off;
+  in it, or because it is not in a git checkout, where checkpoints are off, or
+  because Servo removed its points to free disk space and nothing changed since;
 - a restore point's content is gone (for example, your repository's `git gc`
   removed an object it needed), in which case that point is refused and nothing
   is changed;

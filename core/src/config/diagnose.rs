@@ -290,17 +290,6 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         }
     };
     let providers = extracted.providers.clone();
-    // The one refusal a load makes that extraction does not: a request knob the
-    // cached catalog says its model cannot take.
-    let cache = super::catalog_cache(&sources.env);
-    if let Err(error) = extract::check_request_against_catalog(
-        &providers,
-        &super::read_catalog(cache.as_deref()),
-        cache.as_deref(),
-        &origins,
-    ) {
-        diagnosis.errors.push(error);
-    }
     let overridden = overridden_keys(&origins);
     let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
         sources
@@ -333,6 +322,33 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             None
         }
     };
+    // The one refusal a load makes that extraction does not: a request knob its model
+    // is listed as not taking.
+    let cache = super::catalog_cache(&sources.env);
+    let catalog = super::read_catalog(cache.as_deref());
+    let listings = super::ModelListings::under_home(&sources.env);
+    if let Err(error) = extract::check_request_against_facts(
+        &providers,
+        |provider, model| {
+            let session_provider = default
+                .as_ref()
+                .is_some_and(|model| model.provider == provider);
+            let endpoint = extract::endpoint_for(
+                provider,
+                &mut providers.clone(),
+                &sources.env,
+                session_provider,
+                &overridden,
+            )
+            .ok();
+            super::facts::known(&catalog, &listings, provider, endpoint.as_ref(), model)
+        },
+        !catalog.is_empty(),
+        cache.as_deref(),
+        &origins,
+    ) {
+        diagnosis.errors.push(error);
+    }
     if let Some(model) = &default {
         diagnosis.model = Some(model.clone());
         let default_key = endpoint_key(

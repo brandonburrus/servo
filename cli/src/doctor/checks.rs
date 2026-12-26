@@ -23,6 +23,9 @@ use servo_agent_core::{
     ConfigDiagnosisSettings, ConfigLayerDiagnosis, ProviderDiagnosis, ResolvedModel,
 };
 
+use crate::args::Fail;
+use crate::storage::{Health, size};
+
 use super::report::{CheckResult, Status, check};
 
 mod logout;
@@ -1254,6 +1257,79 @@ fn repository_error(version: &str, inside: bool, error: String) -> CheckResult {
             data,
         )
     }
+}
+
+/// The free space below which a disk is called nearly full.
+const LITTLE_SPACE: u64 = 1 << 30;
+
+/// `storage`: what stored sessions take, against their limit and the disk.
+pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult {
+    let health = match probe {
+        Some(Ok(health)) => health,
+        None => {
+            return check(
+                "storage",
+                Status::Skip,
+                "stored sessions were not measured because the config could not be loaded",
+                None,
+                json!({}),
+            );
+        }
+        Some(Err(fail)) => {
+            return check(
+                "storage",
+                Status::Warn,
+                format!("stored sessions could not be measured: {}", fail.message()),
+                None,
+                json!({ "error": fail.to_string() }),
+            );
+        }
+    };
+    let data = json!({
+        "total_bytes": health.total,
+        "limit_bytes": health.limit,
+        "free_bytes": health.free,
+        "least_bytes": health.least,
+    });
+    let limit = health.limit.map_or_else(
+        || "with no limit".to_owned(),
+        |limit| format!("of {}", size(limit)),
+    );
+    let free = health.free.map_or_else(String::new, |free| {
+        format!("; {} free on the disk", size(free))
+    });
+    let line = format!("stored sessions take {} {limit}{free}", size(health.total));
+    if let Some((name, kinds)) = &health.unknown {
+        return check(
+            "storage",
+            Status::Warn,
+            format!("{line}; session.storage.trim lists {name:?}, which is nothing that can go"),
+            Some(kinds),
+            data,
+        );
+    }
+    if health.limit.is_some_and(|limit| health.least > limit) {
+        return check(
+            "storage",
+            Status::Warn,
+            format!(
+                "{line}; the limit cannot be met, since {} of it may not be removed",
+                size(health.least)
+            ),
+            Some("raise session.storage.limit, or run servo storage to see what takes the space"),
+            data,
+        );
+    }
+    if health.free.is_some_and(|free| free < LITTLE_SPACE) {
+        return check(
+            "storage",
+            Status::Warn,
+            format!("{line}, which is little"),
+            Some("free some disk space; servo storage trim removes old files of sessions"),
+            data,
+        );
+    }
+    check("storage", Status::Pass, line, None, data)
 }
 
 /// `log`: the active log file's path, size, and next rotation, without creating

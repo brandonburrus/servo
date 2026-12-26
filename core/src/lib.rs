@@ -57,6 +57,7 @@ mod side_request;
 mod socket;
 mod spending;
 mod steer;
+pub mod storage;
 mod store;
 mod supervisor;
 mod telemetry;
@@ -83,15 +84,16 @@ pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
     Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
-    GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
-    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelProfile, ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
-    OtlpProtocol, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy,
-    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig,
+    MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
+    ModelCapabilities, ModelCatalog, ModelFacts, ModelListing, ModelListings, ModelProfile,
+    ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
+    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy, ProjectTrustGate,
+    PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
     RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
-    SandboxSetup, SessionConfig, Sources, StoredKey, TelemetryConfig, ToolChoice, TrustConfig,
-    TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
+    SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
+    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
     edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
     load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
     load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
@@ -134,7 +136,8 @@ pub use prompt::{
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
-    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
+    InteractionsFactory, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome, ProbeReport,
+    ProbeSubject, ResponsesFactory, create_provider, model_list_is_public, resolve_key,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,

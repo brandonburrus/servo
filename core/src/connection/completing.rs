@@ -8,7 +8,7 @@ use futures::FutureExt as _;
 use servo_agent_sdk::protocol::connection::Complete;
 use servo_agent_sdk::{
     CommandDoc, Completions, ConfigAdmin, Error, FrontendServices, PickItem, PluginAdmin, Result,
-    SessionControl, Sessions, SwitchTo, Switched, WorktreeAdmin,
+    SessionControl, Sessions, StorageAdmin, SwitchTo, Switched, WorktreeAdmin,
 };
 
 use super::server::Shared;
@@ -66,6 +66,10 @@ impl FrontendServices for Reading {
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.0.frontend.worktrees()
+    }
+
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.0.frontend.storage()
     }
 
     async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {

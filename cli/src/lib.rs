@@ -28,6 +28,7 @@ mod out;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod provider_cmd;
 mod refused;
 mod relay;
 mod run;
@@ -38,6 +39,7 @@ mod sessions;
 mod shim;
 mod sink;
 mod skills;
+mod storage;
 mod style;
 mod table;
 mod takes;
@@ -234,6 +236,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::Session(SessionArgs::Keep { id, off }) => match storage::keep(&id, !off) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -274,6 +280,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::Provider(provider_args) => {
+            match provider_cmd::run(provider_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Sandbox(SandboxArgs::Status { json }) => {
             match sandbox::status(json, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
@@ -293,6 +305,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Usage(usage_args) => match usage::run(usage_args, verb, &overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Storage(storage_args) => match storage::run(storage_args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -341,9 +357,11 @@ fn run_task(
     overrides: Vec<ConfigOverride>,
 ) -> ExitCode {
     // Not for the model: what a sweep stops and deletes is not part of its task.
-    if access == Access::Human {
+    let daily = (access == Access::Human).then(|| {
         unsaved::sweep();
-    }
+        storage::Daily::start(overrides.clone())
+    });
+    let quiet = args.quiet;
     let runtime = match runtime(needs) {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
@@ -363,6 +381,9 @@ fn run_task(
             signals.spawn(run::exit_on_signal());
         }
         unsaved::delete(&top, &given);
+    }
+    if let Some(daily) = daily {
+        daily.say(quiet);
     }
     match ran {
         Ok(code) => ExitCode::from(code),
@@ -673,8 +694,10 @@ fn surface(
             ..assemble::First::default()
         }),
     );
+    let daily = storage::Daily::start(manager.given().overrides.clone());
     let frontend = chosen.frontend.as_ref();
     let ran = attend(runtime, &manager, frontend, own, start);
+    daily.say(false);
     if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
         sessions::drop_fork(&copy);
     }
@@ -795,12 +818,14 @@ fn frontend_host(
     let config: Arc<dyn ConfigAdmin> = manager.clone();
     let plugins: Arc<dyn PluginAdmin> = manager.clone();
     let worktrees: Arc<dyn WorktreeAdmin> = manager.clone();
+    let storage = storage::Admin::new(manager.given().overrides.clone());
     FrontendHost::new(sessions)
         .with_control(control)
         .with_surfaces(surfaces)
         .with_config(config)
         .with_plugins(plugins)
         .with_worktrees(worktrees)
+        .with_storage(Arc::new(storage))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

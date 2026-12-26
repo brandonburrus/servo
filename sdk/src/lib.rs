@@ -103,6 +103,8 @@ pub mod signals;
 mod spend;
 #[cfg(feature = "plugin")]
 mod status;
+#[cfg(feature = "plugin")]
+mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "plugin")]
@@ -201,7 +203,7 @@ pub use manager::{
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
-    API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
+    API_VERSION, ApiVersionError, Extra, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
@@ -215,8 +217,8 @@ pub use paths::{
     LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PLUGIN_STATE_DIR,
     PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
     SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
-    THEMES_DIR, TRUST_FILE, UNSAVED_FILE, WORKTREES_DIR, default_read_deny, follow_links,
-    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
+    STORAGE_FILE, THEMES_DIR, TRUST_FILE, UNSAVED_FILE, WORKTREES_DIR, default_read_deny,
+    follow_links, lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -241,7 +243,10 @@ pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]
-pub use provider::{EndpointSecrets, Provider, ProviderEndpoint, ProviderFactory, redacted_url};
+pub use provider::{
+    EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
+    redacted_url,
+};
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
@@ -272,6 +277,11 @@ pub use spend::{
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;
+#[cfg(feature = "plugin")]
+pub use storage::{
+    StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest, TrimmedSession,
+    readable_size,
+};
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
