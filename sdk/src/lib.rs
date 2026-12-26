@@ -116,6 +116,8 @@ pub mod signals;
 #[cfg(feature = "plugin")]
 mod spend;
 #[cfg(feature = "plugin")]
+pub mod spending;
+#[cfg(feature = "plugin")]
 mod status;
 #[cfg(feature = "plugin")]
 mod storage;
@@ -271,8 +273,8 @@ pub use plugin::{
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
     RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt,
     RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReviewer,
-    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry,
-    SettingsLayer,
+    RegisteredSecretStore, RegisteredSlashCommand, RegisteredSpendingSource, RegisteredStatus,
+    RegisteredUndoCheck, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
@@ -326,6 +328,11 @@ pub use session::{
 pub use spend::{
     COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
     format_count, format_usd,
+};
+#[cfg(feature = "plugin")]
+pub use spending::{
+    SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage, SpendingReport,
+    SpendingSession, SpendingSource,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

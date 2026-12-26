@@ -194,10 +194,10 @@ impl Browser {
         let mut browser = Self {
             title,
             within: page.rows.get(at).and_then(|row| row.within),
+            view: page.view.min(page.views.len() - 1),
             page,
             holds,
             sheets,
-            view: 0,
             at,
             came: Vec::new(),
             sort: None,

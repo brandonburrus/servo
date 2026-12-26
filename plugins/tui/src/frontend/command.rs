@@ -174,11 +174,11 @@ impl Attended<'_> {
         self.run_named(line);
     }
 
-    /// Show the command with the id `call` over the screen that asked for it. The person
-    /// typed no line for that, so none is shown or kept to recall.
-    pub(super) fn run_inspect(&mut self, call: &str) {
+    /// Show `what` in `/inspect`, over the screen that asked for it. The person typed no
+    /// line for that, so none is shown or kept to recall.
+    pub(super) fn run_inspect(&mut self, what: &str) {
         self.shared.app().begin_command(None);
-        self.run_named(format!("/inspect {call}"));
+        self.run_named(format!("/inspect {what}"));
     }
 
     fn run_named(&mut self, line: String) {
@@ -197,6 +197,12 @@ impl Attended<'_> {
         {
             let app = &mut *self.shared.app();
             app.diff = Some(crate::diff::Screen::new(app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
+        if name == commands::COST && args.is_empty() {
+            let mut app = self.shared.app();
+            app.cost = Some(crate::cost::Screen::new());
             app.ended(Work::Command, Ending::Done);
             return;
         }

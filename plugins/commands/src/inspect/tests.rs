@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{
     AgentState, Browser, BrowserRowKind, BrowserSource, Event, InspectedAgent, InspectedMessage,
     InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing, PromptReport,
-    PromptSection, SentRequest, SentRequests, SentReview, Sheet, StepKind, StoredRecord,
+    PromptSection, SentRequest, SentRequests, SentReview, SessionId, Sheet, StepKind, StoredRecord,
     ToolDefinition,
 };
 
@@ -1145,6 +1145,46 @@ async fn inspect_opens_on_the_command_that_is_named() {
     };
     assert_eq!(browser.start, 1);
     assert_eq!(said.said(), ["This session has no command with that id"]);
+}
+
+/// `cost` opens on what everything cost, or what one message or one agent did.
+#[tokio::test]
+async fn inspect_opens_on_what_something_cost() {
+    let mut session = agents();
+    session.agents[0].session = Some(SessionId::new("read"));
+    session.agents[1].session = Some(SessionId::new("lost"));
+    let said = Said::new();
+    for args in ["cost", "cost m", "cost read", "cost lost", "cost else"] {
+        Inspect { prices: prices() }
+            .run(args, &said, Fake::inspecting(session.clone()))
+            .await
+            .expect("the session is inspected");
+    }
+    let shown: Vec<Browser> = said
+        .pages()
+        .into_iter()
+        .map(|page| match page.content {
+            PageContent::Browser { browser, .. } => browser,
+            _ => panic!("it is a page to look through"),
+        })
+        .collect();
+    let all = Book::new(session.clone(), &prices(), None).browser();
+    let first = |text: &str| row_of(&all, text);
+    let starts: Vec<usize> = shown.iter().map(|browser| browser.start).collect();
+    let expected = [
+        all.start,
+        first("Fix the build"),
+        first("Read it all") - 1,
+        first("Agent lost"),
+    ];
+    assert_eq!(starts, expected);
+    for browser in &shown {
+        assert_eq!(browser.views[browser.view].name, "Cost & time");
+    }
+    assert_eq!(
+        said.said(),
+        ["This session has no message or agent with that id"]
+    );
 }
 
 /// A session with nothing committed has nothing to look through: the person is told

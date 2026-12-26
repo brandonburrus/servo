@@ -173,6 +173,8 @@ pub(crate) struct View<'a> {
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/cost` screen, when it is over the surface.
+    pub(crate) cost: Option<&'a crate::cost::Screen>,
     /// The `/diff` screen, when it is over the surface.
     pub(crate) diff: Option<&'a crate::diff::Screen>,
     /// What waits for an answer behind that screen.
@@ -400,8 +402,11 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            cost: app.cost.as_ref().filter(|_| front == Front::Cost),
             diff: app.diff.as_ref().filter(|_| front == Front::Diff),
-            behind: app.diff.as_ref().and_then(|_| app.asks_behind()),
+            behind: (app.diff.is_some() || app.cost.is_some())
+                .then(|| app.asks_behind())
+                .flatten(),
             sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
@@ -527,6 +532,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     frame
         .buffer_mut()
         .set_style(area, view.palette.page_style());
+    if let Some(screen) = view.cost {
+        screen.sized(area.width);
+    }
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     let questioning = !asking && view.question.is_some();
@@ -599,6 +607,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && !view.on_a_screen()
                 && view.agents.is_none()
                 && view.diff.is_none()
+                && view.cost.is_none()
                 && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
@@ -644,12 +653,15 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
     }
+    let around = crate::panes::Around {
+        running: view.status.busy(),
+        asks: view.behind.as_deref(),
+    };
     if let Some(screen) = view.diff {
-        let around = crate::diff::Around {
-            running: view.status.busy(),
-            asks: view.behind.as_deref(),
-        };
         crate::diff::draw(frame, band, screen, &around, view.palette);
+    }
+    if let Some(screen) = view.cost {
+        crate::cost::draw(frame, band, screen, &around, view.palette);
     }
     if let Some(screen) = view.sessions
         && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
@@ -1316,6 +1328,18 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::DiffClose, "Back to files").filter(|_| !selecting),
             ],
         }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.cost {
+        let mode = screen.mode();
+        let leave = if mode.open { "Back to list" } else { "Close" };
+        return [
+            mode.on.and_then(|verb| hint(KeyAction::CostOpen, verb)),
+            hint(KeyAction::CostNextView, "View").filter(|_| !mode.open),
+            hint(KeyAction::CostClose, leave),
+        ]
         .into_iter()
         .flatten()
         .collect();
@@ -2204,7 +2228,8 @@ fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'
     let screen = view.on_a_screen()
         || view.agents.is_some()
         || view.sessions.is_some()
-        || view.diff.is_some();
+        || view.diff.is_some()
+        || view.cost.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -3877,7 +3902,7 @@ fn thought_line(wait: Duration, reasoning_tokens: Option<u64>, hide_timers: bool
 }
 
 /// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
-fn count(tokens: u64) -> String {
+pub(crate) fn count(tokens: u64) -> String {
     if tokens < 1_000 {
         return tokens.to_string();
     }

@@ -955,6 +955,7 @@ pub(crate) enum Front {
     Startup,
     Modal,
     Diff,
+    Cost,
     Approval,
     Leaving,
     Permission,
@@ -1519,6 +1520,8 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/cost` screen, while it is over the surface.
+    pub(crate) cost: Option<crate::cost::Screen>,
     /// The `/diff` screen, while it is over the surface.
     pub(crate) diff: Option<crate::diff::Screen>,
     /// The comments on changed files that were not sent. The screen has them while it is up.
@@ -1677,6 +1680,7 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            cost: None,
             diff: None,
             comments: crate::diff::Comments::default(),
             diff_tint: true,
@@ -2075,6 +2079,7 @@ impl App {
             () if self.modal.is_some() => Front::Modal,
             // It holds every key, so nothing typed at it answers a question that comes up.
             () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
+            () if self.cost.is_some() && self.leaving.is_none() => Front::Cost,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -2136,6 +2141,7 @@ impl App {
         self.agents.is_none()
             && self.sessions.is_none()
             && self.diff.is_none()
+            && self.cost.is_none()
             && !self.force_stop
             && self.aside.is_none()
     }
@@ -2234,6 +2240,11 @@ impl App {
         }
         if self.front() == Front::Diff
             && let Some(screen) = &mut self.diff
+        {
+            return screen.wheel(event);
+        }
+        if self.front() == Front::Cost
+            && let Some(screen) = &mut self.cost
         {
             return screen.wheel(event);
         }
@@ -2413,6 +2424,9 @@ impl App {
             && let Some(screen) = &mut self.diff
         {
             screen.paste(text);
+            return;
+        }
+        if self.front() == Front::Cost {
             return;
         }
         if self.approval.is_some() || self.leaving.is_some() {
@@ -2755,6 +2769,9 @@ impl App {
         if let Some(screen) = &mut self.diff {
             screen.told(&problem, true);
         }
+        if let Some(screen) = &mut self.cost {
+            screen.told(&problem, true);
+        }
         self.by_command(|app| app.report(problem, hint));
     }
 
@@ -2939,6 +2956,7 @@ impl App {
             || self.question.is_some()
             || self.agents.is_some()
             || self.diff.is_some()
+            || self.cost.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
@@ -3228,6 +3246,23 @@ impl App {
                     self.refuse_diff("A command is running, so wait for it to end first")
                 }
                 Outcome::Inspect(call) => Action::Inspect(call),
+            };
+        }
+        if self.front() == Front::Cost
+            && let Some(screen) = &mut self.cost
+        {
+            use crate::cost::Outcome;
+            return match screen.key(&keymap, &key) {
+                Outcome::Stay => Action::None,
+                Outcome::Close => {
+                    self.cost = None;
+                    Action::None
+                }
+                Outcome::Inspect(_) if self.running || self.placing.is_some() => {
+                    screen.told("A command is running, so wait for it to end first", true);
+                    Action::None
+                }
+                Outcome::Inspect(what) => Action::Inspect(what),
             };
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
@@ -3964,6 +3999,12 @@ impl App {
             | KeyAction::DiffInspect
             | KeyAction::DiffRefresh
             | KeyAction::DiffClose
+            | KeyAction::CostPrevious
+            | KeyAction::CostNext
+            | KeyAction::CostOpen
+            | KeyAction::CostNextView
+            | KeyAction::CostPreviousView
+            | KeyAction::CostClose
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen

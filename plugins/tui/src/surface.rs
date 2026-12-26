@@ -1142,6 +1142,9 @@ impl FrontendServices for Shared {
                 if let Some(screen) = &mut app.diff {
                     screen.told(message, false);
                 }
+                if let Some(screen) = &mut app.cost {
+                    screen.told(message, false);
+                }
                 app.by_command(|app| app.feedback(message));
             }
             _ => return,

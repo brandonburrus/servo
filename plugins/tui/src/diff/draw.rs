@@ -18,70 +18,16 @@ use super::{Copy, Place, Screen, file_name, folder, tab};
 use crate::app::plain;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
+use crate::panes::{
+    Around, BESIDE, DOT, Drawn, LIST, MIN_HEIGHT, MIN_WIDTH, ROOMY, Spans, asked, bold, counted,
+    left_edge, news, row_of, trail, wrapped,
+};
 use crate::picker;
-
-/// The narrowest and shortest the screen is drawn.
-const MIN_WIDTH: u16 = 24;
-const MIN_HEIGHT: u16 = 8;
-
-/// The width from which the file under the cursor is beside the list.
-const BESIDE: usize = 110;
-
-/// The cells of the list with a file beside it, at the most.
-const LIST: usize = 46;
-
-/// The height from which there is room for rows that only set things apart.
-const ROOMY: u16 = 18;
 
 /// The cells of a column of line counts.
 const COUNT: usize = 6;
 
-const DOT: &str = " \u{b7} ";
 const DASH: &str = "\u{2013}";
-
-/// What the screen shows of the session behind it.
-pub(crate) struct Around<'a> {
-    /// Whether a turn is running.
-    pub(crate) running: bool,
-    /// What waits for an answer.
-    pub(crate) asks: Option<&'a str>,
-}
-
-type Spans = Vec<Span<'static>>;
-
-/// A row between the edges: what it says and what fills it.
-struct Drawn {
-    spans: Spans,
-    fill: Style,
-    /// Whether the cursor is on it.
-    picked: bool,
-}
-
-impl Drawn {
-    fn plain(spans: Spans) -> Self {
-        Self {
-            spans,
-            fill: Style::new(),
-            picked: false,
-        }
-    }
-
-    fn blank() -> Self {
-        Self::plain(Vec::new())
-    }
-
-    /// The row at exactly `width` cells, a space on each side of what it says.
-    fn at(self, width: usize) -> Spans {
-        let used: usize = self.spans.iter().map(Span::width).sum();
-        let mut spans = vec![Span::raw(" ")];
-        spans.extend(self.spans);
-        spans.push(Span::raw(" ".repeat(width.saturating_sub(used + 1))));
-        for span in &mut spans {
-            span.style = span.style.patch(self.fill);
-        }
-        spans
-    }
-}
 
 /// Draw the screen over `area`: the band between the title and the status row.
 pub(crate) fn draw(
@@ -159,28 +105,6 @@ pub(crate) fn draw(
     drawn.extend(said.map(full));
     drawn.push(list::bottom(width, range, palette));
     frame.render_widget(Paragraph::new(drawn), area);
-}
-
-fn left_edge(picked: bool, palette: &Palette) -> Span<'static> {
-    let style = match picked {
-        true => palette
-            .style(Role::Prose)
-            .patch(palette.style(Role::Selected)),
-        false => palette.style(Role::Dim),
-    };
-    Span::styled("│", style)
-}
-
-fn bold(style: Style) -> Style {
-    style.add_modifier(Modifier::BOLD)
-}
-
-/// `one` for one of them, and `many` for any other number, with the number in front.
-fn counted(count: usize, one: &str, many: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        _ => format!("{count} {many}"),
-    }
 }
 
 /// `+33 -15`, without the side that is zero, in the colors of what came and went.
@@ -277,19 +201,7 @@ fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Spans {
         let kept = cells(&parts[path]).saturating_sub(used - room);
         parts[path] = list::mid(&parts[path], kept);
     }
-    let last = parts.len() - 1;
-    let mut spans = Vec::new();
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::styled(" › ", palette.style(Role::Faint)));
-        }
-        let style = match index == last {
-            true => bold(palette.style(Role::Prose)),
-            false => palette.style(Role::Dim),
-        };
-        spans.push(Span::styled(part, style));
-    }
-    spans
+    trail(parts, palette)
 }
 
 /// The rows over the files: where the person is, what they should know, and the views.
@@ -305,29 +217,19 @@ fn head(
     if roomy {
         rows.push(Drawn::plain(vec![Span::styled("─".repeat(room), faint)]));
     }
-    let news = |text: String, role, then: &str| {
-        let then = format!("  {then}");
-        let text = fit(&text, room.saturating_sub(cells(&then)));
-        Drawn::plain(vec![
-            Span::styled(text, palette.style(role)),
-            Span::styled(then, dim),
-        ])
-    };
     if let Some(asks) = around.asks {
-        rows.push(news(
-            format!("? Servo asks: {asks}"),
-            Role::Warn,
-            "Close this screen to answer",
-        ));
+        rows.push(asked(asks, room, palette));
     }
     if screen.level.stale {
         rows.push(news(
-            "Files changed since you opened this".to_owned(),
+            "Files changed since you opened this",
             Role::Accent,
             &screen
                 .refresh
                 .as_ref()
                 .map_or_else(String::new, |key| format!("{key} shows them")),
+            room,
+            palette,
         ));
     }
     if screen.open.is_some() {
@@ -390,23 +292,6 @@ fn tabs(screen: &Screen, room: usize, palette: &Palette) -> Spans {
         spans.extend(looked_for(screen, room - used - 3, palette));
     }
     spans
-}
-
-/// `text` in rows of `room` cells, broken between words.
-fn wrapped(text: &str, room: usize) -> Vec<String> {
-    let mut rows = vec![String::new()];
-    for word in text.split(' ') {
-        let row = rows.last_mut().expect("there is always one");
-        if row.is_empty() {
-            *row = fit(word, room);
-        } else if cells(row) + 1 + cells(word) <= room {
-            row.push(' ');
-            row.push_str(word);
-        } else {
-            rows.push(fit(word, room));
-        }
-    }
-    rows
 }
 
 /// What the list says when it has no row.
@@ -505,39 +390,6 @@ fn listed(
     let range = picker::range(first, first + shown.len().max(1) - 1, total);
     shown.resize_with(room, Drawn::blank);
     (shown, range)
-}
-
-/// `left` against the edge and `right` against the other end of `width` cells.
-fn sides(mut left: Spans, right: Spans, width: usize) -> Spans {
-    let used: usize = left.iter().chain(&right).map(Span::width).sum();
-    left.push(Span::raw(" ".repeat(width.saturating_sub(used))));
-    left.extend(right);
-    left
-}
-
-fn row_of(
-    mark: Span<'static>,
-    name: &str,
-    right: Spans,
-    on: bool,
-    width: usize,
-    palette: &Palette,
-) -> Drawn {
-    let held: usize = right.iter().map(Span::width).sum();
-    let name = list::mid(name, width.saturating_sub(held + 3));
-    let left = vec![
-        mark,
-        Span::raw(" "),
-        Span::styled(name, palette.style(Role::Prose)),
-    ];
-    Drawn {
-        spans: sides(left, right, width),
-        fill: match on {
-            true => palette.style(Role::Selected),
-            false => Style::new(),
-        },
-        picked: on,
-    }
 }
 
 /// The two columns of counts.

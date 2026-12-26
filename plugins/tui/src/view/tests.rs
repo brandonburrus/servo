@@ -197,6 +197,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         models: None,
         form: None,
         agents: None,
+        cost: None,
         diff: None,
         behind: None,
         sessions: None,

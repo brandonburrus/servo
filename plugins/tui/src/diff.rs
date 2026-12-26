@@ -34,7 +34,7 @@ use text::{Body, Lines};
 use watch::Want;
 
 pub(crate) use comments::Comments;
-pub(crate) use draw::{Around, draw};
+pub(crate) use draw::draw;
 pub(crate) use watch::{News, Watch};
 
 /// The rows a notch of the wheel moves by.

@@ -27,6 +27,7 @@ use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
 use crate::spend::SpendCap;
+use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
 use crate::{Error, Result};
@@ -882,6 +883,17 @@ impl Registry {
         ));
     }
 
+    /// Install a source of what the session and everything below it spent.
+    ///
+    /// The first one that a plugin registered is asked.
+    pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>) {
+        self.contributions.spending_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -929,6 +941,7 @@ pub struct Contributions {
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
     change_sources: Vec<RegisteredChangeSource>,
+    spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -956,6 +969,7 @@ impl Contributions {
             statuses,
             dictations,
             change_sources,
+            spending_sources,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -978,6 +992,7 @@ impl Contributions {
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
         self.change_sources.extend(change_sources);
+        self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -1065,6 +1080,12 @@ impl Contributions {
     #[must_use]
     pub fn change_sources(&self) -> &[RegisteredChangeSource] {
         &self.change_sources
+    }
+
+    /// Every source of what was spent, in the order the plugins registered them.
+    #[must_use]
+    pub fn spending_sources(&self) -> &[RegisteredSpendingSource] {
+        &self.spending_sources
     }
 
     /// Every redactor, in the order the plugins registered them.
@@ -1321,6 +1342,9 @@ pub type RegisteredDictation = Registered<dyn Dictation>;
 
 /// A [`ChangeSource`] and the plugin that registered it.
 pub type RegisteredChangeSource = Registered<dyn ChangeSource>;
+
+/// A [`SpendingSource`] and the plugin that registered it.
+pub type RegisteredSpendingSource = Registered<dyn SpendingSource>;
 
 /// A [`SecretStore`] and the plugin that registered it.
 pub type RegisteredSecretStore = Registered<dyn SecretStore>;

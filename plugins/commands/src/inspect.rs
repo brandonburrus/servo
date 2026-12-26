@@ -39,6 +39,7 @@ impl SlashCommand for Inspect {
          - `/` searches all of it, the output of commands included\n\
          - `Enter` opens a step on the whole page, or goes into an agent\n\
          - `m` shows what was sent to the model for a step, and `r` shows its records in the log\n\
+         - `/inspect cost` opens on cost and time, and with the id of a message or of an agent's session on that one, as `/cost` does\n\
          - `/inspect <call id>` opens on the command with that id, as `/diff` does for the command that changed a file\n\
          - Read-only, and a running turn carries on"
     }
@@ -61,7 +62,21 @@ impl SlashCommand for Inspect {
         let book = Book::new(inspection, &self.prices, prompt);
         let mut browser = book.browser();
         let id = args.trim();
-        if !id.is_empty() {
+        let cost = match id.split_once(' ') {
+            Some(("cost", of)) => Some(of.trim()),
+            _ => (id == "cost").then_some(""),
+        };
+        if let Some(of) = cost {
+            let Some(costs) = book.opened_on_cost(of) else {
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    "This session has no message or agent with that id",
+                );
+                return Ok(());
+            };
+            browser = costs;
+        } else if !id.is_empty() {
             let Some(row) = book.command_of(id) else {
                 services.done();
                 services.notice(
