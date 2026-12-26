@@ -134,10 +134,10 @@ pub use warning::Warning;
 
 #[cfg(feature = "plugin")]
 pub use admin::{
-    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
-    PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
-    PluginStatusListing, PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry,
-    ThemeList,
+    ConfigApply, ConfigChange, ConfigEntry, ConfigOverridden, ConfigSetting, ConfigSettingKind,
+    HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
+    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
+    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 #[cfg(feature = "plugin")]
 pub use agents::{

@@ -93,7 +93,7 @@ impl Plugin for AgentsPlugin {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Subagents: the model's `agent` command, `/agents`, and agent definition files",
+            "Lets the model start other agents, and adds /agents.",
         )
         .with_narrow(NARROW_RULES)
     }

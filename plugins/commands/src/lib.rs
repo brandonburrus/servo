@@ -45,7 +45,7 @@ impl Plugin for Commands {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "The slash commands that act on a session: its model, its permissions, its config, and what is in it",
+            "The commands that act on the session.",
         )
     }
 

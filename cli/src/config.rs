@@ -16,7 +16,7 @@ use servo_agent_core::{
     ConfigKeyOwner, ConfigLayerRule, ConfigOverride, LoadedConfig, ProjectTrustGate,
     ResolvedSetting, Sources,
 };
-use servo_agent_sdk::{ConfigApply, ConfigChange, ConfigEntry, PluginToggle};
+use servo_agent_sdk::{ConfigApply, ConfigChange, ConfigEntry, ConfigSetting, PluginToggle};
 
 use crate::app;
 use crate::args::{ConfigArgs, Fail};
@@ -220,6 +220,19 @@ pub(crate) fn entries(sources: &Sources) -> Result<Vec<ConfigEntry>, Fail> {
         .into_iter()
         .map(|(key, value)| ConfigEntry::new(servo_agent_core::config_key_text(&key), value))
         .collect())
+}
+
+/// Every setting this build reads, with what the user config and what wins over it say.
+///
+/// A project file that cannot be read says nothing here, so that it does not stand in the
+/// way of the person's own settings.
+pub(crate) fn settings(sources: &Sources) -> Result<Vec<ConfigSetting>, Fail> {
+    let user = servo_agent_core::read_user_config(sources)?;
+    let in_force = LoadedConfig::read(sources)
+        .map(|loaded| loaded.resolved_settings(LAYER_RULES))
+        .unwrap_or_default();
+    let schema = servo_agent_core::config_json_schema(&plugins::builtins());
+    Ok(servo_agent_core::config_settings(&schema, &user, &in_force))
 }
 
 /// The value the user config sets at `key`, or `None` when it sets nothing

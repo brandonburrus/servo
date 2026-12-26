@@ -35,11 +35,7 @@ struct Mcp {
 #[async_trait]
 impl Plugin for Mcp {
     fn manifest(&self) -> Manifest {
-        Manifest::new(
-            "mcp",
-            env!("CARGO_PKG_VERSION"),
-            "MCP client: one mcp-<server> command per configured MCP server",
-        )
+        Manifest::new("mcp", env!("CARGO_PKG_VERSION"), "Connects MCP servers.")
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {

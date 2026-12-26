@@ -18,7 +18,7 @@ fn the_manifest_names_the_btw_entry_and_says_what_it_is_for() {
     assert_eq!(manifest.id, "btw");
     assert_eq!(
         manifest.description,
-        "Side questions: /btw asks the model about the conversation without adding to it"
+        "Answers a side question without touching the conversation."
     );
     assert!(Manifest::is_valid_id(&manifest.id));
 }

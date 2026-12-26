@@ -7,6 +7,8 @@ use servo_agent_sdk::{
     PluginToggle, Result, SessionHandle, SlashCommand,
 };
 
+mod page;
+
 /// `/plugin`: list installed plugins and enable or disable one.
 pub(super) struct Plugin;
 

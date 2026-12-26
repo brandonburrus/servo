@@ -68,7 +68,7 @@ impl Plugin for Sandbox {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Host-process sandbox executors (macOS sandbox-exec)",
+            "Limits what commands can touch on macOS.",
         )
     }
 

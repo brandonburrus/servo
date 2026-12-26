@@ -27,7 +27,7 @@ impl Plugin for Context {
         Manifest::new(
             "context",
             env!("CARGO_PKG_VERSION"),
-            "Model-managed context: usage, drop, summarize, pin, and a context meter",
+            "Gives the model a command to look at its own context.",
         )
     }
 

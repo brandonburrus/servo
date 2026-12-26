@@ -9,6 +9,8 @@ use servo_agent_sdk::{
 
 use crate::text::{cell, first_word};
 
+mod page;
+
 /// `/config`: read and write keys of the user config file.
 pub(super) struct Config;
 
