@@ -26,8 +26,10 @@ one of them. The `copilot` plugin serves it through the Copilot CLI that the use
 - **How it runs.** `copilot --server --stdio --no-auto-update`, started on the first use, in an
   empty folder of its own, and shared by every session of the process that uses the same sign-in.
   It ends when Servo does, a crash included, because it stops when its input closes.
-- **Which version.** The `connect` answer has to name protocol 4. An older program is told to
-  update, and a newer one says that Servo has to.
+- **How Servo speaks to it.** Through GitHub's Rust SDK, `copilot-sdk`, over the program's input and
+  output. Its features that start or embed a program are off, and its version is pinned.
+- **Which version.** The program has to speak the protocol of that SDK version, which is 4. An older
+  program is told to update, and a newer one says that Servo has to.
 - **What it keeps.** Its files are in a private temporary folder that goes with it, so no copy of a
   conversation is left in `~/.copilot`.
 

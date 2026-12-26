@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0106: GitHub Copilot is asked through GitHub's own runtime"
-description: "A copilot plugin runs the installed Copilot CLI and speaks JSON-RPC with it, because Copilot Fusion exists only there; the runtime holds a copy of the conversation, and Servo's transcript stays the one that counts."
+description: "A copilot plugin runs the installed Copilot CLI and speaks to it with GitHub's Rust SDK, because Copilot Fusion exists only there; the runtime holds a copy of the conversation, and Servo's transcript stays the one that counts."
 tags: [spec, adr, providers, plugins]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -44,16 +44,27 @@ loop, and has tools, instructions, compaction, and permissions that Servo has to
 5. **A provider can state its price.** `usage.charged_nano_usd` is what the provider says it
    charged. Where it is present it is the cost, because no table can price a turn that several
    models took part in.
-6. **The client is written by hand**, about 300 lines over the SDK's own dependencies.
+6. **GitHub's Rust SDK speaks the protocol, and Servo runs the program.** `copilot-sdk` is built
+   without its default features: Servo finds the installed CLI, starts it, and gives the SDK its two
+   pipes. The version is pinned exactly, because the SDK is a preview.
+7. **Servo sorts JSON keys itself.** The SDK turns on `preserve_order` in `serde_json`, and Cargo
+   gives one answer to the whole build, so objects no longer sort themselves. Bytes that are hashed,
+   compared, or cached go through `servo_agent_sdk::json`, whichever way the feature is set.
 
 ## Alternatives Considered
 
-### GitHub's Rust SDK
-- **Pros**: it follows the protocol for us, with typed events.
-- **Cons**: it is a preview, took 48 seconds to compile in a trial, and brings OpenSSL for the features
-  that embed the runtime.
-- **Why rejected**: the plugin uses a dozen methods. The protocol version is checked at start, so
-  a change is a clear error.
+### A client written by hand
+- **Pros**: about 300 lines, no new dependency, and `serde_json` stays as it was.
+- **Why rejected**: the owner chose GitHub's own client, which follows the protocol for us and has
+  its types and events.
+
+### The runtime inside Servo, with the SDK's default features
+- **Pros**: nothing to install, and the runtime always has the version the SDK expects.
+- **Cons**: the CLI is a download of 190 MB and a program of 258 MB, and the SDK adds a second copy of the
+  runtime beside it. It brings OpenSSL and a download into the build. It cannot load the runtime in
+  a static musl program, which is what Servo's planned Linux binaries are. Loaded that way, a crash of the
+  runtime is a crash of Servo.
+- **Why rejected for now**: every user of Servo would carry it, and few use Copilot.
 
 ### Copilot's web API
 - **Why rejected**: it is undocumented for clients like Servo, and it has no Fusion.
@@ -74,11 +85,15 @@ loop, and has tools, instructions, compaction, and permissions that Servo has to
   a stored request says what was asked of the runtime, not what each model read.
 - A resume or a compaction costs the next request the prompt cache, and the thinking of earlier
   turns is not imported.
-- The user needs the Copilot CLI, at a version whose protocol the plugin speaks.
+- The user needs the Copilot CLI, at a version whose protocol the SDK speaks.
+- A new SDK version is a change to review by hand. Some of its typed answers are stricter than what the
+  program sends, so the plugin reads those as plain JSON.
+- The SDK sets no limit on how long a call takes, so the plugin does.
 
 ## Revisit When
 
 - GitHub documents an endpoint for Fusion, or opens Copilot's API to other clients.
+- The SDK leaves preview, or embedding the runtime gets small enough to ship.
 - The runtime can no longer replace its prompt or limit its tools.
 
 ## Related

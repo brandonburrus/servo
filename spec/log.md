@@ -4,7 +4,9 @@
 
 - [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot
   Fusion included, through the Copilot CLI that the user installed. `usage.charged_nano_usd` is the cost where a provider
-  states one. Fusion itself has not run yet: `S857` waits for an account with credits left.
+  states one. Fusion itself has not run yet: `S857` waits for an account with credits left. The owner chose GitHub's Rust
+  SDK over a client written by hand. It makes `serde_json` keep key order in the whole build, so request bodies, settings, and
+  the hashes of MCP approvals are now [sorted explicitly](tech/providers.md).
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
