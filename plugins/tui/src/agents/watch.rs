@@ -197,7 +197,7 @@ impl Watch {
 }
 
 /// `slot`'s answer once it has one, taken out of it.
-async fn due<T>(slot: &mut Option<BoxFuture<'static, T>>) -> T {
+pub(crate) async fn due<T>(slot: &mut Option<BoxFuture<'static, T>>) -> T {
     let Some(waiting) = slot else {
         return std::future::pending().await;
     };

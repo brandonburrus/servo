@@ -697,7 +697,7 @@
           "minimum": 0
         },
         "messages_blob": {
-          "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list.",
+          "description": "What differs between the messages sent and the ones the log gives, as\n`{\"changes\":[{\"at\":N,\"removed\":N,\"messages\":[...]}]}`. Each change\nputs its messages where the log's view has `removed` messages from\nindex `at` on.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit. Absent means the transcript and `context_policy` fully determine\nthe message list. Older logs cite the JSON array of every message\nsent instead.",
           "anyOf": [
             {
               "$ref": "#/$defs/BlobRef"
@@ -1043,6 +1043,17 @@
     {
       "type": "object",
       "properties": {
+        "allowed": {
+          "description": "Why it was let run. Absent when a plugin answered the question about it, and in\na log that was written before this was recorded.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Allowance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
@@ -2628,6 +2639,83 @@
         "start"
       ]
     },
+    "Allowance": {
+      "description": "Why a line was let run.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AllowedBy"
+        },
+        "entry": {
+          "description": "The glob that covers it, for an entry or an answer for the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "The mode the line was held against.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "description": "The file that holds the entry or sets the mode, or `-c`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "by"
+      ]
+    },
+    "AllowedBy": {
+      "description": "What let a line run.\n\nA line can hold commands that ran for different reasons. The last of these that holds for\none of them is what let the line run, since the ones before it would not have been enough.",
+      "oneOf": [
+        {
+          "description": "It only reads, or changes nothing but the session.",
+          "type": "string",
+          "const": "read_only"
+        },
+        {
+          "description": "An `allow` entry in config covers it.",
+          "type": "string",
+          "const": "entry"
+        },
+        {
+          "description": "The owner allowed it for the session.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "No entry decides it, and the mode lets it run.",
+          "type": "string",
+          "const": "mode"
+        },
+        {
+          "description": "It only edits the project's own files, and the edit can be undone.",
+          "type": "string",
+          "const": "project_edit"
+        },
+        {
+          "description": "The reviewer of the mode `auto` let it run.",
+          "type": "string",
+          "const": "reviewer"
+        },
+        {
+          "description": "The owner was asked, and said yes.",
+          "type": "string",
+          "const": "owner"
+        }
+      ]
+    },
     "AnswerError": {
       "description": "One reason an answer does not fit its schema.",
       "type": "object",
@@ -3784,6 +3872,35 @@
       "description": "Names one queued message, so it can be taken back.",
       "type": "string"
     },
+    "QueuedFile": {
+      "description": "A file attached to a message that waits, told without its bytes.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "How large it is. 0 when the session no longer has it.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "kind": {
+          "description": "Its media type, such as `image/png`.",
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The hash of its bytes in lower-case hex, by which a surface knows a file it sent.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "QueuedInput": {
       "description": "One message that waits for the session to read it.",
       "type": "object",
@@ -3800,6 +3917,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
           }
         },
         "id": {
@@ -4280,6 +4404,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
           }
         },
         "id": {

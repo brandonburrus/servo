@@ -389,6 +389,83 @@
       ],
       "type": "object"
     },
+    "Allowance": {
+      "description": "Why a line was let run.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AllowedBy"
+        },
+        "entry": {
+          "description": "The glob that covers it, for an entry or an answer for the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode the line was held against."
+        },
+        "source": {
+          "description": "The file that holds the entry or sets the mode, or `-c`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "by"
+      ],
+      "type": "object"
+    },
+    "AllowedBy": {
+      "description": "What let a line run.\n\nA line can hold commands that ran for different reasons. The last of these that holds for\none of them is what let the line run, since the ones before it would not have been enough.",
+      "oneOf": [
+        {
+          "const": "read_only",
+          "description": "It only reads, or changes nothing but the session.",
+          "type": "string"
+        },
+        {
+          "const": "entry",
+          "description": "An `allow` entry in config covers it.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "The owner allowed it for the session.",
+          "type": "string"
+        },
+        {
+          "const": "mode",
+          "description": "No entry decides it, and the mode lets it run.",
+          "type": "string"
+        },
+        {
+          "const": "project_edit",
+          "description": "It only edits the project's own files, and the edit can be undone.",
+          "type": "string"
+        },
+        {
+          "const": "reviewer",
+          "description": "The reviewer of the mode `auto` let it run.",
+          "type": "string"
+        },
+        {
+          "const": "owner",
+          "description": "The owner was asked, and said yes.",
+          "type": "string"
+        }
+      ]
+    },
     "Answer": {
       "anyOf": [
         {
@@ -744,6 +821,245 @@
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
     },
+    "Browser": {
+      "description": "What a [`PageContent::Browser`](crate::PageContent::Browser) lists.\n\nRows are named by their place in `rows` everywhere: in [`BrowserRow::under`], in\n[`BrowserRow::within`], in a link, and to [`BrowserSource`].",
+      "properties": {
+        "columns": {
+          "description": "What the cells of a row are, in order.",
+          "items": {
+            "$ref": "#/$defs/BrowserColumn"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/BrowserRow"
+          },
+          "type": "array"
+        },
+        "start": {
+          "default": 0,
+          "description": "The row the page opens on.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "views": {
+          "description": "The ways to look at the rows. The person goes from one to the next, and starts on\nthe first.",
+          "items": {
+            "$ref": "#/$defs/BrowserView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "views",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "BrowserCell": {
+      "description": "A few words in one colour.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "tone": {
+          "$ref": "#/$defs/Role"
+        },
+        "value": {
+          "description": "What the row is sorted by in this column.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tone"
+      ],
+      "type": "object"
+    },
+    "BrowserColumn": {
+      "description": "What one cell of each row is.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sorted": {
+          "description": "What the rows are said to be when the person puts the highest\n[`BrowserCell::value`] of this column first, such as `Slowest`. They cannot when\nthere is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BrowserRow": {
+      "description": "One row.",
+      "properties": {
+        "at": {
+          "description": "When it was, as text beside its title.",
+          "type": "string"
+        },
+        "cells": {
+          "description": "One per column. What is left out is empty.",
+          "items": {
+            "$ref": "#/$defs/BrowserCell"
+          },
+          "type": "array"
+        },
+        "facts": {
+          "description": "For a [`Whole`](BrowserRowKind::Whole) row, what the top edge says beside the title.",
+          "items": {
+            "$ref": "#/$defs/BrowserCell"
+          },
+          "type": "array"
+        },
+        "faded": {
+          "description": "Whether it is a thing of the past, such as a step the model is no longer sent. The\ntext is in the background, and a line beside it joins it to the others like it.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/BrowserRowKind",
+          "default": "item"
+        },
+        "mark": {
+          "$ref": "#/$defs/BrowserCell",
+          "description": "The sign in front of it, one cell wide."
+        },
+        "name": {
+          "description": "What it is called in the path to where the person is, when `text` is not it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "other": {
+          "description": "What it says in a view with [`BrowserView::other`], when that is something else.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quiet": {
+          "description": "Whether what it says is in the background.",
+          "type": "boolean"
+        },
+        "sheets": {
+          "description": "What there is to read of it, the details first.",
+          "items": {
+            "$ref": "#/$defs/Sheet"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What it says, on one line.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What stands over the row's details, when `text` is not it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "under": {
+          "description": "The [`Head`](BrowserRowKind::Head) row it belongs to.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "views": {
+          "description": "The views that list it.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "within": {
+          "description": "The row that is opened to see this one. Rows that are within none are what the page\nstarts with.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "mark",
+        "views",
+        "sheets"
+      ],
+      "type": "object"
+    },
+    "BrowserRowKind": {
+      "description": "How a row stands in the list.",
+      "oneOf": [
+        {
+          "enum": [
+            "item"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "whole",
+          "description": "It stands for everything listed with it, such as a whole session. Not counted.",
+          "type": "string"
+        },
+        {
+          "const": "head",
+          "description": "The rows [`under`](BrowserRow::under) it belong to it. Not counted.",
+          "type": "string"
+        }
+      ]
+    },
+    "BrowserView": {
+      "description": "One way to look at the rows.",
+      "properties": {
+        "columns": {
+          "description": "The columns it shows, by their place in [`Browser::columns`]. A cell that is empty\ntakes no room unless `headings` is set.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "headings": {
+          "description": "Whether the columns stand under their names, each as wide as its widest cell.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "other": {
+          "description": "Whether a row says its [`BrowserRow::other`] text here.",
+          "type": "boolean"
+        },
+        "within": {
+          "description": "Whether it also lists the rows within other rows.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "CacheTtl": {
       "description": "How long a provider keeps a prompt cache entry that a request marks.",
       "enum": [
@@ -781,6 +1097,268 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "ChangeCause": {
+      "description": "What a file was changed by, as far as the session recorded it.",
+      "properties": {
+        "at_ms": {
+          "description": "When it was recorded, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "call": {
+          "description": "The call that made it. Absent for a change that no command of the session made.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What the command was for, in the model's words. Empty for a change that no command\nof the session made.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "at_ms"
+      ],
+      "type": "object"
+    },
+    "ChangeSet": {
+      "description": "Every file that differs in one view, as it was when the source looked.",
+      "properties": {
+        "about": {
+          "description": "What is compared, in one sentence for the person.",
+          "type": "string"
+        },
+        "files": {
+          "description": "In the order of their paths.",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "What else the person has to know to read them, such as a turn whose end was not\nseen.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "view": {
+          "$ref": "#/$defs/ChangeView"
+        }
+      },
+      "required": [
+        "view",
+        "about",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ChangeStatus": {
+      "description": "How a file differs.",
+      "oneOf": [
+        {
+          "enum": [
+            "added",
+            "modified",
+            "deleted"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "renamed",
+          "description": "It has another name, and may have other lines too.",
+          "type": "string"
+        }
+      ]
+    },
+    "ChangeView": {
+      "description": "Two states of the files that can be compared.",
+      "oneOf": [
+        {
+          "description": "From when the last turn started until it ended, or until now while it runs.",
+          "properties": {
+            "kind": {
+              "const": "turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From before the session's first turn until now.",
+          "properties": {
+            "kind": {
+              "const": "session",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From the last commit until now, new files included.",
+          "properties": {
+            "kind": {
+              "const": "uncommitted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "From where this branch left the default branch until now.",
+          "properties": {
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What an agent did in the worktree it has of its own.",
+          "properties": {
+            "id": {
+              "description": "As the session names it, which is [`AgentInfo::id`](crate::AgentInfo::id).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ChangeViews": {
+      "description": "The states of the files that can be compared, in the order to offer them.",
+      "properties": {
+        "views": {
+          "items": {
+            "$ref": "#/$defs/ChangeView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    },
+    "ChangedFile": {
+      "description": "One file that differs.\n\nNames that are not valid text have a replacement character where they are not.",
+      "properties": {
+        "causes": {
+          "description": "What changed it during the session, oldest first. Empty when nothing did. Absent\nwhen nothing recorded it.",
+          "items": {
+            "$ref": "#/$defs/ChangeCause"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "content": {
+          "description": "What the source reads its content by, before and after. Only the source knows what\nthey mean.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "type": "array"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a file that has no lines to count: a binary one, or a filtered one."
+        },
+        "filtered": {
+          "description": "Whether a git filter stands between the file and what git keeps of it, as for a\nfile in Git LFS. The filter is a program and is not run, so the two sides do not\ncompare.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Where it is, from the top of the checkout, or where it was when it is deleted.",
+          "type": "string"
+        },
+        "renamed_from": {
+          "description": "Where it was, when it has another name now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sizes": {
+          "description": "Its size in bytes before and after, where there is such a file and its size is\nknown.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/ChangeStatus"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "sizes",
+        "content"
+      ],
       "type": "object"
     },
     "ChildKind": {
@@ -985,6 +1563,17 @@
           "description": "The name, without the slash.",
           "type": "string"
         },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HelpSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it adds to `/help` besides itself."
+        },
         "subcommands": {
           "description": "The subcommands it takes, each documented like a command of its own.",
           "items": {
@@ -995,6 +1584,17 @@
         "summary": {
           "description": "One line, for the listing.",
           "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HelpTopic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is for, which is where `/help` lists it."
         },
         "usage": {
           "description": "The arguments it takes, without the name: `[session-id]`.",
@@ -1368,13 +1968,18 @@
     "DetailText": {
       "description": "The text behind a row.",
       "properties": {
+        "parts": {
+          "description": "What is behind a row of a browser.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        },
         "text": {
+          "description": "What is behind a row of a table.",
           "type": "string"
         }
       },
-      "required": [
-        "text"
-      ],
       "type": "object"
     },
     "Dialect": {
@@ -1398,6 +2003,27 @@
           "default": "system"
         }
       },
+      "type": "object"
+    },
+    "DiffLine": {
+      "description": "One line of a comparison.",
+      "properties": {
+        "side": {
+          "$ref": "#/$defs/LineSide"
+        },
+        "text": {
+          "description": "Without its line break, and otherwise as it is in the file.",
+          "type": "string"
+        },
+        "unended": {
+          "description": "Whether the file ends here without a line break.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "side",
+        "text"
+      ],
       "type": "object"
     },
     "DropQueued": {
@@ -2159,7 +2785,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list."
+              "description": "What differs between the messages sent and the ones the log gives, as\n`{\"changes\":[{\"at\":N,\"removed\":N,\"messages\":[...]}]}`. Each change\nputs its messages where the log's view has `removed` messages from\nindex `at` on.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit. Absent means the transcript and `context_policy` fully determine\nthe message list. Older logs cite the JSON array of every message\nsent instead."
             },
             "model": {
               "type": "string"
@@ -2497,6 +3123,17 @@
         },
         {
           "properties": {
+            "allowed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Allowance"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why it was let run. Absent when a plugin answered the question about it, and in\na log that was written before this was recorded."
+            },
             "call_id": {
               "$ref": "#/$defs/CallId"
             },
@@ -4014,6 +4651,88 @@
       },
       "type": "object"
     },
+    "FileDiff": {
+      "description": "How one file differs.",
+      "oneOf": [
+        {
+          "description": "By these lines. None when only its name or its permissions changed.",
+          "properties": {
+            "hunks": {
+              "items": {
+                "$ref": "#/$defs/Hunk"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "hunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "hunks"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It has no lines to compare.",
+          "properties": {
+            "kind": {
+              "const": "binary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its [filter](ChangedFile::filtered) is not run.",
+          "properties": {
+            "kind": {
+              "const": "filtered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is longer than [`MOST_BYTES`], or more than [`MOST_LINES`] of it changed.",
+          "properties": {
+            "kind": {
+              "const": "too_large",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FindInPage": {
+      "description": "Look for text in everything behind the rows of a browser.",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "text"
+      ],
+      "type": "object"
+    },
     "FinishReason": {
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
@@ -4278,6 +4997,23 @@
       ],
       "type": "object"
     },
+    "FoundRows": {
+      "description": "The rows that say it, in ascending order.",
+      "properties": {
+        "rows": {
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
     "FunctionDefinition": {
       "properties": {
         "description": {
@@ -4357,6 +5093,121 @@
         "client"
       ],
       "type": "object"
+    },
+    "HelpEntry": {
+      "description": "One thing in a [`HelpSection`].",
+      "properties": {
+        "facts": {
+          "description": "What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "insert": {
+          "description": "What choosing it writes in the prompt, for the person to finish and send.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "One line on what it is for.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The Markdown it consists of, such as the instructions of an agent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "HelpSection": {
+      "description": "A named list that a command adds to `/help`. See [`SlashCommand::help_section`].\n\nEvery text of it may come from a file, so a frontend makes it safe to show.",
+      "properties": {
+        "about": {
+          "description": "A sentence or two on what they are and how to use one.",
+          "type": "string"
+        },
+        "empty": {
+          "description": "Markdown shown when there are no entries: how to set the first one up.",
+          "type": "string"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/HelpEntry"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "What the entries are, capitalised and plural: `Agents`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "about"
+      ],
+      "type": "object"
+    },
+    "HelpTopic": {
+      "description": "What a command is for, which is what `/help` groups it by.",
+      "oneOf": [
+        {
+          "const": "sessions",
+          "description": "Starting, finding, naming, and leaving sessions.",
+          "type": "string"
+        },
+        {
+          "const": "conversation",
+          "description": "The conversation the person is in.",
+          "type": "string"
+        },
+        {
+          "const": "model",
+          "description": "The model, its provider, and its settings.",
+          "type": "string"
+        },
+        {
+          "const": "files",
+          "description": "The files of the checkout, and git.",
+          "type": "string"
+        },
+        {
+          "const": "background",
+          "description": "Agents, jobs, and whatever else goes on while the person does something else.",
+          "type": "string"
+        },
+        {
+          "const": "permissions",
+          "description": "What may run, and what it can reach.",
+          "type": "string"
+        },
+        {
+          "const": "setup",
+          "description": "Settings, colours, keys, plugins, and Servo itself.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "None of these, including a topic from a newer peer.",
+          "type": "string"
+        }
+      ]
     },
     "History": {
       "description": "Read the page before one the client has.",
@@ -4535,6 +5386,39 @@
       ],
       "type": "object"
     },
+    "Hunk": {
+      "description": "Lines that changed close to each other, with a few that did not around them.",
+      "properties": {
+        "after": {
+          "description": "The number of its first line in the newer file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "before": {
+          "description": "The number of its first line in the older file, counted from one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          },
+          "type": "array"
+        },
+        "under": {
+          "description": "The line the change is under, such as the head of a function. Empty when there is\nnone.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "lines"
+      ],
+      "type": "object"
+    },
     "Interrupt": {
       "description": "Stop the turn or command that is running. An idle session is unchanged.",
       "properties": {
@@ -4553,6 +5437,46 @@
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
       "type": "object"
+    },
+    "LineCounts": {
+      "description": "How many lines a file gained and lost.",
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "LineSide": {
+      "description": "Which side of a comparison a line is on.",
+      "oneOf": [
+        {
+          "const": "both",
+          "description": "Both, as context.",
+          "type": "string"
+        },
+        {
+          "const": "before",
+          "description": "Only the older one: the line is gone.",
+          "type": "string"
+        },
+        {
+          "const": "after",
+          "description": "Only the newer one: the line is new.",
+          "type": "string"
+        }
+      ]
     },
     "ModelOffers": {
       "description": "The models of every provider the config names, as one session sees them.",
@@ -5126,7 +6050,7 @@
       "type": "object"
     },
     "PagePart": {
-      "description": "One part of a page of [`PageContent::Parts`].",
+      "description": "One part of a page of [`PageContent::Parts`], or of what is behind a row of a\n[`PageContent::Browser`].",
       "oneOf": [
         {
           "description": "What is being read, drawn exactly as given.",
@@ -5179,6 +6103,252 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What the parts after it are about.",
+          "properties": {
+            "note": {
+              "description": "What is said beside it, dimmed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Role",
+              "default": "prose"
+            },
+            "type": {
+              "const": "heading",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One thing and what it is, its name in a column of its own.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Role",
+              "default": "prose"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A command line, drawn as one the agent runs.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What a command printed, dimmed so that it stands apart from what is said of it.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "output",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How much of a whole something is, or when it was.",
+          "properties": {
+            "fill": {
+              "description": "The filled stretches, each where it begins and how long it is, in thousandths\nof the width.",
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Role"
+            },
+            "type": {
+              "const": "bar",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "fill",
+            "value",
+            "tone"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words that lead to another row of the browser, to another sheet of this one, or to\na sheet of another row.",
+          "properties": {
+            "row": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sheet": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sheet"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One record of the log, for a surface to lay out or to show as it is stored.",
+          "properties": {
+            "clock": {
+              "description": "When it was written, as a clock shows it.",
+              "type": "string"
+            },
+            "json": {
+              "description": "The line the log holds for it, or nothing when it holds none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "description": "Its type, such as `tool.finished`.",
+              "type": "string"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "seq",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Parts under a line of their own, which the person opens and closes.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "new": {
+              "description": "Whether it is new, which is said beside its size.",
+              "type": "boolean"
+            },
+            "open": {
+              "description": "Whether it starts open.",
+              "type": "boolean"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/PagePart"
+              },
+              "type": "array"
+            },
+            "preview": {
+              "description": "The start of what is inside, for while it is closed.",
+              "type": "string"
+            },
+            "size": {
+              "description": "What is said at the right of the line, such as a size.",
+              "type": "string"
+            },
+            "type": {
+              "const": "fold",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "parts"
           ],
           "type": "object"
         }
@@ -5803,6 +6973,11 @@
           "$ref": "#/$defs/CommandLevel",
           "description": "How much of a command the surface shows by default."
         },
+        "diff_tint": {
+          "default": true,
+          "description": "Whether changed lines are filled with a color where they are shown.",
+          "type": "boolean"
+        },
         "editing_mode": {
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
@@ -6208,6 +7383,35 @@
       "description": "Names one queued message, so it can be taken back.",
       "type": "string"
     },
+    "QueuedFile": {
+      "description": "A file attached to a message that waits, told without its bytes.",
+      "properties": {
+        "bytes": {
+          "default": 0,
+          "description": "How large it is. 0 when the session no longer has it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "default": "",
+          "description": "Its media type, such as `image/png`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "default": "",
+          "description": "The hash of its bytes in lower-case hex, by which a surface knows a file it sent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "QueuedInput": {
       "description": "One message that waits for the session to read it.",
       "properties": {
@@ -6222,6 +7426,13 @@
           "description": "Where in `text` are the names that are read when it is sent, in bytes.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
           },
           "type": "array"
         },
@@ -6265,6 +7476,22 @@
       "required": [
         "start",
         "end"
+      ],
+      "type": "object"
+    },
+    "ReadChangeViews": {
+      "description": "Read which states of the files can be compared now.",
+      "type": "object"
+    },
+    "ReadChanges": {
+      "description": "Read which files differ in one view, as they are now.",
+      "properties": {
+        "view": {
+          "$ref": "#/$defs/ChangeView"
+        }
+      },
+      "required": [
+        "view"
       ],
       "type": "object"
     },
@@ -6319,11 +7546,35 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sheet"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of the things behind a row of a browser. A table has only one."
         }
       },
       "required": [
         "page_id",
         "row"
+      ],
+      "type": "object"
+    },
+    "ReadFileChanges": {
+      "description": "Read how one file differs, as it was when the set it is from was made.",
+      "properties": {
+        "set": {
+          "$ref": "#/$defs/ChangeSet",
+          "description": "What [`ReadChanges`] answered, with no other file in it."
+        }
+      },
+      "required": [
+        "set"
       ],
       "type": "object"
     },
@@ -6452,6 +7703,18 @@
       },
       "required": [
         "supported"
+      ],
+      "type": "object"
+    },
+    "ReleaseAttachment": {
+      "description": "Let go of an uploaded file that no message will name. One the host no longer holds\nchanges nothing.",
+      "properties": {
+        "attachment_id": {
+          "$ref": "#/$defs/AttachmentId"
+        }
+      },
+      "required": [
+        "attachment_id"
       ],
       "type": "object"
     },
@@ -7046,6 +8309,16 @@
         "id": {
           "$ref": "#/$defs/SessionId"
         },
+        "read_denied": {
+          "description": "The paths that a file a person attaches may not be read from. Nothing when the host\ncannot say, and then only files inside `cwd` may be.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "title": {
           "type": [
             "string",
@@ -7146,6 +8419,41 @@
       "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
       "type": "string"
     },
+    "Sheet": {
+      "description": "One of the things there is to read of a row.",
+      "oneOf": [
+        {
+          "const": "details",
+          "description": "What it is, in words.",
+          "type": "string"
+        },
+        {
+          "const": "records",
+          "description": "The records it was read from, as [`PagePart::Record`]s.",
+          "type": "string"
+        },
+        {
+          "const": "request",
+          "description": "The request that went to the model for it.",
+          "type": "string"
+        },
+        {
+          "const": "request_body",
+          "description": "The body of that request, exactly as it was sent.",
+          "type": "string"
+        },
+        {
+          "const": "review",
+          "description": "What a reviewer was sent about it.",
+          "type": "string"
+        },
+        {
+          "const": "review_body",
+          "description": "The same, exactly as it is kept.",
+          "type": "string"
+        }
+      ]
+    },
     "ShellStarted": {
       "description": "The command that started, which its `shell.*` events name.",
       "properties": {
@@ -7244,6 +8552,22 @@
             "rows"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "browser": {
+              "$ref": "#/$defs/Browser"
+            },
+            "type": {
+              "const": "browser",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "browser"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7332,6 +8656,17 @@
           "description": "The name, without the slash.",
           "type": "string"
         },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HelpSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it adds to `/help` besides itself."
+        },
         "subcommands": {
           "description": "The subcommands it takes, each documented like a command of its own.",
           "items": {
@@ -7342,6 +8677,17 @@
         "summary": {
           "description": "One line, for the listing.",
           "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HelpTopic"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is for, which is where `/help` lists it."
         },
         "usage": {
           "description": "The arguments it takes, without the name: `[session-id]`.",
@@ -7395,8 +8741,25 @@
         "attachment_id": {
           "$ref": "#/$defs/AttachmentId"
         },
+        "bytes": {
+          "default": 0,
+          "description": "How large it is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "default": "",
+          "description": "Its media type, read from its first bytes.",
+          "type": "string"
+        },
         "name": {
           "description": "The name as the session keeps it.",
+          "type": "string"
+        },
+        "sha256": {
+          "default": "",
+          "description": "The hash of its bytes, in lower-case hex.",
           "type": "string"
         }
       },
@@ -8110,6 +9473,13 @@
           },
           "type": "array"
         },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
+          },
+          "type": "array"
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -8347,6 +9717,38 @@
         "$ref": "#/$defs/StagedFile"
       }
     },
+    "attachment.release": {
+      "params": {
+        "$ref": "#/$defs/ReleaseAttachment"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "changes": {
+      "params": {
+        "$ref": "#/$defs/ReadChanges"
+      },
+      "reply": {
+        "$ref": "#/$defs/ChangeSet"
+      }
+    },
+    "changes.file": {
+      "params": {
+        "$ref": "#/$defs/ReadFileChanges"
+      },
+      "reply": {
+        "$ref": "#/$defs/FileDiff"
+      }
+    },
+    "changes.views": {
+      "params": {
+        "$ref": "#/$defs/ReadChangeViews"
+      },
+      "reply": {
+        "$ref": "#/$defs/ChangeViews"
+      }
+    },
     "complete": {
       "params": {
         "$ref": "#/$defs/Complete"
@@ -8443,6 +9845,14 @@
       },
       "reply": {
         "$ref": "#/$defs/DetailText"
+      }
+    },
+    "page.find": {
+      "params": {
+        "$ref": "#/$defs/FindInPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/FoundRows"
       }
     },
     "piece": {

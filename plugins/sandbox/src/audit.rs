@@ -68,10 +68,23 @@ impl Audit {
     }
 }
 
+/// Half of what the record may take. A file that holds more is kept as the earlier part,
+/// in place of the one before it.
+pub(crate) const FILE_LIMIT: u64 = 5 * 1024 * 1024;
+
+/// Where the earlier part of the record at `path` is.
+pub(crate) fn earlier(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".1");
+    PathBuf::from(name)
+}
+
 fn append_audit_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        use std::os::unix::fs::{
+            DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+        };
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -89,14 +102,27 @@ fn append_audit_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
             }
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .mode(0o600)
-            .open(path)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        file.write_all(line)
+        loop {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .mode(0o600)
+                .open(path)?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            // Every session on this computer writes here, and one of them moves it.
+            file.lock()?;
+            let opened = file.metadata()?;
+            let there = std::fs::symlink_metadata(path);
+            if !there.is_ok_and(|there| (there.dev(), there.ino()) == (opened.dev(), opened.ino()))
+            {
+                continue;
+            }
+            if opened.len() < FILE_LIMIT {
+                return file.write_all(line);
+            }
+            std::fs::rename(path, earlier(path))?;
+        }
     }
     #[cfg(not(unix))]
     {

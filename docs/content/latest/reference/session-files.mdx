@@ -25,9 +25,10 @@ sessions/<ulid>/
   unsaved                # only with `servo run --no-session`: the run's first session id
   storage.json           # what was trimmed to free disk space, and whether you keep it
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
+  reviews/<req_id>.json  # what the permission reviewer was asked, without secrets
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   outputs/agent-<n>.txt  # an agent's answer too long to show whole
-  tmp/                   # private scratch directory, TMPDIR for bash commands
+  tmp/                   # private scratch directory, TMPDIR for bash commands; emptied at the end
   run/<pid>-<n>.guard    # process group of a command still running
   jobs/<id>.log          # merged stdout and stderr of a background job
   jobs/run/<id>.guard    # process group of a background job still running
@@ -203,7 +204,9 @@ intact record from an edited one.
 
 - `model.request` carries `body_sha256` over the encoded request body, the
   post-hook canonical `reasoning_effort` when one was asked for, and blobs for
-  the message list and tool schema when they are large. `inspect request`
+  the messages and the tool list when the log alone does not give what was sent.
+  The message blob, `messages_blob`, holds only the messages that differ and their
+  places. Older logs hold the whole list there, which is still read. `inspect request`
   re-encodes the stored request from the canonical transcript and recipe, checks
   the hash, and reports a mismatch as a failure.
 

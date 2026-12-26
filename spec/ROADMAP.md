@@ -96,7 +96,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
 | M18 | Linux app | open | `F160`, `F167` |
-| M19 | Plugin packages and editors | open | `F73`, `F80`, `F182`, `F183` |
+| M19 | Plugin packages and editors | open | `F73`, `F80`, `F184`, `F183` |
 | M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
@@ -149,8 +149,8 @@ Every open feature, by priority, with deferred ones last:
 | [F167](roadmap/open/e07-desktop.md) | Browser canvas on Linux | P3 | M18 | `F160`, `F164` |
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
-| [F182](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
-| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F182` |
+| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
+| [F184](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58`, `F95` |
@@ -183,7 +183,7 @@ Each count links to the file that holds those features:
 |---|---|---|---|
 | E1 | Core Agent Harness | [7](roadmap/open/e01-core.md) | [27](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [18](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [7](roadmap/open/e03-tui.md) | [20](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [7](roadmap/open/e03-tui.md) | [21](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |

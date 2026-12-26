@@ -57,6 +57,7 @@ async fn changes_made_between_turns_are_found_before_the_next_turns_first_call()
     project.call("Edit a", "x", |p| p.write("a", "1")).await;
     // The person edits a file between turns.
     project.write("mine.txt", "by hand");
+    project.end_turn().await;
     project.turn("second").await;
     project.call("Edit b", "y", |p| p.write("b", "2")).await;
 
@@ -95,6 +96,7 @@ async fn a_reload_that_changes_the_settings_reopens_the_shadow_by_them() {
     project.reload(Settings {
         max_history: 1,
         exclude: vec!["*.db".to_owned()],
+        ..Settings::default()
     });
     project
         .call("three", "z", |p| {
@@ -207,6 +209,7 @@ async fn the_next_turn_forgets_the_last_ones_prompt() {
     let project = Project::new();
     project.turn("first").await;
     project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
     project.turn("second").await;
     project.call("two", "y", |p| p.write("b", "2")).await;
     assert_eq!(project.rows()[0].prompt.as_deref(), Some("second"));
@@ -356,16 +359,35 @@ async fn the_end_of_a_session_reclaims_what_dropped_rows_held() {
             .await;
     }
     assert!(
-        project.plugin_dir().join(PRUNE_DUE).is_file(),
+        project.plugin_dir().join("prune-due").is_file(),
         "rows were dropped"
     );
 
     project.end().await;
     assert!(
-        !project.plugin_dir().join(PRUNE_DUE).exists(),
+        !project.plugin_dir().join("prune-due").exists(),
         "pruned and cleared"
     );
     assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+}
+
+#[tokio::test]
+async fn the_end_of_a_long_session_packs_its_restore_points() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("start", "x", |_| {}).await;
+    project
+        .call("make a lot", "x", |p| {
+            for n in 0..100 {
+                p.write(&format!("{n}.txt"), &n.to_string());
+            }
+        })
+        .await;
+    assert!(crate::shadow::compacting_is_due(&project.plugin_dir()));
+    project.end().await;
+    assert!(!crate::shadow::compacting_is_due(&project.plugin_dir()));
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+    assert_eq!(project.rows().len(), 1);
 }
 
 #[tokio::test]
@@ -386,12 +408,13 @@ async fn a_session_that_took_no_checkpoint_ends_without_making_a_repository() {
 }
 
 #[test]
-fn the_plugins_five_hooks_are_one_per_point_it_listens_at() {
+fn the_plugins_hooks_are_one_per_point_it_listens_at() {
     let shared = Arc::new(Shared::new(Settings::default()));
     let mut points: Vec<_> = all(&shared).iter().map(|hook| hook.point()).collect();
     points.sort_by_key(|point| point.as_str());
     let mut expected = vec![
         HookPoint::TurnStart,
+        HookPoint::TurnEnd,
         HookPoint::UserMessage,
         HookPoint::ToolBefore,
         HookPoint::ToolAfter,
@@ -471,6 +494,151 @@ fn the_state_directory_is_private_to_its_owner() {
         }
     }
     make_private_dir(&dir).expect("again is fine");
+}
+
+/// Answers from `answers`, and then that there is room.
+fn answering(
+    project: &Project,
+    answers: Vec<StorageRoom>,
+) -> std::sync::Arc<std::sync::Mutex<Vec<StorageRoom>>> {
+    let left = std::sync::Arc::new(std::sync::Mutex::new(answers));
+    let asked = left.clone();
+    project.rooms(move || {
+        let mut left = asked.lock().unwrap();
+        match left.is_empty() {
+            true => StorageRoom::Free,
+            false => left.remove(0),
+        }
+    });
+    left
+}
+
+#[tokio::test]
+async fn nothing_is_recorded_while_there_is_no_room_and_it_is_said_once() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.rooms(|| StorageRoom::Stop("the disk is full".to_owned()));
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    project.call("three", "x", |p| p.write("a", "3")).await;
+    assert_eq!(project.rows().len(), 1);
+    let warnings = project.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .contains("stopped, because the disk is full."),
+        "{warnings:?}"
+    );
+
+    // What it missed is a restore point of its own, and not the next call's.
+    project.rooms(|| StorageRoom::Free);
+    project.call("four", "x", |p| p.write("b", "4")).await;
+    let labels: Vec<_> = project.rows().into_iter().map(|row| row.label).collect();
+    assert_eq!(labels, ["four", OUTSIDE_LABEL, "one"]);
+}
+
+#[tokio::test]
+async fn a_call_that_ends_with_room_again_is_not_said_to_have_changed_it_all() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    answering(&project, vec![StorageRoom::Stop("it is full".to_owned())]);
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    let labels: Vec<_> = project.rows().into_iter().map(|row| row.label).collect();
+    assert_eq!(labels, [OUTSIDE_LABEL, "one"]);
+}
+
+#[tokio::test]
+async fn the_oldest_go_but_not_those_since_the_last_message() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    project.turn("second").await;
+    project.call("three", "x", |p| p.write("a", "3")).await;
+    let left = answering(
+        &project,
+        vec![
+            StorageRoom::Trim(u64::MAX),
+            StorageRoom::Free,
+            StorageRoom::Free,
+        ],
+    );
+    project.call("four", "x", |p| p.write("a", "4")).await;
+    assert!(left.lock().unwrap().is_empty(), "it asked again");
+    let labels: Vec<_> = project.rows().into_iter().map(|row| row.label).collect();
+    assert_eq!(labels, ["four", "three"]);
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+}
+
+#[tokio::test]
+async fn a_host_that_only_asks_for_more_is_not_asked_for_ever() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.rooms(|| StorageRoom::Trim(u64::MAX));
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    let labels: Vec<_> = project.rows().into_iter().map(|row| row.label).collect();
+    assert_eq!(labels, ["one"], "it is of this turn, so it stays");
+}
+
+#[tokio::test]
+async fn a_file_that_is_too_large_is_named_once() {
+    let project = Project::shaped(Shape {
+        max_file_size: 1024,
+        ..Shape::default()
+    });
+    project.turn("go").await;
+    let large = "x".repeat(2000);
+    project
+        .call("one", "x", |p| p.write("one.bin", &large))
+        .await;
+    project
+        .call("two", "x", |p| p.write("two.bin", &large))
+        .await;
+    assert!(project.rows().is_empty());
+    let warnings = project.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].message.contains("larger than 1.0 KiB")
+            && warnings[0].message.contains("one.bin"),
+        "{warnings:?}"
+    );
+}
+
+/// The session is not idle before its hooks are done, and a person who undoes the turn the
+/// moment it ends would be told that it still runs.
+#[tokio::test]
+async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
+    let project = Project::new();
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    let kept = project.plugin_dir().join("repo/refs/servo/turn-end");
+    let ctx = project.ctx();
+    let input = TurnEndInput::new(
+        servo_agent_sdk::TurnId::from("turn_1"),
+        servo_agent_sdk::TurnReason::Completed,
+    );
+    let shared = Arc::new(Shared::new(Settings::default()));
+    // Nothing else runs on this thread until something waits.
+    TurnEnd(shared).call(input, &ctx).await.expect("hook");
+    assert!(!kept.exists());
+    ended(&project.plugin_dir()).await;
+    assert!(kept.exists());
+}
+
+/// A turn that runs no command needs no checkpoint, so it does not say why there is none.
+#[tokio::test]
+async fn a_checkout_that_cannot_be_kept_is_named_by_the_first_command() {
+    let project = Project::new();
+    std::fs::remove_dir_all(project.root.join(".git/objects")).expect("removed");
+    project.turn("hello").await;
+    project.end_turn().await;
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    assert_eq!(project.warnings().len(), 1);
 }
 
 #[tokio::test]
@@ -605,4 +773,53 @@ async fn nothing_can_be_taken_back_without_a_checkpoint_before_the_call() {
     });
     child.turn("go").await;
     assert!(!undoable(&child, &["README"]).await);
+}
+
+#[tokio::test]
+async fn an_edit_is_not_undoable_where_no_checkpoint_covers_it() {
+    let project = Project::shaped(Shape {
+        max_file_size: 1024,
+        ..Shape::default()
+    });
+    project.write("large.bin", &"x".repeat(2000));
+    project.turn("go").await;
+    assert!(undoable(&project, &["README"]).await);
+    assert!(!undoable(&project, &["large.bin"]).await);
+    project.rooms(|| StorageRoom::Stop("the disk is full".to_owned()));
+    assert!(!undoable(&project, &["README"]).await);
+    project.rooms(|| StorageRoom::Free);
+    assert!(undoable(&project, &["README"]).await);
+}
+
+#[tokio::test]
+async fn what_was_missed_since_the_latest_message_is_kept_with_it() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
+    project.turn("second").await;
+    project.settled().await;
+    project.rooms(|| StorageRoom::Stop("it is full".to_owned()));
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    project.rooms(|| StorageRoom::Free);
+    project.call("three", "x", |p| p.write("a", "3")).await;
+    project.shadow().drop_oldest(u64::MAX, false).unwrap();
+    assert_eq!(labels(&project), ["three", OUTSIDE_LABEL]);
+}
+
+/// The host says to stop when it is asked again and nothing has gone.
+#[tokio::test]
+async fn the_start_of_a_turn_trims_when_it_is_told_to() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
+    let left = answering(
+        &project,
+        vec![StorageRoom::Trim(u64::MAX), StorageRoom::Free],
+    );
+    project.turn("second").await;
+    project.settled().await;
+    assert!(left.lock().unwrap().is_empty(), "it asked again");
+    assert!(project.rows().is_empty());
 }

@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0100: Trust covers every file of a project's skills"
+title: "ADR-0105: Trust covers every file of a project's skills"
 description: Changing any file of a project's skill, and not only its SKILL.md, asks for trust again; caches, installed packages, and .DS_Store are left out.
 tags: [spec, adr, config, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
-# ADR-0100: Trust covers every file of a project's skills
+# ADR-0105: Trust covers every file of a project's skills
 
 **Status**: Proposed
 **Date**: 2026-12-26

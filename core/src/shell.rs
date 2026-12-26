@@ -34,6 +34,7 @@ use crate::attached_env::{AttachedEnv, Lent};
 use crate::background::Background;
 use crate::config::{BashConfig, Config};
 use crate::permissions::is_program;
+use crate::storage::Room;
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
 
 pub use named::ShellState;
@@ -650,6 +651,8 @@ pub struct Shell {
     lent: Lent,
     /// The session's background process service, when this shell belongs to a session.
     background: Option<Arc<Background>>,
+    /// Whether there is room to save a command's whole output.
+    room: Option<Arc<Room>>,
 }
 
 impl fmt::Debug for Shell {
@@ -676,6 +679,7 @@ impl Shell {
             program: self.program.clone(),
             lent: self.lent.clone(),
             background: self.background.clone(),
+            room: self.room.clone(),
         }
     }
 
@@ -748,7 +752,13 @@ impl Shell {
             program: find_bash(std::env::var_os("PATH").as_deref()),
             lent,
             background,
+            room: None,
         }
+    }
+
+    /// Save no whole output while `room` says that the disk is full.
+    pub(crate) fn set_room(&mut self, room: Arc<Room>) {
+        self.room = Some(room);
     }
 
     /// Have the commands and jobs that start from now on reach the person where the surfaces
@@ -948,6 +958,7 @@ impl Shell {
             self.settings.outputs_dir.clone(),
             redaction.cloned(),
         );
+        capture.room = self.room.clone();
         let mut live = Live::new(live);
         let deadline = async move {
             match clock {
@@ -1189,9 +1200,14 @@ impl Shell {
         if !view.push_str(text) {
             return text.to_owned();
         }
-        let (saved, warning) = match self.settings.outputs_dir.as_ref() {
-            None => (None, None),
-            Some(dir) => match create_new_file(dir, stem, text.as_bytes()).await {
+        let full = self.room.as_ref().and_then(|room| room.full());
+        let (saved, warning) = match (full, self.settings.outputs_dir.as_ref()) {
+            (_, None) => (None, None),
+            (Some(why), _) => (
+                None,
+                Some(format!("full output was not saved, because {why}")),
+            ),
+            (None, Some(dir)) => match create_new_file(dir, stem, text.as_bytes()).await {
                 Ok(path) => (Some(self.named(&path)), None),
                 Err(error) => (
                     None,
@@ -1925,6 +1941,7 @@ enum SpillState {
 struct Capture {
     cap: u64,
     outputs_dir: Option<PathBuf>,
+    room: Option<Arc<Room>>,
     redaction: Option<crate::plugins::RedactionPass>,
     decoder: Vec<u8>,
     raw_bytes: u64,
@@ -1954,6 +1971,7 @@ impl Capture {
         Self {
             cap,
             outputs_dir,
+            room: None,
             redaction,
             decoder: Vec::new(),
             raw_bytes: 0,
@@ -2010,6 +2028,13 @@ impl Capture {
             self.pending_redact.clear();
             return;
         };
+        if let Some(why) = self.room.as_ref().and_then(|room| room.full()) {
+            self.warning = Some(format!("full output was not saved, because {why}"));
+            self.spill = SpillState::Disabled;
+            self.raw_prefix.clear();
+            self.pending_redact.clear();
+            return;
+        }
         let raw_prefix = std::mem::take(&mut self.raw_prefix);
         let pre_text = std::mem::take(&mut self.pending_redact);
         match Spill::start(

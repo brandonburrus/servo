@@ -61,6 +61,8 @@ fn a_plain_project_edit_that_can_be_undone_is_not_reviewed() {
     world.goes();
     assert!(world.reviewed().is_empty(), "{:?}", world.reviewed());
     assert!(world.refusals().is_empty() && world.records("permission.reviewed").is_empty());
+    let ran = world.records("tool.started");
+    assert!(ran.iter().all(|ran| ran["allowed"]["by"] == "project_edit"));
     let notes = std::fs::read_to_string(world.workspace.project.join("notes.txt"));
     assert_eq!(notes.expect("the notes"), "ONE\nend\n");
     assert!(world.has("deep/er/a.rs") && !world.has("deep/moved.txt"));

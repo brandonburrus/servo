@@ -242,9 +242,13 @@ A session that opens in a terminal starts like this:
 | `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
 | `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
 | `slash.cancel` | None | `{}` |
-| `page.detail` | `page_id`, `row` | `text` |
+| `page.detail` | `page_id`, `row`, and for a page of type `browser` `sheet?` (`details`, `records`, `request`, or `request_body`) | `text`, or `parts` for a `browser` page |
+| `page.find` | `page_id`, `text`. Only for a page of type `browser`. | `rows`, the places of the rows that contain the text |
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` {`seq`, `verified`, `body?`, `reason?`, `hint?`} |
+| `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch` |
+| `changes` | `view`, one of those, or `{"kind":"agent","id":"3"}` for an agent's own worktree | `view`, `about`, `files`, `notes?`. Answered while a turn runs. |
+| `changes.file` | `set`, what `changes` answered with only one of its `files` | `kind` (`hunks`, `binary`, `filtered`, or `too_large`), and `hunks` for the first |
 | `leave` | None | `{}`. The session goes on. |
 | `stop` | None | `{}`. The session ends. |
 

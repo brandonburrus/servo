@@ -1,0 +1,145 @@
+---
+title: Keybinds
+description: "Change the terminal interface's keys live from a session, or edit keybinds.json to add extra keys."
+order: 43
+---
+
+The terminal interface answers keys for editing the prompt, scrolling the
+transcript, moving through pickers, and answering questions. Every key has an
+action and a default binding. You can change a binding from `/keybinds` inside a
+session, or edit `~/.servo/keybinds.json` to add a second key.
+
+## Change a key in a session
+
+Type `/keybinds` to see every binding. Text after the command narrows the list
+to matching rows:
+
+<Prompt>
+  /keybinds scroll
+</Prompt>
+
+Each row shows the keys, the context where they work, and the action. The search
+line accepts a key such as `ctrl+b`, a context, an action name, or words from
+the description.
+
+1. Type to narrow the list. Each word has to match something on the row.
+2. Move with `Up` and `Down`, or use `PageUp`, `PageDown`, `Home`, and `End`.
+3. Press `Enter` on the action you want to change.
+4. Press the new key. The very next key counts as the binding; `Esc` or
+   `Ctrl+C` cancels.
+
+The action ends up with exactly the key you pressed. To keep a default and add
+another key, edit the file instead. A key that already runs another action in
+the same keyboard group asks before it moves:
+
+```text
+Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)
+```
+
+Press `Enter` to move it and leave the other action without that key, or `Esc`
+to leave it where it is. `Ctrl+R` on a row puts that action back on its default
+keys.
+
+Each change is written to `~/.servo/keybinds.json` as you make it and takes
+effect at once, with no restart. The screen keeps your comments and the entries
+you did not touch. If the file is not valid JSONC, the screen leaves it as it is
+and says why.
+
+Some keys cannot be changed. `Esc`, however it is held, and `Ctrl+C` always get
+you out of whatever has the keyboard, so no other action can take them. Actions
+marked Fixed keep their keys, and the screen refuses to rebind or reset them.
+
+## Edit keybinds.json
+
+The file is `~/.servo/keybinds.json`, or `$SERVO_HOME/keybinds.json` when
+`SERVO_HOME` is set. It is JSONC, so comments and trailing commas are allowed.
+It is not a `config.json` key, and there is no per-project keybinds file.
+
+Servo reads the file when the terminal interface starts. It does not watch the
+file, so restart `servo` to apply a hand edit. A missing file means every action
+keeps its default keys.
+
+The file is an object of contexts. Each context holds actions, and each action
+holds one key or a list:
+
+```jsonc title="~/.servo/keybinds.json"
+{
+  "prompt": {
+    "newline": ["shift+enter", "alt+j"],
+    "delete_word": []
+  },
+  "transcript": {
+    "scroll_half_page_up": "ctrl+k",
+    "scroll_half_page_down": "ctrl+j"
+  },
+  "picker": {
+    "next": ["down", "j", "n"],
+    "previous": ["up", "k", "p"]
+  }
+}
+```
+
+An entry replaces the action's default keys. List both if you want to keep a
+default and add another, and use an empty list to leave the action with no key.
+Actions you do not name keep their defaults.
+
+The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
+`question`, `aside`, `force_stop`, and `agents`. The
+[Keybinds reference](/reference/configuration/keybinds/#actions) lists every
+action and its default keys.
+
+## Key syntax and rules
+
+A key is modifiers and one key joined with `+`, in any order and case, such as
+`ctrl+shift+up` or `alt+j`.
+
+| Part | Names |
+|---|---|
+| Modifiers | `ctrl` or `control`, `alt` or `option`, `shift` |
+| Named keys | `enter` or `return`, `esc` or `escape`, `tab`, `backspace`, `delete` or `del`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12` |
+| Characters | One character such as `a`, `/`, or `7`; write `space` and `plus` for those two |
+
+`shift` cannot be paired with a character, because a character's case is part
+of the key. A letter held with `ctrl` or `alt` is always lower case, since most
+terminals cannot tell `Ctrl+Shift+A` from `Ctrl+A`.
+
+Your keyboard is divided into groups of contexts. The prompt and transcript
+share one group, so a key runs one action across both. The completion list,
+picker, approval question, answer box, owner question, force-stop question, and
+agent list each have their own keys. Plain characters cannot be bound where you
+type text, such as the prompt, transcript, completion list, approval question,
+and question. Plain letters work in the picker, answer box, force-stop question,
+and agent list.
+
+## If a key does not work
+
+- A warning above the first line names the file, context, action, and key, and
+  the rest of the file still applies. Fix the entry or remove it. A syntax
+  error, a file that is not an object, or one Servo cannot read discards the
+  whole file and uses the default keys.
+- If `/keybinds` says it left the file as it is, the file is not valid JSONC or
+  has the wrong shape. Fix the syntax and try the change again.
+- A key you added by hand has no effect until you restart `servo`. Keybinds are
+  read when the interface starts.
+- Two entries of your own ask for one key, and neither gets it. The warning
+  names both actions. When your key was a default on another action, yours wins
+  and the other loses only that key; the warning says so.
+- An action marked Fixed cannot be changed, and a key a Fixed action holds
+  cannot go to another action.
+
+## Recap
+
+- `/keybinds` changes a key live and writes `~/.servo/keybinds.json`;
+  `/keybinds <text>` narrows the list.
+- Hand edits to `~/.servo/keybinds.json` are JSONC and apply at the next `servo`
+  start.
+- An entry replaces defaults; `[]` removes a key, and unlisted actions keep
+  theirs.
+- `Esc` and `Ctrl+C` are reserved, Fixed actions cannot change, and conflicting
+  keys need confirmation in the screen.
+
+## Next
+
+- [Keybinds reference](/reference/configuration/keybinds/)
+- [`/keybinds`](/reference/slash-commands/keybinds/)
+- [Prompting and Context](/docs/use/prompting-and-context/)

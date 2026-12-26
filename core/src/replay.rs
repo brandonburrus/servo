@@ -4,8 +4,8 @@
 //! so the only honest way to show what a request was is to encode it again from
 //! the inputs the record names and check the bytes against the fingerprint it
 //! stored. The inputs are the prompt the blob store holds under
-//! `system_prompt_sha256`, the messages — the list `messages_blob` cites when a
-//! hook rewrote one, and otherwise the transcript `message_ids` names — the tool
+//! `system_prompt_sha256`, the messages (the transcript the record names, with the
+//! changes `messages_blob` cites when what was sent differs from it), the tool
 //! list `tools_blob` cites or else the built-in `bash` schema, and the `params`
 //! the event carries.
 //!
@@ -22,14 +22,15 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use serde_json::Map;
+use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    BlobRef, ContentPart, ContextPolicy, Event, EventPayload, Message, ModelRequest, MsgId, ReqId,
-    SessionId, Sha256Hex, ToolDefinition, TurnId,
+    BlobRef, CacheTtl, ContentPart, Dialect, Event, EventPayload, Message, ModelRequest, MsgId,
+    ReasoningEffort, ReqId, SentRequest, SessionId, Sha256Hex, ToolDefinition, TurnId,
 };
 
+use crate::changed_messages;
 use crate::hash::sha256_hex;
-use crate::provider::{EncodeError, frozen_encoders};
+use crate::provider::{EncodeError, FrozenEncoders, frozen_encoders};
 use crate::session::thinking::{Recipient, ThinkingMemory};
 use crate::store::{self, SessionStore, StoreError};
 
@@ -308,169 +309,395 @@ impl From<StoreError> for ReplayError {
 pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Replay, ReplayError> {
     let dir = store.dir(session)?;
     let events = store.committed(session)?;
-    let position = events
-        .iter()
-        .position(|event| event.seq() == Some(seq))
-        .ok_or_else(|| ReplayError::NoSuchEvent {
-            session: session.clone(),
-            seq,
-        })?;
-    let event = &events[position];
-    let EventPayload::ModelRequest {
-        turn_id,
-        req_id,
-        attempt,
-        provider,
-        api,
-        encoder_version,
-        model,
-        message_ids,
-        message_count,
-        message_ids_hash,
-        context_policy,
-        context_edits,
-        messages_blob,
-        tools_blob,
-        params,
-        reasoning_effort,
-        cache_markers,
-        max_output_tokens,
-        cache_ttl,
-        cache_key,
-        dialect,
-        system_prompt_sha256,
-        body_sha256,
-        body_len,
-        ..
-    } = &event.payload
-    else {
-        return Err(ReplayError::NotARequest {
-            seq,
-            kind: kind_of(&event.payload),
-        });
-    };
-
-    let Some(encoders) = frozen_encoders(api) else {
-        return Err(ReplayError::NoEncoder {
-            seq,
-            api: api.clone(),
-        });
-    };
-    let unsupported = |recorded| ReplayError::UnsupportedEncoderVersion {
+    let position = position_of(&events, seq).ok_or_else(|| ReplayError::NoSuchEvent {
+        session: session.clone(),
         seq,
-        api: api.clone(),
-        recorded,
-        supported: encoders.supported,
-        current: encoders.current,
+    })?;
+    let recipe = Recipe::of(&events[position].payload, seq)?;
+    // Before anything is read: an encoder this build does not have makes the rest moot.
+    recipe.encoders(seq)?;
+    let mut request = recipe.rebuild(&dir, &events[..position], seq)?;
+    let messages = request.messages.len();
+    let (body, recomputed_sha256) = recipe.encode(&events[..position], &mut request, seq)?;
+    Ok(Replay {
+        seq,
+        turn_id: recipe.turn_id.clone(),
+        req_id: recipe.req_id.clone(),
+        attempt: recipe.attempt,
+        provider: recipe.provider.to_owned(),
+        api: recipe.api.to_owned(),
+        encoder_version: recipe.encoder_version,
+        model: recipe.model.to_owned(),
+        messages,
+        system_prompt_sha256: recipe.system_prompt_sha256.clone(),
+        recorded_sha256: recipe.body_sha256.clone(),
+        recorded_len: recipe.body_len,
+        recomputed_sha256,
+        recomputed_len: body.len() as u64,
+        body,
+    })
+}
+
+/// The request at `seq` of `events`, the log of the session in `dir`, for a person to
+/// read: what it was made of, and its body when that can be verified.
+///
+/// Unlike [`replay`] it answers when the body cannot be: a provider that a plugin brings
+/// writes bytes this build cannot write again, and what the session gave it is known all
+/// the same. What it was made of is then said to be unverified, and why.
+///
+/// # Errors
+///
+/// When what the request was made of is gone.
+pub(crate) fn sent(
+    dir: &std::path::Path,
+    events: &[Event],
+    seq: u64,
+) -> Result<SentRequest, ReplayError> {
+    let missing = || ReplayError::Transcript {
+        seq,
+        reason: "the log holds no such record".to_owned(),
     };
-    if !encoders.supported.contains(encoder_version) {
-        return Err(unsupported(*encoder_version));
+    let position = position_of(events, seq).ok_or_else(missing)?;
+    let recipe = Recipe::of(&events[position].payload, seq)?;
+    let mut request = recipe.rebuild(dir, &events[..position], seq)?;
+    let mut sent = SentRequest::new(seq, recipe.provider, recipe.model);
+    sent.api = recipe.api.to_owned();
+    sent.attempt = recipe.attempt;
+    sent.settings = recipe.settings();
+    sent.rewritten = recipe.messages_blob.is_some();
+    sent.system_prompt.clone_from(&request.system_prompt);
+    sent.tools.clone_from(&request.tools);
+    sent.messages.clone_from(&request.messages);
+    (sent.earlier, sent.again) = shared(dir, events, position, &recipe, &sent.messages);
+    match recipe.encode(&events[..position], &mut request, seq) {
+        Ok((body, _)) => sent.body = Some(String::from_utf8_lossy(&body).into_owned()),
+        Err(error) => sent.unverified = Some(error.to_string()),
+    }
+    Ok(sent)
+}
+
+/// How many of `messages`, from the first, the request before the one at `position` had
+/// too, and which of the rest it had. A try at the same request is not the one before it.
+fn shared(
+    dir: &std::path::Path,
+    events: &[Event],
+    position: usize,
+    recipe: &Recipe<'_>,
+    messages: &[Message],
+) -> (usize, Vec<usize>) {
+    let before = events[..position]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, event)| {
+            let seq = event.seq()?;
+            let before = Recipe::of(&event.payload, seq).ok()?;
+            (before.req_id != recipe.req_id).then_some((at, seq, before))
+        });
+    let Some((at, seq, before)) = before else {
+        return (0, Vec::new());
+    };
+    let Ok(before) = before.messages(dir, &events[..at], seq) else {
+        return (0, Vec::new());
+    };
+    let earlier = before
+        .iter()
+        .zip(messages)
+        .take_while(|(before, now)| before == now)
+        .count();
+    // An edit takes messages out and puts summaries in. What is left keeps its order.
+    let mut left = &before[earlier..];
+    let mut again = Vec::new();
+    for (at, message) in messages.iter().enumerate().skip(earlier) {
+        if let Some(found) = left.iter().position(|before| before == message) {
+            again.push(at);
+            left = &left[found + 1..];
+        }
+    }
+    (earlier, again)
+}
+
+fn position_of(events: &[Event], seq: u64) -> Option<usize> {
+    events.iter().position(|event| event.seq() == Some(seq))
+}
+
+/// What a `model.request` records of how its body was made.
+struct Recipe<'a> {
+    turn_id: &'a TurnId,
+    req_id: &'a ReqId,
+    attempt: u32,
+    provider: &'a str,
+    api: &'a str,
+    encoder_version: u32,
+    model: &'a str,
+    message_ids: &'a [MsgId],
+    message_count: u64,
+    message_ids_hash: u64,
+    context_policy: Option<&'a str>,
+    context_edits: u64,
+    messages_blob: Option<&'a BlobRef>,
+    tools_blob: Option<&'a BlobRef>,
+    params: &'a Map<String, Value>,
+    reasoning_effort: Option<&'a ReasoningEffort>,
+    cache_markers: bool,
+    max_output_tokens: Option<u64>,
+    cache_ttl: Option<CacheTtl>,
+    cache_key: Option<&'a String>,
+    dialect: Dialect,
+    system_prompt_sha256: &'a Sha256Hex,
+    body_sha256: &'a Sha256Hex,
+    body_len: u64,
+}
+
+impl<'a> Recipe<'a> {
+    fn of(payload: &'a EventPayload, seq: u64) -> Result<Self, ReplayError> {
+        let EventPayload::ModelRequest {
+            turn_id,
+            req_id,
+            attempt,
+            provider,
+            api,
+            encoder_version,
+            model,
+            message_ids,
+            message_count,
+            message_ids_hash,
+            context_policy,
+            context_edits,
+            messages_blob,
+            tools_blob,
+            params,
+            reasoning_effort,
+            cache_markers,
+            max_output_tokens,
+            cache_ttl,
+            cache_key,
+            dialect,
+            system_prompt_sha256,
+            body_sha256,
+            body_len,
+            ..
+        } = payload
+        else {
+            return Err(ReplayError::NotARequest {
+                seq,
+                kind: payload.event_type().to_owned(),
+            });
+        };
+        Ok(Self {
+            turn_id,
+            req_id,
+            attempt: *attempt,
+            provider,
+            api,
+            encoder_version: *encoder_version,
+            model,
+            message_ids,
+            message_count: *message_count,
+            message_ids_hash: *message_ids_hash,
+            context_policy: context_policy.as_deref(),
+            context_edits: *context_edits,
+            messages_blob: messages_blob.as_ref(),
+            tools_blob: tools_blob.as_ref(),
+            params,
+            reasoning_effort: reasoning_effort.as_ref(),
+            cache_markers: *cache_markers,
+            max_output_tokens: *max_output_tokens,
+            cache_ttl: *cache_ttl,
+            cache_key: cache_key.as_ref(),
+            dialect: *dialect,
+            system_prompt_sha256,
+            body_sha256,
+            body_len: *body_len,
+        })
     }
 
-    // The prompt is content-addressed, so the hash names the bytes it was stored
-    // under: a blob that is not there, or that no longer hashes to its name, is a
-    // prompt the model did not read.
-    let prompt_blob = BlobRef::new(format!("sha256:{system_prompt_sha256}"));
-    let prompt_bytes = blob_bytes(&dir, &prompt_blob, seq, "system prompt")?;
-    let system_prompt =
-        String::from_utf8(prompt_bytes).map_err(|error| ReplayError::UnreadableBlob {
+    /// The encoders for the API it names, when one of them wrote it.
+    fn encoders(&self, seq: u64) -> Result<FrozenEncoders, ReplayError> {
+        let encoders = frozen_encoders(self.api).ok_or_else(|| ReplayError::NoEncoder {
             seq,
-            field: "system prompt",
-            blob: prompt_blob,
-            reason: format!("the bytes are not UTF-8: {error}"),
+            api: self.api.to_owned(),
         })?;
+        match encoders.supported.contains(&self.encoder_version) {
+            true => Ok(encoders),
+            false => Err(self.unsupported(&encoders, self.encoder_version, seq)),
+        }
+    }
 
-    // What a `ModelRequest` hook left in the request is stored beside it: the
-    // transcript the ids cite is what the round was built from, not what was sent
-    // if a hook rewrote it, and a tool list a hook emptied or replaced is not the
-    // built-in schema. Absent, the record carries no rewrite to replay.
-    let messages = match messages_blob {
-        Some(blob) => blob_json(&dir, blob, seq, "messages")?,
-        None => transcript(
-            &events[..position],
-            message_ids,
-            *message_count,
-            *message_ids_hash,
-            context_policy.as_deref(),
-            *context_edits,
+    fn unsupported(&self, encoders: &FrozenEncoders, recorded: u32, seq: u64) -> ReplayError {
+        ReplayError::UnsupportedEncoderVersion {
             seq,
-        )?,
-    };
-    let tools = match tools_blob {
-        Some(blob) => blob_json(&dir, blob, seq, "tools")?,
-        None => ToolDefinition::bash(),
-    };
-    // The files a person attached are cited by hash and read the same way the
-    // prompt is: a blob that is gone, or that no longer hashes to its name, is not
-    // what the model was sent. A list that left an attachment out cites none.
-    let media = attachments_of(&dir, &messages, seq)?;
-    let mut request = ModelRequest::new(
-        system_prompt,
-        messages,
-        tools,
-        params.clone(),
-        reasoning_effort.clone(),
-        *cache_markers,
-        media,
-    );
-    request.dialect = *dialect;
-    request.max_output_tokens = *max_output_tokens;
-    request.cache_ttl = *cache_ttl;
-    request.cache_key.clone_from(cache_key);
-    let to = Recipient {
-        api,
-        provider,
-        model,
-        encoder_version: *encoder_version,
-    };
-    ThinkingMemory::from_events(&events[..position])
-        .mark(&mut request, &to)
-        .map_err(|error| ReplayError::Unencodable {
+            api: self.api.to_owned(),
+            recorded,
+            supported: encoders.supported,
+            current: encoders.current,
+        }
+    }
+
+    /// What was asked for beside the text, by the names the log uses.
+    fn settings(&self) -> Vec<(String, Value)> {
+        let mut settings: Vec<(String, Value)> = Vec::new();
+        let mut set = |name: &str, value: Option<Value>| {
+            settings.extend(value.map(|value| (name.to_owned(), value)));
+        };
+        set(
+            "reasoning_effort",
+            self.reasoning_effort
+                .and_then(|effort| serde_json::to_value(effort).ok()),
+        );
+        set("max_output_tokens", self.max_output_tokens.map(Into::into));
+        set("cache_markers", self.cache_markers.then_some(true.into()));
+        set(
+            "cache_ttl",
+            self.cache_ttl
+                .and_then(|ttl| serde_json::to_value(ttl).ok()),
+        );
+        set(
+            "context_edits",
+            (self.context_edits > 0).then(|| self.context_edits.into()),
+        );
+        settings.extend(
+            self.params
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+        settings
+    }
+
+    /// The messages it carried, from `events`, the log ahead of it.
+    fn messages(
+        &self,
+        dir: &std::path::Path,
+        events: &[Event],
+        seq: u64,
+    ) -> Result<Vec<Message>, ReplayError> {
+        // What a `ModelRequest` hook left in the request is stored beside it: the
+        // transcript the ids cite is what the round was built from, not what was sent
+        // if a hook rewrote it, and a tool list a hook emptied or replaced is not the
+        // built-in schema. Absent, the record carries no rewrite to replay.
+        let logged = || {
+            transcript(
+                events,
+                self.message_ids,
+                self.message_count,
+                self.message_ids_hash,
+                self.context_policy,
+                self.context_edits,
+                seq,
+            )
+        };
+        let Some(blob) = self.messages_blob else {
+            return logged();
+        };
+        let field = "messages";
+        let bytes = blob_bytes(dir, blob, seq, field)?;
+        changed_messages::from_bytes(&bytes, logged, |reason| ReplayError::UnreadableBlob {
             seq,
-            reason: error.to_string(),
-        })?;
-    // The one input the recipe does not carry: the endpoint's `extra_body` is
-    // merged by the encoder, and the record names the request's own `params` only.
-    // An endpoint that set one encodes to bytes this cannot reproduce, which the
-    // fingerprint catches rather than passing off as the recorded body.
-    let wire =
-        (encoders.encode_at)(*encoder_version, model, &Map::new(), &request).map_err(|error| {
-            match error {
-                EncodeError::UnsupportedVersion(version) => unsupported(version),
+            field,
+            blob: blob.clone(),
+            reason,
+        })
+    }
+
+    /// The request as the session gave it to its provider, from what the record cites.
+    fn rebuild(
+        &self,
+        dir: &std::path::Path,
+        events: &[Event],
+        seq: u64,
+    ) -> Result<ModelRequest, ReplayError> {
+        // The prompt is content-addressed, so the hash names the bytes it was stored
+        // under: a blob that is not there, or that no longer hashes to its name, is a
+        // prompt the model did not read.
+        let blob = BlobRef::new(format!("sha256:{}", self.system_prompt_sha256));
+        let system_prompt = blob_text(dir, &blob, seq, "system prompt")?;
+        let messages = self.messages(dir, events, seq)?;
+        let tools = match self.tools_blob {
+            Some(blob) => blob_json(dir, blob, seq, "tools")?,
+            None => ToolDefinition::bash(),
+        };
+        // The files a person attached are cited by hash and read the same way the
+        // prompt is: a blob that is gone, or that no longer hashes to its name, is not
+        // what the model was sent. A list that left an attachment out cites none.
+        let media = attachments_of(dir, &messages, seq)?;
+        let mut request = ModelRequest::new(
+            system_prompt,
+            messages,
+            tools,
+            self.params.clone(),
+            self.reasoning_effort.cloned(),
+            self.cache_markers,
+            media,
+        );
+        request.dialect = self.dialect;
+        request.max_output_tokens = self.max_output_tokens;
+        request.cache_ttl = self.cache_ttl;
+        request.cache_key = self.cache_key.cloned();
+        Ok(request)
+    }
+
+    /// The body of `request` and its hash, when they are the recorded ones.
+    fn encode(
+        &self,
+        events: &[Event],
+        request: &mut ModelRequest,
+        seq: u64,
+    ) -> Result<(Vec<u8>, Sha256Hex), ReplayError> {
+        let encoders = self.encoders(seq)?;
+        let to = Recipient {
+            api: self.api,
+            provider: self.provider,
+            model: self.model,
+            encoder_version: self.encoder_version,
+        };
+        ThinkingMemory::from_events(events)
+            .mark(request, &to)
+            .map_err(|error| ReplayError::Unencodable {
+                seq,
+                reason: error.to_string(),
+            })?;
+        // The one input the recipe does not carry: the endpoint's `extra_body` is
+        // merged by the encoder, and the record names the request's own `params` only.
+        // An endpoint that set one encodes to bytes this cannot reproduce, which the
+        // fingerprint catches rather than passing off as the recorded body.
+        let wire = (encoders.encode_at)(self.encoder_version, self.model, &Map::new(), request)
+            .map_err(|error| match error {
+                EncodeError::UnsupportedVersion(version) => {
+                    self.unsupported(&encoders, version, seq)
+                }
                 EncodeError::Encode(error) => ReplayError::Unencodable {
                     seq,
                     reason: error.to_string(),
                 },
-            }
-        })?;
-    let recomputed_sha256 = sha256_hex(&wire.body);
-    let recomputed_len = wire.body.len() as u64;
-    if recomputed_sha256 != *body_sha256 || recomputed_len != *body_len {
-        return Err(ReplayError::Mismatch {
-            seq,
-            recorded_sha256: body_sha256.clone(),
-            recorded_len: *body_len,
-            recomputed_sha256,
-            recomputed_len,
-        });
+            })?;
+        let recomputed_sha256 = sha256_hex(&wire.body);
+        let recomputed_len = wire.body.len() as u64;
+        if recomputed_sha256 != *self.body_sha256 || recomputed_len != self.body_len {
+            return Err(ReplayError::Mismatch {
+                seq,
+                recorded_sha256: self.body_sha256.clone(),
+                recorded_len: self.body_len,
+                recomputed_sha256,
+                recomputed_len,
+            });
+        }
+        Ok((wire.body, recomputed_sha256))
     }
+}
 
-    Ok(Replay {
+/// The text a blob holds, such as a system prompt.
+pub(crate) fn blob_text(
+    dir: &std::path::Path,
+    blob: &BlobRef,
+    seq: u64,
+    field: &'static str,
+) -> Result<String, ReplayError> {
+    let bytes = blob_bytes(dir, blob, seq, field)?;
+    String::from_utf8(bytes).map_err(|error| ReplayError::UnreadableBlob {
         seq,
-        turn_id: turn_id.clone(),
-        req_id: req_id.clone(),
-        attempt: *attempt,
-        provider: provider.clone(),
-        api: api.clone(),
-        encoder_version: *encoder_version,
-        model: model.clone(),
-        messages: request.messages.len(),
-        system_prompt_sha256: system_prompt_sha256.clone(),
-        recorded_sha256: body_sha256.clone(),
-        recorded_len: *body_len,
-        recomputed_sha256,
-        recomputed_len,
-        body: wire.body,
+        field,
+        blob: blob.clone(),
+        reason: format!("the bytes are not UTF-8: {error}"),
     })
 }
 
@@ -543,7 +770,7 @@ fn attachments_of(
 
 /// One of the lists a rewritten request is stored in: the JSON array of the
 /// canonical `Message` or `ToolDefinition` values the record wrote.
-fn blob_json<T: serde::de::DeserializeOwned>(
+pub(crate) fn blob_json<T: serde::de::DeserializeOwned>(
     dir: &std::path::Path,
     blob: &BlobRef,
     seq: u64,
@@ -609,39 +836,16 @@ fn transcript(
         });
     }
     let snapshot = transcript.into_snapshot();
-    match context_policy {
-        None => Ok(snapshot.messages),
-        Some(policy) => {
-            if snapshot.edits.len() as u64 != context_edits {
-                return Err(ReplayError::Transcript {
-                    seq,
-                    reason: format!(
-                        "the request records {context_edits} context edit(s), and the log holds {} before it",
-                        snapshot.edits.len()
-                    ),
-                });
-            }
-            if policy == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
-                Ok(snapshot.messages)
-            } else {
-                Ok(servo_agent_sdk::EditContextPolicy.view(&snapshot))
-            }
-        }
+    if context_policy.is_some() && snapshot.edits.len() as u64 != context_edits {
+        return Err(ReplayError::Transcript {
+            seq,
+            reason: format!(
+                "the request records {context_edits} context edit(s), and the log holds {} before it",
+                snapshot.edits.len()
+            ),
+        });
     }
-}
-
-/// The `type` a payload carries on the log line, so a refusal can name what it
-/// found instead.
-fn kind_of(payload: &EventPayload) -> String {
-    serde_json::to_value(payload)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("type")
-                .and_then(|kind| kind.as_str())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "unknown".to_owned())
+    Ok(changed_messages::logged_view(snapshot, context_policy))
 }
 
 #[cfg(test)]

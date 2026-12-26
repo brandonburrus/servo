@@ -1,3 +1,5 @@
+use servo_agent_sdk::PriceTable;
+
 use super::*;
 use crate::builtins;
 use crate::testing::{Fake, Said, does_its_work, named};
@@ -30,7 +32,7 @@ async fn sandbox_reports_the_sessions_posture() {
         0,
     );
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "sandbox").expect("`/sandbox` is a command");
     command
         .run("", &surface, Fake::postured(posture))
@@ -83,7 +85,7 @@ fn the_posture_names_how_many_escalations_were_granted() {
 #[tokio::test]
 async fn sandbox_without_a_posture_says_so() {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "sandbox").expect("`/sandbox` is a command");
     command
         .run("", &surface, Fake::ready())

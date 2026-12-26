@@ -76,7 +76,7 @@ pub(super) fn has_committed_event(dir: &Path) -> Result<bool, StoreError> {
 }
 
 /// Ensure a session's private scratch directory is a real, owner-only directory.
-pub(super) fn ensure_session_tmp(dir: &Path) -> io::Result<()> {
+pub(crate) fn ensure_session_tmp(dir: &Path) -> io::Result<()> {
     let path = dir.join(SESSION_TMP_DIR);
     ensure_private_dir(&path)?;
     Ok(())

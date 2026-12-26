@@ -1,6 +1,6 @@
 ---
 title: Checkpoints
-description: "The checkpoints built-in plugin: a restore point for each change a session makes to your git checkout, /undo, and the max_history setting."
+description: "The checkpoints built-in plugin: a restore point for each change a session makes to your git checkout, /undo, and its settings."
 order: 26
 ---
 
@@ -15,12 +15,16 @@ configuration are never written. The default build links the plugin. Setting
 - The [`/undo`](/reference/slash-commands/undo/) slash command: list the
   session's restore points, put the files back to how they were before the one
   you pick and confirm, and say what changed.
+- The last turn and session views of [`/diff`](/reference/slash-commands/diff/),
+  and the command that last changed each file there.
 - A `tool_after` hook that records what each `bash` call changed, and a
   `tool_before` hook that records anything changed since the last call, before
   each call.
-- `turn_start`, `user_message`, and `session_end` hooks that keep each point's
-  label, tell the model about an undo, and reclaim space.
-- The `checkpoints.max_history` setting.
+- `turn_start`, `turn_end`, `user_message`, and `session_end` hooks that keep the
+  files as each turn found and left them, keep each point's label, tell the model
+  about an undo, and reclaim space.
+- The `checkpoints.max_history`, `checkpoints.max_file_size`, and
+  `checkpoints.exclude` settings.
 - The answer to whether an edit can be taken back, which lets the `auto` permission
   mode run a [plain edit](/docs/use/sandbox-and-permissions/#edits-that-skip-the-review)
   without a review.
@@ -47,6 +51,17 @@ A call that was interrupted records no point of its own, because its
 `tool_after` hook does not run. What it changed is recorded as changes since the
 last checkpoint when the next call is about to run, or when you run `/undo` and
 there is no point to pick yet.
+
+## What `/diff` compares
+
+The plugin also keeps the files as they were before the session's first turn, and
+as they were at the start and the end of the latest turn. These are not restore
+points: `/undo` does not list them, and `max_history` does not count them. A
+turn's first command waits until its start is recorded, and the request to the
+model does not.
+
+If Servo stops before a turn ends, for example in a crash, that turn is compared
+with the files as they are now, and `/diff` says so.
 
 ## Only inside a git checkout
 
@@ -79,6 +94,7 @@ never touches it, so an ignored file the model deleted cannot be brought back.
 - **Ignored files, nested repositories, and submodules.** They are not recorded
   and not restored. Files matching `checkpoints.exclude` are treated the same
   way.
+- **Files that are too large.** See [large files](#large-files).
 - **Anything outside the checkout.**
 
 To avoid copying your whole repository, the restore-point repository borrows the
@@ -109,8 +125,9 @@ are, and there is nothing to undo until a call changes one.
 The plugin keeps at most `checkpoints.max_history` restore points, 50 by
 default. When a new one is recorded past the cap, the oldest are dropped: they
 leave the `/undo` list at once, and the space only they used is reclaimed when
-the session ends. A session that was killed reclaims it at the end of its next
-run. The oldest point that is kept still restores in full. An undo is a point
+the session ends. The points that stay are packed then too, which takes much less
+space after a long session. A session that was killed does both at the end of its
+next run. The oldest point that is kept still restores in full. An undo is a point
 like any other and counts toward the cap.
 
 The first point after your latest message is kept as well, even past the cap. You
@@ -119,15 +136,36 @@ once you send another message.
 
 Only your own config can set the cap. A project file that sets it is refused.
 
-The cap bounds how many points are kept, not how much space they take. A very
-large file that is not ignored stays on disk, once, until the point that holds
-it is dropped and the session ends.
+Space is bounded too. A session and its agents may store 1 GiB of restore points,
+saved output, and job logs, which
+[`session.storage.session_limit`](/reference/configuration/config-json/#session)
+changes. Over that, the points are packed first. If that is not enough, the oldest
+are dropped and their space is free at once.
+The title of the `/undo` list then says that older points were removed.
+
+Points made since your latest message are never dropped for space. If there is
+still no room, or the disk has less than 1 GiB free, new points stop and a warning
+says why. In the `auto` permission mode, edits are reviewed while there are none.
+Once there is room again, what changed in between becomes one point,
+**Changes since the last checkpoint**.
 
 Restore points of a session that is closed can also be removed to
 [free disk space](/reference/commands/storage/#the-daily-cleanup), by default once
 the session is unused for 30 days. The history starts over when the session is
 resumed. This also happens to points that were recorded before you turned the
 plugin off.
+
+## Large files
+
+A file larger than `checkpoints.max_file_size`, 50 MiB by default, is left out of
+restore points. The first time that happens in a session, a warning names the
+file.
+
+A file that was recorded can grow past the limit later. `/undo` then leaves it as
+it is, names it in its report, and restores the rest. The file stays left out for
+the rest of the session, even if it shrinks again.
+
+A `!` rule in a `.gitignore` that matches such a file has it recorded anyway.
 
 ## Cost and limits
 
@@ -161,20 +199,23 @@ stay there until Servo
 
 ```jsonc
 {
-  "checkpoints": { "max_history": 50, "exclude": ["data/", "*.sqlite"] }
+  "checkpoints": { "max_history": 50, "max_file_size": "50MiB", "exclude": ["data/", "*.sqlite"] }
 }
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `max_history` | `50` | How many restore points to keep, a whole number from 1 to 1000. User config only. A value out of range, or one that is not a whole number, stops startup with an error naming `checkpoints.max_history`. |
+| `max_file_size` | `"50MiB"` | The largest file that is recorded, as a number with `KB`, `MB`, `GB`, `KiB`, `MiB`, or `GiB`. Anything else stops startup naming `checkpoints.max_file_size`. |
 | `exclude` | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores: matching files are neither recorded nor restored, even when your repository tracks them. A `!` rule in a `.gitignore` still wins. Each entry is one non-empty line that does not start with `!` or `#`; anything else stops startup naming `checkpoints.exclude`. |
 
 Any other key stops startup and names it. The host-owned `checkpoints.disabled`
 and `checkpoints.hook_timeout_s` apply. A changed setting applies from the next
-tool call after `/reload`, and to sessions started or resumed later. A project
-`.servo.json` may set the entry only when the project root is trusted, like any
-plugin entry.
+tool call after `/reload`, and to sessions started or resumed later.
+
+`max_history` and `max_file_size` decide how far back `/undo` reaches, so only your
+own config may set them. A project `.servo.json` that does is refused. It may set
+`exclude` when the project root is trusted, like any plugin entry.
 
 ## Related
 

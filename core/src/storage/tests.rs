@@ -1,7 +1,7 @@
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use serde_json::json;
-use servo_agent_sdk::{EVENTS_FILE, Extra, Manifest, OUTPUTS_DIR, STORAGE_FILE};
+use servo_agent_sdk::{EVENTS_FILE, Extra, Manifest, OUTPUTS_DIR, STORAGE_FILE, StorageRoom};
 
 use super::*;
 use crate::store::NewSession;
@@ -116,6 +116,21 @@ impl Home {
 
     fn daily_for(&self, config: &StorageConfig, work: Duration) -> Option<Daily> {
         daily_at(&self.store, &self.kinds, config, self.now, work).expect("a pass")
+    }
+
+    /// Leave 32 KiB in the temporary folder of `id`, some of it where nothing can be
+    /// removed before the folder is opened up.
+    fn scratch(&self, id: &SessionId) {
+        let folder = self.dir(id).join("tmp/cache");
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(folder.join("compiled"), vec![b'x'; 32 * 1024]).expect("a file");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).expect("closed");
+    }
+
+    /// Whether `id` still has what [`Home::scratch`] left.
+    fn scratched(&self, id: &SessionId) -> bool {
+        assert!(self.dir(id).join("tmp").is_dir(), "the folder stays");
+        self.has(id, "tmp/cache/compiled")
     }
 
     /// Trim everything that may go, whatever its age.
@@ -418,7 +433,7 @@ fn a_resume_waits_for_the_session_that_is_being_trimmed() {
         .iter()
         .find(|unit| unit.top.id == id)
         .expect("it");
-    let Ok(held) = hold(&home.store, &home.kinds, &pass, unit) else {
+    let Ok(held) = hold(&home.store, &home.kinds, &pass, unit, false) else {
         panic!("nobody has it");
     };
     assert!(home.store.lock_only(&other).is_err(), "this one is open");
@@ -430,6 +445,27 @@ fn a_resume_waits_for_the_session_that_is_being_trimmed() {
         assert_eq!(resume.join().expect("no panic").expect("it opens"), 5);
     });
     drop(elsewhere);
+}
+
+/// The pass can let go between a resume finding the session taken and asking who has it.
+#[test]
+fn a_resume_gets_a_session_that_is_let_go_while_it_asks() {
+    let home = Home::new();
+    let id = home.session(40);
+    let pass = index::Pass::begin(&home.store)
+        .expect("the lock")
+        .expect("free");
+    let survey = survey(&home.store, &home.kinds).expect("a survey");
+    for _ in 0..500 {
+        let Ok(held) = hold(&home.store, &home.kinds, &pass, &survey.units[0], false) else {
+            panic!("nobody has it");
+        };
+        std::thread::scope(|scope| {
+            let resume = scope.spawn(|| home.store.lock_only(&id).map(drop));
+            drop(held);
+            resume.join().expect("no panic").expect("it is free");
+        });
+    }
 }
 
 #[test]
@@ -600,6 +636,103 @@ fn what_is_due_is_what_a_pass_removes() {
     }
 }
 
+#[test]
+fn a_pass_empties_the_temporary_folders_of_closed_sessions_whatever_their_age() {
+    for over_limit in [OverLimit::Trim, OverLimit::Warn] {
+        let home = Home::new();
+        let [new, old, open, kept] = [1, 40, 1, 1].map(|days| home.session(days));
+        let agent = home.agent(1, &new);
+        for id in [&new, &old, &open, &kept, &agent] {
+            home.scratch(id);
+        }
+        let _open = home.store.lock_only(&open).expect("the lock");
+        keep(&home.store, &kept, true).expect("kept");
+        let config = StorageConfig {
+            over_limit,
+            ..aged()
+        };
+        let trim = match over_limit {
+            OverLimit::Trim => Trim::by(&config),
+            OverLimit::Warn => Trim::temporary(),
+        };
+        let due = survey(&home.store, &home.kinds)
+            .expect("a survey")
+            .due_at(&trim, home.now);
+        let before = home.total();
+
+        let done = home.daily(&config).expect("a pass").trimmed;
+
+        assert_eq!(done.failed, []);
+        for (id, left) in [(&new, false), (&old, false), (&agent, false)] {
+            assert_eq!(home.scratched(id), left);
+        }
+        assert!(home.scratched(&open) && home.scratched(&kept));
+        assert!(home.has(&new, "outputs/bash-1.txt"));
+        assert_eq!(done.bytes(), due.bytes + due.temporary);
+        assert!(due.temporary >= 3 * 32 * 1024);
+        assert_eq!(done.total, before - done.bytes());
+        // What was trimmed is written down, which takes a block of its own.
+        assert!(home.total() - done.total <= 4096);
+        let trims = over_limit == OverLimit::Trim;
+        assert_eq!(due.sessions, usize::from(trims));
+        let of_old = done.freed.iter().find(|freed| freed.id == old);
+        let kinds = &of_old.expect("the old one").kinds;
+        assert_eq!(kinds.len(), if trims { 4 } else { 1 }, "{kinds:?}");
+        assert!(kinds.contains_key(TEMPORARY));
+    }
+}
+
+/// Over the limit, a session can be visited for its temporary files and again for the
+/// rest, and is still one session.
+#[test]
+fn temporary_files_go_before_anything_else_does() {
+    let home = Home::new();
+    let (older, newer) = (home.session(2), home.session(1));
+    home.scratch(&newer);
+    let total = home.total();
+
+    let done = home.daily(&sized(total - 1)).expect("a pass").trimmed;
+
+    assert_eq!(ids(&done), [&newer]);
+    assert!(home.has(&older, "plugins/checkpoints/repo"));
+
+    let home = Home::new();
+    let only = home.session(1);
+    home.scratch(&only);
+    let done = home.daily(&sized(1)).expect("a pass").trimmed;
+    assert_eq!(ids(&done), [&only]);
+    assert_eq!(done.freed[0].kinds.len(), 4);
+}
+
+#[test]
+fn a_session_that_ends_leaves_no_temporary_files_and_neither_do_its_agents() {
+    let home = Home::new();
+    let top = home.session(0);
+    let (agent, other) = (home.agent(0, &top), home.session(0));
+    let all = [&top, &agent, &other];
+    all.iter().for_each(|id| home.scratch(id));
+    // Sizes that are remembered would name files that are gone.
+    home.daily(&StorageConfig::default());
+    all.iter().for_each(|id| home.scratch(id));
+
+    ended(&home.store, &agent).expect("not a session of its own");
+    let open = home.store.lock_only(&agent).expect("the lock");
+    ended(&home.store, &top).expect("one of them is open");
+    drop(open);
+    assert!(all.iter().all(|id| home.scratched(id)));
+
+    ended(&home.store, &top).expect("emptied");
+    assert!(!home.scratched(&top) && !home.scratched(&agent));
+    assert!(home.scratched(&other));
+    let survey = survey(&home.store, &home.kinds).expect("a survey");
+    let of_top = survey.units.iter().find(|unit| unit.top.id == top);
+    assert_eq!(of_top.expect("the session").sizes.temporary, 0);
+
+    keep(&home.store, &other, true).expect("kept");
+    ended(&home.store, &other).expect("left alone");
+    assert!(home.scratched(&other));
+}
+
 /// An agent goes with the session that started it.
 #[test]
 fn an_agent_is_not_kept_by_itself() {
@@ -623,4 +756,175 @@ fn the_disk_says_what_is_free() {
     let home = Home::new();
     assert!(free_space(home._dir.path()).expect("a file system") > 0);
     assert!(free_space(Path::new("/nowhere")).is_err());
+}
+
+const KIB: u64 = 1024;
+
+impl Home {
+    /// The room of `top` when a session may store `limit`, and the disk is not full.
+    fn room(&self, top: &SessionId, limit: u64) -> Room {
+        self.room_by(
+            top,
+            StorageConfig {
+                session_limit: Some(limit),
+                ..StorageConfig::default()
+            },
+        )
+    }
+
+    fn room_by(&self, top: &SessionId, config: StorageConfig) -> Room {
+        let room = Room::new(self.store.clone(), self.kinds.clone(), config, top.clone());
+        room.with_free(|| Some(u64::MAX))
+    }
+}
+
+fn is_stopped(answer: &StorageRoom) -> bool {
+    matches!(answer, StorageRoom::Stop(why) if why.contains("session.storage.session_limit"))
+}
+
+#[test]
+fn an_open_session_under_its_limit_has_room() {
+    let home = Home::new();
+    let top = home.session(0);
+    let _open = home.store.lock_now(&top).expect("open");
+    assert_eq!(
+        home.room(&top, 1 << 30).answer("checkpoints"),
+        StorageRoom::Free
+    );
+
+    let none = StorageConfig {
+        session_limit: None,
+        ..StorageConfig::default()
+    };
+    let none = home.room_by(&top, none);
+    assert_eq!(none.answer("checkpoints"), StorageRoom::Free);
+}
+
+#[test]
+fn a_plugin_is_asked_to_drop_its_files_until_that_helps_no_more() {
+    let home = Home::new();
+    let top = home.session(0);
+    let agent = home.agent(0, &top);
+    let _open = home.store.lock_now(&top).expect("open");
+    // Each of the two has about 190 KiB of extras.
+    let room = home.room(&top, 280 * KIB);
+    let StorageRoom::Trim(bytes) = room.answer("checkpoints") else {
+        panic!("it is over the limit");
+    };
+    assert!(bytes > 60 * KIB && bytes < 200 * KIB, "{bytes}");
+
+    // It dropped one of two, and is asked for more.
+    fs::remove_file(home.dir(&top).join(CHECKPOINTS).join("a")).expect("a checkpoint");
+    assert!(matches!(room.answer("checkpoints"), StorageRoom::Trim(_)));
+    assert!(home.has(&agent, "outputs/bash-1.txt"), "its files go first");
+
+    // It has nothing else to drop, so what the agent saved goes.
+    assert_eq!(room.answer("checkpoints"), StorageRoom::Free);
+    assert!(!home.has(&agent, "outputs/bash-1.txt"));
+    assert!(home.has(&agent, "outputs/bash-2.txt"), "the note stays");
+    assert!(home.has(&top, "outputs/bash-1.txt"), "its own output stays");
+    assert!(home.has(&top, &format!("{CHECKPOINTS}/b")));
+}
+
+#[test]
+fn a_session_that_has_nothing_left_to_drop_is_told_to_stop() {
+    let home = Home::new();
+    let top = home.session(0);
+    let _open = home.store.lock_now(&top).expect("open");
+    let room = home.room(&top, 100 * KIB);
+    assert!(matches!(room.answer("checkpoints"), StorageRoom::Trim(_)));
+    assert!(is_stopped(&room.answer("checkpoints")));
+    // There can be something to drop by the next time.
+    assert!(matches!(room.answer("checkpoints"), StorageRoom::Trim(_)));
+
+    // One with nothing of its own is not asked to drop anything.
+    assert!(is_stopped(&room.answer("another")));
+}
+
+#[test]
+fn a_kind_that_may_not_be_trimmed_is_not_dropped_for_the_limit() {
+    let home = Home::new();
+    let top = home.session(0);
+    let agent = home.agent(0, &top);
+    let _open = home.store.lock_now(&top).expect("open");
+    let config = StorageConfig {
+        session_limit: Some(100 * KIB),
+        trim: vec!["jobs".to_owned()],
+        ..StorageConfig::default()
+    };
+    let room = home.room_by(&top, config);
+    assert!(is_stopped(&room.answer("checkpoints")));
+    assert!(!home.has(&agent, "jobs/1.log"));
+    assert!(home.has(&agent, "outputs/bash-1.txt"));
+}
+
+#[test]
+fn a_kept_session_drops_nothing_for_the_limit() {
+    let home = Home::new();
+    let top = home.session(0);
+    let agent = home.agent(0, &top);
+    keep(&home.store, &top, true).expect("kept");
+    let _open = home.store.lock_now(&top).expect("open");
+    let room = home.room(&top, 100 * KIB);
+    assert!(is_stopped(&room.answer("checkpoints")));
+    room.tidy();
+    assert!(home.has(&agent, "outputs/bash-1.txt"));
+}
+
+#[test]
+fn only_agents_that_have_ended_lose_what_they_saved() {
+    let home = Home::new();
+    let top = home.session(0);
+    let working = home.agent(0, &top);
+    let ended = home.agent(0, &top);
+    let _open = home.store.lock_now(&top).expect("open");
+    let _working = home.store.lock_now(&working).expect("open");
+    let stranger = home.session(0);
+    // The checkpoints alone would not make up for it.
+    home.room(&top, 100 * KIB).tidy();
+    assert!(home.has(&working, "outputs/bash-1.txt"));
+    assert!(!home.has(&ended, "outputs/bash-1.txt"));
+    assert!(home.has(&stranger, "outputs/bash-1.txt"));
+}
+
+#[test]
+fn a_call_leaves_what_a_plugin_can_make_room_for() {
+    let home = Home::new();
+    let top = home.session(0);
+    let agent = home.agent(0, &top);
+    let _open = home.store.lock_now(&top).expect("open");
+    home.room(&top, 360 * KIB).tidy();
+    assert!(home.has(&agent, "outputs/bash-1.txt"));
+}
+
+#[test]
+fn an_agent_that_starts_later_counts() {
+    let home = Home::new();
+    let top = home.session(0);
+    let _open = home.store.lock_now(&top).expect("open");
+    let room = home.room(&top, 250 * KIB);
+    assert_eq!(room.answer("checkpoints"), StorageRoom::Free);
+    room.joined(&home.agent(0, &top));
+    assert!(matches!(room.answer("checkpoints"), StorageRoom::Trim(_)));
+}
+
+#[test]
+fn nothing_more_is_written_while_the_disk_is_nearly_full() {
+    let home = Home::new();
+    let top = home.session(0);
+    let free = std::sync::Arc::new(std::sync::atomic::AtomicU64::new((1 << 30) - 1));
+    let left = std::sync::Arc::clone(&free);
+    let room = home
+        .room(&top, 1 << 40)
+        .with_free(move || Some(left.load(std::sync::atomic::Ordering::Relaxed)));
+    let why = "the disk has less than 1.0 GiB free";
+    assert_eq!(room.full().as_deref(), Some(why));
+    assert_eq!(
+        room.answer("checkpoints"),
+        StorageRoom::Stop(why.to_owned())
+    );
+
+    free.store(1 << 30, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(room.full(), None);
+    assert_eq!(room.answer("checkpoints"), StorageRoom::Free);
 }

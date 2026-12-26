@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
 use crate::protocol::{
-    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
+    Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom,
     HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
     PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
@@ -1431,13 +1431,16 @@ event_payload! {
         /// How many context edits were in force when the view was built.
         @serde(default, skip_serializing_if = "is_zero_u64")
         context_edits: u64,
-        /// The messages a `ModelRequest` hook left in the request, as the JSON
-        /// array of the canonical `Message` list, when the hook changed them.
+        /// What differs between the messages sent and the ones the log gives, as
+        /// `{"changes":[{"at":N,"removed":N,"messages":[...]}]}`. Each change
+        /// puts its messages where the log's view has `removed` messages from
+        /// index `at` on.
         ///
         /// The transcript the count and hash cite is what was sent unless a
         /// hook, redaction, or a context policy that cannot be replayed changed
-        /// it; then this blob holds what went out. Absent means the transcript
-        /// and `context_policy` fully determine the message list.
+        /// it. Absent means the transcript and `context_policy` fully determine
+        /// the message list. Older logs cite the JSON array of every message
+        /// sent instead.
         @serde(default, skip_serializing_if = "Option::is_none")
         messages_blob: Option<BlobRef>,
         /// The tool list a hook left in the request, as the JSON array of the
@@ -1549,6 +1552,10 @@ event_payload! {
         timeout_s: u64,
         @serde(default, skip_serializing_if = "Option::is_none")
         shell: Option<String>,
+        /// Why it was let run. Absent when a plugin answered the question about it, and in
+        /// a log that was written before this was recorded.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        allowed: Option<Allowance>,
     },
     ToolFinished("tool.finished") {
         call_id: CallId,

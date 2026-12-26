@@ -1,4 +1,4 @@
-use servo_agent_sdk::Contributions;
+use servo_agent_sdk::{Contributions, PriceTable};
 
 use super::*;
 
@@ -35,7 +35,6 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
         [
             "fork",
             "rename",
-            "sessions",
             "model",
             "system-prompt",
             "inspect",
@@ -79,7 +78,7 @@ fn a_setting_it_never_asked_for_stops_it_registering() {
 /// only accepted: a spelling nobody can find is a hidden one.
 #[test]
 fn each_command_that_lists_names_list_in_its_details() {
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     for name in ["plugin", "permissions", "config"] {
         let command = testing::named(&commands, name).expect("a command");
         assert!(
@@ -94,7 +93,7 @@ fn each_command_that_lists_names_list_in_its_details() {
 /// details on a page of their own.
 #[test]
 fn every_command_says_what_help_shows_of_it() {
-    for command in builtins() {
+    for command in builtins(PriceTable::default()) {
         let name = command.name();
         assert!(!command.summary().is_empty(), "/{name}");
         assert!(!command.summary().contains('\n'), "/{name}");
@@ -108,7 +107,7 @@ fn every_command_says_what_help_shows_of_it() {
 #[test]
 fn help_reads_every_form_with_its_spellings_and_arguments() {
     let mut read = Vec::new();
-    for command in builtins() {
+    for command in builtins(PriceTable::default()) {
         let name = command.name();
         read.push((
             name.to_owned(),
@@ -132,8 +131,6 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
         [
             ("fork", "", "[turn]"),
             ("rename", "", "<name>"),
-            ("sessions", "", "keep [off]"),
-            ("sessions keep", "", "[off]"),
             ("model", "", "[provider/model]"),
             ("system-prompt", "", ""),
             ("inspect", "", ""),

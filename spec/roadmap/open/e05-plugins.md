@@ -21,11 +21,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
   - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
   - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients.
-- [ ] **F182 — Hooks that steer the model** (M19) (P3) (after `F51`) ([ADR-0102](../../adr/0102-hooks-that-steer-the-model.md), [spec](../../tech/plugin-system.md#hooks))
-  - [ ] **S839** — Let a configured handler for `session_start`, `user_message`, and `tool_after` return `context`, a text of at most 16 KiB that the model reads as that hook's, recorded as `hook.context`, so that a resume sends the same conversation. A handler that fails adds nothing, and a blocked prompt drops the text with it.
-  - [ ] **S840** — Fire `pre_turn_end` when the model has finished its answer, where a block keeps the main session's turn going with its reason, at most five times in a turn. The sixth ends it with the warning `hook_continue_limit`. It does not fire for a turn that was interrupted, failed, or was stopped, and an interrupt or a message from the owner always goes first.
-  - [ ] **S841** — Give `tool_after` the call's `tool_input`, as `tool_before` has it, so that a handler knows which command its output came from.
-- [ ] **F183 — Plugin packages** (M19) (P3) (after `F49`, `F50`, `F54`, `F182`) ([ADR-0103](../../adr/0103-packages-in-the-formats-of-other-agents.md), [spec](../../tech/plugin-packages.md))
+- [ ] **F184 — Hooks that steer the model** (M19) (P3) (after `F51`) ([ADR-0102](../../adr/0102-hooks-that-steer-the-model.md), [spec](../../tech/plugin-system.md#hooks))
+  - [ ] **S851** — Let a configured handler for `session_start`, `user_message`, and `tool_after` return `context`, a text of at most 16 KiB that the model reads as that hook's, recorded as `hook.context`, so that a resume sends the same conversation. A handler that fails adds nothing, and a blocked prompt drops the text with it.
+  - [ ] **S852** — Fire `pre_turn_end` when the model has finished its answer, where a block keeps the main session's turn going with its reason, at most five times in a turn. The sixth ends it with the warning `hook_continue_limit`. It does not fire for a turn that was interrupted, failed, or was stopped, and an interrupt or a message from the owner always goes first.
+  - [ ] **S853** — Give `tool_after` the call's `tool_input`, as `tool_before` has it, so that a handler knows which command its output came from.
+- [ ] **F183 — Plugin packages** (M19) (P3) (after `F49`, `F50`, `F54`, `F184`) ([ADR-0103](../../adr/0103-packages-in-the-formats-of-other-agents.md), [spec](../../tech/plugin-packages.md))
   - [ ] **S842** — Install, list, and remove packages in the Agent Plugins format and in Claude Code's with `servo plugin add <source> [<name>]`, `ls`, and `rm`, from a git repository, a branch, a tag, a whole commit SHA, a folder, or a plugin list, after an approval that shows what runs and what is skipped. A changed copy is off until it is approved again.
   - [ ] **S843** — Load a package's skills, agents, and MCP servers under its name, with the variables that the owner granted and no others.
   - [ ] **S844** — Run a package's hooks by the rules of its format, where they can refuse and never approve, and name at approval the ones that can never fire.
@@ -75,7 +75,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
 - [ ] **F131 — Cross-session memory (proposed)** (M19) (P4)
   - [ ] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.
-- [ ] **F177 — Trust covers whole skills** (M13) (P3) (after `F37`, `F49`) ([ADR-0100](../../adr/0100-trust-covers-whole-skills.md), [spec](../../tech/config.md#configuration))
+- [ ] **F177 — Trust covers whole skills** (M13) (P3) (after `F37`, `F49`) ([ADR-0105](../../adr/0105-trust-covers-whole-skills.md), [spec](../../tech/config.md#configuration))
   - [ ] **S801** — Include every file of a skill in a `skills` folder in the content that trust covers, and the files in `scripts/`, `references/`, and `assets/` beside any other `SKILL.md`, but for `.DS_Store`, `__pycache__`, and `node_modules`, so that changing one asks for trust again, as changing `SKILL.md` does.
 - [ ] **F175 — Goals (proposed)** (M20) (P4)
   - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.

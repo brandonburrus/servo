@@ -5,15 +5,14 @@ use std::sync::Mutex;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, EndReason, EventStream,
-    HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnOutcome,
-    Warning, WatchFrom, Watched,
+    HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, StorageAdmin,
+    StorageReport, ThemeAdmin, TrimReport, TrimRequest, TurnOutcome, Warning, WatchFrom, Watched,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
 use super::testing::shipped;
 use super::*;
-use crate::keymap::ALT;
 use crate::surface::named;
 use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 
@@ -332,6 +331,7 @@ struct Said {
     asked: Mutex<Vec<Vec<PickItem>>>,
     switched: Mutex<Vec<String>>,
     quit: Mutex<bool>,
+    storage: Option<Arc<Kept>>,
 }
 
 impl Said {
@@ -348,6 +348,7 @@ impl Said {
             asked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
             quit: Mutex::new(false),
+            storage: None,
         }
     }
 
@@ -447,6 +448,12 @@ impl FrontendServices for Said {
         Ok(Switched::new(opened.session.id()).with_cwd(opened.session.cwd()))
     }
 
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.storage
+            .clone()
+            .map(|storage| storage as Arc<dyn StorageAdmin>)
+    }
+
     fn slash_docs(&self) -> Vec<CommandDoc> {
         crate::surface::listed(&builtins())
     }
@@ -456,28 +463,17 @@ impl FrontendServices for Said {
     }
 }
 
-/// Every spelling this surface contributes is listed, so `/help` and the
-/// routing are one list read twice — and what can be typed can be asked about.
+/// Every spelling this surface answers to can be asked about.
 #[test]
-fn what_help_lists_is_what_can_be_asked_for() {
+fn every_spelling_explains_its_command() {
     let docs = crate::surface::listed(&shipped());
-    let said = listing(docs.clone(), None);
     for doc in &docs {
-        assert!(
-            said.contains(&format!("`{}`", cell(&doc.spelled()))),
-            "{} is not listed: {said}",
-            doc.spelled()
-        );
         assert!(
             !explained(&docs, &doc.name).contains("There is no command"),
             "/{} explains itself",
             doc.name
         );
         for alias in &doc.aliases {
-            assert!(
-                said.contains(&format!("`/{alias}`")),
-                "`/{alias}` is not listed: {said}"
-            );
             assert_eq!(
                 explained(&docs, alias),
                 explained(&docs, &doc.name),
@@ -488,231 +484,8 @@ fn what_help_lists_is_what_can_be_asked_for() {
     }
 }
 
-/// An alias is a spelling of its command, not a command of its own: it is named
-/// once, at the end of that command's description, and never counted as a row.
-#[test]
-fn an_alias_is_named_at_the_end_of_its_commands_line() {
-    let commands = shipped();
-    let said = listing(crate::surface::listed(&commands), None);
-    let quit = said
-        .lines()
-        .find(|line| line.contains("`/quit`"))
-        .expect("the surface can be left");
-    assert!(
-        quit.ends_with("| Leave the surface (alias: `/exit`, `/q`) |"),
-        "the alias comes last: {quit}"
-    );
-    assert_eq!(
-        said.lines().filter(|line| line.contains("`/exit`")).count(),
-        1,
-        "one line names `/exit`: {said}"
-    );
-    assert_eq!(
-        said.split_once("\n**Shortcuts**\n\n")
-            .expect("a shortcuts section")
-            .0
-            .lines()
-            .filter(|line| line.starts_with("| `"))
-            .count(),
-        commands.len(),
-        "one row per command: {said}"
-    );
-}
-
-/// `/help` is a table with no headers: two columns, a gap between them, and
-/// nothing above the first command. The first column is the command as it is
-/// typed, arguments included, so the list says what each one takes.
-#[test]
-fn help_is_a_table_without_headers() {
-    let commands = shipped();
-    let said = listing(crate::surface::listed(&commands), None);
-    let rows: Vec<&str> = said
-        .lines()
-        .skip_while(|line| *line != "| | |")
-        .take(3)
-        .collect();
-    assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
-    assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
-    assert!(rows[2].starts_with("| `/new` | "), "{:?}", rows[2]);
-    assert!(
-        said.starts_with("**Slash Commands**\n\n| | |\n| - | - |\n"),
-        "{said}"
-    );
-    assert!(
-        said.lines()
-            .any(|line| line.starts_with("| `/resume [title \\| session-id]` | ")),
-        "the row says what the command takes: {said}"
-    );
-    assert!(
-        !said.contains(" — "),
-        "a cell is the description, not an em dash: {said}"
-    );
-    assert!(
-        !said.contains("not sent to the model"),
-        "the table is the list and nothing after it: {said}"
-    );
-}
-
-/// The listing teaches the common gestures and default keys between the
-/// commands and the skills, as a compact list rather than a table.
-#[test]
-fn help_lists_common_shortcuts_between_commands_and_skills() {
-    let mut docs = crate::surface::listed(&builtins());
-    docs.push(skill("review", "", "Reviews a pull request"));
-    let said = listing(docs, None);
-    let commands = said.find("**Slash Commands**").expect("commands");
-    let shortcuts = said.find("**Shortcuts**").expect("shortcuts");
-    let skills = said.find("**Skills**").expect("skills");
-    assert!(commands < shortcuts && shortcuts < skills, "{said}");
-    let section = said
-        .split_once("\n**Shortcuts**\n\n")
-        .expect("a shortcuts section")
-        .1
-        .split_once("\n**Skills**")
-        .expect("skills follow")
-        .0;
-    assert!(
-        !section.contains('|'),
-        "shortcuts are not a table: {section}"
-    );
-    let lines: Vec<&str> = section.lines().map(|line| line.trim_end()).collect();
-    assert_eq!(
-        lines,
-        vec![
-            "`@` for file mentions",
-            "`!` for shell commands",
-            "`/` for commands and skills",
-            "`Ctrl+E` to edit the prompt in your editor",
-            "`Ctrl+P` to change the permission mode",
-            "`Shift+Enter` to add a line",
-            "`Tab` to complete commands and file mentions",
-            "`Ctrl+Enter` to queue a message while a turn runs",
-            &format!("`{ALT}+Up / {ALT}+Down` to edit a waiting message"),
-            "`Ctrl+X` to drop waiting messages",
-            "`Ctrl+O` to expand or collapse the newest output",
-            "`Ctrl+C` to interrupt, clear, or leave",
-            "`Esc` to close a list, cancel a turn, or dismiss a question",
-            "`Up / Down` to recall prompts or move between lines",
-            "`Ctrl+End` to follow the newest output",
-        ],
-        "{section}"
-    );
-}
-
-/// On a terminal the shortcuts flow into columns, and an item too wide for
-/// its column wraps there without turning the section into a table.
-#[test]
-fn help_shortcuts_flow_into_columns_and_wrap_inside_them() {
-    let docs = crate::surface::listed(&builtins());
-    let wide = listing(docs.clone(), Some(120));
-    let wide_section = wide
-        .split_once("\n**Shortcuts**\n\n")
-        .expect("a shortcuts section")
-        .1;
-    assert!(!wide_section.contains('|'), "{wide_section}");
-    let rows = rendered_rows(&wide, 120 - MARK);
-    assert!(
-        rows.iter().any(|row| {
-            row.contains("for file mentions") && row.contains("to queue a message while")
-        }),
-        "wide terminals put shortcuts in columns: {rows:#?}"
-    );
-    let palette = servo_agent_sdk::palette::Palette::new(
-        servo_agent_sdk::palette::Theme::dark(),
-        true,
-        false,
-    );
-    let chrome = crate::markdown::Chrome::new(&palette);
-    let lines = crate::markdown::render(&wide, 120 - MARK, chrome);
-    let row = lines
-        .iter()
-        .find(|line| {
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            text.contains("for file mentions")
-        })
-        .expect("the shortcuts row");
-    let key = row
-        .spans
-        .iter()
-        .find(|span| span.content.contains('@'))
-        .expect("the @ key");
-    let mention = row
-        .spans
-        .iter()
-        .find(|span| span.content == "for")
-        .unwrap_or_else(|| panic!("no action span: {row:#?}"));
-    assert_eq!(
-        key.style.fg, chrome.steer.fg,
-        "a mention key is the send control blue, not cyan: {row:?}"
-    );
-    assert_ne!(
-        mention.style.fg, chrome.steer.fg,
-        "the action stays plain: {row:?}"
-    );
-    let narrow = listing(docs, Some(40));
-    let narrow_section = narrow
-        .split_once("\n**Shortcuts**\n\n")
-        .expect("a shortcuts section")
-        .1;
-    assert!(!narrow_section.contains('|'), "{narrow_section}");
-    let rows = rendered_rows(&narrow, 40 - MARK);
-    assert!(
-        rows.iter().any(|row| row.contains("question")),
-        "a long shortcut wraps inside its column: {rows:#?}"
-    );
-    assert!(
-        rows.iter().all(|row| list::cells(row) < 40),
-        "every shortcut stays inside the terminal: {rows:#?}"
-    );
-}
-
 fn doc(name: &str, usage: &str, summary: &str) -> CommandDoc {
     CommandDoc::new(name, summary).with_usage(usage)
-}
-
-fn skill(name: &str, usage: &str, summary: &str) -> CommandDoc {
-    doc(name, usage, summary).with_kind(Some("Skill".to_owned()))
-}
-
-fn rendered_rows(said: &str, width: usize) -> Vec<String> {
-    let palette = servo_agent_sdk::palette::Palette::new(
-        servo_agent_sdk::palette::Theme::dark(),
-        true,
-        false,
-    );
-    crate::markdown::render(said, width, crate::markdown::Chrome::new(&palette))
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect()
-}
-
-/// A `|` in a command's usage is part of the first cell, not the border
-/// between cells: a command can spell its choices with them.
-#[test]
-fn help_keeps_a_pipe_in_usage_inside_its_cell() {
-    let said = listing(vec![doc("mode", "[fast | slow]", "Pick how it runs")], None);
-    let rows = rendered_rows(&said, 160);
-    let row = rows
-        .iter()
-        .find(|row| row.contains("/mode"))
-        .expect("a /mode row");
-    assert!(
-        row.contains("/mode [fast | slow]"),
-        "the usage stays whole in one cell: {rows:#?}"
-    );
-    assert!(
-        row.contains("Pick how it runs"),
-        "the summary stays in the other: {rows:#?}"
-    );
 }
 
 /// `/plugin` says it takes a command, and `/help plugin` says which.
@@ -720,13 +493,6 @@ fn help_keeps_a_pipe_in_usage_inside_its_cell() {
 fn help_says_plugin_takes_a_command_and_explains_which() {
     let commands = shipped();
     let docs = crate::surface::listed(&commands);
-    let said = listing(docs.clone(), None);
-    assert!(
-        said.lines()
-            .any(|line| line.starts_with("| `/plugin [command]` | ")),
-        "{said}"
-    );
-    assert!(!said.contains("enable <name>"), "{said}");
     let explained = explained(&docs, "plugin");
     assert!(
         explained.starts_with("**`/plugin [command]`**"),
@@ -740,259 +506,6 @@ fn help_says_plugin_takes_a_command_and_explains_which() {
     }
 }
 
-/// Every command is one line of the table at any width a description can be
-/// cut to, so a long description gives up its end instead of a second row.
-#[test]
-fn a_long_description_is_cut_to_keep_its_row_on_one_line() {
-    let long = "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all";
-    let mut docs = crate::surface::listed(&shipped());
-    docs.push(skill("analyze-data", "[file]", long));
-    docs.push(skill("audit-architecture", "", long));
-    for width in [200, 120, 100, 80, 60] {
-        let said = listing(docs.clone(), Some(width));
-        let rows = rendered_rows(&said, width - MARK);
-        // Every row of every command table is one line: a command wrapping
-        // onto a second line would be a second row drawn between the same
-        // borders. The shortcuts are a list and may wrap.
-        let drawn = rows.iter().filter(|row| row.contains('│')).count();
-        assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
-        assert!(
-            rows.iter().all(|row| list::cells(row) < width),
-            "at {width} cells: {rows:#?}"
-        );
-        let cut = rows
-            .iter()
-            .find(|row| row.contains("/audit-architecture"))
-            .expect("a row for it");
-        assert!(cut.contains("This skill"), "at {width}: {cut}");
-        assert!(
-            !cut.contains("[Skill]"),
-            "the table says what they are: {cut}"
-        );
-    }
-    let narrow = listing(docs.clone(), Some(100));
-    assert!(
-        narrow.contains("…"),
-        "a description that does not fit is cut: {narrow}"
-    );
-    let wide = listing(docs, Some(400));
-    assert!(
-        wide.contains("in any format at all"),
-        "one that fits is whole: {wide}"
-    );
-}
-
-/// Commands of a kind are not mixed in with the ones a build ships: skills follow
-/// every other command in a table of their own at the very bottom under the kind's
-/// name, and the table does not repeat the kind in every description.
-#[test]
-fn commands_of_a_kind_are_listed_in_a_table_of_their_own() {
-    let mut docs = crate::surface::listed(&shipped());
-    docs.push(skill("review", "[pr]", "Reviews a pull request"));
-    docs.push(skill("deploy", "", "Ships it"));
-    let said = listing(docs, None);
-    let (shipped, rest) = said
-        .split_once("\n**Shortcuts**\n\n")
-        .unwrap_or_else(|| panic!("a Shortcuts heading splits the tables: {said}"));
-    let (shortcuts, skills) = rest
-        .split_once("\n**Skills**\n\n")
-        .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
-    assert!(shipped.starts_with("**Slash Commands**\n\n"), "{said}");
-    assert!(shipped.contains("`/effort [level]`"), "{shipped}");
-    assert!(
-        shipped.contains("`/quit`"),
-        "every listed command comes before the shortcuts: {shipped}"
-    );
-    assert!(
-        !shipped.contains("/review") && !shipped.contains("/deploy"),
-        "{shipped}"
-    );
-    assert!(
-        shortcuts.contains("`@` for file mentions"),
-        "the shortcuts sit between the commands and skills: {shortcuts}"
-    );
-    assert!(
-        skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
-        "a table with no headers, in the order they were registered: {skills}"
-    );
-    assert!(!said.contains("[Skill]"), "{said}");
-    assert_eq!(said.matches("**Skills**").count(), 1);
-    assert_eq!(said.matches("**Shortcuts**").count(), 1);
-    assert_eq!(said.matches("**Slash Commands**").count(), 1);
-}
-
-/// Each kind gets its own table, in the order the kinds first appear, with
-/// skills last after every other table and the shortcuts, and a build with no
-/// commands of a kind has no heading for it.
-#[test]
-fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
-    let mut docs = vec![doc("quit", "", "Leave")];
-    let only = listing(docs.clone(), None);
-    let commands = only
-        .split_once("\n**Shortcuts**\n\n")
-        .expect("an ordinary command has no kind heading")
-        .0;
-    assert!(commands.starts_with("**Slash Commands**\n\n"), "{only}");
-    assert!(
-        !commands.contains("**Skills**") && !commands.contains("**Macros**"),
-        "no kind, no kind heading: {only}"
-    );
-    let mut macro_doc = skill("record", "", "Records keys");
-    macro_doc.kind = Some("Macro".to_owned());
-    docs.push(skill("review", "", "Reviews"));
-    docs.push(macro_doc);
-    docs.push(skill("deploy", "", "Ships it"));
-    let said = listing(docs, None);
-    let skills = said.find("**Skills**").expect("a Skills table");
-    let macros = said.find("**Macros**").expect("a Macros table");
-    let shortcuts = said.find("**Shortcuts**").expect("a Shortcuts table");
-    assert!(macros < shortcuts && shortcuts < skills, "{said}");
-    let between = &said[macros..skills];
-    assert!(
-        between.contains("/record"),
-        "the macro sits in the table before skills: {said}"
-    );
-    assert!(
-        between.contains("`Ctrl+E` to edit the prompt in your editor"),
-        "the shortcuts sit before skills: {said}"
-    );
-    assert!(
-        said[skills..].contains("/review") && said[skills..].contains("/deploy"),
-        "{said}"
-    );
-    assert!(!between.contains("/review"), "{said}");
-}
-
-/// A usage hint too long for the listing is reduced to `[cmd]`, while
-/// `/help <name>` still spells the command's full usage.
-#[test]
-fn a_long_usage_hint_is_reduced_to_cmd_in_the_listing() {
-    let fits = format!("[{}]", "x".repeat(28));
-    let wide = format!("[{}]", "x".repeat(29));
-    let jobs = doc(
-        "jobs",
-        "[list | logs <id> [--tail N | --from BYTE] | kill <id>]",
-        "List jobs",
-    );
-    let said = listing(
-        vec![
-            doc("fits", &fits, "Fits"),
-            doc("wide", &wide, "Too long"),
-            jobs.clone(),
-        ],
-        None,
-    );
-    assert!(
-        said.contains(&format!("| `/fits {fits}` | Fits |")),
-        "{said}"
-    );
-    assert!(said.contains("| `/wide [cmd]` | Too long |"), "{said}");
-    assert!(said.contains("| `/jobs [cmd]` | List jobs |"), "{said}");
-    let full = explained(&[jobs], "jobs");
-    assert!(
-        full.starts_with("**`/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`**"),
-        "{full}"
-    );
-}
-
-/// Each table is cut to the room its own first column leaves: a long name in
-/// one does not take room from the other's descriptions.
-#[test]
-fn each_table_is_measured_on_its_own() {
-    let said = listing(
-        vec![
-            doc(
-                "quit",
-                "",
-                "Leave the surface and all of the things in it for good",
-            ),
-            skill(
-                "a-skill-with-a-very-long-name-indeed",
-                "",
-                "Leave the surface and all of the things in it for good",
-            ),
-        ],
-        Some(75),
-    );
-    let row = |name: &str| {
-        said.lines()
-            .find(|line| line.contains(name))
-            .expect("a row")
-            .to_owned()
-    };
-    assert!(
-        row("/quit").contains("for good"),
-        "the short table has room: {said}"
-    );
-    assert!(
-        row("a-skill-with").contains('…'),
-        "the long one is cut: {said}"
-    );
-}
-
-/// A command's alias note is kept whole while the description can be cut to
-/// make room for it, and given up before the row wraps when it cannot.
-#[test]
-fn a_cut_keeps_the_alias_note_until_it_would_leave_nothing_to_read() {
-    let mut quit = doc(
-        "quit",
-        "",
-        "Leave the surface and all of the things in it for good",
-    );
-    quit.aliases = vec!["exit".to_owned(), "q".to_owned()];
-    let kept = listing(vec![quit.clone()], Some(60));
-    assert!(
-        kept.lines()
-            .any(|line| line.contains("…") && line.ends_with("(alias: `/exit`, `/q`) |")),
-        "{kept}"
-    );
-    let dropped = listing(vec![quit.clone()], Some(40));
-    let row = dropped
-        .lines()
-        .find(|line| line.contains("`/quit`"))
-        .expect("a /quit row");
-    assert!(row.contains('…') && !row.contains("alias"), "{dropped}");
-    let command_table = dropped
-        .split_once("\n**Shortcuts**\n\n")
-        .expect("the shortcuts follow the commands")
-        .0
-        .split_once("\n\n")
-        .expect("the command table follows its heading")
-        .1;
-    assert_eq!(
-        rendered_rows(command_table, 40 - MARK).len(),
-        3,
-        "{dropped}"
-    );
-    let whole = listing(vec![doc("q", "", "Leave")], Some(60));
-    assert!(whole.contains("| Leave |"), "{whole}");
-}
-
-/// With the commands taking nearly the whole width there is nothing to cut a
-/// description to, and the table is left to wrap it.
-#[test]
-fn a_terminal_with_no_room_to_cut_to_cuts_nothing() {
-    let docs = vec![doc(
-        "quit",
-        "",
-        "Leave the surface and all of the things in it",
-    )];
-    let said = listing(docs, Some(18));
-    assert!(
-        said.contains("Leave the surface and all of the things in it"),
-        "{said}"
-    );
-    let unknown = listing(
-        vec![doc(
-            "quit",
-            "",
-            "Leave the surface and all of the things in it",
-        )],
-        None,
-    );
-    assert!(!unknown.contains('…'), "{unknown}");
-}
-
 /// `/help <name>` answers for the name it is given, an alias or a spelling with
 /// the slash still on it, and says so plainly when the name is not one this
 /// build has.
@@ -1001,11 +514,11 @@ fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
     assert!(
-        said.starts_with("**`/resume [title | session-id]`**"),
+        said.starts_with("**`/sessions [title | id | keep]`**"),
         "{said}"
     );
     assert!(
-        said.contains("newest first"),
+        said.contains("then the saved ones of this project"),
         "the detail says what the list is: {said}"
     );
     assert_eq!(
@@ -1156,11 +669,7 @@ fn help_resolves_subcommand_aliases_under_their_parent() {
 fn every_builtin_subcommand_can_be_asked_about() {
     let docs = crate::surface::listed(&shipped());
     let help = explained(&docs, "help");
-    assert!(
-        help.contains("`/help <command> <subcommand>`")
-            && help.contains("`/help /<command> <subcommand>`"),
-        "{help}"
-    );
+    assert!(help.contains("`/help <command> <subcommand>`"), "{help}");
     for doc in &docs {
         for sub in &doc.subcommands {
             let path = format!("{} {}", doc.name, sub.name);
@@ -1207,60 +716,40 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/resume [title | session-id]`**"),
+        said[0].starts_with("**`/sessions [title | id | keep]`**"),
         "{:?}",
         said[0]
     );
     assert!(
-        !said[0].contains("| `"),
+        !said[0].contains("| `/new"),
         "the answer is not the table: {:?}",
         said[0]
     );
 }
 
-/// The rows a reader's eye walks in the order a session is used: starting
-/// one, coming back to one, the model it asks, this list, and leaving. A
-/// command no built-in owns keeps its registered place after them.
+/// With no name it is the terminal's screen, which a surface without one cannot open.
+#[tokio::test]
+async fn help_without_a_name_is_left_to_the_terminal() {
+    let surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "help").expect("`/help` is a command");
+    let refused = command.run("  ", &surface, Fake::ready()).await;
+    assert!(refused.is_err());
+    assert_eq!(surface.said(), Vec::<String>::new());
+}
+
+/// The order that completion lists the commands in: starting a session, coming back to
+/// one, the model it asks, this list, and leaving. Any other command follows them.
 #[test]
-fn help_lists_the_commands_in_the_order_a_session_uses_them() {
-    let commands = shipped();
-    let said = listing(crate::surface::listed(&commands), None);
-    let commands_part = said
-        .split_once("\n**Shortcuts**\n\n")
-        .expect("shortcuts follow the commands")
-        .0;
-    let named: Vec<&str> = commands_part
-        .lines()
-        .skip(4)
-        .filter_map(|row| row.split('`').nth(1))
-        .map(|spelled| spelled.split_whitespace().next().unwrap_or(spelled))
-        .collect();
+fn commands_are_ranked_in_the_order_a_session_uses_them() {
+    let names = ["quit", "extra", "jobs", "new", "agents", "help", "btw"];
+    let ranks = canonical_ranks(&names.map(|name| (name, None)));
+    let mut ranked: Vec<(usize, &str)> = ranks.into_iter().zip(names).collect();
+    ranked.sort_unstable();
+    let ranked: Vec<&str> = ranked.into_iter().map(|(_, name)| name).collect();
     assert_eq!(
-        named,
-        vec![
-            "/new",
-            "/resume",
-            "/fork",
-            "/rename",
-            "/sessions",
-            "/copy",
-            "/model",
-            "/effort",
-            "/plugin",
-            "/permissions",
-            "/sandbox",
-            "/system-prompt",
-            "/inspect",
-            "/storage",
-            "/theme",
-            "/keybinds",
-            "/config",
-            "/changelog",
-            "/reload",
-            "/help",
-            "/detach",
-            "/quit"
-        ]
+        ranked,
+        ["new", "agents", "jobs", "btw", "help", "quit", "extra"]
     );
 }
 
@@ -1646,7 +1135,7 @@ async fn resuming_a_directory_with_no_session_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["There is no session in this repository to resume".to_owned()]
+        vec!["There is no session in this repository to open".to_owned()]
     );
     assert!(
         surface.asked().is_empty(),
@@ -1774,7 +1263,7 @@ async fn resume_leaves_out_the_session_on_screen() {
         surface.said(),
         [
             "No session's title matches `sandbox`",
-            "There is no session in this repository to resume",
+            "There is no session in this repository to open",
         ]
     );
     assert!(surface.asked().is_empty() && manager.resumed().is_empty());
@@ -1850,11 +1339,11 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
         [
             "compact",
             "new",
-            "resume",
+            "sessions",
             "fork",
             "rename",
-            "sessions",
             "copy",
+            "diff",
             "model",
             "system-prompt",
             "inspect",
@@ -2592,4 +2081,83 @@ fn a_help_flag_inside_the_arguments_is_left_to_the_command() {
     assert_eq!(help_path(&docs, "btw", "--helpful"), None);
     assert_eq!(help_path(&docs, "btw", ""), None);
     assert_eq!(help_path(&docs, "nonesuch", "--help"), None);
+}
+
+/// A home where a session can be kept, and which one was.
+#[derive(Default)]
+struct Kept {
+    asked: Mutex<Vec<(String, bool)>>,
+    refuses: bool,
+}
+
+#[async_trait]
+impl StorageAdmin for Kept {
+    async fn storage(&self) -> Result<StorageReport> {
+        Ok(StorageReport::default())
+    }
+
+    async fn trim(&self, _: TrimRequest) -> Result<TrimReport> {
+        Ok(TrimReport::new(0))
+    }
+
+    async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool> {
+        if self.refuses {
+            return Err(Error::Invalid("the disk is full".to_owned()));
+        }
+        let mut asked = self.asked.lock().expect("the record is not poisoned");
+        let before = asked.last().is_some_and(|(_, kept)| *kept);
+        asked.push((session.to_string(), kept));
+        Ok(before != kept)
+    }
+}
+
+/// It is an action before it is a title, by either name of the command.
+#[tokio::test]
+async fn sessions_keep_acts_on_the_session_on_screen() {
+    let storage = Arc::new(Kept::default());
+    let mut surface = Said::new();
+    surface.storage = Some(Arc::clone(&storage));
+    let commands = builtins();
+    let command = named(&commands, "sessions").expect("it is a command");
+    for line in ["keep", " keep ", "keep off", "keep  off"] {
+        let session = Fake::ready();
+        command.run(line, &surface, session).await.expect("done");
+    }
+    let kept: Vec<bool> = {
+        let asked = storage.asked.lock().expect("the record is not poisoned");
+        asked.iter().map(|(_, kept)| *kept).collect()
+    };
+    assert_eq!(kept, [true, true, false, false]);
+    let said = surface.said();
+    for (said, starts) in said.iter().zip([
+        "Kept:",
+        "This session is kept already",
+        "No longer kept",
+        "This session was not kept",
+    ]) {
+        assert!(said.starts_with(starts), "{said}");
+    }
+    assert_eq!(said.len(), 4);
+
+    let offered = command.completions("ke", &surface, Fake::ready()).await;
+    assert_eq!(offered[0].value, "keep");
+    let offered = command.completions("keep ", &surface, Fake::ready()).await;
+    assert_eq!(offered[0].value, "keep off");
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_kept_says_why() {
+    let mut surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "sessions").expect("it is a command");
+    let run = command.run("keep", &surface, Fake::ready()).await;
+    assert!(run.is_err(), "nothing here has a disk");
+    surface.storage = Some(Arc::new(Kept {
+        refuses: true,
+        ..Kept::default()
+    }));
+    let run = command.run("keep", &surface, Fake::ready()).await;
+    run.expect("it is said");
+    let warned = surface.warned.lock().expect("the record is not poisoned");
+    assert!(warned[0].contains("the disk is full"), "{warned:?}");
 }

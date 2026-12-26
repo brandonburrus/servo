@@ -18,7 +18,7 @@ mod wrappers;
 
 use std::path::PathBuf;
 
-use servo_agent_sdk::{CommandGlob, PermissionVerdict};
+use servo_agent_sdk::{AllowedBy, CommandGlob, PermissionMode, PermissionVerdict};
 
 use super::{Examined, Policy, Surroundings, examine};
 use crate::config::CommandRule;
@@ -109,4 +109,24 @@ fn check_unreadable(lines: &[&str]) {
         })
         .collect();
     assert!(read.is_empty(), "{}", read.join("\n"));
+}
+
+/// A line of several commands runs for the reason that says the most.
+#[test]
+fn a_line_says_the_most_of_what_let_it_run() {
+    let mut policy = guarding(&[("make *", PermissionVerdict::Allow)]);
+    policy.mode = PermissionMode::Manual;
+    let allowed = |line: &str| {
+        let examined = examine(line, &policy, &around());
+        assert_eq!(examined.verdict(), PermissionVerdict::Allow, "{line}");
+        examined.allowed.expect("a reason")
+    };
+    assert_eq!(allowed("ls").by, AllowedBy::ReadOnly);
+    for line in ["make it", "ls && make it", "make it && ls"] {
+        let allowance = allowed(line);
+        assert_eq!(allowance.by, AllowedBy::Entry, "{line}");
+        assert_eq!(allowance.mode, Some(PermissionMode::Manual));
+        assert_eq!(allowance.entry.as_deref(), Some("make *"));
+        assert_eq!(allowance.source.as_deref(), Some("config.json"));
+    }
 }
