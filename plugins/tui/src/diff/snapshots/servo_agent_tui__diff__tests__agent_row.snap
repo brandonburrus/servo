@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/diff/tests.rs
+expression: surface.wide()
+---
+~/src/shop ⤷ fix/invoice-cents
+╭ Diff · 3 files · +8 -1 ──────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Diff › Last turn                                                                                                     │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Last turn  Uncommitted  Session  Branch                                                                              │
+│ Since you asked “Round discounts the same way”. Includes your own edits and jobs.                                    │
+│                                                                                                                      │
+│ ./                                    │ Agent csv-export                                                             │
+│ M logo.png                     binary │ 1 file, 3 added, 0 removed                                                   │
+│                                       │                                                                              │
+│ shop/                                 │ Task    the task of csv-export                                               │
+│ M totals.py                  +4    -1 │ Branch  servo-csv-export                                                     │
+│                                       │ State   Finished 1m ago                                                      │
+│ tests/                                │                                                                              │
+│ A test_discount.py           +4       │ Its work is in its own copy of the project. Enter shows the changes.         │
+│                                       │                                                                              │
+│ In an agent's own copy                │                                                                              │
+│ ◇ csv-export                 +3       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+│                                       │                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                                                 Enter Go into agent  Tab View  / Find  Esc Close

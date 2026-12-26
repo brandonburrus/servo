@@ -22,6 +22,8 @@ use servo_agent_e2e::common::screen::Screen;
 
 #[path = "tui/auto.rs"]
 mod auto;
+#[path = "tui/diff.rs"]
+mod diff;
 #[path = "tui/mcp.rs"]
 mod mcp;
 #[path = "tui/permissions.rs"]
@@ -1965,8 +1967,10 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     surface.wait_until_ready();
 
     surface.type_at("/keybinds\r");
-    surface.wait_for("Search by key, action, or context");
+    surface.wait_for("/ to search");
     surface.wait_for("Enter Rebind");
+    surface.type_at("/");
+    surface.wait_for("Key, action, or context");
     surface.type_at("new line");
     // The count once it is all typed, with the space so that the count of the whole
     // list does not end with it: the field's row and the question's.
@@ -1986,9 +1990,11 @@ fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
     assert!(kept.contains("alt+j"), "{kept}");
 
     surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
+    surface.type_at("\u{1b}");
     surface.wait_for(&format!("{}+J Newline", alt()));
     assert!(
-        !surface.screen.text().contains("Search by key"),
+        !surface.screen.text().contains("Esc Close"),
         "the screen is closed:\n{}",
         surface.screen.text()
     );
@@ -2024,7 +2030,7 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
     let file = scratch.path().join(".servo/keybinds.json");
 
     surface.type_at("/keybinds cursor left\r");
-    surface.wait_for("Search cursor left");
+    surface.wait_for("Esc Back");
     surface.take_the_row("Press the new key for Cursor left");
     // Ctrl+B pages the transcript up until something else takes it.
     surface.type_at("\u{2}");
@@ -2047,6 +2053,8 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
         "{kept}"
     );
 
+    surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
     // Ctrl+B moves the cursor now: the X lands between the two letters.
@@ -2765,13 +2773,14 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.type_at("\u{7f}\u{7f}\u{7f}");
     surface.wait_until_gone("[Skill] Demonstrates a skill.");
 
-    // `/help` lists skills in a table of their own, where the heading says what
-    // they are and the rows need not.
+    // `/help` lists the skills last, under a heading that says what they are.
     surface.type_at("/help\r");
-    surface.wait_for("Demonstrates a skill.");
-    let help = surface.screen.text();
-    surface.page_up_to("Skills");
     surface.wait_for("Skills");
+    surface.type_at("\x1b[F");
+    surface.take_the_row("Demonstrates a skill.");
+    let help = surface.screen.text();
+    surface.press_until_gone("\u{1b}", "Skills");
+    surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "listing skills is not a turn");
     assert!(
         !help.contains("[args]"),
@@ -2905,33 +2914,25 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     surface.wait_until_ready();
 
     surface.type_at("/help\r");
-    surface.wait_for("/fix [issue-number]");
-    // Follow the listing to its end and let the frame finish before reading it:
-    // the skills table is the last section, so it is wholly on screen there.
-    surface.follow_newest();
+    surface.wait_for("Skills");
+    surface.type_at("\x1b[F");
+    surface.take_the_row("The fix skill.");
     // Each skill is one row of the list, its description cut where the row ends.
     let help = surface.screen.text();
-    assert!(
-        !help.contains("[args]"),
-        "no placeholder is made up:\n{help}"
-    );
+    assert!(!help.contains("/quiet"), "only the model loads it:\n{help}");
     let rows: Vec<&str> = help.lines().collect();
-    for command in ["/deploy", "/fix [issue-number]"] {
-        let at = rows
-            .iter()
-            .position(|row| row.contains(&format!("│ {command} ")))
-            .unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
+    for command in ["/deploy", "/fix"] {
+        let row = rows.iter().find(|row| row.contains(command));
+        let row = row.unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
         assert!(
-            rows[at].contains("│ The ") && rows[at].contains('…') && !rows[at].contains("[Skill]"),
-            "{command} is cut and not tagged: {}",
-            rows[at]
-        );
-        let next = rows[at + 1].trim_start();
-        assert!(
-            next.starts_with("│ /") || next.starts_with('╰'),
-            "{command} stays on one line, but the next row is {next:?}:\n{help}"
+            row.contains("The ") && row.contains('…') && !row.contains("[Skill]"),
+            "{command} is cut and not tagged: {row}"
         );
     }
+    surface.type_at("/fix");
+    surface.take_the_row("/fix [issue-number]");
+    surface.press_until_gone("\u{1b}", "Skills");
+    surface.wait_for(SETTLED);
     surface.type_at("/quiet\r");
     surface.wait_for("there is no /quiet");
     surface.wait_for(SETTLED);
@@ -3072,9 +3073,8 @@ fn a_panic_and_the_end_turn_the_reports_of_focus_off() {
     let off = surface.raw.find(NO_FOCUS).expect("the panic turned it off");
     let on = surface.raw.find(FOCUS).expect("it is on again");
     assert!(off < on, "{:?}", surface.raw);
-    // It draws in full without asking where the cursor is: the reader of the keys can
-    // take the answer, and the surface would end.
     surface.wait_for("panicked");
+    // Asking where the cursor is races the reader of the keys for the answer.
     assert!(!surface.raw.contains("\u{1b}[6n"), "{:?}", surface.raw);
 
     surface.raw.clear();
@@ -3134,7 +3134,8 @@ fn a_skill_named_like_a_command_does_not_take_its_name() {
     surface.wait_until_ready();
 
     surface.type_at("/help\r");
-    surface.wait_for("Show this help message");
+    surface.wait_for("Background work");
+    surface.press_until_gone("\u{1b}", "Background work");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "/help is still the help command");
 
@@ -3901,6 +3902,34 @@ fn the_wheel_moves_a_page_and_a_picker() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// From the space after `/fork` its turns are listed, and `Enter` takes one that was moved
+/// to and then runs the line.
+#[test]
+fn a_turn_to_fork_is_chosen_from_the_list_under_the_prompt() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("one is done"), saying("two is done")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    for (line, reply) in [("plant it\r", "one is done"), ("water it\r", "two is done")] {
+        surface.type_at(line);
+        surface.wait_for(reply);
+        surface.wait_until_idle();
+    }
+
+    surface.type_at("/fork ");
+    surface.wait_for("2  water it");
+    surface.wait_for("1  plant it");
+    surface.type_at("\u{1b}[B\u{1b}[B\r");
+    surface.wait_for("/fork 1");
+    surface.type_at("\r");
+    surface.wait_for("at turn 1 into");
+    surface.wait_until_idle();
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 /// Past a command's name the command offers what can follow: `Tab` takes a row,
 /// and `Enter` runs the line as typed.
 #[test]
@@ -4049,30 +4078,49 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// `/help` is answered from the registry, so what it lists is what can be typed —
-/// including the commands other plugins contributed.
+/// `/help` is answered from the registry, so what it lists is what can be typed,
+/// including the commands other plugins contributed, and choosing one writes it in the
+/// prompt and runs nothing.
 #[test]
-fn help_lists_the_commands_this_build_has() {
+fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let agents = scratch.path().join(".servo/agents");
+    std::fs::create_dir_all(&agents).expect("an agents directory");
+    std::fs::write(
+        agents.join("checker.md"),
+        "---\nname: checker\ndescription: Checks the work.\n---\n\nCheck it twice.\n",
+    )
+    .expect("an agent file");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start_fixture(scratch.path(), &mock);
     surface.wait_until_ready();
 
     surface.type_at("/help\r");
-    // The listing draws whole, already scrolled to its last rows: the
-    // shortcuts list at the end, past the plugin commands and the built-ins
-    // (`/help` included) above it.
-    surface.wait_for("for file mentions");
-    surface.page_up_to("Shortcuts");
-    surface.page_up_to("/fixture-thing");
-    // Page up to the first of the built-ins, then further to an alias suffix in
-    // the table's second column.
-    surface.page_up_to("/worktree [command]");
-    surface.page_up_to("alias:");
+    // The topics, each with its commands.
+    surface.wait_for("Files and git");
+    surface.wait_for("/worktree");
+
+    // A search finds what a plugin of this build added, which names no topic.
+    surface.type_at("/fixture-thing");
+    surface.wait_for("1 found");
+    surface.wait_for("Other › /fixture-thing");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("1 found");
+
+    // An agent of the person's own shows its instructions, and is written ready for a task.
+    surface.type_at("/checker");
+    surface.wait_for("1 found");
+    surface.take_the_row("Check it twice.");
+    surface.type_at("\r");
+    surface.wait_until_gone("Check it twice.");
+    surface.wait_for("/agents start --agent checker");
+    surface.wait_until_gone("Running /help");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
-    // `/exit` is the other name `/quit` answers to.
-    surface.type_at("/exit\r");
+    // The first takes the line away, and the second leaves.
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("/agents start");
+    surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4144,14 +4192,12 @@ fn a_switched_surface_still_completes() {
 
     surface.type_at("/new\r");
     surface.wait_for(SETTLED);
-    // The first Enter finishes the name, the second runs it. The listing draws
-    // scrolled to its last rows, so wait for the shortcuts there, then page up to
-    // `/quit` and the alias column of a built-in's row.
+    // The first Enter finishes the name, the second runs it.
     surface.type_at("/he\r\r");
-    surface.wait_for("for file mentions");
-    surface.page_up_to("/quit");
-    surface.page_up_to("/mcp [command]");
-    surface.page_up_to("alias:");
+    surface.wait_for("Background work");
+    surface.wait_for("/mcp");
+    surface.press_until_gone("\u{1b}", "Background work");
+    surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

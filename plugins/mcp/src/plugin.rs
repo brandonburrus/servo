@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer,
-    SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SecretsHandle, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook,
+    SessionStartInput, SlashCommandOptions,
 };
 
 use crate::command::McpCommand;
@@ -131,7 +132,10 @@ impl Plugin for Mcp {
         }
         registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
         registry.reference_source(Arc::new(Resources::new(Arc::clone(&connections))));
-        registry.slash_command(Arc::new(McpSlash::new(setup, Arc::clone(&self.hub))));
+        registry.slash_command_with(
+            Arc::new(McpSlash::new(setup, Arc::clone(&self.hub))),
+            SlashCommandOptions::new().topic(HelpTopic::Setup),
+        );
         let lifecycle = Arc::new(Lifecycle {
             connections: Arc::clone(&connections),
         });

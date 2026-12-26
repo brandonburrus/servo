@@ -277,19 +277,13 @@ impl SlashCommand for McpSlash {
     }
 
     fn details(&self) -> &str {
-        "With no argument it opens the servers and what they offer: log in, try again, approve, \
-         turn on and off, add and remove them there. `ls` prints them with their status and \
-         tool count, starting any that have not started. `tools <name>` lists one server's \
-         tools. `add` and `rm` take the flags `servo mcp add` and `servo mcp rm` do: \
-         `--scope user|project`, and for `add` also `--description`, `--env KEY=VALUE`, \
-         `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, `--insecure`, \
-         `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` flags. A stdio server's program \
-         follows `--`, as in `/mcp add github --env-secret GITHUB_TOKEN=github-pat -- \
-         github-mcp-server stdio`. No flag takes a secret value: store it with `servo secret \
-         set` and name it. A change is written to config and applies at once, or when the \
-         turn that runs ends. \
-         `login <name>` runs the OAuth flow for a remote server and waits for the browser, and \
-         `logout <name>` deletes the stored login and keeps the entry."
+        "Opens the MCP servers and what they offer: approve, log in, try again, turn on and \
+         off, add, and remove them there.\n\n\
+         - `ls` prints them with their status and tool count, starting any that have not started\n\
+         - `add` takes the flags `servo mcp add` does, and a stdio server's program after `--`\n\
+         - No flag takes a secret value: store it with `servo secret set` and name it\n\
+         - A change is written to config and applies at once, or when the running turn ends\n\
+         - `login` opens the browser for a remote server, and `logout` deletes the stored login"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -312,7 +306,7 @@ impl SlashCommand for McpSlash {
                     "Adds an MCP server to config and starts using it. Takes the flags \
                      `servo mcp add` does: `--scope user|project`, `--description`, \
                      `--env KEY=VALUE`, `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, \
-                     `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
+                     `--insecure`, `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
                      flags. A stdio server's program follows `--`, as in `/mcp add github \
                      --env-secret GITHUB_TOKEN=github-pat -- github-mcp-server stdio`. No flag \
                      takes a secret value: store it with `servo secret set` and name it.",

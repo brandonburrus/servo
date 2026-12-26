@@ -46,7 +46,8 @@ conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
-for a frontend that lists them. `args` is that text. A `Completion` is built with
+for a frontend that lists them. `args` is that text, and is empty when only the
+space after the name is typed. A `Completion` is built with
 `Completion::new(value, detail)`, and `with_label` shows something else in place
 of the value. Taking a row replaces everything after the name with `value`. The
 terminal interface asks as the person types, one question at a time, so the
@@ -113,7 +114,7 @@ line to submit as if the person had typed it), `attachments` (files for the prom
 field, which wait there with nothing sent), `notice` (a line to show for as long as
 the frontend is open, whichever session it shows), `presentation` (the `commands`
 verbosity, `CommandLevel::Command` by default, `transcript`,
-`submit_while_running`, `editing_mode`, and `notifications`, as the user's own config sets them), and `theme`, the
+`submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -206,12 +207,31 @@ command with its options and answers `yields()`, `kind()`, and
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
-completed, and list that kind's commands in a table of their own. Use a
+completed, and list that kind's commands in a section of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
 
 A command is for the session unless it says otherwise, so any frontend can offer
 it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
 frontend that runs it, as the terminal's `/theme` and `/copy` do.
+
+`SlashCommandOptions::topic` takes a `HelpTopic` (`Sessions`, `Conversation`,
+`Model`, `Files`, `Background`, `Permissions`, or `Setup`), which is the group
+that `/help` lists the command in. A command without one is listed under Other:
+
+```rust
+registry.slash_command_with(
+    Arc::new(Deploy),
+    SlashCommandOptions::new().topic(HelpTopic::Files),
+);
+```
+
+`help_section` adds a list to `/help` of things a person set up and uses through
+the command. The `agents` plugin lists agent definitions this way. Return a
+`HelpSection` with a name, a sentence or two about the entries, and one
+`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`insert` text that choosing the entry writes in the prompt. `with_empty` sets
+what is shown when there are no entries. The default is `None`, which adds
+nothing.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
@@ -460,7 +480,7 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, `submit_while_running`, `editing_mode`, and `notifications`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.

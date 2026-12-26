@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
 use crate::browser::{Browser, Sheet};
+use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::{
     CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
     SwitchTo, Switched,
@@ -165,6 +166,9 @@ methods! {
         PreviewAnswer => "page.preview" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
+        ReadChangeViews => "changes.views" -> ChangeViews,
+        ReadChanges => "changes" -> ChangeSet,
+        ReadFileChanges => "changes.file" -> FileDiff,
         ReadModels => "session.models" -> ModelOffers,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
@@ -1100,6 +1104,58 @@ impl CloseAside {
     #[must_use]
     pub fn new(aside_id: u64) -> Self {
         Self { aside_id }
+    }
+}
+
+/// Read which states of the files can be compared now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadChangeViews {}
+
+/// The states of the files that can be compared, in the order to offer them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ChangeViews {
+    pub views: Vec<ChangeView>,
+}
+
+impl ChangeViews {
+    #[must_use]
+    pub fn new(views: Vec<ChangeView>) -> Self {
+        Self { views }
+    }
+}
+
+/// Read which files differ in one view, as they are now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadChanges {
+    pub view: ChangeView,
+}
+
+impl ReadChanges {
+    #[must_use]
+    pub fn new(view: ChangeView) -> Self {
+        Self { view }
+    }
+}
+
+/// Read how one file differs, as it was when the set it is from was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadFileChanges {
+    /// What [`ReadChanges`] answered, with no other file in it.
+    pub set: ChangeSet,
+}
+
+impl ReadFileChanges {
+    #[must_use]
+    pub fn new(set: ChangeSet) -> Self {
+        Self { set }
     }
 }
 

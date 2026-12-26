@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{BLOBS_DIR, CACHE_DIR, EVENTS_FILE, META_FILE, SessionId};
 
 use super::Survey;
-use super::kinds::{Kinds, space};
+use super::kinds::{Kinds, space, temporary};
 use crate::clock::{millis_of, rfc3339_millis};
 use crate::durable;
 use crate::store::{SessionStore, StoreError, create_dir_private};
@@ -31,7 +31,9 @@ pub struct Sizes {
     pub kinds: BTreeMap<String, u64>,
     /// The log, its index, and what the log cites.
     pub conversation: u64,
-    /// The rest, such as a temporary folder.
+    /// What commands left in the temporary folder.
+    pub temporary: u64,
+    /// The rest.
     pub other: u64,
 }
 
@@ -39,7 +41,7 @@ impl Sizes {
     /// All of it.
     #[must_use]
     pub fn total(&self) -> u64 {
-        self.kinds.values().sum::<u64>() + self.conversation + self.other
+        self.kinds.values().sum::<u64>() + self.conversation + self.temporary + self.other
     }
 
     /// What removing the kind `name` would free.
@@ -54,6 +56,7 @@ impl Sizes {
             *self.kinds.entry(name.clone()).or_default() += bytes;
         }
         self.conversation += more.conversation;
+        self.temporary += more.temporary;
         self.other += more.other;
     }
 }
@@ -153,6 +156,7 @@ impl Index {
         for name in [EVENTS_FILE, META_FILE, BLOBS_DIR] {
             sizes.conversation += space(&dir.join(name))?;
         }
+        sizes.temporary = temporary(dir)?;
         // An open session changes while it is measured.
         sizes.other = space(dir)?.saturating_sub(sizes.total());
         let measured = Measured {
@@ -175,6 +179,10 @@ impl Index {
         let stored: HashSet<&SessionId> =
             survey.units.iter().flat_map(|unit| &unit.members).collect();
         self.sessions.retain(|id, _| stored.contains(id));
+        self.save();
+    }
+
+    pub(super) fn save(&self) {
         if let Ok(bytes) = serde_json::to_vec(self) {
             let _ = durable::atomic_write_unsynced(&self.path, &bytes);
         }

@@ -164,12 +164,18 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/help` screen, when it is over the surface.
+    pub(crate) help: Option<&'a crate::help::Screen>,
     /// The `/model` screen, when it is over the surface.
     pub(crate) models: Option<&'a crate::models::Models>,
     /// A step a command leads the person through, which takes the same band.
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/diff` screen, when it is over the surface.
+    pub(crate) diff: Option<&'a crate::diff::Screen>,
+    /// What waits for an answer behind that screen.
+    pub(crate) behind: Option<String>,
     /// The `/sessions` screen, while it is what has the keyboard.
     pub(crate) sessions: Option<&'a crate::sessions::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
@@ -299,7 +305,10 @@ impl View<'_> {
     /// Whether a screen a command opened has the band between the title and the status
     /// row, and the caret with it.
     fn on_a_screen(&self) -> bool {
-        self.keybinds.is_some() || self.models.is_some() || self.form.is_some()
+        self.keybinds.is_some()
+            || self.help.is_some()
+            || self.models.is_some()
+            || self.form.is_some()
     }
 }
 
@@ -375,6 +384,10 @@ impl<'a> From<&'a App> for View<'a> {
                 Some(Shown::Keybinds { editor, .. }) => Some(editor),
                 _ => None,
             },
+            help: match up {
+                Some(Shown::Help { screen, .. }) => Some(screen),
+                _ => None,
+            },
             models: match up {
                 Some(Shown::Models { screen, .. }) => Some(screen),
                 _ => None,
@@ -385,6 +398,8 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            diff: app.diff.as_ref().filter(|_| front == Front::Diff),
+            behind: app.diff.as_ref().and_then(|_| app.asks_behind()),
             sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
@@ -581,6 +596,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none_or(|open| open.typing)
                 && !view.on_a_screen()
                 && view.agents.is_none()
+                && view.diff.is_none()
                 && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
@@ -608,6 +624,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     {
         frame.set_cursor_position(caret);
     }
+    if let Some(screen) = view.help
+        && let Some(caret) = crate::help::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
     if let Some(screen) = view.models
         && let Some(caret) = crate::models::draw(frame, band, screen, view.palette)
     {
@@ -620,6 +641,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
+    }
+    if let Some(screen) = view.diff {
+        let around = crate::diff::Around {
+            running: view.status.busy(),
+            asks: view.behind.as_deref(),
+        };
+        crate::diff::draw(frame, band, screen, &around, view.palette);
     }
     if let Some(screen) = view.sessions
         && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
@@ -999,6 +1027,15 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
     piece
 }
 
+/// A key's caps as one word, an arrow key as its arrow.
+fn arrow(key: &crate::keymap::Key) -> String {
+    match key.caps().join("+").as_str() {
+        "Left" => "←".to_owned(),
+        "Right" => "→".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 /// One control the status row teaches: the keys that do it, and what it does.
 struct Hint {
     /// Each cap of the chord, joined with `+` when it is drawn.
@@ -1032,17 +1069,55 @@ struct Hint {
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let keys = view.keys;
-    // The screen that lists the keys has its own, which are not bindings.
-    if let Some(editor) = view.keybinds {
-        let piece = |keys: &[&str], verb: &'static str| Hint {
-            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb: verb.into(),
+    // These two screens have keys of their own, which are not bindings.
+    let piece = |keys: &[&str], verb: &'static str| Hint {
+        keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+        verb: verb.into(),
+    };
+    if let Some(screen) = view.help {
+        use crate::help::Mode;
+        let opens = |reads| match reads {
+            true => "Open",
+            false => "Write in prompt",
         };
+        let moves = || Some(piece(&["\u{2191}/\u{2193}"], "Move"));
+        let search = || Some(piece(&["/"], "Search"));
+        return match screen.mode() {
+            Mode::Topics { opens } => [
+                moves(),
+                opens.then(|| piece(&["Enter"], "Open")),
+                search(),
+                Some(piece(&["Esc"], "Close")),
+            ],
+            Mode::Items { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                search(),
+                Some(piece(&["Esc"], "All topics")),
+            ],
+            Mode::Search { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                Some(piece(&["Esc"], "Clear")),
+                None,
+            ],
+            Mode::Reading => [
+                Some(piece(&["Enter"], opens(false))),
+                search(),
+                Some(piece(&["Esc"], "Back")),
+                None,
+            ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(editor) = view.keybinds {
         return match editor.mode() {
             crate::keybinds::Mode::Browse => vec![
                 piece(&["Enter"], "Rebind"),
                 piece(&["Ctrl", "R"], "Reset"),
-                piece(&["Esc"], "Close"),
+                piece(&["Esc"], if editor.searching() { "Back" } else { "Close" }),
             ],
             crate::keybinds::Mode::Capture(_) => vec![piece(&["Esc"], "Cancel")],
             crate::keybinds::Mode::Confirm { .. } => {
@@ -1169,6 +1244,45 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             hint(KeyAction::QuestionNewline, "Newline"),
             hint(KeyAction::QuestionDecline, "Decline"),
         ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.diff {
+        use crate::diff::Mode;
+        let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
+            let (one, other) = (keys.first(one)?, keys.first(other)?);
+            // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
+            Some(Hint {
+                keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
+                verb: verb.into(),
+            })
+        };
+        let typed = |cap: &str, verb: &'static str| {
+            Some(Hint {
+                keys: vec![cap.to_owned()],
+                verb: verb.into(),
+            })
+        };
+        return match screen.mode() {
+            Mode::Finding => vec![typed("Enter", "Keep"), typed("Esc", "Clear")],
+            Mode::List { on, tabs, leave } => vec![
+                on.and_then(|verb| hint(KeyAction::DiffOpen, verb)),
+                hint(KeyAction::DiffNextView, "View").filter(|_| tabs),
+                hint(KeyAction::DiffFind, "Find").filter(|_| on.is_some()),
+                hint(KeyAction::DiffClose, leave),
+            ],
+            Mode::Open { changes } => vec![
+                both(
+                    KeyAction::DiffPreviousChange,
+                    KeyAction::DiffNextChange,
+                    "Change",
+                )
+                .filter(|_| changes),
+                both(KeyAction::DiffPreviousFile, KeyAction::DiffNextFile, "File"),
+                hint(KeyAction::DiffClose, "Back to files"),
+            ],
+        }
         .into_iter()
         .flatten()
         .collect();
@@ -2053,7 +2167,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.on_a_screen() || view.agents.is_some() || view.sessions.is_some();
+    let screen = view.on_a_screen()
+        || view.agents.is_some()
+        || view.sessions.is_some()
+        || view.diff.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -5335,7 +5452,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 /// `cells` as rows of at most `width` cells each, keeping what each character is
 /// drawn in and breaking at a space when one can end a row. Every cell stays in
 /// order, so the rows join back to the input.
-fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
+pub(crate) fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
     wrap_cells_guarded(cells, width, 0)
 }
 

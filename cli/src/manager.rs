@@ -1687,8 +1687,9 @@ impl Sessions for Manager {
             }
             Ok((registered, _held)) => {
                 let ended = registered.closer.close(reason).await;
-                if registered.moved {
-                    forget(&session).await;
+                match registered.moved {
+                    true => forget(&session).await,
+                    false => crate::storage::ended(&*session).await,
                 }
                 ended
             }
@@ -2224,6 +2225,7 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_transcript(tui.transcript_verbosity)
         .with_submit_while_running(tui.submit_while_running)
         .with_editing_mode(tui.editing_mode)
+        .with_diff_tint(tui.diff_tint)
         .with_notifications(tui.notifications)
 }
 

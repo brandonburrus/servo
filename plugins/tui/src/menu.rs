@@ -98,11 +98,10 @@ pub(crate) struct Offered {
 }
 
 /// The command and what is typed after it, when `text` is one line that names a
-/// command and has started on its arguments.
+/// command and is past its name. Nothing may be typed after it yet.
 pub(crate) fn arguments_of(text: &str) -> Option<(&str, &str)> {
     let (name, args) = text.strip_prefix('/')?.split_once(' ')?;
-    let args = args.trim_start();
-    (!args.is_empty() && !text.contains('\n')).then_some((name, args))
+    (!text.contains('\n')).then_some((name, args.trim_start()))
 }
 
 /// The rows the field is offering, and which of them `Enter` would take.
@@ -112,8 +111,11 @@ pub(crate) struct Menu {
     /// What the line has typed of the name, lower-cased: the part of a row drawn
     /// bold, because it is the part the row answered.
     pub(crate) typed: String,
-    /// The row `Enter` takes, counted in `rows`.
+    /// The row a key takes, counted in `rows`.
     pub(crate) picked: usize,
+    /// Whether the picked row is drawn as the choice. What a command offers is not until
+    /// a row is moved to, since `Enter` runs the line as typed until then.
+    pub(crate) marked: bool,
     /// The first row drawn, once the list is longer than the box.
     pub(crate) first: usize,
     pub(crate) source: Source,
@@ -320,6 +322,7 @@ impl Menu {
             rows: offered.rows.clone(),
             typed: typed.to_ascii_lowercase(),
             picked: 0,
+            marked: false,
             first: 0,
             source: Source::Arguments,
             scanning: false,
@@ -369,6 +372,7 @@ impl Menu {
             rows,
             typed: needle,
             picked: 0,
+            marked: true,
             first: 0,
             source: Source::Commands,
             scanning: false,
@@ -404,6 +408,7 @@ impl Menu {
             rows,
             typed: needle,
             picked: 0,
+            marked: true,
             first: 0,
             source: Source::Skills,
             scanning: false,
@@ -423,6 +428,7 @@ impl Menu {
             rows,
             typed: mention.query.to_ascii_lowercase(),
             picked: 0,
+            marked: true,
             first: 0,
             source: Source::Files,
             scanning: files.reading(),
@@ -542,7 +548,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Pal
         drawn.push(nothing(width, menu.source, menu.scanning, palette));
     } else {
         drawn.extend(menu.visible().iter().enumerate().map(|(index, row)| {
-            let selected = menu.first + index == menu.picked;
+            let selected = menu.marked && menu.first + index == menu.picked;
             line(width, row, &menu.typed, selected, palette)
         }));
     }

@@ -3110,25 +3110,32 @@ fn storage(storage: serde_json::Value) -> Result<StorageConfig, ConfigError> {
 fn session_storage_reads_each_key_over_its_default() {
     let default = StorageConfig::default();
     assert_eq!(default.limit, Some(16 << 30));
+    assert_eq!(default.session_limit, Some(1 << 30));
     assert_eq!(default.over_limit, OverLimit::Trim);
     assert_eq!(default.trim, ["checkpoints", "outputs", "jobs"]);
     assert_eq!(default.trim_after_days, Some(30));
     assert_eq!(storage(json!({})).expect("loads"), default);
 
     let read = storage(json!({
-        "limit": "2GB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
+        "limit": "2GB", "session_limit": "300MiB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
     }));
     let wanted = StorageConfig {
         limit: Some(2_000_000_000),
+        session_limit: Some(300 << 20),
         over_limit: OverLimit::Warn,
         trim: vec!["jobs".to_owned()],
         trim_after_days: Some(7),
     };
     assert_eq!(read.expect("loads"), wanted);
 
-    let off = storage(json!({ "limit": "none", "trim": [], "trim_after_days": 0 }));
+    let off = storage(json!({
+        "limit": "none", "session_limit": "none", "trim": [], "trim_after_days": 0
+    }));
     let off = off.expect("loads");
-    assert_eq!((off.limit, off.trim_after_days), (None, None));
+    assert_eq!(
+        (off.limit, off.session_limit, off.trim_after_days),
+        (None, None, None)
+    );
     assert!(off.trim.is_empty());
 }
 
@@ -3185,7 +3192,7 @@ fn session_storage_refuses_what_it_does_not_know() {
             "session.storage.trim_after_days",
         ),
         (
-            json!({ "session_limit": "1GiB" }),
+            json!({ "session_limit": "1 gigabyte" }),
             "session.storage.session_limit",
         ),
     ] {
@@ -7658,4 +7665,24 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
     for list in [&refused, &skipped] {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
+}
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
 }
