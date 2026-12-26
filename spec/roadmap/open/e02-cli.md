@@ -37,7 +37,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
   - [ ] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
   - [ ] **S779** — Run an automation's check once with `servo automation test`, showing what it finds, starting nothing, and marking nothing as seen.
-  - [ ] **S848** — Let a plugin ask its host for sessions, with limits and an answer to questions that go with a message, and run a check script in a sandbox that reads only what it is given. The owner approves the SDK's names first. The other slices build on this one.
+  - [ ] **S848** — Let a plugin ask its host for sessions (`RunHost`), send a message with its own `RunTerms`, and run a check script in a sandbox that reads only what it is given (`ReadScope`). Python and Node are tried in a prototype first. The other slices build on this one.
   - [ ] **S849** — Send a check that fails on a run's own commit back to the session that made it, with two more tries for each branch, and then tell the owner.
   - [ ] **S850** — Let an automation use the permission mode `auto` when its file says so, and give the reviewer only what the owner said for that run, with the fact that something from outside started it.
 - [ ] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))

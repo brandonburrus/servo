@@ -35,7 +35,7 @@ on:
   - github: { repo: brandonburrus/servo, event: ci_failed, mine: true }
 goes_to: dispatch
 worktree: true
-when_asked: wait
+on_ask: 24h
 limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
 ---
 CI failed on one of my pull requests. Find out why, fix it, and push to the same branch.
@@ -49,8 +49,7 @@ If the failure is a flaky test, say so and change nothing.
 | `on` | What starts it, one or more of the [triggers](#what-starts-it) | Required |
 | `goes_to` | `new`, `continue`, or `dispatch` ([below](#where-a-run-goes)) | `new` |
 | `worktree` | Whether a new session gets one | `false` |
-| `when_asked` | `wait` or `refuse`, for what is not allowed yet | `wait` |
-| `wait_for` | How long a question waits before it is refused, also while a surface is attached | `24h` |
+| `on_ask` | What a question does: `wait`, `refuse`, or how long it waits before it is refused, such as `10m`, also while a surface is attached | `24h` |
 | `model`, `effort`, `agent` | As the flags of `servo run` | The owner's config |
 | `permissions` | `all`, `auto`, or `manual` ([below](#permissions-of-a-run)) | The owner's mode, with `manual` for `auto` |
 | `workflow`, `inputs` | A [workflow](#starting-a-workflow) to run in place of a task | None |
@@ -184,7 +183,7 @@ inputs: { url: "{{item.url}}" }
 - **Only `goes_to: new`** goes with it, because another session can have a run of its own.
 - **Turning the automation on checks the workflow and its inputs.** A text below the settings is refused. `agent` and `model` are for the session that
   gets the workflow's end, and not for its steps.
-- **Both limits hold**, the automation's and the workflow's. An `ask` step waits for the owner as any question does, by `when_asked` and `wait_for`. One that is
+- **Both limits hold**, the automation's and the workflow's. An `ask` step waits for the owner as any question does, by `on_ask`. One that is
   refused has failed.
 - **A run that cannot go on has failed**, once the session had its turn to repair it. It does not wait for the owner, because the run of the automation would end first.
 
@@ -215,17 +214,18 @@ it. The item arrives marked as coming from somewhere else, as
 [`--from`](detached-sessions.md#sending-from-a-script) does, and so does the last run's answer.
 
 **An item for a session that is busy waits** for the turn to end. One for a session that waits for
-the owner waits with it, for as long as `wait_for`, and then goes to a new session. Its limits and
-its `when_asked` go with each message, which `servo session send` gains for this.
+the owner waits with it, for as long as `on_ask` says, and then goes to a new session. With `on_ask: wait` it stays in
+line until the owner answers. Its limits and its `on_ask` go with each message, as its [terms](#where-it-lives).
 
 ## When nobody is there
 
 - **A run has the owner's own rules and sandbox**, and a [mode](#permissions-of-a-run) that its page shows.
-- **`when_asked: wait`** stops the run at the question and tells the owner. It goes on when they
-  answer, from any surface. After `wait_for` the answer is no, and the run goes on with that.
-- **`when_asked: refuse`** answers no at once. The model is told that nobody is there, and may find
+- **A time in `on_ask`** stops the run at the question and tells the owner. It goes on when they
+  answer, from any surface. After that time the answer is no, and the run goes on with that.
+- **`on_ask: wait`** does the same, and waits until the owner answers.
+- **`on_ask: refuse`** answers no at once. The model is told that nobody is there, and may find
   another way.
-- **A question is never answered yes by itself**, in either.
+- **A question is never answered yes by itself**, in any of them.
 - **A run can start agents and jobs**, inside its limits, and they end with it. It cannot make,
   change, or start an automation.
 
@@ -240,7 +240,7 @@ its `when_asked` go with each message, which `servo session send` gains for this
 - **[`auto`](auto-permissions.md) has to be in the file.** The owner who chose it for sessions they watch has not chosen it for runs that
   nobody does. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
 - **In `auto` the reviewer decides what no rule does.** What it flags is refused with a reason, and what it flags again is a
-  question, for `when_asked`. Its reviews count toward `cost`.
+  question, for `on_ask`. Its reviews count toward `cost`.
 - **The reviewer gets the task as the owner's words**, since they approved it. Of the item it gets one fact, that something from outside started
   this run, and which kind of trigger. It gets neither the item's text nor the last run's answer, because each could argue for the command.
 - **It has to be there.** Turning the automation on and each start check it as [`auto` does](auto-permissions.md#failures): without a key, or without a
@@ -363,10 +363,9 @@ Mac, and a systemd user unit on Linux.
 | `servo-agent-plugin-automations` | The file and its page, the triggers, the line, the limits of the day, the state, the log, the loop of the service, `automation`, and `/automation`. It depends on the SDK alone |
 | The CLI | `servo automation`, which calls the plugin as `servo mcp` does, and what the plugin asks of its host. A build without the plugin has neither |
 | The `sandbox` plugin | The sandbox of a check script |
-| Core | `limits`, `when_asked`, and `wait_for` of a message to a session, and enforcing them in its host |
+| Core | The terms of a message to a session, and enforcing them in its host |
 
-- **The plugin cannot start a session, so it asks its host**: start a run, send to a session, say how one stands and what it cost, stop one,
-  ask the dispatch question, run a check script, and install or remove the service. The CLI answers with what
+- **The plugin cannot start a session, so it asks its host** through [`RunHost`](#names-in-the-sdk). The CLI answers with what
   `servo run --detach` and `servo session` use. The [web interface](web.md) shares the installer.
 - **A check script needs a sandbox that does not exist yet.** Today's lets a command read everything but what is protected or denied.
   This one starts from nothing: the folders of the system, the interpreter, the approved copy of the script, its notes,
@@ -374,8 +373,34 @@ Mac, and a systemd user unit on Linux.
 - **An interpreter is more than one file.** A shim, such as pyenv's, is followed to the real program when the script is approved. The script may read the
   libraries that program links to and its own standard library, which for Homebrew lie in several packages. With `hosts` it also gets the
   variables of the sandbox's proxy. Python and Node are tried in a prototype before this contract is settled.
-- **The names of these in the SDK are still to be approved**: the trait of the host, the closed reads, and the limits of a message. They are reviewed with the
-  owner before they are built, as every contract is.
+
+### Names in the SDK
+
+Approved by the owner on 2026-12-26. None exists yet but `RunTerms`, `SendInput`, `ExecutorContext`, and `ExecutorFactory`, which gain what is named here.
+
+**`RunHost`** is a trait that the CLI implements and hands to the plugin:
+
+| Method | What it does |
+|---|---|
+| `start(StartRun)` | Starts a new session |
+| `send(SessionId, SendInput)` | Sends an item to a session |
+| `status(SessionId)` | Gives a `RunStatus`: how the session stands, and what it cost |
+| `stop(SessionId)` | Ends the run and everything it started |
+| `ask_model(ModelQuestion)` | Asks the [dispatch](#dispatch) question, with no commands |
+| `check(CheckScript)` | Runs a check script in its sandbox |
+| `install_service()`, `remove_service()` | Adds or removes [the service](#the-service) |
+
+**`ReadScope`** is what a sandbox lets a command read. `ExecutorContext::reads` is `Open`, the default, or `Only` with a list of paths.
+`ExecutorFactory::enforces_read_scope()` says whether an executor holds to it, and is `false` unless the executor says otherwise. The prototype can
+still change this part, and a change goes back to the owner.
+
+**`RunTerms`**, which a headless run already has, also goes with a message, as the optional `SendInput::terms`. It gains three optional fields:
+
+| Field | Meaning |
+|---|---|
+| `permissions` | The run's [permission mode](#permissions-of-a-run) |
+| `ask_timeout_ms` | How long a question waits before it is refused |
+| `max_active_ms` | How long the run may work, without the time it waits for the owner. `max_time_ms` counts that time too |
 
 ## Records
 
@@ -421,7 +446,7 @@ Mac, and a systemd user unit on Linux.
 | A run's host crashes | The run is `failed` in the log, and its share of the day is given back but for what was spent |
 | The session to go on in was deleted, or is held by another process | A new one is made, and the log says why |
 | The model that dispatch needs is not there | The item goes to a new session |
-| The model that reviews in `auto` stops answering during a run | Each command it would review is a question, for `when_asked` |
+| The model that reviews in `auto` stops answering during a run | Each command it would review is a question, for `on_ask` |
 
 ## Performance targets
 
