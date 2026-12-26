@@ -260,6 +260,63 @@ async fn openrouters_list_is_read_for_what_it_adds() {
     );
 }
 
+/// An entry for Anthropic or Google with no `api` speaks the OpenAI one, whose list
+/// neither of them serves as OpenAI does.
+#[test]
+fn anthropic_and_google_are_asked_for_their_own_list_whatever_the_api() {
+    let anthropic = "https://api.anthropic.com/v1";
+    let google = "https://generativelanguage.googleapis.com/v1beta";
+    for (base_url, publisher, asked) in [
+        (anthropic, Publisher::Anthropic, anthropic),
+        (
+            "https://api.anthropic.com/v1/",
+            Publisher::Anthropic,
+            "https://api.anthropic.com/v1/",
+        ),
+        (google, Publisher::Google, google),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            Publisher::Google,
+            google,
+        ),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+            Publisher::Google,
+            google,
+        ),
+        (
+            "https://api.openai.com/v1",
+            Publisher::OpenAi,
+            "https://api.openai.com/v1",
+        ),
+        (
+            "https://gateway.test/api.anthropic.com/openai",
+            Publisher::OpenAi,
+            "https://gateway.test/api.anthropic.com/openai",
+        ),
+    ] {
+        assert_eq!(
+            publisher_at(Publisher::OpenAi, base_url),
+            (publisher, asked.to_owned()),
+            "{base_url}"
+        );
+    }
+}
+
+/// `chat_completions` lets the config set the headers that `messages` sends itself.
+#[tokio::test]
+async fn a_configured_version_header_is_sent_once() {
+    let (base_url, server) = serve(vec![("200 OK", json!({"data": []}).to_string())]).await;
+    let endpoint = endpoint(&base_url)
+        .with_headers([("anthropic-version".to_owned(), "2030-01-01".to_owned())].into());
+    let listed = MessagesFactory.list_models(&endpoint, ModelListFormat::Api);
+    assert_eq!(listed.await.expect("lists"), Some(Vec::new()));
+    let asked = server.await.expect("served").remove(0);
+    assert_eq!(asked.matches("anthropic-version").count(), 1, "{asked}");
+    assert!(asked.contains("2030-01-01"), "{asked}");
+    assert!(asked.contains("x-api-key: sk-test-key"), "{asked}");
+}
+
 #[test]
 fn only_openrouters_own_hosts_get_its_format() {
     assert_eq!(

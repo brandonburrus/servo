@@ -67,7 +67,7 @@ pub trait Provider: Send + Sync {
 }
 ```
 
-`list_models` returns each model's ID with the facts the endpoint states: context window, output limit, effort levels, input kinds, and structured output. A fact it does not state is absent. Each built-in API lists `GET {base_url}/models` with its own credentials and paging, and `ModelListFormat::OpenRouter` reads that gateway's richer entries. What the host does with a list is in [configuration](config.md).
+`list_models` returns each model's ID with the facts the endpoint states: context window, output limit, effort levels, input kinds, and structured output. A fact it does not state is absent. Each built-in API lists `GET {base_url}/models` with its own credentials and paging, and `ModelListFormat::OpenRouter` reads that gateway's richer entries. `api.anthropic.com` and `generativelanguage.googleapis.com` are asked for their own list whichever built-in API the entry names, because their OpenAI-compatible side has none of its own or one that states less. What the host does with a list is in [configuration](config.md).
 
 Every async trait method in `servo-agent-sdk` is written as `async fn` under `#[async_trait]`. A plugin author writes the obvious signature and the macro does the boxing; a hand-rolled `BoxFuture` return made each implementation pin its own future and read as a lifetime puzzle in the spec.
 

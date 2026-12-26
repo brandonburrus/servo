@@ -85,6 +85,9 @@ fn failed(name: &str, key: &KeySource, error: Error) -> Result<u8, Fail> {
             status: 429 | 500..,
             ..
         } => "try again later".to_owned(),
+        Error::Status { .. } => {
+            format!("check the base_url, api, and headers of providers.{name} in the config")
+        }
         _ => format!("check {base_url} in the config"),
     };
     Fail::new(format!("{name} could not be asked: {error}"), hint).print();

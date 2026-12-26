@@ -62,6 +62,27 @@ pub(super) fn format_of(base_url: &str) -> ModelListFormat {
     }
 }
 
+/// Whose list is at `base_url`, and the address its path is added to.
+///
+/// Anthropic and Google also serve the OpenAI chat API, and there each has only its own
+/// list: Anthropic refuses one asked for without its version header, and Google's own
+/// address states the token limits that its OpenAI one leaves out.
+fn publisher_at(publisher: Publisher, base_url: &str) -> (Publisher, String) {
+    let own = Url::parse(base_url)
+        .ok()
+        .and_then(|mut url| match url.host_str()? {
+            "api.anthropic.com" => Some((Publisher::Anthropic, base_url.to_owned())),
+            "generativelanguage.googleapis.com" => {
+                let path = url.path().trim_end_matches('/');
+                let path = path.strip_suffix("/openai").unwrap_or(path).to_owned();
+                url.set_path(&path);
+                Some((Publisher::Google, url.to_string()))
+            }
+            _ => None,
+        });
+    own.unwrap_or_else(|| (publisher, base_url.to_owned()))
+}
+
 /// Whether the endpoint at `base_url` lists its models to anyone, so that an answer
 /// says nothing about the key.
 #[must_use]
@@ -89,9 +110,10 @@ async fn models_within<D: Decoder>(
     max_bytes: usize,
 ) -> Result<Option<Vec<ListedModel>>> {
     let base_url = endpoint.base_url.as_deref().unwrap_or(default_url);
+    let (publisher, base_url) = publisher_at(publisher, base_url);
     let request = ListRequest {
         publisher,
-        url: http::endpoint_url(base_url, "/models"),
+        url: http::endpoint_url(&base_url, "/models"),
         endpoint,
         format,
         secrets: EndpointSecrets::from_endpoint(endpoint),
@@ -132,9 +154,15 @@ impl ListRequest<'_> {
                 .header("accept", "application/json");
             let request = match self.publisher {
                 Publisher::OpenAi => request.bearer_auth(key),
-                Publisher::Anthropic => request
-                    .header("anthropic-version", messages::API_VERSION)
-                    .header("x-api-key", key),
+                Publisher::Anthropic => [
+                    ("anthropic-version", messages::API_VERSION),
+                    ("x-api-key", key),
+                ]
+                .into_iter()
+                // An API that is not Anthropic's own lets the config set these.
+                .filter(|(name, _)| !headers.contains_key(*name))
+                .fold(request, |request, (name, value)| request.header(name, value)),
+                Publisher::Google if headers.contains_key("x-goog-api-key") => request,
                 Publisher::Google => request.header("x-goog-api-key", key),
             };
             let Some(body) = self.page::<D>(request, &mut left).await? else {
@@ -194,16 +222,28 @@ impl ListRequest<'_> {
         }
         if !status.is_success() {
             let raw = String::from_utf8_lossy(&body);
-            let error = http::status_error::<D>(
-                status.as_u16(),
-                retry_after_ms,
-                &raw,
-                &self.url,
-                &self.secrets,
-            );
+            let (url, secrets) = (&self.url, &self.secrets);
+            let status = status.as_u16();
             return Err(match self.publisher {
-                Publisher::Google => generate_content::name_the_invalid_key(error),
-                _ => error,
+                Publisher::OpenAi => {
+                    http::status_error::<D>(status, retry_after_ms, &raw, url, secrets)
+                }
+                Publisher::Anthropic => http::status_error::<messages::decode::Decoder>(
+                    status,
+                    retry_after_ms,
+                    &raw,
+                    url,
+                    secrets,
+                ),
+                Publisher::Google => generate_content::name_the_invalid_key(http::status_error::<
+                    generate_content::decode::Decoder,
+                >(
+                    status,
+                    retry_after_ms,
+                    &raw,
+                    url,
+                    secrets,
+                )),
             });
         }
         serde_json::from_slice(&body)
