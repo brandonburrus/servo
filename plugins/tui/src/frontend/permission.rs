@@ -89,7 +89,7 @@ const NOT_PENDING: &str =
 /// once the question is this answer's: here, or by its host when it runs in another
 /// process. A write that fails still lets the line run, and the answer holds for this
 /// session only.
-async fn always(
+pub(super) async fn always(
     session: Arc<dyn SessionHandle>,
     config: Option<Arc<dyn ConfigAdmin>>,
     id: PermissionId,
@@ -121,6 +121,20 @@ async fn always(
     let refused = taken.err();
     let refused = refused.map(|error| Warning::new(error.to_string(), NOT_PENDING));
     failed.into_iter().chain(refused).collect()
+}
+
+/// Answer question `id` of a session that is not the one on screen, and say what went wrong.
+pub(crate) async fn settle(
+    session: Arc<dyn SessionHandle>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    id: PermissionId,
+    answer: PermissionAnswer,
+) -> Result<Vec<Warning>> {
+    if let PermissionAnswer::Always(patterns) = answer {
+        return Ok(always(session, config, id, patterns).await);
+    }
+    let taken = session.resolve_permission(&id, answer).await;
+    or_refuse(&*session, &id, taken).await.map(|()| Vec::new())
 }
 
 /// Add each pattern to the user config, counting the ones that are there.

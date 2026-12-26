@@ -5,6 +5,49 @@
 - [Backup models](tech/provider-setup.md#backup-models) are delivered (`F127`): a turn goes on with another model when a
   provider is down, for agents, summaries, and the reviewer of [auto mode](tech/auto-permissions.md) too. Settled while
   building: the main model is tried first when the backup fails, and `model.changed` has no reason `resume`.
+- A model switch that leaves earlier thinking out commits one `session.warning` with code
+  `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
+  of it or there is none; a resume on another model says the same (`S554`).
+  [Provider APIs](tech/provider-apis.md) owns the rule.
+- An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
+  path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
+  uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
+- The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
+  and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
+  (part of `S568`).
+- An open session stays under `session.storage.session_limit`, 1 GiB, and stops writing extras while the disk has under 1 GiB
+  free ([storage](tech/storage.md#while-a-session-is-open), part of `S568`). The owner approved `SessionCtx::storage()`, which
+  a plugin asks before it writes more. Decided while building it: a kept session drops nothing and stops at its limit, job logs
+  go on when the disk is nearly full, a warning says so in place of the status row, and a file that was over
+  `checkpoints.max_file_size` stays out until it is gone. `checkpoints.max_history` and `max_file_size` are user-only.
+- [`/keybinds`](tech/surfaces.md#tui-keymap) opens with the keyboard on its list, searches after `/`, and groups its rows by
+  context, as the owner approved for the sessions screen. `/effort`, `/branch` and `/fork` complete their arguments (`S821`),
+  which the owner chose over pickers, and an [argument list](DESIGN.md#completion-list) opens at the space.
+- `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
+  skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
+- [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
+  changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
+  files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
+  [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
+  prompt of its turn again: the start of the turn used to clear it.
+- `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
+  model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
+  now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
+  `tool.started` records as `allowed`.
+- The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
+  and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
+  ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
+  surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
+  The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).
+  The list has the keyboard when it opens, and `/` begins a search.
+- `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
+  answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first

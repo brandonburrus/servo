@@ -95,6 +95,7 @@ fn started() -> Event {
             command: "echo hi from bash".to_owned(),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
     )
 }
@@ -468,6 +469,7 @@ fn human_output_drops_controls_and_bidi_but_keeps_its_own_style() {
             command: format!("echo {hostile}it"),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
     ));
     out.event(&printed(&format!("{hostile}out\n")));
@@ -1507,6 +1509,7 @@ fn a_command_in_a_named_shell_says_which() {
             command: "cd api\npytest".to_owned(),
             timeout_s: 30,
             shell: Some("py".to_owned()),
+            allowed: None,
         },
     ));
     let text = String::from_utf8(out.out).expect("the block is text");

@@ -554,6 +554,8 @@ impl<'a> Observation<'a> {
                 command,
                 timeout_s,
                 shell,
+                // The log has it, and the entry in it is the owner's own text.
+                allowed: _,
             } => new("tool.started", LogLevel::Info)
                 .trace("tool.name", "bash")
                 .both("call_id", "tool.call.id", call_id.as_str())

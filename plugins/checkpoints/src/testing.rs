@@ -11,17 +11,18 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
-    FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
-    SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps, SessionRef,
-    SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
-    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId, TurnOutcome, TurnStartHook,
-    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, Warning,
+    Activity, BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error,
+    EventStream, FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result,
+    SessionCtx, SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps,
+    SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndHook, TurnEndInput,
+    TurnId, TurnOutcome, TurnReason, TurnStartHook, TurnStartInput, UserMessageAnswer,
+    UserMessageHook, UserMessageInput, Warning,
 };
 
 use crate::git::testing::repository;
 use crate::hooks::{self, Shared};
-use crate::settings::{ID, Settings};
+use crate::settings::{DEFAULT_MAX_FILE_SIZE, ID, Settings};
 
 /// The credential the test host's redactor scrubs.
 pub(crate) const SECRET: &str = "sk-live-123";
@@ -52,6 +53,10 @@ impl SessionRef for Handle {
 
     fn dir(&self) -> Option<PathBuf> {
         self.dir.clone()
+    }
+
+    fn activity(&self) -> Activity {
+        Activity::default().with_busy(self.busy.load(Ordering::SeqCst))
     }
 
     fn hooks_active(&self, plugin: &str) -> bool {
@@ -187,6 +192,7 @@ pub(crate) struct Shape {
     /// Whether the host knows the session's directory.
     pub(crate) dir: bool,
     pub(crate) max_history: usize,
+    pub(crate) max_file_size: u64,
     pub(crate) exclude: &'static [&'static str],
 }
 
@@ -197,6 +203,7 @@ impl Default for Shape {
             handle: true,
             dir: true,
             max_history: 50,
+            max_file_size: DEFAULT_MAX_FILE_SIZE,
             exclude: &[],
         }
     }
@@ -259,6 +266,7 @@ impl Project {
         }));
         let shared = Arc::new(Shared::new(Settings {
             max_history: shape.max_history,
+            max_file_size: shape.max_file_size,
             exclude: shape.exclude.iter().map(|&p| p.to_owned()).collect(),
         }));
         let hooks = hooks::all(&shared);
@@ -324,6 +332,17 @@ impl Project {
         change(self);
     }
 
+    /// The host answers `room` from here on when the plugin asks what it may store.
+    pub(crate) fn rooms(
+        &self,
+        room: impl Fn() -> servo_agent_sdk::StorageRoom + Send + Sync + 'static,
+    ) {
+        self.state.set_storage(Arc::new(move |plugin| {
+            assert_eq!(plugin, ID);
+            room()
+        }));
+    }
+
     /// Write a file under the checkout.
     pub(crate) fn write(&self, file: &str, text: &str) {
         let path = self.root.join(file);
@@ -352,6 +371,8 @@ impl Project {
     pub(crate) async fn turn(&self, opening: &str) -> String {
         let ctx = self.ctx();
         let id = TurnId::from("turn_1");
+        // The message comes first, and the turn starts once the hooks let it.
+        let said = self.say(opening).await;
         for hook in self.at(HookPoint::TurnStart) {
             let Some(hook) = hook.turn_start_hook() else {
                 continue;
@@ -364,7 +385,27 @@ impl Project {
             .await
             .expect("hook");
         }
-        self.say(opening).await
+        said
+    }
+
+    /// Wait until the files are kept as they were when the turn started or ended.
+    pub(crate) async fn settled(&self) {
+        hooks::started(&self.ctx()).await;
+    }
+
+    /// End the turn the way the loop does, and wait until its end is kept.
+    pub(crate) async fn end_turn(&self) {
+        let ctx = self.ctx();
+        for hook in self.at(HookPoint::TurnEnd) {
+            let Some(hook) = hook.turn_end_hook() else {
+                continue;
+            };
+            let ended = TurnEndInput::new(TurnId::from("turn_1"), TurnReason::Completed);
+            TurnEndHook::call(hook.as_ref(), ended, &ctx)
+                .await
+                .expect("hook");
+        }
+        self.settled().await;
     }
 
     /// A user message the loop commits: the opening one, or one steered in.

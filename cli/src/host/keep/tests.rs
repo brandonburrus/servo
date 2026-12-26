@@ -30,6 +30,11 @@ struct Told {
     listening: Vec<UnboundedSender<StreamItem>>,
     /// Where it was asked to be watched from.
     asked: Vec<WatchFrom>,
+    /// What the log has that nobody has read yet.
+    logged: Vec<Event>,
+    last: Option<Arc<TurnOutcome>>,
+    /// What was kept of how its work ended.
+    kept: Vec<Ended>,
 }
 
 #[derive(Default)]
@@ -84,6 +89,7 @@ impl SessionRef for Still {
             Activity::default()
                 .with_busy(told.busy)
                 .with_ended(told.ended)
+                .with_last(told.last.clone())
         })
     }
 
@@ -127,8 +133,9 @@ impl SessionDriver for Still {
             told.asked.push(from);
             told.listening.push(says);
         });
-        let moment = Moment::new(HistoryPage::default(), 7)
-            .with_waiting(self.told(|told| told.waiting.clone()));
+        let mut page = HistoryPage::default();
+        self.set(|told| page.events = std::mem::take(&mut told.logged));
+        let moment = Moment::new(page, 7).with_waiting(self.told(|told| told.waiting.clone()));
         Ok(Watched::new(moment, Box::pin(events)))
     }
 
@@ -196,10 +203,11 @@ async fn looks() {
 
 /// What the host knows beside its session.
 fn beside(session: &Arc<Still>) -> Beside {
-    let [first, second, third] = [(); 3].map(|()| Arc::clone(session));
+    let [first, second, third, fourth] = [(); 4].map(|()| Arc::clone(session));
     Beside {
         surfaces: Box::new(move || first.told(|told| told.surfaces)),
         closing: Box::new(move || second.told(|told| told.closing)),
+        ended: Arc::new(move |ended| fourth.set(|told| told.kept.push(ended))),
         needs: Box::new(move || third.told(|told| told.need)),
     }
 }
@@ -506,4 +514,93 @@ fn a_question_is_one_line_in_the_file() {
         asks(&escalation).as_deref(),
         Some("Run a command again with more access?")
     );
+}
+
+fn logged(payload: CommittedPayload) -> Event {
+    Event::committed(8, "2026-01-01T00:00:00.000Z", payload)
+}
+
+fn started(call: &str, description: &str) -> Event {
+    logged(CommittedPayload::ToolStarted {
+        allowed: None,
+        call_id: call.into(),
+        description: description.to_owned(),
+        command: "make".to_owned(),
+        timeout_s: 1,
+        shell: None,
+    })
+}
+
+fn turn(reason: TurnReason, text: &str) -> Option<Arc<TurnOutcome>> {
+    Some(Arc::new(TurnOutcome::new("turn".into(), reason, text)))
+}
+
+#[tokio::test]
+async fn the_file_says_in_words_what_the_session_does() {
+    let kept = Keeping::start().await;
+    kept.session.set(|told| {
+        told.busy = true;
+        told.logged = vec![started("a", "Building with hunter2")];
+    });
+    looks().await;
+    let line = || read(kept.home.path()).line;
+    assert_eq!(line().as_deref(), Some("Building with [redacted]"));
+
+    kept.session.set(|told| {
+        told.busy = false;
+        told.logged = vec![logged(CommittedPayload::TurnFinished {
+            turn_id: "turn".into(),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        })];
+        told.last = turn(TurnReason::Completed, "\n## Built the docs\n\nMore of it.");
+    });
+    looks().await;
+    assert_eq!(line().as_deref(), Some("Built the docs"));
+}
+
+#[tokio::test]
+async fn words_that_change_while_it_works_are_written_once_a_second() {
+    let kept = Keeping::start().await;
+    kept.session.set(|told| {
+        told.busy = true;
+        told.logged = vec![started("a", "First")];
+    });
+    looks().await;
+    kept.session
+        .set(|told| told.logged = vec![started("b", "Second")]);
+    tokio::time::sleep(LOOK + LOOK / 2).await;
+    assert_eq!(read(kept.home.path()).line.as_deref(), Some("First"));
+    tokio::time::sleep(WORDS_APART).await;
+    assert_eq!(read(kept.home.path()).line.as_deref(), Some("Second"));
+}
+
+#[tokio::test]
+async fn how_work_ended_is_kept_only_while_nobody_is_there() {
+    let kept = Keeping::start().await;
+    let ends = |told: &mut Told| {
+        told.logged = vec![logged(CommittedPayload::ModelError {
+            req_id: "req".into(),
+            error_kind: servo_agent_sdk::ErrorKind::new("other"),
+            status: None,
+            message: "The provider refused hunter2".to_owned(),
+        })];
+        told.last = turn(TurnReason::Error, "");
+    };
+    kept.session.set(ends);
+    kept.session
+        .says(attention(AttentionKind::Error, "Stopped: error"));
+    looks().await;
+    let all = kept.session.told(|told| told.kept.clone());
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].kind, AttentionKind::Error);
+    assert_eq!(all[0].line, "The provider refused [redacted]");
+
+    kept.session.set(|told| told.surfaces = 1);
+    kept.session
+        .says(attention(AttentionKind::Finished, "Finished in 1m"));
+    looks().await;
+    kept.session.set(|told| told.surfaces = 0);
+    looks().await;
+    assert_eq!(kept.session.told(|told| told.kept.len()), 1);
 }

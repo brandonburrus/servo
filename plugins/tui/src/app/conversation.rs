@@ -90,6 +90,9 @@ pub(crate) struct Conversation {
     /// The failed request this turn has said, so the session's record of the turn
     /// failing for that reason is not drawn as a second problem.
     pub(crate) model_failure: Option<String>,
+    /// Why a compaction a command asked for failed, once that is on the screen. The log
+    /// gets a warning that says the same.
+    pub(crate) compaction_failure: Option<String>,
 }
 
 /// A hosted command that a rollup names apart from the command that ran it.
@@ -230,6 +233,7 @@ impl Conversation {
             compacting: Compacting::default(),
             own: Own::default(),
             model_failure: None,
+            compaction_failure: None,
         }
     }
 
@@ -1100,6 +1104,13 @@ impl Conversation {
             EventPayload::Warning { code, message, .. }
                 if code == "turn.failed" && self.model_failure.as_ref() == Some(&message) =>
             {
+                false
+            }
+            EventPayload::Warning { code, message, .. }
+                if code == NoticeKind::Compaction.as_str()
+                    && self.compaction_failure.as_ref() == Some(&message) =>
+            {
+                self.compaction_failure = None;
                 false
             }
             EventPayload::Warning {
@@ -2313,6 +2324,9 @@ impl Conversation {
 
     /// Why a compaction failed, where the note that said it was running stood.
     pub(crate) fn compaction_failed(&mut self, by: Compactor, message: String, hint: String) {
+        if by == Compactor::Command {
+            self.compaction_failure = Some(message.clone());
+        }
         let warning = Block::Warning {
             message: message.clone(),
             hint: hint.clone(),
@@ -2456,6 +2470,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
                 command,
                 timeout_s,
                 shell: None,
+                allowed: None,
             },
             true,
         ),

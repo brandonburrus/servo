@@ -27,7 +27,8 @@ mod turn;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Manifest, Plugin, PluginConfig, Registry, Result, SlashCommand, SlashCommandOptions,
+    HelpTopic, Manifest, Plugin, PluginConfig, PriceTable, Registry, Result, SlashCommand,
+    SlashCommandOptions,
 };
 
 /// The plugin id, which is also the config entry it is switched off under.
@@ -54,12 +55,15 @@ impl Plugin for Commands {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        for command in builtins() {
+        // A price change reaches a session with a reload, like every other setting.
+        let prices = config.host().extension::<PriceTable>();
+        for (topic, command) in by_topic(prices.cloned().unwrap_or_default()) {
+            let options = SlashCommandOptions::new().topic(topic);
             let options = match command.name() {
                 // What they put up is drawn by the terminal's own process, and what they need
                 // of the session they ask it.
-                model::NAME | provider::NAME => SlashCommandOptions::new().for_surface(),
-                _ => SlashCommandOptions::new(),
+                model::NAME | provider::NAME => options.for_surface(),
+                _ => options,
             };
             registry.slash_command_with(command, options);
         }
@@ -71,24 +75,35 @@ impl Plugin for Commands {
     }
 }
 
-/// The commands this plugin contributes, in the order it registers them.
-fn builtins() -> Vec<Arc<dyn SlashCommand>> {
+/// The commands this plugin contributes, in the order it registers them, each with where
+/// `/help` lists it.
+fn by_topic(prices: PriceTable) -> Vec<(HelpTopic, Arc<dyn SlashCommand>)> {
     vec![
-        Arc::new(fork::Fork),
-        Arc::new(rename::Rename),
-        Arc::new(storage::Sessions),
-        Arc::new(model::Model),
-        Arc::new(system_prompt::SystemPrompt),
-        Arc::new(inspect::Inspect),
-        Arc::new(effort::Effort),
-        Arc::new(provider::Provider),
-        Arc::new(plugin::Plugin),
-        Arc::new(permissions::Permissions),
-        Arc::new(sandbox::Sandbox),
-        Arc::new(storage::Storage),
-        Arc::new(config::Config),
-        Arc::new(reload::Reload),
+        (HelpTopic::Sessions, Arc::new(fork::Fork)),
+        (HelpTopic::Sessions, Arc::new(rename::Rename)),
+        (HelpTopic::Model, Arc::new(model::Model)),
+        (HelpTopic::Model, Arc::new(system_prompt::SystemPrompt)),
+        (
+            HelpTopic::Conversation,
+            Arc::new(inspect::Inspect { prices }),
+        ),
+        (HelpTopic::Model, Arc::new(effort::Effort)),
+        (HelpTopic::Model, Arc::new(provider::Provider)),
+        (HelpTopic::Setup, Arc::new(plugin::Plugin)),
+        (HelpTopic::Permissions, Arc::new(permissions::Permissions)),
+        (HelpTopic::Permissions, Arc::new(sandbox::Sandbox)),
+        (HelpTopic::Setup, Arc::new(storage::Storage)),
+        (HelpTopic::Setup, Arc::new(config::Config)),
+        (HelpTopic::Setup, Arc::new(reload::Reload)),
     ]
+}
+
+#[cfg(test)]
+fn builtins(prices: PriceTable) -> Vec<Arc<dyn SlashCommand>> {
+    by_topic(prices)
+        .into_iter()
+        .map(|(_, command)| command)
+        .collect()
 }
 
 #[cfg(test)]

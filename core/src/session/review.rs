@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    CommittedPayload, NetworkMode, NetworkPolicy, PermissionCause, ReqId, Result, Review,
-    ReviewAnswer, ReviewContext, ReviewPlace, ReviewRequest, ReviewResult, ReviewedScript,
-    SandboxPosture, SessionId,
+    AllowedBy, CommittedPayload, NetworkMode, NetworkPolicy, PermissionCause, ReqId, Result,
+    Review, ReviewAnswer, ReviewContext, ReviewPlace, ReviewRequest, ReviewResult, SandboxPosture,
+    SessionId,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -25,8 +25,8 @@ use crate::tree::Tree;
 const REVIEW_LIMIT: Duration = Duration::from_secs(30);
 /// How long the checkpoints have to say that they can undo a line.
 const UNDO_LIMIT: Duration = Duration::from_millis(50);
-/// Where the text of scripts that a reviewer saw is kept, in the session's directory.
-const SCRIPTS_DIR: &str = "reviews";
+/// Where what a reviewer was sent is kept, in the session's directory.
+pub(crate) const KEPT_DIR: &str = "reviews";
 
 /// What a review needs of the session it is made for.
 #[derive(Clone, Debug)]
@@ -39,7 +39,8 @@ pub(crate) struct Reviews {
 
 /// What the mode `auto` makes of a line.
 pub(super) enum Reviewed {
-    Runs,
+    /// The review, or that it needs none, lets it run.
+    Runs(AllowedBy),
     Refused(Refusal),
     /// The owner is asked, for this reason.
     Ask(PermissionCause),
@@ -179,7 +180,7 @@ impl Gate {
         if let Some(paths) = &what.edits
             && self.can_be_undone(asked, paths, &reviewing).await
         {
-            return Reviewed::Runs;
+            return Reviewed::Runs(AllowedBy::ProjectEdit);
         }
         // Before each review, because one call can need many of them and the next
         // request of the session comes after all of those.
@@ -214,7 +215,7 @@ impl Gate {
         match result {
             ReviewResult::Allow => {
                 self.permissions.history().reviewed(result, flag);
-                Reviewed::Runs
+                Reviewed::Runs(AllowedBy::Reviewer)
             }
             ReviewResult::Flag => self.flagged(flag, false),
             _ => self.unanswered(error.unwrap_or_default()),
@@ -281,11 +282,13 @@ impl Gate {
             return Outcome::failed("the line is too long for the reviewer to read".to_owned());
         };
         let spent = |bill| reviews.tree.reviewed(&reviews.session, bill);
+        let keep = reviews.session_dir.as_ref().map(|dir| dir.join(KEPT_DIR));
         let asking = Asking {
             judges: &reviewing.judges,
             redaction: &self.desk.redaction,
             emitter: &self.desk.emitter,
             spent: &spent,
+            keep: keep.as_deref(),
         };
         let review = reviewing.reviewer.review(&request, &asking);
         let review: Result<Review> = tokio::time::timeout(REVIEW_LIMIT, review)
@@ -302,7 +305,6 @@ impl Gate {
                 if let Some(reason) = &mut outcome.reason {
                     *reason = self.desk.redaction.redact_text(reason);
                 }
-                self.keep_scripts(&request.scripts, &outcome.req_ids).await;
                 outcome
             }
             Err(error) => {
@@ -409,34 +411,6 @@ impl Gate {
             reviewing.judges.in_use().window(),
             &self.desk.redaction,
         )
-    }
-
-    /// Keep the scripts a reviewer read. The log does not hold them, and the files
-    /// can change.
-    async fn keep_scripts(&self, scripts: &[ReviewedScript], req_ids: &[ReqId]) {
-        let (Some(dir), Some(req_id)) = (&self.reviews.session_dir, req_ids.first()) else {
-            return;
-        };
-        if scripts.is_empty() {
-            return;
-        }
-        let kept: serde_json::Map<String, serde_json::Value> = scripts
-            .iter()
-            .map(|script| (script.path.clone(), script.text.clone().into()))
-            .collect();
-        let dir = dir.join(SCRIPTS_DIR);
-        let file = dir.join(format!("{req_id}.json"));
-        let written = async {
-            tokio::fs::create_dir_all(&dir).await?;
-            tokio::fs::write(&file, serde_json::to_vec_pretty(&kept)?).await
-        };
-        if let Err(error) = written.await {
-            self.desk.emitter.commit(CommittedPayload::Warning {
-                code: "review_scripts".to_owned(),
-                message: format!("the scripts a review read could not be kept: {error}"),
-                hint: None,
-            });
-        }
     }
 
     fn record(

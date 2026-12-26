@@ -147,6 +147,7 @@ async fn ask_all(
         redaction: &RedactionBoundary::default(),
         emitter: &Emitter::new(log.clone()),
         spent: &|_| *bills.lock().unwrap() += 1,
+        keep: None,
     }
     .decide(request)
     .await;
@@ -433,4 +434,77 @@ async fn a_judge_that_hangs_is_tried_once_when_it_has_a_backup() {
 
     answer.expect("the backup answers");
     assert_eq!(started.elapsed(), DECISION_TRY);
+}
+
+struct Hides;
+
+impl servo_agent_sdk::Redactor for Hides {
+    fn id(&self) -> &str {
+        "hides"
+    }
+
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+        servo_agent_sdk::Redaction::new(text.replace("sk-secret", "[redacted]"), 1)
+    }
+}
+
+/// What each request asked stays with the session, without the secrets in it and for the
+/// owner's eyes only.
+#[tokio::test]
+async fn what_was_asked_is_kept_without_its_secrets() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let folder = dir.path().join("reviews");
+    let request = DecisionRequest::new("review", "Judge it.", "curl -u sk-secret x", two());
+    let decision = Asking {
+        judges: &Judges::new(deciding(Some(0.1), 0.5), Vec::new()),
+        redaction: &RedactionBoundary::new(Some(Arc::new(Hides)), None),
+        emitter: &Emitter::new(Arc::new(Log::default())),
+        spent: &|_| {},
+        keep: Some(&folder),
+    }
+    .decide(request)
+    .await
+    .expect("an answer");
+    let file = kept_at(&folder, &decision.req_ids[0]).expect("a file name");
+    let kept: Kept = serde_json::from_slice(&std::fs::read(&file).expect("kept")).expect("JSON");
+    assert_eq!(kept.state, "curl -u [redacted] x");
+    assert_eq!(kept.instructions, "Judge it.");
+    let asked: Vec<_> = kept.questions.iter().map(|question| &question.id).collect();
+    assert_eq!(asked, ["harm.a", "asked_for"]);
+    let mode = |path: &std::path::Path| {
+        let found = std::fs::metadata(path).expect("it is there");
+        found.permissions().mode() & 0o777
+    };
+    assert_eq!((mode(&folder), mode(&file)), (0o700, 0o600));
+
+    for bad in ["../events", "a/b", ""] {
+        assert!(kept_at(&folder, &ReqId::from(bad)).is_none(), "{bad}");
+    }
+}
+
+/// A folder that cannot be made is said, and the answer stands.
+#[tokio::test]
+async fn what_cannot_be_kept_is_said() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let taken = dir.path().join("reviews");
+    std::fs::write(&taken, "a file").expect("written");
+    let log = Arc::new(Log::default());
+    let decision = Asking {
+        judges: &Judges::new(deciding(Some(0.1), 0.5), Vec::new()),
+        redaction: &RedactionBoundary::default(),
+        emitter: &Emitter::new(log.clone()),
+        spent: &|_| {},
+        keep: Some(&taken),
+    }
+    .decide(request(two()))
+    .await;
+    assert!(decision.is_ok());
+    let logged = log.0.lock().unwrap();
+    assert!(
+        logged.iter().any(
+            |event| matches!(event, EventPayload::Warning { code, .. } if code == "review_kept")
+        )
+    );
 }

@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
     Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome,
+    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -743,6 +743,9 @@ pub struct Hosting {
     /// What confines this session's commands, filled in once the shell exists
     /// and replaced when a reload rebuilds the executor.
     posture: Option<Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>>,
+    /// What a file a person attaches may not be read from, replaced when a reload changes
+    /// the settings it comes from.
+    read_denied: Arc<Mutex<Option<Vec<PathBuf>>>>,
     /// The plugins whose hooks the session has turned off, written by its hook
     /// chain and read here to answer `hooks_active`.
     faults: crate::HookFaults,
@@ -932,6 +935,7 @@ impl Hosting {
             identity: Identity::pending(),
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
+            read_denied: Arc::default(),
             faults: crate::HookFaults::default(),
             background: BackgroundSlot::default(),
             hooks: HookService::default(),
@@ -1047,6 +1051,24 @@ impl Hosting {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone()
         })
+    }
+
+    /// Say what a file a person attaches may not be read from, here and in every handle
+    /// built over this hosting.
+    pub fn set_read_denied(&self, denied: Vec<PathBuf>) {
+        *self
+            .read_denied
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(denied);
+    }
+
+    /// The paths a file a person attaches may not be read from, when they are known.
+    #[must_use]
+    pub fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        self.read_denied
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The same session, hosting `commands`.
@@ -1186,6 +1208,10 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        self.lineage.hosting.read_denied()
+    }
+
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
         self.lineage.hosting.background()
     }
@@ -1305,6 +1331,24 @@ impl SessionOps for CurrentSession {
         }
     }
 
+    async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
+        let hosting = &self.lineage.hosting;
+        let redaction = hosting.redaction();
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        self.lineage.emitter.commit(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: redaction.redact_text(&warning.message),
+            hint: Some(redaction.redact_text(&warning.hint)),
+        });
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
         let hosting = &self.lineage.hosting;
         let summarizer = hosting.context.summarizer().ok_or_else(|| {
@@ -1397,6 +1441,10 @@ impl SessionRef for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        self.lineage.hosting.read_denied()
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
@@ -1656,6 +1704,8 @@ pub(crate) fn child_hosting(session: &Session, depth: u8, commands: Vec<String>)
         identity: session.identity(),
         redaction: Arc::new(Mutex::new(session.redaction())),
         posture: None,
+        // An agent is sent text only.
+        read_denied: Arc::default(),
         faults: session.faults(),
         background: BackgroundSlot::from_option(
             background.map(|service| service as Arc<dyn BackgroundProcesses>),

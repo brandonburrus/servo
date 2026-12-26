@@ -17,20 +17,20 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
+    Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
+    CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
+    ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
+    PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
+    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind, StoppedBy,
+    ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
+    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+};
+use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
     ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
-    ToolAfterInput, ToolBeforeInput, TurnStartInput, UserMessageInput,
-};
-use servo_agent_sdk::{
-    AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
-    EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId,
-    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition,
-    Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
-    Withdrawal,
+    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -44,6 +44,7 @@ mod person_shell;
 mod phase;
 mod reasoning;
 mod review;
+pub(crate) use review::KEPT_DIR;
 mod run;
 pub(crate) mod thinking;
 mod turn_state;
@@ -74,6 +75,7 @@ use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
+use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
@@ -154,6 +156,11 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
 
     /// The bytes `blob` names, for an attachment a resumed session sends again.
     fn read(&self, blob: &BlobRef) -> Result<Vec<u8>>;
+
+    /// How many bytes `blob` names.
+    fn size(&self, blob: &BlobRef) -> Result<u64> {
+        self.read(blob).map(|bytes| bytes.len() as u64)
+    }
 }
 
 impl BlobStore for crate::OpenSession {
@@ -164,6 +171,11 @@ impl BlobStore for crate::OpenSession {
 
     fn read(&self, blob: &BlobRef) -> Result<Vec<u8>> {
         self.read_blob(blob)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn size(&self, blob: &BlobRef) -> Result<u64> {
+        self.blob_size(blob)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
@@ -952,6 +964,8 @@ pub struct Session {
     /// Where this session publishes its context for the handle a command runs
     /// with, when the host shared one.
     context_share: Option<SharedContext>,
+    /// Who can say what changed in the files. Empty without a plugin that does.
+    change_sources: ChangeSources,
     /// The usage the last reply that counted its input reported: the size of the
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
@@ -1126,6 +1140,7 @@ impl Session {
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
+            change_sources: ChangeSources::default(),
             last_usage: None,
             measured_edits: 0,
             rejected_for_length: false,
@@ -1296,6 +1311,9 @@ impl Session {
             .share_cache(recorded_cache_key(&log.events));
         session.remembered = Remembered::from_events(&log.events);
         session.left = Left::by(&log.events);
+        if let Some(blobs) = &session.settings.blobs {
+            session.left.measure(blobs.as_ref());
+        }
         session.set_permissions(Arc::default());
         session.past = log
             .events
@@ -1432,6 +1450,10 @@ impl Session {
             self.settings.session_id.clone(),
         )));
         self.shell.lent_by(place.tree.attached_env());
+        if let Some(room) = place.tree.room() {
+            self.hooks.set_room(Arc::clone(&room));
+            self.shell.set_room(room);
+        }
         self.place = place;
     }
 
@@ -2022,6 +2044,16 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+    }
+
+    /// Hand the session the sources that its handle asks what changed in the files.
+    pub fn share_change_sources(&mut self, sources: &ChangeSources) {
+        self.change_sources = sources.clone();
+    }
+
+    /// The sources this session was handed.
+    pub(crate) fn change_sources(&self) -> ChangeSources {
+        self.change_sources.clone()
     }
 
     /// Publish the prompt the next request carries and what it costs, for a surface
@@ -2721,6 +2753,9 @@ impl Session {
         // left: a failed reload must leave the old shell's service untouched.
         refresh.shell.adopt_background(self.shell.background());
         refresh.shell.lent_by(self.place.tree.attached_env());
+        if let Some(room) = self.place.tree.room() {
+            refresh.shell.set_room(room);
+        }
         self.shell = refresh.shell;
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
@@ -3583,6 +3618,9 @@ impl Session {
         // What a surface asks of an idle session is read from here, so it has to
         // include the turn that just ended.
         self.sync_context();
+        self.hooks
+            .run_turn_end(TurnEndInput::new(turn_id.clone(), reason))
+            .await;
         let mut payload = self.hook_payload(HookPoint::TurnEnd);
         payload.turn_id = Some(turn_id.to_string());
         payload.reason = Some(
@@ -3754,7 +3792,10 @@ impl Session {
             },
             None => {
                 let mut content = attachments;
-                content.push(ContentPart::Text { text: text.clone() });
+                // A provider may refuse a part that says nothing, and files are a message.
+                if !text.trim().is_empty() || content.is_empty() {
+                    content.push(ContentPart::Text { text: text.clone() });
+                }
                 CommittedPayload::UserMessage {
                     msg_id,
                     content,
@@ -4618,13 +4659,13 @@ impl Session {
         let state = args.shell.as_deref().map(|name| self.shells.state(name));
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
-        let permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
+        let mut permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
             Settled::Runs(permitted) => permitted,
             Settled::Refused(refusal) => return self.refuse(call_id, refusal),
             // Answered as interrupted, the way a call the loop skipped is.
             Settled::Cancelled => return None,
         };
-        if !self.start_tool(&call_id, &args, cancel) {
+        if !self.start_tool(&call_id, &args, permitted.allowed.take(), cancel) {
             return None;
         }
 
@@ -4635,6 +4676,7 @@ impl Session {
             approved,
             commands,
             hardened_git,
+            allowed: _,
         } = permitted;
         let policy = self.permissions.policy();
         let files = permission::file_access(&policy, &approved);
@@ -4746,7 +4788,11 @@ impl Session {
         let answers = self.permissions.follow_answers();
         let examined = gate.examine(&args.command, around.clone(), cancel).await;
         let Some(examined) = examined else {
-            return Settled::Runs(Permitted::default());
+            let policy = self.permissions.policy();
+            return Settled::Runs(Permitted {
+                allowed: Some(policy.allowance(AllowedBy::Mode)),
+                ..Permitted::default()
+            });
         };
         gate.settle(
             Asked {
@@ -4892,7 +4938,13 @@ impl Session {
     }
 
     /// Commit `tool.started`, answering whether the command may run.
-    fn start_tool(&self, call_id: &CallId, args: &BashArgs, cancel: &CancellationToken) -> bool {
+    fn start_tool(
+        &self,
+        call_id: &CallId,
+        args: &BashArgs,
+        mut allowed: Option<Allowance>,
+        cancel: &CancellationToken,
+    ) -> bool {
         // The hooks and the shell see the executable arguments; only the
         // recorded copy goes through redaction, so a command that needs a
         // credential can still use it while the log keeps the scrubbed text.
@@ -4900,6 +4952,9 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut recorded.description);
             pass.text(&mut recorded.command);
+            if let Some(entry) = allowed.as_mut().and_then(|allowed| allowed.entry.as_mut()) {
+                pass.text(entry);
+            }
         }
 
         // A turn can be interrupted while a hook has the call, and the shell runs
@@ -4916,6 +4971,7 @@ impl Session {
             command: recorded.command,
             timeout_s: self.shell.applied_timeout_s(args.timeout),
             shell: args.shell.clone(),
+            allowed,
         });
         // No command runs without its start in the log: the turn stops here and
         // recovery closes the call the next time the session is opened.
@@ -4961,6 +5017,10 @@ impl Session {
         cancel: &CancellationToken,
     ) -> CommittedPayload {
         let (mut output, annotations) = self.after_hooks(call_id, &outcome, cancel).await;
+        if let Some(room) = self.place.tree.room() {
+            // Nothing waits for the answer, and a panic there is not this call's.
+            let _ = tokio::task::spawn_blocking(move || room.tidy()).await;
+        }
         self.keep_output(&mut output, note);
         let annotations = self.keep_annotations(annotations);
         self.observe_tool_output(call_id, &output, cancel).await;

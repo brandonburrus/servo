@@ -364,10 +364,13 @@ Claude Haiku 5.5 before caching.
 
 `permission.reviewed` holds the line, the context level, each question's answer, the cutoff, the
 result, the reason, the wording's version, the time, and the `req_ids` of its `model.side_request`
-records, which have the model and the usage. A project's `flag` entries make a second one. What the reviewer
-saw can be rebuilt from the log, and what the log does not hold, such as a script's text, is kept
-beside it, so a wrong answer can be studied and used as a test case. `permission.requested` can
-name the reviewer as its cause. A resume restores the counts from these events.
+records, which have the model and the usage. A project's `flag` entries make a second one.
+`permission.requested` can name the reviewer as its cause. A resume restores the counts from these events.
+
+What each request asked is kept in the session's folder as `reviews/<req_id>.json`, so a wrong answer can be
+studied and used as a test case: its instructions, what the reviewer saw, and its questions, all after redaction.
+Only the owner can read it. A file that cannot be written gives a warning, and the answer stands. `/inspect`
+shows it with the command.
 
 ## Components
 

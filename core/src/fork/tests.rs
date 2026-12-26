@@ -503,6 +503,7 @@ fn running(call: &str) -> CommittedPayload {
         command: "true".to_owned(),
         timeout_s: 120,
         shell: None,
+        allowed: None,
     }
 }
 

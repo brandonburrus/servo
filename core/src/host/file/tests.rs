@@ -869,3 +869,36 @@ fn an_error_says_which_file_and_what_is_wrong_with_it() {
     );
     assert!(std::error::Error::source(&other).is_none());
 }
+
+#[test]
+fn a_host_that_was_killed_at_work_is_told_from_one_that_had_nothing_to_do() {
+    let home = Home::new();
+    for (session, state) in [
+        ("01JA", HostState::Working),
+        ("01JB", HostState::NeedsYou),
+        ("01JC", HostState::Idle),
+    ] {
+        let host = HostRecord {
+            state,
+            ..record(session)
+        };
+        // Dropped without being removed, as the end of a process does.
+        drop(home.files.publish(&host).expect("published"));
+    }
+    let _runs = home
+        .files
+        .publish(&HostRecord {
+            state: HostState::Working,
+            ..record("01JD")
+        })
+        .expect("published");
+    let mut crashed: Vec<String> = home
+        .files
+        .crashed()
+        .expect("read")
+        .into_iter()
+        .map(|(host, _)| host.session.to_string())
+        .collect();
+    crashed.sort();
+    assert_eq!(crashed, ["01JA", "01JB"]);
+}
