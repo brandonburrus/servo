@@ -10,12 +10,13 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::{RUN_DIR, SessionId};
 
-use super::record::{HOST_SCHEMA, HostRecord, LINE_CHARS, Undecoded, one_line};
+use super::record::{HOST_SCHEMA, HostRecord, HostState, LINE_CHARS, Undecoded, one_line};
 use super::{lock_at, temp_beside, temp_target};
 use crate::durable;
 use crate::socket::{self, check_private_dir};
@@ -157,6 +158,23 @@ impl HostFiles {
         list.hosts.sort_by(|a, b| a.session.cmp(&b.session));
         list.unreadable.sort_by(|(a, _), (b, _)| a.cmp(b));
         Ok(list)
+    }
+
+    /// The hosts that were at work when they were killed, with the time they last wrote. One
+    /// that ends in order takes its file away, and the next host of its session replaces it.
+    pub fn crashed(&self) -> Result<Vec<(HostRecord, SystemTime)>, HostError> {
+        let mut crashed = Vec::new();
+        for session in self.sessions()? {
+            let path = self.path(&session)?;
+            let at_work =
+                |host: &HostRecord| matches!(host.state, HostState::Working | HostState::NeedsYou);
+            if let Some(host) = left_behind(&path, &session).filter(at_work)
+                && let Ok(written) = fs::symlink_metadata(&path).and_then(|meta| meta.modified())
+            {
+                crashed.push((host, written));
+            }
+        }
+        Ok(crashed)
     }
 
     /// The sessions that have a file, whether or not their host still runs.

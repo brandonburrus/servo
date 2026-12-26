@@ -26,7 +26,7 @@ can be turned off with `tui.disabled`.
 - One completion list for slash commands and skills (after a leading `/`) and
   for workspace files (after a typed `@`), with its sources named on its top
   edge. After a command's name and a space it lists what the command offers for
-  its arguments, as `/resume` and `/help` do: `Tab` takes a row, and `Enter`
+  its arguments, as `/sessions` and `/help` do: `Tab` takes a row, and `Enter`
   sends the line as typed until you have moved to a row.
 - `@path` mentions: the text of each file you name is read when the turn for the
   line starts and follows it to the model, inside the project folder and outside
@@ -40,7 +40,7 @@ can be turned off with `tui.disabled`.
   turns blue, and a line starting with `!` turns the prompt outline and send
   arrow orange. A large paste placeholder is purple.
 - The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
-  `/resume`, `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
+  `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
   that act on the session, such as `/model`, come from the
   [commands plugin](/reference/built-in-plugins/commands/).
 - The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
@@ -92,7 +92,7 @@ can be turned off with `tui.disabled`.
   reports none leaves both lines unchanged.
 - Warnings from plugins, config, and the prompt budget, shown when the interface
   opens and until you send your first line to the model. A slash command does
-  not clear them, and `/new` and `/resume` do not repeat them; they say only
+  not clear them, and `/new` and `/sessions` do not repeat them; they say only
   what is about that session.
 - Plugin-contributed slash commands, collected from every enabled plugin.
 - Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written
@@ -209,7 +209,8 @@ A line you send before the session is open, or while a slash command runs, is he
 under `Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands are looked up, when
 it goes out. Held lines go out in the order you sent them, and a line you send
 while others are still held joins the end. `/quit` is not held.
-A line held behind `/new` or `/resume` goes to the session it opens.
+A line held behind `/new`, or behind `/sessions` with the title or ID of a session, goes to
+the session it opens. With neither, the line comes back to the prompt.
 
 Each held line waits for the work ahead of it:
 

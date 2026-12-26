@@ -152,6 +152,7 @@ impl App {
     /// Nobody is at the surface from now on, so nothing that is asked here is answered.
     pub(crate) fn hang_up(&mut self) {
         self.unattended = true;
+        self.drop_question();
         self.close_modal();
     }
 
