@@ -1135,6 +1135,26 @@ async fn switching_back_sends_earlier_thinking_again() {
     assert_eq!(quiet.signatures(), [vec![], vec![], vec!["a"]]);
 }
 
+/// What an edit takes out after a switch is not what the switch left out.
+#[tokio::test]
+async fn an_edit_after_a_switch_that_keeps_thinking_is_not_the_switch_leaving_it_out() {
+    for api in ["messages", "interactions", "chat_completions"] {
+        let mut run = Run::on(api, ["a", "b", "c"].map(|name| says(name, name)));
+        run.session
+            .set_context_policy(Arc::new(servo_agent_sdk::EditContextPolicy));
+        run.say("one").await;
+        run.say("two").await;
+        run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
+            .await;
+        let edit = ContextEdit::new(ContextOp::Drop, vec![run.replies()[0].clone()], None);
+        run.session
+            .emitter()
+            .commit(CommittedPayload::ContextEdit { edit });
+        run.say("three").await;
+        assert!(warnings(&run).is_empty(), "{api}: {:?}", warnings(&run));
+    }
+}
+
 /// A model switch that changes the dialect or a hook changes the prompt is
 /// still said once, on the first request that leaves thinking out.
 #[tokio::test]
