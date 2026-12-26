@@ -191,8 +191,8 @@ installed `servo`, so an update needs no new script, and bash, zsh, and fish giv
   and flag names. A test runs every flag past every parser and fails when the column differs. Descriptions are the first
   statement of the row on the help page.
 - **Stored names** are read where the command that takes them reads them, after any `--cwd` and `-c` on the line: sessions of
-  this checkout with their titles, newest first, or of every folder once an ID is begun that is not among them; the models
-  the config names, and the reasoning levels it declares for the one in use; agent definitions, skills, MCP servers, plugins,
+  this checkout with their titles, newest first, or of every folder once an ID is begun that is not among them; the providers
+  and models the config names, and the reasoning levels known for the one in use; agent definitions, skills, MCP servers, plugins,
   worktrees Servo made, names of secrets, keys the user file sets, trusted projects, and pages of the manual.
 - **What it never does**: use the network, connect to an MCP server, open the keychain, print a value from the config, or
   start or lock a session. The config of an untrusted project is left out whole, and nothing asks about it.

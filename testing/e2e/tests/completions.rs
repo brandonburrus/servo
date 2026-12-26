@@ -67,16 +67,14 @@ fn stored_names_complete_without_a_request() {
 fn providers_and_the_levels_known_for_a_model_complete() {
     let work = Workspace::repo();
     let mock = Mock::start(Vec::new());
-
     let levels = || answer(&work, &mock, &["run", "--effort", ""]);
     assert_eq!(answer(&work, &mock, &["provider", "test", ""]), ["mock"]);
     assert!(levels().is_empty());
-    work.write(
-        ".servo/cache/models-dev.json",
-        &json!({"fetched_at": 1, "attempted_at": 1, "windows": {},
-            "facts": {"mock": {"scenario": {"efforts": ["low", "high"]}}}})
-        .to_string(),
-    );
+    let cache = work.home.join("cache");
+    std::fs::create_dir_all(&cache).expect("a cache");
+    let catalog = json!({"fetched_at": 1, "attempted_at": 1, "windows": {},
+            "facts": {"mock": {"scenario": {"efforts": ["low", "high"]}}}});
+    std::fs::write(cache.join("models-dev.json"), catalog.to_string()).expect("a catalog");
     assert_eq!(levels(), ["low", "high"]);
     assert_eq!(mock.asked_for_models(), 0);
 }
