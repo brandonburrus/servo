@@ -406,9 +406,10 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   naming the plugin and `worktree.auto` has no effect. A project layer sets the
   entry only with a trust grant, like any plugin entry.
 - **Checkpoint settings** (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)) are
-  the `checkpoints` plugin's entry, with two keys. `checkpoints.max_history`, the
-  number of restore points `/undo` keeps, is an integer from 1 to 1000, defaults
-  to `50`, and is user-only. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
+  the `checkpoints` plugin's entry, with three keys. `checkpoints.max_file_size` (`F135`), default `"50MiB"`, is
+  the largest file a checkpoint captures. `checkpoints.max_history`, the
+  number of restore points `/undo` keeps, is an integer from 1 to 1000 and defaults
+  to `50`. Both are user-only. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
   a checkpoint skips on top of what the checkout ignores, neither capturing nor
   restoring what they match (tracked files included). Each entry is a non-empty
   string on one line that does not start with `!` or `#`, and a `!` rule in one of
@@ -769,7 +770,7 @@ place.
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 90, "strategy": "per_message" }, // shipped (F11, F140): or "full_window"; and `hook_timeout_s`, default 120
   "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
-  "checkpoints": { "max_history": 50, "exclude": [] }, // shipped (F52): integer 1 to 1000, gitignore patterns; and `hook_timeout_s`, default 30
+  "checkpoints": { "max_history": 50, "max_file_size": "50MiB", "exclude": [] }, // shipped (F52, F135): integer 1 to 1000, a size, gitignore patterns; and `hook_timeout_s`, default 30
   "hooks": { "handlers": [] }, // shipped (F51): command and HTTP lifecycle handlers; `hook_timeout_s`, default 600 cap
   "context_files": {
     // Replaces the default list when set; paths are relative to the workspace root.
@@ -874,8 +875,9 @@ Future domains, owned by existing roadmap slices, are:
   (`"per_message"`, the default, or `"full_window"`; a value none of them takes stops the
   build naming the key),
   `checkpoints.max_history` (integer 1 to 1000, default `50`, the restore points `/undo`
-  keeps) and `checkpoints.exclude` (list of gitignore-style patterns, default `[]`;
-  both ship with `F52`, and a value outside the range or of the wrong type stops
+  keeps) and `checkpoints.max_file_size` (a size, default `"50MiB"`, `F135`), both
+  user-only, and `checkpoints.exclude` (list of gitignore-style patterns, default `[]`;
+  it and `max_history` ship with `F52`, and a value outside the range or of the wrong type stops
   the build naming the key),
   `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
   `context_files.max_context_read_tokens` / `context_files.max_context_read_lines`

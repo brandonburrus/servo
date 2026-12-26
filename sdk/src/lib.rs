@@ -216,7 +216,7 @@ pub use hooks::{
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
     ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
     TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
     UserMessageInput, UserMessagePatch, WarnFn,
@@ -331,8 +331,8 @@ pub use spend::{
 pub use status::StatusContribution;
 #[cfg(feature = "plugin")]
 pub use storage::{
-    StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest, TrimmedSession,
-    readable_size,
+    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredSize, TrimReport, TrimRequest,
+    TrimmedSession, parse_size, readable_size,
 };
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};

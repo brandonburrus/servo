@@ -53,7 +53,10 @@ use undo::Undo;
 const HOOK_TIMEOUT_S: u64 = 30;
 
 /// How much can be taken back is the owner's to say, not a repository's.
-const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("max_history")];
+const NARROW_RULES: &[NarrowRule] = &[
+    NarrowRule::user_only("max_history"),
+    NarrowRule::user_only("max_file_size"),
+];
 
 /// The plugin handle for the composition root.
 #[must_use]

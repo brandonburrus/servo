@@ -2,6 +2,14 @@
 
 ## 2026-12-26
 
+- The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
+  and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
+  (part of `S568`).
+- An open session stays under `session.storage.session_limit`, 1 GiB, and stops writing extras while the disk has under 1 GiB
+  free ([storage](tech/storage.md#while-a-session-is-open), part of `S568`). The owner approved `SessionCtx::storage()`, which
+  a plugin asks before it writes more. Decided while building it: a kept session drops nothing and stops at its limit, job logs
+  go on when the disk is nearly full, a warning says so in place of the status row, and a file that was over
+  `checkpoints.max_file_size` stays out until it is gone. `checkpoints.max_history` and `max_file_size` are user-only.
 - [`/keybinds`](tech/surfaces.md#tui-keymap) opens with the keyboard on its list, searches after `/`, and groups its rows by
   context, as the owner approved for the sessions screen. `/effort`, `/branch` and `/fork` complete their arguments (`S821`),
   which the owner chose over pickers, and an [argument list](DESIGN.md#completion-list) opens at the space.

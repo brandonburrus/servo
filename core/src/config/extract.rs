@@ -12,7 +12,7 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode,
     NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
-    SystemRole, TranscriptVerbosity,
+    SystemRole, TranscriptVerbosity, parse_size,
 };
 
 use crate::provider::reserved_headers;
@@ -1878,20 +1878,11 @@ fn extract_storage(session: &Value, origins: &Origins) -> Result<StorageConfig, 
     let Some(block) = session.get("storage") else {
         return Ok(storage);
     };
-    let path = key("session.storage.limit");
-    match string_field(block, "limit", origins, &path)?.as_deref() {
-        None => {}
-        Some("none") => storage.limit = None,
-        Some(size) => {
-            storage.limit = Some(parse_size(size).ok_or_else(|| {
-                located(
-                    origins,
-                    &path,
-                    format!("session.storage.limit is {size:?}, which is not a size"),
-                    "write a number and a unit, such as \"16GiB\" or \"500MB\", or \"none\"",
-                )
-            })?);
-        }
+    if let Some(limit) = extract_limit(block, "limit", origins)? {
+        storage.limit = limit;
+    }
+    if let Some(limit) = extract_limit(block, "session_limit", origins)? {
+        storage.session_limit = limit;
     }
     let path = key("session.storage.over_limit");
     storage.over_limit = match string_field(block, "over_limit", origins, &path)?.as_deref() {
@@ -1927,31 +1918,27 @@ fn extract_storage(session: &Value, origins: &Origins) -> Result<StorageConfig, 
     Ok(storage)
 }
 
-/// The bytes a size such as `16GiB`, `1.5 gb`, or `100KiB` states. A number with no
-/// unit is not a size.
-fn parse_size(text: &str) -> Option<u64> {
-    let text = text.trim();
-    let split = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
-    let (number, unit) = text.split_at(split);
-    let unit = unit.trim_start().to_ascii_lowercase();
-    let (base, rest) = match unit.strip_suffix("ib") {
-        Some(rest) => (1024_u64, rest),
-        None => (1000, unit.strip_suffix('b')?),
-    };
-    let power = match rest {
-        "k" => 1,
-        "m" => 2,
-        "g" => 3,
-        "t" => 4,
-        _ => return None,
-    };
-    let scale = base.pow(power);
-    if let Ok(whole) = number.parse::<u64>() {
-        return whole.checked_mul(scale);
+/// The size that `name` of the `session.storage` block sets, where the inner `None` is
+/// no limit.
+fn extract_limit(
+    block: &Value,
+    name: &str,
+    origins: &Origins,
+) -> Result<Option<Option<u64>>, ConfigError> {
+    let path = key(&format!("session.storage.{name}"));
+    match string_field(block, name, origins, &path)?.as_deref() {
+        None => Ok(None),
+        Some("none") => Ok(Some(None)),
+        Some(size) => match parse_size(size) {
+            Some(bytes) => Ok(Some(Some(bytes))),
+            None => Err(located(
+                origins,
+                &path,
+                format!("session.storage.{name} is {size:?}, which is not a size"),
+                "write a number and a unit, such as \"16GiB\" or \"500MB\", or \"none\"",
+            )),
+        },
     }
-    let number: f64 = number.parse().ok()?;
-    // Saturates, and a fraction of a byte is no byte.
-    Some((number * scale as f64) as u64)
 }
 
 fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfig, ConfigError> {

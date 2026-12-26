@@ -146,6 +146,7 @@ Hooks can also reach these:
 | `fire_hook(payload)` | Fire another hook point from inside this hook and return its `HookOutcome`. |
 | `elicit(request)` | Ask the session to resolve an MCP elicitation. It is declined when there is no owner. |
 | `rejected_for_length()` | Whether the endpoint's last answer refused the request for being longer than the model's window. |
+| `storage()` | What the plugin may do about the [files it stores](#storing-files) for this session. |
 | `session_ending()` | In `SessionEnd`, whether the session is closing for good rather than a reload removing the plugin. |
 
 The remaining helpers are `plugin()`, `plugin_dir()`, `redact(text)`, and
@@ -168,6 +169,20 @@ session directory, which holds the log and the host's own files.
 `SessionHandle::dir` and `plugin_dir` name the same paths for a
 [command or slash command](/reference/plugin-sdk/frontends/#session-lifecycle-and-handles)
 . `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
+
+### Storing files
+
+A plugin whose files can grow lists them with `Manifest::with_extras`, and asks `storage()` before it writes more of them:
+
+| Answer | What to do |
+|---|---|
+| `StorageRoom::Free` | Write. |
+| `StorageRoom::Trim(bytes)` | The session is over its limit. Remove about this many bytes, the oldest first, and ask again. Ask again even when there was nothing to remove. |
+| `StorageRoom::Stop(reason)` | Write nothing for now. `reason` completes a sentence that ends in "because". |
+
+`storage()` measures files on disk, so call it inside
+`tokio::task::spawn_blocking`. It always answers `Free` when the host sets no
+limit, as in a unit test.
 
 `redact(text)` returns `text` with what the session's redaction boundary removes
 taken out: the session's secrets, and anything its redactor recognises as one.
