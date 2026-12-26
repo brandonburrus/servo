@@ -1,0 +1,133 @@
+---
+title: Themes
+description: "Choose a built-in colour scheme, switch it live, or extend one into a theme of your own."
+order: 42
+---
+
+Servo's terminal interface draws with a theme: a page colour, a colour for each
+kind of text, and colours for code in replies. Five themes are built in, and you
+can write your own by extending one. Pick one live from a session or set it once
+in your config.
+
+## Pick a theme
+
+| Theme | What it is |
+|---|---|
+| `dark` | The default. |
+| `light` | The same roles on a light page. |
+| `dark-high-contrast` | A black page with higher contrast text. |
+| `light-high-contrast` | A white page with higher contrast text. |
+| `ansi` | Uses your terminal's 16 colours and paints no page, so your terminal's own colours decide every hue. |
+
+Open the picker with `/theme`. Moving the cursor restyles the screen in the
+theme under it, so you see a theme before you choose it. Press `Enter` or `Space`
+to keep it, and `Esc` or `Ctrl+C` to return to your current theme.
+
+To switch by name, pass it to `/theme`:
+
+<Prompt>
+  /theme light
+</Prompt>
+
+From a shell, `servo config set theme light` writes the same `theme` key in
+`~/.servo/config.json`. A running `servo` reads config once when it starts, so
+that form applies at the next start. `/theme` redraws the screen and saves the
+key right away.
+
+## What overrides the saved theme
+
+The `theme` key is user-only, so a project `.servo.json` cannot set it. If a
+project sets the key, startup stops with an error naming the file and key.
+
+Three sources choose the theme, lowest priority first:
+
+1. `theme` in `~/.servo/config.json`, which defaults to `dark`.
+2. `SERVO_THEME`, which takes any theme name. An empty value counts as unset.
+3. `-c theme=<name>` before a command, for that run only.
+
+If a variable or `-c` option overrides your saved theme, `/theme` still saves
+the new choice, and the override wins at the next start. The confirmation says
+so.
+
+## Write a theme
+
+A theme file lives in `~/.servo/themes/<name>.json`, or
+`$SERVO_HOME/themes/<name>.json` when `SERVO_HOME` is set. Its file name without
+`.json` is the theme's name. Use lower-case letters, digits, `-`, and `_`, start
+with a letter or digit, and keep it to at most 64 characters.
+
+A theme extends a built-in and overrides only the parts you want to change:
+
+```jsonc title="~/.servo/themes/dusk.json"
+{
+  "extends": "dark",
+  "page": "#1b1b1f",
+  "roles": {
+    "prose": "#e6e1e8",
+    "accent": "#49c0b6"
+  },
+  "code": {
+    "keyword": "#da0caa",
+    "string": "#f2777a"
+  }
+}
+```
+
+`extends` is required and names a built-in other than `ansi`. A theme cannot
+extend another theme file. `page` is `#rrggbb` to paint that page, `null` to
+leave your terminal's background showing, or left out to keep the base's.
+`roles` and `code` map role and code group names to `#rrggbb`, and anything you
+leave out comes from the base. The
+[Themes reference](/reference/configuration/themes/#write-a-theme) lists every
+role and code group.
+
+Every colour is exactly `#rrggbb`, so `#fff`, alpha values, and colour names
+fail. An unknown key is an error naming the file and key. A file named like a
+built-in, such as `dark.json`, is ignored and listed as shadowed by `/theme`.
+
+Choose your theme by name, as you would a built-in:
+
+```sh
+servo config set theme dusk
+```
+
+## Terminals with fewer colours
+
+On a 24-bit terminal Servo paints the theme's page and uses its exact colours.
+On a 16-colour terminal it maps each role to one of your terminal's 16 colours
+and paints no page, so your terminal's background shows. With `NO_COLOR` set to
+a non-empty value, it drops colour and pages and relies on glyphs and text
+attributes. `servo run` writes lines with the theme's colours on a terminal and
+never paints a page.
+
+The `ansi` theme always uses the 16 colours, even on a 24-bit terminal, for
+terminals you have already set up. The reference has the
+[full mapping](/reference/configuration/themes/#page-and-colour-support).
+
+## If a theme does not apply
+
+- A name that is not built in and has no file in the themes directory stops
+  startup with status 2. The hint lists the names that exist. Fix the spelling
+  or add the file.
+- A file Servo cannot read stops startup the same way. Check that it is valid
+  JSONC with `#rrggbb` values and no unknown keys.
+- A saved `servo config set` change seems ignored. Restart `servo`, or use
+  `/theme` for a live change.
+- `SERVO_THEME` or `-c theme=` is set in your shell or command, and it beats the
+  saved value. Unset it or pass `-c theme=<name>` for that run.
+
+## Recap
+
+- The built-in themes are `dark`, `light`, `dark-high-contrast`,
+  `light-high-contrast`, and `ansi`.
+- `/theme` switches live and saves the choice; `servo config set theme <name>`
+  applies at the next start.
+- Custom themes live in `~/.servo/themes/<name>.json`, extend a built-in, and
+  are chosen by name.
+- `theme` is user-only; `SERVO_THEME` and `-c theme=` override it for a run.
+
+## Next
+
+- [Themes reference](/reference/configuration/themes/)
+- [`/theme`](/reference/slash-commands/theme/)
+- [config.json reference](/reference/configuration/config-json/#theme)
