@@ -90,7 +90,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
 | 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082, 0088 | 2026-12-24 |
 | 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
-| 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted | 2026-12-24 |
+| 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted, amended by 0104 | 2026-12-24 |
 | 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
 | 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Accepted | 2026-12-24 |
 | 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted | 2026-12-24 |
@@ -110,3 +110,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0100 | [Trust covers every file of a project's skills](0100-trust-covers-whole-skills.md) | Proposed, amends 0043 | 2026-12-26 |
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Proposed, amends 0003, 0040 | 2026-12-26 |
 | 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Proposed, amends 0002 | 2026-12-26 |
+| 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |

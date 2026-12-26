@@ -213,6 +213,8 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   show what the owner wants. They approve nothing by themselves
   ([ADR-0035](../adr/0035-owner-questions.md)). The log does not hold them, so a resumed session
   reviews without the ones from before.
+- **Text from outside is not shown**, such as what [`--from`](detached-sessions.md#sending-from-a-script) marks. Planned (`F100`): the reviewer is told as a fact
+  that such text started the turn, and in an [automation](automations.md#permissions-of-a-run) gets only the approved task and what the owner said during that run.
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
   owner asked for something, however deep the agent is.
 - **`scripts`** adds a file that `python`, `node`, `bash`, or a similar command is given by

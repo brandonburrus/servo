@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- Reviewed [automations](tech/automations.md) (`F100`) against what has shipped since. The owner approved that one can use the permission mode
+  `auto` when its file says so ([ADR-0104](adr/0104-an-automation-can-use-auto.md)), and that a fix which fails its checks goes back to its session
+  for two more tries. A run that waits no longer hides the owner's own work, dispatch asks the summarizer, and the spec says where each part lives.
 - Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
   [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
   instead. `M19` is now packages and editors.

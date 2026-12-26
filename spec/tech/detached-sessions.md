@@ -353,7 +353,7 @@ It is never evidence that the owner asked for something:
 | `/copy` | Copies replies only |
 | Forks, `/aside`, resuming, and exports of the log | It stays what it is |
 | An agent | Takes none: a message to one is refused with `from` |
-| `auto` permissions | *Later*: the reviewer reads `user.message`, which this never is |
+| `auto` permissions | The reviewer reads `user.message`, which this never is. *Later* (`F100`): it is told that such text started the turn, [and not what it says](auto-permissions.md#what-the-reviewer-sees) |
 
 Its text and its name are redacted, and cleaned for display, as other text is.
 
