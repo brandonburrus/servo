@@ -370,6 +370,17 @@ const MODEL_PROFILE: Node = Node::Object(&[
         Node::String,
     ),
     entry(
+        "backup",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`model.backup`"),
+            "Models to go on with, in order, when this one's provider is down or limits the \
+             rate. An empty list means none.",
+        ),
+        Node::Strings,
+    ),
+    entry(
         "context_window",
         UserOnly,
         Reload,
@@ -736,6 +747,28 @@ const MODEL: Node = Node::Object(&[
              for this.",
         ),
         Node::String,
+    ),
+    entry(
+        "backup",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "Models to go on with, in order, when the provider of the one in use is down or \
+             limits the rate. A model's own `backup` list is used instead of this one.",
+        ),
+        Node::Strings,
+    ),
+    entry(
+        "backup_switch",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""auto""#),
+            "`auto` goes on with a backup model by itself. `ask` asks you first, and does not \
+             switch when nobody can answer.",
+        ),
+        Node::OneOf(&["auto", "ask"]),
     ),
 ]);
 

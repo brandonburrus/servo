@@ -20,6 +20,10 @@ pub(crate) struct Conversation {
     pub(crate) folder: Option<PathBuf>,
     pub(crate) blocks: Blocks,
     pub(crate) model: String,
+    /// The model the owner chose, when the log says.
+    main_model: Option<String>,
+    /// The backup the session went on with, until it is on another model again.
+    backup: Option<String>,
     pub(crate) effort: Option<String>,
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
@@ -184,6 +188,8 @@ impl Conversation {
             folder: None,
             blocks: Blocks::default(),
             model,
+            main_model: None,
+            backup: None,
             effort: None,
             usage: None,
             status: Status::Idle,
@@ -618,10 +624,25 @@ impl Conversation {
                 provider,
                 model,
                 api,
+                from,
+                ..
             } => {
                 Self::safe(provider);
                 Self::safe(model);
                 Self::safe(api);
+                if let Some(from) = from {
+                    Self::safe(&mut from.provider);
+                    Self::safe(&mut from.model);
+                }
+            }
+            EventPayload::ModelBackupSkipped {
+                provider,
+                model,
+                reason,
+            } => {
+                Self::safe(provider);
+                Self::safe(model);
+                Self::safe(reason);
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
             EventPayload::UserMessage { content, .. } => {
@@ -793,6 +814,7 @@ impl Conversation {
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         self.reviews.saw(&payload, self.replaying);
+        let backup_note = payload.backup_note(self.main_model.as_deref());
         match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
@@ -806,19 +828,48 @@ impl Conversation {
                 // `-m` call a model, so the two readouts never disagree.
                 self.model = provider
                     .map_or_else(|| model.clone(), |provider| format!("{provider}/{model}"));
+                self.main_model = Some(self.model.clone());
+                self.backup = None;
                 true
             }
             EventPayload::SessionResumed { model: None, .. } => false,
             EventPayload::ModelChanged {
-                provider, model, ..
+                provider,
+                model,
+                reason,
+                from,
+                ..
             } => {
                 self.model = format!("{provider}/{model}");
+                if reason.is_owner() {
+                    self.main_model = Some(self.model.clone());
+                    self.backup = None;
+                } else {
+                    let left = from.map(|from| format!("{}/{}", from.provider, from.model));
+                    self.main_model = self.main_model.take().or(left);
+                    let main = self.main_model.as_ref() == Some(&self.model);
+                    self.backup = (!main).then(|| self.model.clone());
+                    // The request that failed is over, and this model is asked next.
+                    if self.status.busy() {
+                        self.set_status(Status::Working);
+                    }
+                }
+                if let Some(note) = backup_note {
+                    self.feedback(note);
+                }
+                true
+            }
+            EventPayload::ModelBackupSkipped { .. } => {
+                if let Some(note) = backup_note {
+                    self.feedback(note);
+                }
                 true
             }
             EventPayload::SessionCreated {
                 provider, model, ..
             } => {
                 self.model = format!("{provider}/{model}");
+                self.main_model = Some(self.model.clone());
                 self.has_log = true;
                 false
             }
@@ -2244,6 +2295,11 @@ impl Conversation {
         })?;
         self.mark(at);
         Some(at)
+    }
+
+    /// Whether a backup model answers instead of the one the owner chose.
+    pub(crate) fn on_backup(&self) -> bool {
+        self.backup.as_ref() == Some(&self.model)
     }
 
     /// The machine saying what it did to itself — a session started, a leftover

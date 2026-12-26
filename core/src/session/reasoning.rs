@@ -39,6 +39,9 @@ impl ReasoningMemory {
     pub(super) fn from_events(events: &[servo_agent_sdk::Event]) -> Self {
         let mut memory = Self::new();
         let mut current: Option<ModelKey> = None;
+        // Whether a level changes because a backup was switched to, which happens before
+        // that model's first request. Nobody chose it.
+        let mut carried = false;
         for event in events {
             match &event.payload {
                 EventPayload::SessionCreated {
@@ -74,8 +77,12 @@ impl ReasoningMemory {
                     current = Some(key);
                 }
                 EventPayload::ModelChanged {
-                    provider, model, ..
+                    provider,
+                    model,
+                    reason,
+                    ..
                 } => {
+                    carried = !reason.is_owner();
                     current = Some((provider.clone(), model.clone()));
                 }
                 EventPayload::SessionReloaded {
@@ -86,6 +93,10 @@ impl ReasoningMemory {
                         memory.by_model.remove(key);
                     }
                 }
+                EventPayload::ModelRequest { .. } | EventPayload::TurnFinished { .. } => {
+                    carried = false;
+                }
+                EventPayload::ReasoningChanged { .. } if carried => {}
                 EventPayload::ReasoningChanged { reasoning_effort } => {
                     if let Some(key) = current.clone() {
                         match reasoning_effort {
@@ -218,6 +229,9 @@ impl ReasoningMemory {
                 provider: key.0.clone(),
                 model: key.1.clone(),
                 api: api.clone(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             });
             records.push(CommittedPayload::ReasoningChanged {
                 reasoning_effort: Some(effort.clone()),
@@ -228,6 +242,9 @@ impl ReasoningMemory {
                 provider: current.0.clone(),
                 model: current.1.clone(),
                 api: settings.api.clone(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             });
             records.push(CommittedPayload::ReasoningChanged {
                 reasoning_effort: settings.reasoning_effort.clone(),

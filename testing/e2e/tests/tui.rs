@@ -24,6 +24,8 @@ use servo_agent_e2e::common::screen::Screen;
 mod attachments;
 #[path = "tui/auto.rs"]
 mod auto;
+#[path = "tui/backup.rs"]
+mod backup;
 #[path = "tui/diff.rs"]
 mod diff;
 #[path = "tui/permissions.rs"]

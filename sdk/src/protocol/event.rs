@@ -11,7 +11,7 @@ use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom,
-    HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
+    HookPoint, ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
     PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
     QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
     ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
@@ -234,6 +234,28 @@ impl StoppedBy {
     }
 }
 
+/// Why a session asks another model than before.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ModelChangeReason {
+    /// The owner chose it. The last such model is the session's main one, which a
+    /// resume starts on.
+    #[default]
+    Owner,
+    /// The model in use could not be reached.
+    Backup,
+}
+
+impl ModelChangeReason {
+    /// Whether the owner chose the model.
+    #[must_use]
+    pub fn is_owner(&self) -> bool {
+        matches!(self, Self::Owner)
+    }
+}
+
 /// The class of a model-endpoint failure. The spec does not enumerate these, so
 /// it is an open string: a new class must not break stored logs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +296,20 @@ impl ErrorKind {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// What is wrong with the provider that failed this way, to follow its name.
+    #[must_use]
+    pub fn outage(&self) -> &'static str {
+        match self.as_str() {
+            Self::RATE_LIMIT => "is limiting how fast it can be asked",
+            Self::OVERLOADED => "is overloaded",
+            Self::SERVER => "has a server error",
+            Self::CONNECT => "cannot be reached",
+            Self::TIMEOUT => "did not answer in time",
+            Self::STREAM => "broke off its answer",
+            _ => "failed",
+        }
     }
 }
 
@@ -983,6 +1019,38 @@ macro_rules! event_payload {
         }
 
         impl EventPayload {
+    /// The line that tells a person about a backup model: that the session goes on with
+    /// one, or that one was passed over. `None` for every other event.
+    ///
+    /// `main` is the session's main model as `provider/model`, when the reader knows it:
+    /// going back to it is not told as going on with a backup.
+    #[must_use]
+    pub fn backup_note(&self, main: Option<&str>) -> Option<String> {
+        match self {
+            Self::ModelChanged {
+                provider,
+                model,
+                reason: ModelChangeReason::Backup,
+                from: Some(from),
+                ..
+            } => {
+                let left = format!("{}/{} is not answering", from.provider, from.model);
+                let now = format!("{provider}/{model}");
+                Some(if main == Some(now.as_str()) {
+                    format!("{left}, back on {now}")
+                } else {
+                    format!("{left}, using {now} as your backup for now")
+                })
+            }
+            Self::ModelBackupSkipped {
+                provider,
+                model,
+                reason,
+            } => Some(format!("Skipped {provider}/{model}: {reason}")),
+            _ => None,
+        }
+    }
+
             /// The event type tag as it is written to the log.
             #[must_use]
             pub fn event_type(&self) -> &str {
@@ -1201,6 +1269,23 @@ event_payload! {
         /// The encoder implementation serving `provider`. A switch may cross
         /// encoders, and the transcript is servo's own, so it re-encodes.
         api: String,
+        /// Who or what chose it. Absent means the owner did.
+        @serde(default, skip_serializing_if = "ModelChangeReason::is_owner")
+        reason: ModelChangeReason,
+        /// For a backup, the model that could not be reached.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        from: Option<ModelRef>,
+        /// For a backup, how that model failed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        error_kind: Option<ErrorKind>,
+    },
+    /// A backup model was passed over, because the session could not have gone on
+    /// with it.
+    ModelBackupSkipped("model.backup_skipped") {
+        provider: String,
+        model: String,
+        /// Why, as the owner is told.
+        reason: String,
     },
     /// An explicit reload rebuilt the session's prompt and contributions.
     SessionReloaded("session.reloaded") {

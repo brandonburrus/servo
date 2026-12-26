@@ -95,6 +95,8 @@ pub(crate) struct View<'a> {
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     pub(crate) model: &'a str,
+    /// Whether that is a backup, and not the model the owner chose.
+    pub(crate) on_backup: bool,
     /// What a recording has to say on the status row, and how it is drawn.
     pub(crate) dictation: Option<(&'static str, Role)>,
     /// Whether a recording takes the keys that stop it.
@@ -346,6 +348,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .collect(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             model: &app.model,
+            on_backup: app.on_backup(),
             dictation: app.dictation_sign(),
             dictating: app.dictation.is_some(),
             notice: app.notice.as_deref(),
@@ -954,6 +957,9 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         view.model.to_owned(),
         palette.style(Role::Prose),
     )]);
+    if view.on_backup {
+        left.push(vec![Span::styled("Backup", palette.style(Role::Dim))]);
+    }
     // The effort the next turn asks for, dimmed and right after the model,
     // capitalized like the other bare labels on the surface: it qualifies whose
     // words these are the way the model does, and is omitted when no level is in

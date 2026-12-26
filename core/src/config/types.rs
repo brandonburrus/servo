@@ -211,6 +211,9 @@ pub struct ModelProfile {
     pub request: RequestKnobs,
     /// The probability from which a decision model's answer counts as a yes.
     pub flag_above: Option<Cutoff>,
+    /// The models to go on with when this one's provider is down, as they are
+    /// written, instead of `model.backup`.
+    pub backup: Option<Vec<String>>,
 }
 
 /// The probability from which a decision model's answer to a question that raises a
@@ -1355,6 +1358,8 @@ pub struct Config {
     pub bash: BashConfig,
     /// All resolved model roles.
     pub model_roles: ModelRoles,
+    /// The models to go on with when a provider is down.
+    pub backups: Backups,
     /// Who reviews commands in the permission mode `auto`. `None` when only a project
     /// file names a model.
     pub reviewer: Option<ReviewerModel>,
@@ -2303,7 +2308,7 @@ pub struct RuntimeSelection {
     pub(super) default_provider: Option<String>,
     /// The model a session starts on, when the config or environment names one.
     pub(super) default_model: Option<ResolvedModel>,
-    /// The models the summarizer and decision roles name.
+    /// The models the other roles and `model.backup` name.
     pub(super) role_models: Vec<ResolvedModel>,
     pub(super) env_provides: bool,
     /// Whether `SERVO_API_KEY_ENV` names the default provider's key.

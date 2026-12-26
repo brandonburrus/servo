@@ -156,6 +156,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         shell: false,
         notice: None,
         model: "claude-sonnet-5",
+        on_backup: false,
         dictation: None,
         dictating: false,
         effort: None,
@@ -9012,4 +9013,17 @@ fn a_command_in_a_named_shell_shows_its_name() {
         };
         assert_eq!(widest(tool(&long, false)), widest(clean));
     }
+}
+
+#[test]
+fn the_status_row_marks_a_backup_between_the_model_and_the_effort() {
+    let status = Status::Idle;
+    let mut shown = view(&[], &status);
+    shown.effort = Some("high");
+    shown.on_backup = true;
+    let drawn = drawn_at(&shown, 80, 10);
+    let row = drawn.lines().last().unwrap_or_default();
+    let place = |word: &str| row.find(word).unwrap_or_else(|| panic!("{word}: {row:?}"));
+    assert!(place("claude-sonnet-5") < place("Backup"), "{row:?}");
+    assert!(place("Backup") < place("High"), "{row:?}");
 }

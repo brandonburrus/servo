@@ -12,25 +12,16 @@ use std::sync::Arc;
 use serde_json::{Map, Number, Value};
 use servo_agent_sdk::{
     CallId, CommittedPayload, ElicitationOutcome, ElicitationRequest, HookPayload, HookPoint,
-    QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
+    QuestionReply, QuestionRequest,
 };
 
 use servo_agent_sdk::host::SessionState;
 
-use super::owner::{Nobody, Waiting};
+use super::owner::asking::{Asked, ask};
 use super::{Approvals, Ids};
 use crate::events::Emitter;
 use crate::hooks::{ElicitationHandler, HookChain, Verdict};
 use crate::shell::CallClocks;
-
-/// The outcome of one owner question.
-enum Asked {
-    Answered(QuestionReply),
-    Declined,
-    /// Nobody was there to answer.
-    Unattended,
-    Cancelled(String),
-}
 
 /// Why a request is declined that no owner could be asked about.
 const NO_OWNER: &str = "no_owner";
@@ -213,61 +204,8 @@ impl ElicitationService {
                 return Asked::Cancelled(format!("the request could not be shown: {error}"));
             }
         };
-        let question_id = QuestionId::new(self.ids.next("q"));
         let _pauses = self.call_clocks.pause_all();
-        let (mut receiver, mut attempt) = match self.approvals.begin_question_with_choices(
-            question_id.clone(),
-            call_id.clone(),
-            request.choices.clone(),
-            false,
-            request.allow_blank,
-            self.emitter.clone(),
-            None,
-        ) {
-            Ok(pair) => pair,
-            Err(error) => {
-                return Asked::Cancelled(format!("the question could not be recorded: {error}"));
-            }
-        };
-        if self.emitter.failure().is_some() {
-            return Asked::Cancelled("the session log cannot record a question".to_owned());
-        }
-        self.emitter.commit(CommittedPayload::QuestionRequested {
-            question_id: question_id.clone(),
-            call_id: call_id.clone(),
-            question: request.question,
-            title: request.title,
-            choices: request.choices,
-            multiple: request.multiple,
-            allow_blank: request.allow_blank,
-        });
-        if self.emitter.failure().is_some() {
-            return Asked::Cancelled("the session log cannot record a question".to_owned());
-        }
-        attempt.mark_requested();
-        let request = Waiting::Question(&question_id);
-        match self.approvals.wait(request, &mut receiver).await {
-            Ok(Ok(
-                reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
-            )) => {
-                attempt.finish(QuestionOutcome::Answered);
-                Asked::Answered(reply)
-            }
-            Ok(Err(Nobody)) => {
-                attempt.finish(QuestionOutcome::Declined);
-                Asked::Unattended
-            }
-            // A reply kind this build does not know answers nothing the server
-            // asked for, so it is a decline rather than an accept.
-            Ok(Ok(_)) => {
-                attempt.finish(QuestionOutcome::Declined);
-                Asked::Declined
-            }
-            Err(_) => {
-                attempt.finish(QuestionOutcome::Cancelled);
-                Asked::Cancelled("the question was cancelled".to_owned())
-            }
-        }
+        ask(&self.approvals, &self.emitter, &self.ids, call_id, request).await
     }
 
     async fn url_mode(

@@ -1686,6 +1686,7 @@ its rules hold here, with these of its own:
   readout is already a row of air, and a second one pushed the surface's own
   answer away from the place it is typed.
 - **Status row:** the name of the model on the left at `PROSE`, followed by
+  `Backup` at `DIM` while a [backup model](tech/provider-setup.md#backup-models) answers, then
   the effort level, capitalized as in `High`, at `DIM` when one is in force, the keys
   on the right. The model leads because it is the one thing on the surface the reader
   cannot infer, and it is never spent on a hint: the row gives up its keys from

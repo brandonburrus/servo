@@ -110,6 +110,50 @@ a key under `providers`. The
 [config.json reference](/reference/configuration/config-json/) covers every
 provider field, including gateways, headers, extra body fields, and cache modes.
 
+## Keep working when a provider is down
+
+A provider can be overloaded, limit how fast you ask, or go offline in the middle of a
+task. Name a backup model on another provider, and Servo goes on with that one:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "backup": ["openai/gpt-6.2-sol"]
+  }
+}
+```
+
+Servo first retries as usual. If the provider still fails, the same turn continues on
+the backup, and the conversation says so:
+
+```text
+anthropic/claude-opus-5-6 is not answering, using openai/gpt-6.2-sol as your backup for now
+```
+
+[`/inspect`](/reference/slash-commands/inspect/) shows what was wrong with the provider.
+
+`Backup` stays beside the model's name for as long as the session uses it. To go back,
+choose a model with `/model`. The one you choose is your main model from then on, even
+when it is the backup. A session that you close and resume starts on the main model again.
+
+You can list several backups. Servo tries them in order, and skips one that cannot take
+over, such as one with no API key or a context window too small for the conversation. If
+none of them works, the turn ends with the first model's error and says what was wrong
+with each backup.
+
+Servo does not switch when another model would not help: for a rejected key, spent credit,
+a request the provider calls invalid, or a conversation that is too long. It does not switch
+after a reply has started either, since a second model would say the first part again.
+
+A backup reads the whole conversation without a cache, and its prices are its own. To
+decide each time, set `model.backup_switch` to `"ask"`. Servo then asks whether to switch,
+keep trying, or stop. With nobody to ask, as in `servo run`, it does not switch.
+
+Some models deserve a backup of their own, such as a small one that writes summaries. The
+[config.json reference](/reference/configuration/config-json/#backup-models) shows how to
+set that, and which models use the list.
+
 ## Send images, PDFs, and audio
 
 `servo run --attach` sends files with a task, and `servo --attach` puts them in the prompt
@@ -230,7 +274,8 @@ Two kinds of limit are not retried:
   `insufficient_quota`. Waiting does not restore credit, so it is recorded as a
   quota failure.
 
-To keep working before a limit resets, switch to another provider with `/model`.
+To keep working before a limit resets, switch to another provider with `/model`, or set a
+[backup model](#keep-working-when-a-provider-is-down).
 
 A link in the endpoint's error message is shortened to the site, such as
 `https://example.com`, because the rest of it can name your account. Sign in to
@@ -265,8 +310,8 @@ failed attempt stay in its history.
 - Run `servo provider test <name>` to see what Servo knows about your models.
 - Set `model.default` to `<provider>/<model>` in your config.
 - `servo run --attach` sends images, PDFs, and audio when the model accepts them.
-- Failed requests retry according to `model.retry`, then end the turn with an
-  error.
+- Failed requests retry according to `model.retry`, then go on with a model from
+  `model.backup`, or end the turn with an error when none works.
 
 ## Next
 

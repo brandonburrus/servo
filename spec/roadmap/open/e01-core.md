@@ -29,9 +29,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S797** — Refuse a `tool_choice` that forces a call for a Claude model that rejects it, on `messages`, when a session starts or changes model and before a request is sent, naming the setting to change.
   - [x] **S554** — Say once per switch of model that earlier thinking is not being sent.
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
-- [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
-  - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.
-  - [ ] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume.
 - [ ] **F132 — Programmatic tool calling (proposed)** (M19) (P4)
   - [ ] **S538** — Decide whether the model can call commands from code with typed results through `bash`, or needs a second tool, and how that is sandboxed; a second tool needs an ADR that amends [ADR-0001](../../adr/0001-single-bash-tool-progressive-disclosure.md).
 - [ ] **F130 — Bedrock and Vertex sign-in** (M21) (P5) (after `F9`)
