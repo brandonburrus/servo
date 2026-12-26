@@ -54,10 +54,16 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
                 )
             }
         },
-        ("http_status" | "invalid_request", Some(404 | 405)) => format!(
-            "{}base_url is {}: it has to end where the endpoint's own /chat/completions begins",
-            key, context.base_url
-        ),
+        ("http_status" | "invalid_request", Some(404 | 405)) => {
+            let ending = match api_path(&context.api) {
+                Some(path) => format!("it has to end where the endpoint's own {path} begins"),
+                None => format!("check that it is what the {} api expects", context.api),
+            };
+            format!(
+                "{key}base_url is {}: {ending}; if it does, check that the endpoint has this model",
+                context.base_url
+            )
+        }
         ("http_status" | "invalid_request", Some(400 | 422)) => format!(
             "the endpoint rejected the request body: check {}model and any extra_body",
             key
@@ -98,6 +104,18 @@ pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) ->
         _ => return None,
     };
     Some(hint)
+}
+
+/// What a built-in API adds after `base_url`, or `None` for a plugin's API.
+fn api_path(api: &str) -> Option<&'static str> {
+    Some(match api {
+        "chat_completions" => "/chat/completions",
+        "messages" => "/messages",
+        "responses" => "/responses",
+        "generate_content" => "/models",
+        "interactions" => "/interactions",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

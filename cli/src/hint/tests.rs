@@ -22,6 +22,33 @@ fn a_wrong_path_points_at_the_base_url_that_decided_it() {
     assert!(hint.contains("https://gw.example/openai/v1"), "{hint}");
 }
 
+/// Each API has its own path, and a missing model is a 404 on some of them.
+#[test]
+fn a_wrong_path_names_the_path_of_the_api_in_use() {
+    for (api, path) in [
+        ("chat_completions", "/chat/completions"),
+        ("messages", "/messages"),
+        ("responses", "/responses"),
+        ("generate_content", "/models"),
+        ("interactions", "/interactions"),
+    ] {
+        let context = Context {
+            api: api.to_owned(),
+            ..context()
+        };
+        let hint = model_error("invalid_request", Some(404), &context).expect("a hint");
+        assert!(hint.contains(&format!("own {path} begins")), "{hint}");
+        assert!(hint.contains("model"), "{hint}");
+    }
+    let plugin = Context {
+        api: "acme".to_owned(),
+        ..context()
+    };
+    let hint = model_error("invalid_request", Some(404), &plugin).expect("a hint");
+    assert!(hint.contains("providers.gw.base_url"), "{hint}");
+    assert!(!hint.contains("/chat/completions"), "{hint}");
+}
+
 #[test]
 fn a_rejected_key_names_the_variable_and_not_the_key() {
     let hint = hint("http_status", Some(401));
