@@ -89,6 +89,7 @@ loop, and has tools, instructions, compaction, and permissions that Servo has to
 - A new SDK version is a change to review by hand. Some of its typed answers are stricter than what the
   program sends, so the plugin reads those as plain JSON.
 - The SDK sets no limit on how long a call takes, so the plugin does.
+- The SDK adds 5 MB to the 66 MB program, and about two minutes to a clean release build on four cores.
 
 ## Revisit When
 
