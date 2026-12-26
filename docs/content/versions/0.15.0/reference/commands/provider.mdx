@@ -1,0 +1,153 @@
+---
+title: servo provider
+description: "Add, list, show, remove, and test the model providers in your config, without a prompt."
+order: 46
+---
+
+`servo provider` adds a model provider to your config, lists and removes the ones there, and
+tests one. It starts no session and asks nothing on the terminal, so a script can use it. In a
+session, [`/provider`](/reference/slash-commands/provider/) does the same with a guided setup.
+
+## Synopsis
+
+```text
+servo provider add <preset|url> [--name <name>] [--api <api>] [-m <id>] [--default]
+                   [--key-env <var> | --key-stdin] [--no-check]
+servo provider ls
+servo provider show <name>
+servo provider rm <name>
+servo provider test <name> [--probe]
+```
+
+`<name>` is a key under [`providers`](/reference/configuration/config-json/) in your
+config.
+
+## add
+
+```sh
+servo provider add anthropic --model claude-opus-5-6 --default
+```
+
+A preset is one of the [built-in providers](/reference/configuration/config-json/#built-in-providers)
+and brings its address, API, and key variable. For any other provider give its URL, with
+`--name` and `--api`.
+
+| Option | Meaning |
+|---|---|
+| `--name <name>` | What to call it. The default is the preset's name. |
+| `--api <api>` | `chat_completions`, `messages`, `responses`, `generate_content`, or `interactions`. |
+| `-m`, `--model <id>` | A model of it to set up. |
+| `--default` | Start new sessions on that model. |
+| `--key-env <var>` | Read the key from this environment variable. |
+| `--key-stdin` | Read the key from stdin and keep it in the keychain. |
+| `--no-check` | Add it without asking it anything. |
+
+Without a key option, the preset's variable is used when exactly one is set. The provider is asked for its
+models first, which costs nothing. When it cannot be reached or refuses the key, nothing is
+written. A name that is already configured is refused, and so is an API that no enabled plugin
+speaks.
+
+## ls and show
+
+`ls` prints one row for each provider. `show` prints everything known of one, including its
+address, caching, and configured models. Both say where the key comes from and whether it is
+there, and never print it.
+
+## rm
+
+Removes the provider from your user config and its stored key from the keychain. A key that
+another provider uses is kept. It is refused while a model role uses the provider.
+
+## test
+
+Checks that a provider answers and shows what Servo knows about the models you configured for
+it.
+
+```sh
+servo provider test anthropic
+```
+
+```text
+anthropic lists 1 model at https://api.anthropic.com/v1.
+
+anthropic/claude-opus-5-6
+  context window     200000 tokens, from the provider's model list
+  effort levels      low, high, from the provider's model list
+  input sent         text, image, pdf; no audio, from the models.dev catalog
+  structured output  yes, from the provider's model list
+```
+
+Anthropic and Google are asked for their own list, whichever `api` the provider sets.
+The request for the list is not billed. Servo keeps the list and uses its facts in later
+sessions. It asks for the list only when you run this command, so run it again when the
+provider adds a model.
+
+The models shown are your default model, when this provider serves it, and each one under
+`providers.<name>.models`. One that the provider does not list is marked
+`(not in the list)`.
+
+## Sources
+
+Each value names who states it. [Where model facts come from](/reference/configuration/config-json/#where-model-facts-come-from)
+has the rule for each value.
+
+| Source | Meaning |
+|---|---|
+| `your config` | You declared it, which overrides every other source. |
+| `the provider's model list` | The provider published it when you last ran this command. |
+| `a probe of the provider` | The model rejected it when you last ran `--probe`. |
+| `the models.dev catalog` | The [catalog](/reference/configuration/config-json/#the-modelsdev-catalog) lists it. |
+
+`not known` means that no source says. Servo then sends what you ask for.
+
+## Probe a model
+
+`--probe` also sends short requests that the provider bills, to find out what a model
+rejects. Servo says how many before it sends them, and asks for at most 16 tokens of
+output each.
+
+It asks about one model: your default when this provider serves it, else the only one
+configured for it. To probe another, name it for this command:
+
+```sh
+servo -c model.default=openai/gpt-6.2-sol provider test openai --probe
+```
+
+After one plain request, it sends one for each of these that your config and the provider's
+list leave open:
+
+- each reasoning effort level the catalog lists, or `minimal` to `max` when it lists none;
+- a JSON schema for the answer;
+- each `tool_choice`, `parallel_tool_calls`, and `seed` you set under the model's
+  `request`.
+
+| Result | Meaning |
+|---|---|
+| `rejected` | The provider refused the request and named the setting. Servo keeps this and refuses the setting for this model from then on. |
+| `accepted` | The request went through. Nothing is kept, because a provider can accept a setting and ignore it. |
+| `failed for a reason that does not name it` | The provider refused the request for something else. Nothing is kept. |
+
+A setting you declare under `capabilities` overrides a rejection. Images and PDFs are not
+probed.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | It is done, or the provider answered. A provider that has no list of models also exits `0`. |
+| `1` | The provider could not be reached, refused the key, or failed. |
+| `2` | A usage or config problem, such as a name that is not configured or a key that is not set. |
+
+OpenRouter and the Vercel AI Gateway list their models to anyone, so for them a list does
+not show that your key works. The output says so.
+
+## Agent access
+
+Only `ls` and `show` run from the model's `bash` tool. The others use your key or change your
+config, so they are refused.
+
+## Related pages
+
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Choosing a Model](/docs/use/models/)
+- [config.json](/reference/configuration/config-json/)

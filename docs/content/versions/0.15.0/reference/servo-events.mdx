@@ -1,0 +1,491 @@
+---
+title: Servo Events
+description: "The event vocabulary stored in the session log and broadcast on the live stream."
+order: 100
+---
+
+The event log is the session's source of truth. Every committed event is
+appended to `events.jsonl`, broadcast to live listeners, and folded into the
+transcript for the next model request.
+
+## Events
+
+An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
+`ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
+Transient events are broadcast only and carry neither `seq` nor `ts`; they are
+folded into a later committed event. Schema version for this build is `8`;
+`session.created` records it with the `servo_version` that wrote the log, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. Servo
+reads schema versions 1 through 9 and upgrades older records on read, refuses a
+newer schema with an error naming the schema and writer, and treats an
+unsupported older schema as corrupt. The CLI's error hint tells you to upgrade
+Servo when the schema is newer.
+
+| Type | Persisted | Fields |
+|---|---|---|
+| `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
+| `session.resumed` | Yes | `schema_version`, `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (`schema_version` is 8; the remaining fields are present only when this run differs) |
+| `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
+| `model.changed` | Yes | `provider`, `model`, `api` |
+| `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
+| `session.read_only` | Yes | No fields. This session may not write to its project, from here on and in every resume. The sandbox enforces it where it can. Written once; a fork does not take it over |
+| `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
+| `session.moved` | Yes | `from`, `to`: absolute folders. [`servo session move`](/reference/commands/session/#servo-session-move-id-dir) gave the session another folder. Its folder is the `to` of the last one, else the `cwd` of `session.created`, which is not rewritten. It does not date the session |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn), `queue_id?` (the message a `message.queued` recorded earlier, which no longer waits), `typed?` (what the person typed, when hooks, skills, or files they named made the content differ from it). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
+| `outside.message` | Yes | `msg_id`, `content` [`ContentPart`], `from`, `steered?`, `queue_id?`. Text that came from somewhere else than the owner, sent with [`--from`](/reference/commands/session/#text-from-somewhere-else), in place of a `user.message`. `from` is the name given there. The first and the last part of `content` are Servo's: they say where the text came from and that it does not have the owner's authority, and carry a random token. The attached files and the text are between them. It is titled `from NAME: …` when it opens a session |
+| `steer.refused` | Yes | `turn_id`. A steered input was refused before it committed: by a `user_message` hook, or because a skill it names could not be loaded. The surface removes that input from its steering dock; what was typed behind it stays for the session to run |
+| `message.queued` | Yes | `queue_id`, `text`, `attachments?` [`ContentPart`], `steering?`, `front?`, `expand?` [{`start`, `end`}], `typed?`, `from?`. A message a person sent has to wait. `steering: true` means that the running turn will read it, and `front: true` that it goes ahead of the messages already queued. `text` is as typed and redacted. `expand` holds the byte ranges of `text` where the person named a file with `@` or a skill with `/`. Servo reads what they name when the message's turn starts, so it is in the `user.message` and not here. `typed` is the line the person typed when a command such as a skill's made `text` differ from it. `from` names where the text came from when it is not the sender's own, and the message then becomes an `outside.message`. A message that starts its turn at once has no such record, unless it came from another process. A second record with the same `queue_id` moves the message |
+| `message.withdrawn` | Yes | `queue_id`, `why`: `taken` back by a person, `dropped` by a person or left out of a fork, `refused` by a hook or because a skill it names could not be loaded, or `interrupted` with its turn before it was recorded. The message will not be read |
+| `steering.requeued` | No | `from_turn`, `turn_id`. The turn `from_turn` ended without reading a steered input, which now opens `turn_id` |
+| `queue.changed` | No | `queue`, a list of `{id, turn_id, steering, text, attachments?, expand?}`: every message a person sent that waits to be read, each time the list changes. A message leaves the list when its turn comes up, before the hooks that run ahead of its `user.message`. `text` is redacted, `attachments` holds file names, and `expand` is as in `message.queued`. `steering` is `true` for a message the running turn will read, and `false` for one with a turn of its own. `unsent?`, a list of `{id, text, attachments?, expand?}`, holds the messages that still waited when the session was last open, which Servo does not send by itself |
+| `developer.message` | Yes | `msg_id`, `content` [`ContentPart`], `trigger?`, `steered?` (`true` when it reached a turn that was already running). A harness-authored message, never the person's input. The model reads it in the developer role on `chat_completions` and `responses`, and as marked user text on the other built-in APIs. It skips user hooks, attachments, mention and skill parsing, and title derivation. `trigger` is present when the harness woke the session from a background event: `{"kind":"background_jobs","count":N}` for a settled `job wake` and `{"kind":"agents","count":N}` when agents ended, and the terminal draws that wake as an activation note rather than a user message. Absent for a plain developer message; unknown kinds stay readable |
+| `agent.report` | Yes | `msg_id`, `content`, `agents` [{`id`, `child_id?`, `turn?`}]. What agents answered, read right after the `developer.message` that says they ended. It is never the owner speaking: it runs no user hooks and names no session |
+| `turn.started` | Yes | `turn_id` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `cache_ttl?`, `cache_key?`, `max_output_tokens?`, `thinking_digest?`, `dialect?`, `message_count`, `message_ids_hash`, `context_policy?`, `context_edits?`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.delta` | No | `req_id`, `block?` (the block of the reply the text or reasoning belongs to, when the provider numbers them), and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`), plus `opaque?` when the provider streamed metadata for the chunk |
+| `model.retry` | Yes | `req_id`, `attempt`, `max_attempts?`, `error_kind`, `status?`, `retry_in_ms`, `message?` |
+| `model.response` | Yes | `req_id`, `msg_id`, `blocks` [`AssistantBlock`], `reasoning_details?`, `reasoning_field?`, `served?`, `thought_ms?`, `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `reasoning_tokens?`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `reply_sha256?`, `reply_blob?`, `interrupted` |
+| `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
+| `thinking.dropped` | Yes | `req_id`, `through` (the `msg_id` of the last reply whose thinking is no longer sent) |
+| `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to a model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary and `review` for a [permission review](#permissions). It belongs to no turn and nothing of it is in the transcript |
+| `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
+| `tool.output` | No | `call_id`, `data` |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
+| `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
+| `shell.started` | Yes | `shell_id`, `command`, `timeout_s` |
+| `shell.output` | No | `shell_id`, `data` |
+| `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
+| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
+| `permission.reviewed` | Yes | `call_id?`, `line` (redacted), `context` (`minimal` \| `commands` \| `scripts`), `answers?` [{`id`, `yes`, `probability?`}], `flag_above?`, `result` (`allow` \| `flag` \| `failed`), `reason?`, `wording`, `latency_ms`, `req_ids?`, `error?`. The `auto` mode [reviewed a line](#permissions) |
+| `permission.requested` | Yes | `permission_id`, `call_id?`, `line` (redacted), `items?` [[`PermissionItem`](#permissions)], `unreadable?` (why the line could not be read), `rerun?` (`true` when the line already ran once), `agent?` (`id`, `label`, `dir?`: the [agent that asks](#permissions)), `shell?` (`name`, `dir`, `changed?`: the [named shell](#named-shells) the line runs in) |
+| `permission.resolved` | Yes | `permission_id`, `answer` (`deny` \| `once` \| `session` \| `always`), `by` (`user` \| `policy` \| `hook`), `reason?` |
+| `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
+| `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
+| `permission.mode_changed` | Yes | `mode` (`all` \| `auto` \| `manual`) |
+| `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple`, `allow_blank?` (`true` when a free-form answer may be blank) |
+| `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
+| `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
+| `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
+| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?`, `session_id?` (the child session the group belonged to; absent when the command was the session's own) |
+| `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` (as under `agent.queued`, plus `granted?`, the command names the session came up with), `agent_id?` (the agent the session belongs to) |
+| `agent.queued` | Yes | `id`, `label`, `spec`. An agent was started or continued. `spec` holds its `task` and everything it may do: `definition?` {`name`, `sha256`}, `system_prompt?`, `instructions?`, `skills?`, `model?`, `model_role?` (`summarizer`; left out for the default), `effort?`, `commands` (`all`, or an `only`, `except`, or `globs` list), `no_tools?`, `cwd?`, `max_depth`, `max_running?`, `limits?` {`requests?`, `tokens?`, `cost_micros?`}, `read_only?`, `unenforced?`, `fork?`, `worktree?` {`source`, `branch`, `start`, `base?`} |
+| `agent.ended` | Yes | `id`, `state` (`finished` \| `failed` \| `limited` \| `stopped` \| `interrupted`), `child_id?`, `turn?`, `reported` (`true` when the answer was already printed or the session stopped the agent itself, so no `agent.report` follows) |
+| `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
+| `hook.completed` | Yes | `event`, `handler`, `outcome` (`continued` \| `stopped` \| `denied` \| `allowed` \| `asked` \| `error` \| `timeout`), `duration_ms`, `reason?`. One configured handler invocation finished, recorded before its decision is acted on |
+| `mcp.elicitation.requested` | Yes | `server`, `request_id`, `mode` (`form` \| `url`), `message` (redacted) |
+| `mcp.elicitation.resolved` | Yes | `server`, `request_id`, `mode`, `action` (`accept` \| `decline` \| `cancel`), `source` (`user` \| `hook` \| `policy` \| `cancel`), `reason?` |
+| `run.result` | Yes | `valid`, then `value` (the answer as JSON) when it is `true`, or `errors` [{`path`, `message`}] and `answer` (the reply as text) when it is `false`. Whether the answer of a finished [`servo run --output-schema`](/reference/commands/run/#get-the-answer-as-json) fits its schema. It is the last event of the run. `path` is a JSON pointer into the answer, empty for the whole of it |
+| `run.started` | Yes | `limits?`, `max_time_ms?`, `output_schema?`, `on_ask?` (`refuse` \| `fail` \| `wait`; [`session.on_ask_detached`](/reference/configuration/config-json/#session) decides when it is absent), `approve?` (`never` \| `always`), `from?`. A [detached run](/reference/commands/run/#leave-it-running) began. The session is held to these terms until `run.ended`, also when it is opened again after a crash |
+| `run.ended` | Yes | `turn_id?` (its last turn), `reason` (as in `turn.finished`), `stopped_by?` (a time limit has the plugin `core.run`), `result?` (as in `run.result`, when the answer had to fit a schema). The detached run is over, which can be before its session is |
+| `plugin.error` | Yes | `plugin`, `point`, `message`; emitted once per plugin per session for its first hook fault |
+| `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
+| `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`} |
+| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `mention_unread` right after a `user.message` that names files with `@` which could not be read, with each name and reason; `skill_not_loaded` when a message was not sent because a skill it names could not be loaded; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session; `reasoning_effort` when a reasoning level is sent that no source lists for the model, once per model, or when the endpoint rejected one and the session went back to the level before it; `truncated` when a reply with no calls stopped at the output token limit; `turn.failed` when a turn ended in `error`, with why in `message`; `commands.left-running` when a turn that broke off left a command that could not be stopped; `background_jobs` when a resume cannot verify a background job or read its guard record) |
+| `session.notice` | Yes | `kind`, `message` (`kind: "compaction"` when automatic compaction replaced messages with summaries; `/compact` shows its outcome in the terminal interface and records no `session.notice`; carries no label, hint, or warning semantics) |
+| `session.progress` | No | `kind`, `message`. Something a plugin is busy with now, such as an automatic compaction. A `session.notice` of the same kind or a `session.warning` says how it went |
+| `session.attention` | No | `kind` (`needs_you` \| `error` \| `finished`), `line`, `work_ms?`, `agents?`. A session that a person has open wants their attention: something waits for them, a turn stopped with an error, or the work they asked for is over. `line` is fixed text, such as `Needs you: permission` or `Finished in 4m 12s`, and never holds a command, a question, or an answer. `finished` carries `work_ms`, how long the work took since the person's last message, to the session or to an agent, or the last agent they started, and `agents`, how many agents ended during it. A headless run sends none |
+
+`model.response.blocks` is the ordered assistant reply: `AssistantBlock`
+values of `{"type":"text","text","opaque?"}`,
+`{"type":"reasoning","text","opaque?"}`, and
+`{"type":"tool_call","call_id","name","arguments_raw","opaque?"}`. `opaque`
+carries provider metadata (a signature or encrypted reasoning payload) verbatim
+and is never interpreted by the fold. A pre-v3 `model.response` carrying `text`,
+`reasoning`, and `tool_calls` is upgraded on read to reasoning, text, and
+tool-call blocks in that order.
+
+Every `session.warning` this build writes carries a non-empty `hint`, a specific
+next step for resolving it. Historical records written before `hint` existed
+remain readable: a replayed warning with no stored hint is shown as a plain
+feedback message, never as a warning missing its resolution.
+
+A `session.notice` is a neutral outcome that needs no action, not a problem.
+The current kinds are `compaction` and `feedback`, a short status for the person;
+other unknown kinds are preserved in the log and ignored by surfaces. Neither notices nor warnings are sent to the
+model.
+
+`reply_sha256` on `model.response` hashes Servo's canonical parsed reply: the
+same blocks, reasoning details and the field they arrived in, effective finish
+reason, and usage. Schema v4 records that hash;
+schema v1 through v3 wrote a parsed-reply blob cited by `reply_blob` (originally
+`raw_blob`), which this build still reads. Neither holds provider wire bytes,
+and this build does not store raw wire bytes or server-sent event frames.
+`interrupted` records whether the reply was cut short. The
+`servo session inspect response --json` report includes `raw_wire_bytes: false`
+to make the missing wire bytes explicit; it is a report field, not an event
+field. Credentials are redacted before any event is written.
+
+Within a supported schema, readers ignore unknown fields; an event type this
+build does not know is preserved as an unknown payload and ignored by the fold,
+and a fork copies untouched records byte-for-byte. This build emits only the
+events listed above.
+
+A `network.denied` plugin event is metadata only: the redacted destination host,
+reason, and command id, plus port and timestamps, with no paths, query strings,
+headers, or bodies. The same redacted record is appended to host-wide
+`<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
+directory. If that append fails, the sandbox emits a `session.warning` event with code
+`sandbox.audit` carrying a redacted message and hint.
+
+### Tool result annotations
+
+`tool.finished.annotations` is a list of `{plugin, kind, data}` that
+`tool_after` hooks recorded about a result, such as
+`{"plugin":"context_files","kind":"attached","data":{"paths":["sub/AGENTS.md"]}}`.
+`plugin` is the plugin whose hook recorded the entry. Strings in `data` are
+redacted, and one call records at most 16 KiB of annotations as JSON; an entry
+that does not fit is left out with a `warning` under the plugin's ID, with a hint
+on how to resolve it. The field
+is omitted when empty, and annotations are never sent to a provider.
+
+### Approvals
+
+`approval.requested` and `approval.resolved` record a request to rerun a `bash`
+call the sandbox refused, or a [command a person ran](#commands-a-person-ran),
+whose `call_id` is its `shell_id`. A person's line that reads a secret is also
+asked about before it runs: its `detail` has empty `denials` and no `exit_code`
+or `grant`, and the answers are `allow_unsandboxed` and `deny`. `detail` has this
+shape:
+
+```json
+{
+  "exit_code": 1,
+  "denials": [{ "operation": "file-write-create", "target": "/opt/out/a.txt" }],
+  "grant": { "write": ["/opt/out"] }
+}
+```
+
+`operation` is the executor's name for what it refused, and `target` the path or
+address. `grant` is the narrow access on offer and is absent when only an
+unsandboxed run would get past the refusals. It holds `write` paths, `network`,
+or both, where `network` is `"open"` or `{"hosts": ["host:port"]}`. `exit_code`
+is absent when the command was ended by a signal. Paths and hosts are redacted
+like other recorded text.
+
+`guarded: true` says that one of the denials is a file a `deny` entry in
+`permissions.files` names. A run without the sandbox would touch it, so
+`allow_unsandboxed` is not on offer and is refused. The field is absent
+otherwise.
+
+`by` is `user` when a person answered, including by interrupting, `hook` when a
+`permission_request` handler decided it, and `policy` when the headless policy
+did or when a resume closed a request that was never answered. A build that
+predates these events cannot open a log that holds them.
+
+### Permissions
+
+The `permission.*` events record whether a line may run at all. They are apart
+from `approval.*`, which is about rerunning a command the sandbox refused.
+
+`permission.requested` is recorded before anything on the line starts, unless
+`rerun` says that the line already ran and was stopped at a guarded file. A line
+that an entry refuses outright, or that nothing stands against, records no
+question. `call_id` is absent for a Servo command that was invoked outside a
+running call, such as from a background job.
+
+A question from an agent is recorded in the log of the top session, where its owner
+answers it. `agent` then holds the agent's `id`, such as `2`, or `2.1` for an agent
+that agent 2 started, and its `label`, cut to a name of at most 40 characters with
+dashes for anything but letters, digits, dots, and underscores. `dir` is the folder the
+line runs in, with links resolved. `call_id` is absent, because the call is in the
+agent's own log. A question that a hook settles, or that
+nobody is there to answer, stays in the agent's own log without `agent`.
+
+```json
+{
+  "permission_id": "perm_1",
+  "call_id": "call_2",
+  "line": "cd api && git push origin main",
+  "items": [
+    {
+      "kind": "command",
+      "words": ["git", "push", "origin", "main"],
+      "start": 10,
+      "end": 30,
+      "verdict": "ask",
+      "cause": { "type": "entry", "entry": "git push", "source": "/Users/you/.servo/config.json" },
+      "suggested": "git push"
+    }
+  ]
+}
+```
+
+| `PermissionItem` field | Meaning |
+|---|---|
+| `kind` | `command` or `file`. |
+| `words` | The command's words with quotes removed. A word known only when the line runs is `null`. Absent for a file. |
+| `path`, `access` | The absolute path, and `read` or `write`. Absent for a command. |
+| `start`, `end` | Byte offsets of the part in `line`. Absent when it is not in the line as written, such as a command inside `bash -c`. |
+| `verdict` | `ask` or `deny`. |
+| `cause` | `{"type":"entry","entry","source?"}`, `{"type":"mode","mode","source?"}`, `{"type":"reviewer","reason","flagged","failed"}`, or `{"type":"guard","reason"}` for something Servo refuses whatever the entries say. `source` is a config file or `-c`. `flagged` counts the commands flagged since the owner's last message, and `failed` is `true` when the review gave no answer. |
+| `suggested` | The glob offered for `session` and `always`. Absent when none can describe the item. |
+
+When `unreadable` is present, `items` holds only the parts Servo could still make
+out, which may be none, and the only answers are `deny` and `once`.
+
+In `auto` mode, `permission.reviewed` comes before `permission.requested` or
+`tool.started`:
+
+- `answers` holds how each question was answered. It is empty when the review failed,
+  and for a line that was flagged unreviewed because it could not be read.
+- `flag_above` is the cutoff of a decision model, and is absent for an ordinary one.
+- `wording` is the version of the questions, and `0` when none was asked.
+- `req_ids` name the `model.side_request` records that hold the model and usage.
+- `error` says what went wrong when `result` is `failed`.
+
+A resume restores the counts of flagged commands from these events.
+
+`by` is `user` when a person answered, including by interrupting, `hook` when a
+`permission_request` handler did, and `policy` when nobody could be asked or a
+resume or fork closed a question that was never answered. `reason` is the
+refuser's own words.
+
+A `session` answer is followed by one `permission.remembered` for each glob. An
+`always` answer is not, because its entry is in the user config. A resume reads
+the answers and the mode back from these events. A fork keeps the mode and
+leaves out the answers.
+
+A refused line has no `tool.started`. Its `tool.vetoed` has the `plugin`
+`permissions` and the reason the model reads. A refused `rerun` keeps the
+`tool.finished` of the first run, whose output starts with the refusal.
+
+When `servo run --on-ask fail` ends the run, `turn.finished` has
+`stopped_by.plugin` `permissions` and `stopped_by.kind` `permission`.
+
+### Owner questions
+
+`question.requested` and `question.resolved` record a model-authored question
+asked of the session's owner through `ask-user`, and the owner's outcome. A
+question is either free-form or offers one-line choices for single-select or
+multi-select (`multiple`). `title` is the optional box label; without it the
+surface uses `Question`. `choices` is absent for a free-form question.
+`question.requested` also carries `multiple` as a boolean.
+
+The `question_id` has a `q_` prefix and is separate from approval IDs; `call_id`
+is the hosting model `bash` call. The question is information, never permission:
+its reply never resolves an approval, and an approval decision never answers it.
+Question events are a plane separate from approvals, live only while the hosting
+call runs, and never fold into a transcript message.
+
+The answer reaches the model only as the hosting command's ordinary output
+(choices joined by newlines and, when present, a blank line,
+`Additional context:`, and the raw context), which goes through the usual output
+redaction.
+
+`question`, `title`, and `choices` are already redacted when recorded. A title
+and choices are trimmed, non-blank, single-line, and distinct; `multiple`
+requires choices. A free-form question accepts only `Answered(String)`, which
+must be non-blank unless `allow_blank` is set. An MCP elicitation sets it for a
+text field with no minimum length. A choice question accepts only
+`AnsweredChoices`, naming exactly one offered choice for single-select or one or
+more distinct offered choices for multi-select, plus optional non-blank
+additional context.
+
+`question.resolved` records only the outcome and never the answer or context:
+`answered` means the owner supplied a valid answer, `declined` that the owner
+declined, and `cancelled` that the turn, call, surface, resume, or fork ended
+before an answer was resolved. A question has no timeout; while it waits, the
+hosting call's deadline is paused and the call stays observed.
+
+A resume closes every question left open with `question.resolved` (`cancelled`);
+a forked session copies the question events and closes any copied pending
+question `cancelled` without touching the source. Earlier records without
+`title`, `choices`, or `multiple` decode as free-form questions with no title. A
+build that predates these events cannot open a log that holds them.
+
+### Named shells
+
+A `bash` call that passes `shell` runs in a
+[named shell](/reference/architecture/agent-loop/#named-shells). `tool.started`
+carries its name, and `tool.finished` says what became of it. Every field is
+absent for a call that named none.
+
+| `tool.finished` field | Meaning |
+|---|---|
+| `shell` | The name. |
+| `shell_reset` | `true` when the session held no shell of that name, so the command started clean. Always `false` for a call without `shell`. |
+| `shell_cwd` | The folder the shell's next command starts in. |
+| `shell_unsaved` | Why the command's folder and variables were not kept. Absent when they were. |
+| `shell_replaced` | The name of the shell dropped to make room for this one. |
+
+On `permission.requested`, `shell` holds the `name`, the `dir` the line runs in,
+and `changed`, the names of the variables that earlier commands in the shell
+changed or removed. Values are never recorded.
+
+### Commands a person ran
+
+`shell.started`, `shell.output`, and `shell.finished` record a command a person
+typed with `!` in the terminal interface. It runs outside any turn, so no model
+call announced it and it has no `call_id`: `shell_id` is the session's own,
+`shell_<n>`, counted with the message and turn ids. `shell.started` and
+`shell.finished` are committed. `shell.output` is broadcast only and carries
+output that is already redacted, and `command` is the command as recorded, after
+redaction.
+
+`shell.finished` carries the fields `tool.finished` does, less `cwd` and those of
+a [named shell](#named-shells), plus `command` and `msg_id`, the id of the message the result folds to. A
+resume closes a `shell.started` that never finished with a `shell.finished`
+marked `interrupted`. If the sandbox refused the command, `approval.requested`
+names its `shell_id`. A build that predates these events cannot open a log that
+holds them.
+
+### Reasoning effort
+
+`reasoning_effort` on `session.created` and `reasoning.changed` is the stored
+override, not the configured default. An absent field on `reasoning.changed`
+clears the override. `session.resumed` carries `reasoning_effort` only when
+`--effort` or `--thinking` replaced the recorded override or set a level the log
+did not yet remember for the model in use; an unsupported stored override is
+cleared with a following `reasoning.changed` whose effort is absent.
+
+A `/reload` whose model no longer declares the override clears it with
+`reasoning_effort_cleared` on its own `session.reloaded` record.
+`model.request` records the post-hook canonical effort the request actually
+asked for, which can be the model's configured default. The chat_completions
+encoder (version `7`) writes that canonical effort as `reasoning_effort`,
+overriding `params` and `extra_body` for that key, and removes any configured
+`reasoning_effort` when no canonical effort is set. Replay encodes an older
+`model.request` through the frozen encoder for its recorded version and refuses
+only a version it does not support; `chat_completions` versions 1 through 7,
+and version 1 of `messages`, `responses`, `generate_content`, and `interactions` are kept. In `chat_completions`, version 5
+refuses a request with `n` above 1, and version 6 writes a tool result's text
+parts as one flattened string, ignoring its error flag. Version 7 sends what
+agents answered in the `user` role.
+
+`model.response.usage.input_tokens` is the whole prompt. `cached_tokens` (tokens
+the provider read from its prompt cache) and `cache_write_tokens` (tokens it
+wrote into it) are parts of that number, not additions to it, and are left out
+when the provider reports none. A reported zero is kept: a miss is information.
+`reasoning_tokens` is the part of `output_tokens` the provider reports the model
+spent reasoning (`usage.completion_tokens_details.reasoning_tokens` on
+`chat_completions`, `usage.output_tokens_details.thinking_tokens` on `messages`,
+`usage.output_tokens_details.reasoning_tokens` on `responses`,
+`usageMetadata.thoughtsTokenCount` on `generate_content`, and
+`usage.total_thought_tokens` on `interactions`),
+never added to it; it too is absent rather than zero when the provider reports
+no split, and the terminal shows it beside the duration in its status and thought
+lines.
+
+`served` is who the endpoint says answered, `{model?, system_fingerprint?,
+service_tier?}`, with each member left out when the endpoint did not send it, and
+the whole field left out when it sent none. `reasoning_details` is the endpoint's
+structured reasoning array, kept exactly as it arrived so a later request can echo it
+back unchanged, and present only when the reply had some. `reasoning_field` is
+`reasoning` when the thought arrived under that field instead of `reasoning_content`,
+`native` when it came from an API other than `chat_completions`, in that API's own form,
+and left out otherwise. A reply that ended in a refusal records the refusal as its
+text and `refusal` as `finish_reason`.
+
+`model.retry` and `model.error` name the failure in `error_kind`:
+
+| `error_kind` | The failure |
+|---|---|
+| `connect`, `timeout` | The endpoint was not reached, or did not answer in time |
+| `rate_limit` | The endpoint limits how fast the account may ask. Retried |
+| `overloaded` | The endpoint has no room for the request at the moment. Retried |
+| `server` | Any other failure on the endpoint's side, such as a `500`. Retried |
+| `quota` | The account is out of credit or over a spending limit, such as a `402`, or a `429` whose error says `insufficient_quota`. Never retried |
+| `invalid_key` | The endpoint did not accept the API key |
+| `context_length` | The request is longer than the model's context window |
+| `invalid_request` | Any other refusal of the request, such as a `400` or a `404`. A `408` and a `409` are retried |
+| `stream`, `decode` | The reply broke off, or could not be read |
+| `http_status` | An error status from a plugin's provider that did not say which kind it is, or any error status in a log written before these kinds were told apart |
+| `other` | None of these |
+
+The type or code in the endpoint's error decides the kind, and the status decides
+where the endpoint sent neither or one that Servo does not know. An error that arrives
+inside a stream gets the same kind as one that arrives as a response. Whether a
+request is retried goes by the status, which `status` records, and by `quota`.
+
+`model.retry` is recorded when an attempt failed and another will follow.
+`attempt` is the one that failed, counting from 1, and `message` is why, in the
+words `model.error` uses. Logs written before `message` and `max_attempts` were
+added leave both out. A request whose endpoint asks for a longer wait than the
+remaining attempts can cover ends with `model.error` instead.
+
+`model.request` carries `cache_markers: true` when the encoder marked the
+request for the provider's prompt cache (`caching.mode` of `markers`), and omits
+it otherwise. Only the fact is recorded: the markers are part of the bytes sent
+and never of the log, and a replay builds them again from the flag. `cache_ttl` is
+`5m` or `1h` when `caching.ttl` is set.
+
+Two more fields appear only on requests to the `messages` API. `max_output_tokens`
+is the model's output limit, which that API requires. `thinking_digest` is a SHA-256
+over what the request sent.
+
+Claude rejects its own earlier thinking when anything before it changed. Servo
+therefore sends a reply's thinking back only when everything before that reply still
+has the digest of the request that produced it. If the endpoint refuses the thinking
+anyway, Servo commits `thinking.dropped` and sends the request once more without it.
+No later request sends the thinking it covers.
+
+On `responses`, a reply's encrypted thinking goes back only to the same provider entry
+and model that produced it, and a refusal is recovered from in the same way.
+`cache_key` appears only on requests to this API. It is the ID the endpoint is given to
+find the conversation's prompt cache by: the session's own, or that of the session it was
+forked from or started by.
+
+On `generate_content`, a reply's thinking goes back to the model and provider entry
+that its own `model.request` names, whatever has changed before it. On `interactions` it
+goes back to any model of that provider entry.
+
+`model.request` also carries `dialect`, `{system_role, reasoning_echo,
+strict_tools}`, when any member is off its default (`system`, `undeclared`,
+`false`), and omits it otherwise. It is the resolved capabilities the encoder wrote
+the request in, so a replay encodes the same bytes without your config or the
+models.dev cache. The request knobs of a model's `request` object other than
+`strict_tools` are recorded in `params` under their `chat_completions` names, whatever
+the API.
+
+A `generate_content` request to a Google host also has `google_response_format: true`
+in its `dialect`. It says that the request asks for a structured answer with
+`responseFormat`. Without the member, it asks with `responseJsonSchema`.
+
+### Content parts
+
+Text content parts are `{"type":"text","text":…}`.
+
+### Fold to messages
+
+The default `identity` view builds the next request in log order:
+
+| Event | Message |
+|---|---|
+| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.read_only`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, whether the session may write to its project, and title. |
+| `session.moved` | Nothing at its own place. Before the next `user.message` or `developer.message`, one `{role:"developer", content}` says that the folder changed and from where to where. Moves with no message between them read as one, and a move back reads as nothing. |
+| `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
+| `outside.message` | `{role:"outside", content, from}`, sent to the model in the `user` role |
+| `developer.message` | `{role:"developer", content}`; a wake trigger stays metadata on the event and adds no user message |
+| `agent.report` | `{role:"report", content}`, sent to the model in the `user` role |
+| `agent.queued`, `agent.ended` | Nothing |
+| `message.queued`, `message.withdrawn` | Nothing; a message that waited becomes one with its `user.message` or `outside.message` |
+| `run.started`, `run.ended` | Nothing |
+| `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}` with the ordered text, reasoning (with any provider `opaque` metadata), and tool calls |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: [{type:"text", text: <result header + output_inline>}], is_error, annotations?}`; a vetoed call reads `denied by <plugin>: <reason>` and is an error |
+| `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
+| `shell.started` | Nothing; only the end of a command is a message |
+| `thinking.dropped` | Nothing; the messages stay whole, and later requests leave out the thinking it covers |
+| `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
+| `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | Nothing; hook outcomes, refused steers, and MCP elicitation records are bookkeeping, not transcript messages |
+| `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | Nothing; a refused call's `tool.vetoed` carries what the model is told |
+| `question.requested`, `question.resolved` | Nothing; the answer and context reach the model only as the hosting command's output, and the question records are kept in the snapshot's `questions`, not messages |
+| `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
+| `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |
+
+The system message is the session's current system prompt: from the latest
+`session.reloaded` when present, otherwise `session.resumed` when present,
+otherwise `session.created`. It is never part of `message_ids`. A
+`model.request` hook that replaces the prompt changes the prompt and its hash in
+that request without changing the session's own prompt record.
+
+`session.reloaded` is committed only after the refreshed prompt, plugin set,
+dispatcher, and session wiring are ready; a failed reload leaves the previous
+record in force. A `command.invoked` with no matching `command.finished` is
+closed with exit code `1` on resume before the synthesized `tool.finished` of
+its turn.
+
+## Related
+
+- [Event types](/reference/architecture/session-events/)
+- [Session Files](/reference/session-files/)
+- [Servo Protocol](/reference/servo-protocol/)
