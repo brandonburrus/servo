@@ -9,6 +9,7 @@ use servo_agent_sdk::{
     SettingChange, SettingEdit, SlashCommand, Warning,
 };
 
+use crate::ID;
 use crate::activity::{Activity, RUNNING};
 use crate::auto_setting::AutoSetting;
 use crate::compact::{Outcome, Run, Trigger, compact};
@@ -84,20 +85,27 @@ impl Compact {
             started: &|| services.progress(NoticeKind::Compaction, RUNNING),
             finished: &|done| services.notice(NoticeKind::Compaction, &done.describe()),
         };
-        match compact(session, run).await {
-            Ok(Outcome::Compacted(_)) => {}
+        let warning = match compact(session, run).await {
+            Ok(Outcome::Compacted(_)) => return,
             // What was asked was not done, which a notice does not say.
-            Ok(blocked @ Outcome::Blocked { .. }) => services.warn(&Warning::new(
+            Ok(blocked @ Outcome::Blocked { .. }) => Warning::new(
                 blocked.describe(),
                 "check the pre_compaction hook named in the reason, then retry /compact",
-            )),
-            Ok(outcome) => services.notice(NoticeKind::Compaction, &outcome.describe()),
-            Err(reason) => services.warn(&Warning::new(
+            ),
+            Ok(outcome) => {
+                services.notice(NoticeKind::Compaction, &outcome.describe());
+                return;
+            }
+            Err(reason) => Warning::new(
                 format!("compaction failed and changed nothing: {reason}"),
                 "check the summarizer or pre_compaction hook named in the reason, then retry \
                  /compact",
-            )),
-        }
+            ),
+        };
+        services.warn(&warning);
+        // The person has been told. This is so that `/inspect` can still say why later, and
+        // a log that cannot be written is reported by the session itself.
+        let _ = session.log_warning(ID, &warning).await;
     }
 
     async fn set_auto(
@@ -110,7 +118,7 @@ impl Compact {
             Error::Invalid("this surface cannot change plugin settings".to_owned())
         })?;
         let edit = SettingEdit::new(
-            "compaction",
+            ID,
             vec!["auto".to_owned()],
             SettingChange::Set(on.into()),
             scope,

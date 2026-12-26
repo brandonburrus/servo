@@ -19,7 +19,7 @@ use super::{generate_content, messages};
 use crate::config::source::published_level;
 
 /// How long the whole list may take, every page of it.
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most bytes read for one list, every page of it. A real one with every model
 /// of a large gateway is under 2 MiB.
@@ -88,7 +88,8 @@ fn publisher_at(publisher: Publisher, base_url: &str) -> (Publisher, String) {
 #[must_use]
 pub fn model_list_is_public(base_url: &str) -> bool {
     format_of(base_url) == ModelListFormat::OpenRouter
-        || Url::parse(base_url).is_ok_and(|url| url.host_str() == Some("ai-gateway.vercel.sh"))
+        || Url::parse(base_url)
+            .is_ok_and(|url| matches!(url.host_str(), Some("ai-gateway.vercel.sh" | "opencode.ai")))
 }
 
 /// The models `endpoint` lists, or `None` when it has no list.
@@ -153,7 +154,7 @@ impl ListRequest<'_> {
                 .headers(headers.clone())
                 .header("accept", "application/json");
             let request = match self.publisher {
-                Publisher::OpenAi => request.bearer_auth(key),
+                Publisher::OpenAi => request.headers(super::bearer(key)?),
                 Publisher::Anthropic => [
                     ("anthropic-version", messages::API_VERSION),
                     ("x-api-key", key),

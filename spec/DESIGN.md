@@ -276,7 +276,8 @@ slash command and the `/` shortcut, never a command's outcome. Orange is a queue
 send and shell mode. Purple is a held paste.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
-selected completion row. The page itself is the theme's, and optional: `dark`,
+selected completion row. Only `/diff` has another, the tint of a changed line, which
+[its section](#the-diff-screen) describes. The page itself is the theme's, and optional: `dark`,
 `light` and both high-contrast themes paint one, `ansi` never does, and a user
 theme may. It is painted only where the terminal takes an exact tone, which is
 24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
@@ -922,8 +923,9 @@ inferred from the words, and the kinds never trade places.
   not drawn while it is up.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
-- `/resume` is this box; a command hands over rows and waits, the surface draws
-  and moves it. It offers every checkout of the repository, and a row from another
+- `/sessions` with words that fit several titles is this box, while the whole list
+  is [a screen](tech/sessions-screen.md). A command hands over rows and waits, the
+  surface draws and moves it. It offers every checkout of the repository, and a row from another
   checkout starts its detail with that checkout's folder name.
 
 ### Aside box
@@ -1236,6 +1238,32 @@ the line already ran once and was stopped at a guarded file.
   back as it was.
   The session behind it goes on being read.
 
+### The diff screen
+
+- **The `/keybinds` box over the same band**, `╭ Diff · 3 files · +5 -2 ─╮`, with `still running` in
+  `ACCENT` after the totals while the last turn runs. What the screen has to say, such as
+  `Files changed since you opened this  Ctrl+R shows them`, is a row under the breadcrumbs.
+- **Breadcrumbs first**: `Diff › Last turn › shop/totals.py › change 1 of 1`, `DIM` with the last
+  part in `PROSE`, over a rule. An agent's own copy is one more part.
+- **The views on one row**, the open one in `PROSE` and the others `DIM`, and under them one `DIM`
+  sentence with what is compared.
+- **The files by folder**, each folder a `FAINT` heading with a blank row before it. A row is the
+  status letter (`A`, `M`, `D`, `R`), the name, and the counts at the right. `A` is `USER`, `D` is `ALERT`,
+  and the others `DIM`. The row under the cursor has the selected fill.
+- **The file beside the list** from 110 columns up, behind a `FAINT` rule. It begins with the path and
+  its counts, then `Changed by` in `FAINT` with the command's description in `ACCENT` and the time.
+- **A line** has its number in `FAINT`, its sign, and its code. A removed line has the old number,
+  and an added one the new. Added and kept lines have syntax colors, and removed ones are `DIM`, so
+  what is there now reads first.
+- **The tint** fills an added line with 15% of `USER` over the page and a removed one with 15% of
+  `ALERT`. Prose on it still reads at 7:1 in every built-in theme. It is drawn only with exact tones,
+  and not with `tui.diff_tint: false`. The line under the cursor of an open file has the selected fill
+  in place of it.
+- **The status row teaches** `Enter Open`, `Tab View`, `/ Find`, `Esc Close` in the list, and
+  `[ ] Change`, `← → File`, `Esc Back to files` in a file.
+- **It steps aside for nothing but the question before leaving.** A question that waits behind it is one row
+  in `WARN` under the breadcrumbs, `? Servo asks: <what>  Close this screen to answer`.
+
 ### Page
 
 A page is what a command shows when the conversation has no room for it: a prompt
@@ -1300,6 +1328,45 @@ at the size of the band, so the two read as one kind of object.
   is still named and no text is ever covered.
 - **It never reaches the model or the log.** A page is looked at and left.
 
+#### A page to look through
+
+`/inspect` is a list with what is behind the chosen row beside it. It is the page's box and
+its rules hold here, with these of its own:
+
+- **The path is the first line:** `Session › Fix the build › Run tests › Records`, in `DIM`
+  with the last part bold. A message and a step give way when it does not fit, down to 12
+  cells. What a person went into is never cut. Each part is a way back.
+- **The views are on a line under it**, each with its count, the one in use bold and
+  underlined. A search stands at the end of that line in the steer tone, and what it found
+  is reversed in the `WARN` tone.
+- **The top edge has the totals** of the level a person is at. The facts before a problem
+  give way first.
+- **110 columns hold both.** The list has five twelfths of the width, or half under
+  headings, and ` │ ` stands between them. A narrower page has the list alone, and `Enter`
+  puts what is behind the row in its place, as it does on a wide page.
+- **A message is bold with a blank row before it**, and its steps are two cells in. An
+  agent's name is in the paste tone, which no other words on the page have.
+- **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
+  it, so that the steps one summary replaced read as one stretch. Its mark and how it came
+  out keep their tone. A compaction or a drop is `▰` in the steer tone,
+  refused thinking is `▰` in the `WARN` tone, and a compaction that failed is `▲`.
+- **A turn that ended early says so at its end,** in a row of its own: `■` for one that was
+  stopped and `✗` for one that failed. What Servo added to a message is `FAINT` at the end of
+  its row (`+ skill`), and never in the words of the person.
+- **The status row has the keys**, since the top edge has the totals. When they do not all
+  fit, `Enter`, `Tab`, `/` and `Esc` stay the longest.
+- **A heading in the details is never in the ink of what it heads.** It is bold in the steer
+  tone, and a `FAINT` `─` rule goes from its end to the edge, so it stays a heading without
+  colour. What a row is called and the type of a record have the same form, with their time
+  after the rule. A heading that tells how something came out keeps the tone of that.
+- **Details read from the top down:** headings, fields with their names in one `FAINT`
+  column, a bar for a share of time, and a link in the accent.
+- **A record is laid out by field:** its type as a heading, its time and `seq` at the right, names
+  in `FAINT`, numbers in the accent, hashes in `FAINT`, and text of several lines behind a
+  `│`.
+- **What is behind a row is asked for, not waited for.** It is empty until it is there, and
+  every key works meanwhile.
+
 ### Help screen
 
 - **`/help` alone is a screen** in the `/keybinds` box over the same band, `╭─╮` with no
@@ -1342,7 +1409,7 @@ at the size of the band, so the two read as one kind of object.
 
 ### What a command prints of itself
 
-- **`/help` takes a name or a path** and then prints. `/help resume` answers for that command
+- **`/help` takes a name or a path** and then prints. `/help sessions` answers for that command
   alone: the spelling it is typed by as a heading, its summary, then what the arguments do
   and what it refuses, and the other spellings it answers to. Those sentences are written as one
   short lead and then a bullet for each fact, never as a paragraph. A path reaches a subcommand
@@ -1712,7 +1779,7 @@ at the size of the band, so the two read as one kind of object.
   `index`, and `---`/`+++` before the first hunk) take `PreProc`, a `@@` hunk line
   `Type`, and a context line `Normal`.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
-  space — `` `/resume [title | session-id]` `` — which takes `DIM`: the name is what you
+  space — `` `/sessions [title | id | keep]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
   the arguments stop competing with it. Code that merely contains a bracket
   (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is

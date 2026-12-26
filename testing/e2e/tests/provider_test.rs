@@ -117,3 +117,103 @@ fn a_probe_says_what_it_will_send_and_a_later_run_refuses_what_was_rejected() {
         "{again}"
     );
 }
+
+#[test]
+fn a_provider_is_added_listed_used_and_removed_from_a_script() {
+    let work = Workspace::new();
+    let mock = Mock::start(vec![says("answered")]).listing(json!([{"id": "scenario"}]));
+    let url = mock.base_url();
+
+    let add = |extra: &[&str]| {
+        let mut words = vec![
+            "provider",
+            "add",
+            url.as_str(),
+            "--name",
+            "work",
+            "--api",
+            "chat_completions",
+        ];
+        words.extend(extra);
+        work.servo(&mock, &words)
+    };
+    let no_key = add(&[]);
+    assert_eq!(no_key.status.code(), Some(2), "{no_key:?}");
+    assert!(stderr(&no_key).contains("--key-env"), "{no_key:?}");
+    let no_api = add(&["--api", "smoke_signals", "--key-env", "PATH"]);
+    assert_eq!(no_api.status.code(), Some(2), "{no_api:?}");
+    assert!(stderr(&no_api).contains("no enabled plugin"), "{no_api:?}");
+    assert_eq!(mock.asked_for_models(), 0);
+
+    let added = add(&["--key-env", "PATH", "--model", "scenario", "--default"]);
+    assert!(added.status.success(), "{added:?}");
+    let said = stdout(&added);
+    assert!(
+        said.contains("It lists 1 model and takes the key"),
+        "{said}"
+    );
+    assert!(
+        said.contains("New sessions start on work/scenario"),
+        "{said}"
+    );
+    assert_eq!(mock.asked_for_models(), 1);
+    assert_eq!(mock.received(), 0, "nothing the provider bills is sent");
+
+    let again = add(&["--key-env", "PATH"]);
+    assert_eq!(again.status.code(), Some(2), "{again:?}");
+    assert!(stderr(&again).contains("already a provider"), "{again:?}");
+
+    let path = std::env::var("PATH").expect("PATH is set");
+    for words in [&["provider"][..], &["provider", "show", "work"][..]] {
+        let mut agent = work.command(&mock);
+        agent.env("SERVO_BASH", "1").args(words);
+        let shown = agent.output().expect("servo runs");
+        assert!(shown.status.success(), "{shown:?}");
+        let said = stdout(&shown);
+        assert!(said.contains("$PATH (set)"), "{said}");
+        assert!(!said.contains(&path), "{said}");
+    }
+    let mut agent = work.command(&mock);
+    agent
+        .env("SERVO_BASH", "1")
+        .args(["provider", "rm", "work"]);
+    let refused = agent.output().expect("servo runs");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+
+    work.succeeds(&mock, &["run", "hello"]);
+    assert_eq!(mock.received(), 1, "the added provider serves a run");
+
+    let used = work.servo(&mock, &["provider", "rm", "work"]);
+    assert_eq!(used.status.code(), Some(2), "{used:?}");
+    assert!(stderr(&used).contains("model.default"), "{used:?}");
+    work.succeeds(&mock, &["config", "set", "model.default", "mock/scenario"]);
+    let removed = work.succeeds(&mock, &["provider", "rm", "work"]);
+    assert!(stdout(&removed).contains("Removed work"), "{removed:?}");
+    let left = stdout(&work.succeeds(&mock, &["provider", "ls"]));
+    assert!(!left.contains("work"), "{left}");
+}
+
+#[test]
+fn a_provider_that_refuses_the_key_is_not_added() {
+    let work = Workspace::new();
+    let mock = Mock::start(Vec::new());
+    let config = || stdout(&work.succeeds(&mock, &["config", "ls"]));
+    let before = config();
+    let gone = work.servo(
+        &mock,
+        &[
+            "provider",
+            "add",
+            "http://127.0.0.1:1/v1",
+            "--name",
+            "gone",
+            "--api",
+            "chat_completions",
+            "--key-env",
+            "PATH",
+        ],
+    );
+    assert_eq!(gone.status.code(), Some(1), "{gone:?}");
+    assert!(stderr(&gone).contains("nothing was written"), "{gone:?}");
+    assert_eq!(config(), before);
+}

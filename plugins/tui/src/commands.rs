@@ -14,8 +14,8 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, HelpTopic, ListFilter,
-    NoticeKind, PickItem, Result, SessionHandle, SessionMeta, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, ThemeList, Warning, WatchFrom,
+    NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, ThemeList, Warning, WatchFrom,
 };
 
 use crate::clipboard::{self, Copied};
@@ -39,9 +39,10 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
     }
     vec![
         own(HelpTopic::Sessions, New),
-        own(HelpTopic::Sessions, Resume),
+        own(HelpTopic::Sessions, GoTo),
         own(HelpTopic::Conversation, Copy),
         own(HelpTopic::Setup, Themes),
+        own(HelpTopic::Files, Diff),
         own(HelpTopic::Setup, Keybinds),
         own(HelpTopic::Setup, Changelog::new(build_info)),
         own(HelpTopic::Setup, Help),
@@ -106,19 +107,20 @@ impl SlashCommand for Help {
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 31] = [
+const LISTED: [&str; 32] = [
     "new",
-    "resume",
+    "sessions",
     "fork",
     "rename",
-    "sessions",
     "copy",
     "model",
     "effort",
+    "provider",
     "mcp",
     "worktree",
     "branch",
     "undo",
+    "diff",
     "agents",
     "jobs",
     "btw",
@@ -344,11 +346,11 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 /// plugins register them, and a person reads one list.
 const OFFERED: [&str; 22] = [
     "new",
-    "resume",
+    "sessions",
     "fork",
     "rename",
-    "sessions",
     "copy",
+    "diff",
     "model",
     "system-prompt",
     "inspect",
@@ -644,17 +646,55 @@ impl SlashCommand for Copy {
     }
 }
 
-/// `/resume`: a session this repository already ran.
-struct Resume;
+/// `/sessions`, also called `/resume`: go to another session. The surface shows its own
+/// screen for it with nothing after the name, so this runs for the words after it, and
+/// where a host has no list of what runs.
+struct GoTo;
+
+/// The words of `/sessions` that act on the session on screen, and what each does.
+const KEEP: [(&str, &str); 2] = [
+    ("keep", "Keep this session's files from being trimmed"),
+    ("keep off", "Stop keeping this session's files"),
+];
+
+/// Keep the files of `id` from being trimmed, or stop that.
+async fn keep(services: &dyn FrontendServices, id: &SessionId, kept: bool) -> Result<()> {
+    let admin = services.storage().ok_or_else(|| {
+        Error::Invalid("this surface cannot say what stored sessions take".to_owned())
+    })?;
+    let changed = match admin.keep(id, kept).await {
+        Ok(changed) => changed,
+        Err(error) => {
+            services.warn(&servo_agent_sdk::Warning::new(
+                format!("the session could not be changed: {error}"),
+                "check that its folder is writable, then try again",
+            ));
+            return Ok(());
+        }
+    };
+    services.done();
+    let said = match (kept, changed) {
+        (true, true) => "Kept: nothing is removed from this session to free disk space",
+        (true, false) => "This session is kept already",
+        (false, true) => "No longer kept: the cleanup may trim this session once it is old",
+        (false, false) => "This session was not kept",
+    };
+    services.notice(NoticeKind::Feedback, said);
+    Ok(())
+}
 
 #[async_trait]
-impl SlashCommand for Resume {
+impl SlashCommand for GoTo {
     fn name(&self) -> &str {
-        "resume"
+        SESSIONS[0]
+    }
+
+    fn aliases(&self) -> Vec<&str> {
+        SESSIONS[1..].to_vec()
     }
 
     fn summary(&self) -> &str {
-        "Open a session already run in this repository"
+        "See what your sessions are doing, and go to one"
     }
 
     async fn completions(
@@ -669,27 +709,44 @@ impl SlashCommand for Resume {
         let Ok(stored) = Stored::of(services, &here, session.id().as_str()).await else {
             return Vec::new();
         };
-        resume::offered(&stored.entries, args)
-            .into_iter()
-            .map(|meta| {
-                Completion::new(meta.id.to_string(), stored.detail(meta))
-                    .with_label(pick_label(meta))
-            })
+        let keep = Some(args.trim_start())
+            .filter(|typed| !typed.is_empty())
+            .and_then(|typed| KEEP.iter().find(|(words, _)| words.starts_with(typed)))
+            .map(|(words, does)| Completion::new(*words, *does));
+        keep.into_iter()
+            .chain(
+                resume::offered(&stored.entries, args)
+                    .into_iter()
+                    .map(|meta| {
+                        Completion::new(meta.id.to_string(), stored.detail(meta))
+                            .with_label(pick_label(meta))
+                    }),
+            )
             .collect()
     }
 
     fn usage(&self) -> &str {
-        "[title | session-id]"
+        "[title | id | keep]"
     }
 
     fn details(&self) -> &str {
-        "Opens an earlier session of this repository, its worktrees included.\n\n\
-         - With no argument, pick from the list, newest first\n\
+        "Lists the running sessions of every project, then the saved ones of this project.\n\n\
          - With words from a title, open the one session they match, or pick among several\n\
          - With an id, or a prefix only one session has, open it directly\n\
+         - The session you leave goes on, and keeps what you wrote and did not send\n\
          - A session runs where it ran before, in its own worktree\n\
-         - Outside a repository, only this directory's sessions are listed\n\
          - A session another process is writing is reported, not opened"
+    }
+
+    fn subcommands(&self) -> Vec<CommandDoc> {
+        vec![
+            CommandDoc::new("keep", KEEP[0].1)
+                .with_usage("[off]")
+                .with_details(
+                    "The daily cleanup and `/storage trim` leave its files alone. With `off`, \
+                     they may trim the session again.",
+                ),
+        ]
     }
 
     async fn run(
@@ -698,8 +755,14 @@ impl SlashCommand for Resume {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
         let line = args.trim();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            ["keep"] => return keep(services, &session.id(), true).await,
+            ["keep", "off"] => return keep(services, &session.id(), false).await,
+            _ => {}
+        }
+        let stored = Stored::of(services, &here()?, session.id().as_str()).await?;
         let chosen = match line {
             "" => stored.pick(services, stored.all()).await?,
             _ => match resume::named(&stored.entries, line) {
@@ -750,7 +813,7 @@ const FORK_TITLE: usize = 36;
 /// The title is cut here, apart from the mark, so a long one gives up its own end
 /// and not the mark's. A session that was never titled is still named by what it
 /// is rather than by the id twice.
-fn pick_label(meta: &SessionMeta) -> String {
+pub(crate) fn pick_label(meta: &SessionMeta) -> String {
     let title = meta
         .title
         .clone()
@@ -761,7 +824,7 @@ fn pick_label(meta: &SessionMeta) -> String {
     }
 }
 
-/// The stored sessions `/resume` chooses among: those of every checkout of the
+/// The stored sessions that [`GoTo`] chooses among: those of every checkout of the
 /// repository it is typed in, or those of the directory itself outside one.
 struct Stored {
     entries: Vec<SessionMeta>,
@@ -832,7 +895,7 @@ impl Stored {
             };
             services.notice(
                 NoticeKind::Feedback,
-                &format!("There is no session in this {place} to resume"),
+                &format!("There is no session in this {place} to open"),
             );
             return Ok(None);
         }
@@ -847,7 +910,7 @@ impl Stored {
                     .with_trailing(meta.id.to_string())
             })
             .collect();
-        let Some(at) = services.pick("Resume which session?", items).await? else {
+        let Some(at) = services.pick("Open which session?", items).await? else {
             return Ok(None);
         };
         Ok(sessions.get(at).map(|meta| meta.id.to_string()))
@@ -866,7 +929,7 @@ const MONTHS: [&str; 12] = [
 /// apart by the date. So a session touched today shows the time it was touched,
 /// one from this year shows its day, and one older than that carries its year too.
 /// The stamp is the store's, and the store keeps UTC.
-fn when(stamp: &str) -> String {
+pub(crate) fn when(stamp: &str) -> String {
     when_at(stamp, today())
 }
 
@@ -973,9 +1036,82 @@ pub(crate) const KEYBINDS: &str = "keybinds";
 /// The name `/help` is routed by. With nothing after it the surface opens its own screen.
 pub(crate) const HELP: &str = "help";
 
+/// The name `/sessions` is routed by, and the second one it has. With nothing after it the
+/// surface opens its own screen; with words after it, the command opens the session that
+/// they name.
+pub(crate) const SESSIONS: [&str; 2] = ["sessions", "resume"];
+
 /// The name `/agents` is routed by. With nothing after it the surface opens its own
 /// screen; with anything after it, the command a plugin registered answers.
 pub(crate) const AGENTS: &str = "agents";
+
+/// The name `/diff` is routed by: the surface opens its own screen for it.
+pub(crate) const DIFF: &str = "diff";
+
+/// `/diff`: what changed in the files.
+struct Diff;
+
+#[async_trait]
+impl SlashCommand for Diff {
+    fn name(&self) -> &str {
+        DIFF
+    }
+
+    fn usage(&self) -> &str {
+        "[view]"
+    }
+
+    fn summary(&self) -> &str {
+        "Show the files that changed, and how"
+    }
+
+    fn details(&self) -> &str {
+        "Opens the files that changed, on the last turn unless a view is named. Nothing in \
+         it changes a file.\n\n\
+         - `/diff` shows what changed while the last turn ran, whoever changed it\n\
+         - `/diff uncommitted` shows what changed since the last commit\n\
+         - `/diff session` shows what changed since before the session's first turn\n\
+         - `/diff branch` shows what changed since this branch left the default one\n\
+         - Tab goes to the next view, Enter opens a file, and Esc goes back\n\
+         - Ctrl+R shows the files as they are now, when they changed since\n\
+         - An agent that works in its own copy of the project has a row of its own"
+    }
+
+    async fn completions(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        [
+            ("uncommitted", "Since the last commit"),
+            ("session", "Since before the session's first turn"),
+            ("branch", "Since this branch left the default one"),
+        ]
+        .into_iter()
+        .map(|(value, detail)| Completion::new(value, detail))
+        .collect()
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal opens the views there are itself, so what gets here names none.
+        // Another surface has no such screen.
+        Err(Error::Invalid(match args.trim() {
+            "" | "uncommitted" | "session" | "branch" => {
+                "/diff opens the terminal surface's diff screen".to_owned()
+            }
+            other => format!(
+                "/diff has no view called {other}: use uncommitted, session or branch, or \
+                 nothing for the last turn"
+            ),
+        }))
+    }
+}
 
 /// `/keybinds`: every key this surface answers, searchable and changeable.
 struct Keybinds;

@@ -610,6 +610,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
 fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
     let mut openai = json!({
         "base_url": "https://api.openai.com/v1",
+        "api": "chat_completions",
         "api_key_env": "K",
         "models": {"gpt-5": model}
     });
@@ -661,6 +662,7 @@ fn a_model_the_config_does_not_name_inherits_the_endpoints_mode() {
         "model": {"default": "openai/gpt-6"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "caching": {"mode": "none"},
             "models": {"gpt-5": {"caching": {"mode": "markers"}}}
@@ -2031,12 +2033,43 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
 }
 
 #[test]
+fn a_session_header_named_like_the_folder_leaves_the_folder_readable() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/model"},
+            "providers": {"gateway": {
+                "base_url": "https://gateway.example/v1",
+                "headers": {
+                    "X-OpenCode-Session": "my-project",
+                    "x-gateway-pass": "gateway-header-secret"
+                }
+            }}
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, None).expect("loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
+    for values in [
+        config.sensitive_values_from_env(&sources.env),
+        config.credential_values_from_env(&sources.env),
+        setup.sensitive_values,
+    ] {
+        assert!(!values.iter().any(|value| value == "my-project"));
+        assert!(values.iter().any(|value| value == "gateway-header-secret"));
+    }
+}
+
+#[test]
 fn a_minimal_config_loads_with_every_default() {
     let (_dir, sources) = ready();
     let config = load(&sources, None).expect("loads");
     assert_eq!(config.model.provider, "openai");
     assert_eq!(config.model.id, "gpt-5");
-    assert_eq!(config.endpoint.api, DEFAULT_API);
+    assert_eq!(config.endpoint.api, "responses");
     assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
     assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
     assert_eq!(config.sandbox.mode, default_sandbox_mode());
@@ -2196,7 +2229,11 @@ fn a_missing_model_is_the_only_error_without_one() {
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let error = error(&sources, None);
     assert_eq!(error.problem(), "model is not set");
-    assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    assert!(
+        error.hint().contains("run servo to set a provider up"),
+        "{}",
+        error.hint()
+    );
 }
 
 #[test]
@@ -3689,7 +3726,12 @@ fn a_model_named_later_is_resolved_against_the_same_config() {
 fn no_user_layer_and_no_environment_is_an_error_not_a_default() {
     let dir = tree(&[]);
     let sources = Sources::new(dir.path());
-    assert_eq!(error(&sources, None).problem(), "model is not set");
+    let nothing = error(&sources, None);
+    assert_eq!(nothing.problem(), "model is not set");
+    assert!(
+        nothing.to_string().contains("servo provider add"),
+        "{nothing}"
+    );
     assert!(load(&sources, Some("openai/gpt-5")).is_err());
 }
 
@@ -7547,4 +7589,24 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
     for list in [&refused, &skipped] {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
+}
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
 }

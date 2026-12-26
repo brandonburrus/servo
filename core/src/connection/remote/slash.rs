@@ -17,13 +17,13 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_sdk::protocol::connection::{
-    Aside, CancelSlash, CloseAside, Complete, Print, ReadDetail, RunSlash, ShowPage, ShownContent,
-    SlashEnded, SlashOutcome, SlashState,
+    Aside, Call, CancelSlash, CloseAside, Complete, FindInPage, Print, ReadDetail, RunSlash,
+    ShowPage, ShownContent, SlashEnded, SlashOutcome, SlashState,
 };
 use servo_agent_sdk::{
-    AskResult, CommandDoc, CommandSpec, Completion, EmptyResult, Error, FrontendServices,
-    HelpSection, Page, PageRow, PickResult, Result, SessionHandle, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, Warning,
+    AskResult, BrowserSource, CommandDoc, CommandSpec, Completion, EmptyResult, Error,
+    FrontendServices, HelpSection, Page, PagePart, PageRow, PickResult, Result, SessionHandle,
+    Sheet, SlashCommand, SlashCommandEntry, SlashCommandOptions, Warning,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
@@ -466,6 +466,14 @@ fn page_of(session: &Arc<RemoteSession>, shown: ShowPage) -> Page {
         ShownContent::Text { text } => return Page::text(shown.title, text),
         ShownContent::Parts { parts } => return Page::parts(shown.title, parts),
         ShownContent::Table { columns, rows } => (columns, rows),
+        ShownContent::Browser { browser } => {
+            let source = Behind {
+                session: Arc::downgrade(session),
+                on: Handle::current(),
+                page_id: shown.page_id,
+            };
+            return Page::browser(shown.title, browser, source);
+        }
         _ => return Page::text(shown.title, ""),
     };
     let rows = rows.into_iter().enumerate().map(|(at, row)| {
@@ -476,14 +484,49 @@ fn page_of(session: &Arc<RemoteSession>, shown: ShowPage) -> Page {
         }
         let (session, on) = (Arc::downgrade(session), Handle::current());
         let asked = ReadDetail::new(shown.page_id, at);
-        row.with_detail_lazy(move || detail(&session, &on, asked))
+        row.with_detail_lazy(move || match ask(&session, &on, asked) {
+            Ok(detail) => detail.text,
+            Err(error) => unread(&error),
+        })
     });
     Page::table(shown.title, columns, rows.collect())
 }
 
-/// What the host has behind a row, or why it cannot be shown. This waits for the host, so
-/// it is not for a thread that has anything else to do.
-fn detail(session: &Weak<RemoteSession>, on: &Handle, asked: ReadDetail) -> String {
+/// What the host has behind the rows of a browser.
+struct Behind {
+    session: Weak<RemoteSession>,
+    on: Handle,
+    page_id: u64,
+}
+
+impl BrowserSource for Behind {
+    fn read(&self, row: usize, sheet: Sheet) -> Vec<PagePart> {
+        let asked = ReadDetail::new(self.page_id, row).with_sheet(Some(sheet));
+        match ask(&self.session, &self.on, asked) {
+            Ok(detail) => detail.parts,
+            Err(error) => vec![PagePart::note(unread(&error))],
+        }
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let asked = FindInPage::new(self.page_id, text);
+        // Nothing found is what a search that failed can say. The page still works, and
+        // whatever is wrong with the host is said when a row is read.
+        ask(&self.session, &self.on, asked).map_or_else(|_| Vec::new(), |found| found.rows)
+    }
+}
+
+fn unread(error: &Error) -> String {
+    format!("This row could not be read: {}", error.message())
+}
+
+/// What the host answers. This waits for it, so it is not for a thread that has anything
+/// else to do.
+fn ask<C>(session: &Weak<RemoteSession>, on: &Handle, asked: C) -> Result<C::Reply>
+where
+    C: Call + Send + Sync + 'static,
+    C::Reply: Send + 'static,
+{
     let session = Weak::clone(session);
     let (tell, told) = std::sync::mpsc::channel();
     on.spawn(async move {
@@ -493,8 +536,5 @@ fn detail(session: &Weak<RemoteSession>, on: &Handle, asked: ReadDetail) -> Stri
         };
         let _ = tell.send(read);
     });
-    match told.recv().unwrap_or_else(|_| Err(lost())) {
-        Ok(detail) => detail.text,
-        Err(error) => format!("This row could not be read: {}", error.message()),
-    }
+    told.recv().unwrap_or_else(|_| Err(lost()))
 }

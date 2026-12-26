@@ -88,7 +88,10 @@ fn prompt_page(report: &PromptReport) -> Vec<PagePart> {
 /// one under the other they are the lines of `text` again. Sections that do not
 /// each begin a line of it, in order, name nothing. `servo session inspect` has
 /// its own copy, because this crate depends on the SDK alone.
-fn pieces<'a>(text: &'a str, sections: &'a [PromptSection]) -> Vec<(Option<&'a str>, &'a str)> {
+pub(super) fn pieces<'a>(
+    text: &'a str,
+    sections: &'a [PromptSection],
+) -> Vec<(Option<&'a str>, &'a str)> {
     let whole = vec![(None, text)];
     let mut pieces = Vec::with_capacity(sections.len() + 1);
     let (mut from, mut id) = (0, None);

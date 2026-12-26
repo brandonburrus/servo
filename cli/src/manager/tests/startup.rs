@@ -273,6 +273,51 @@ fn a_directory_that_is_no_project_has_nothing_to_ask() {
     );
 }
 
+/// A session that is opened from a list can be in a project that nobody was asked about, and
+/// what is answered is about its folder alone.
+#[test]
+fn a_session_elsewhere_is_asked_about_as_often_as_it_takes() {
+    in_a_place(
+        "a_session_elsewhere_is_asked_about_as_often_as_it_takes",
+        async |place| {
+            place.user_config("{}");
+            place.trust("project");
+            place.project("other", SHOWS_OUTPUT);
+            let (here, other) = (place.dir("project"), place.dir("other"));
+            let manager = for_surface(None);
+            ready(manager.startup().await.expect("settled"));
+            let settled = async |dir: &Path| manager.startup_in(dir).await.expect("settled");
+            assert!(ready(settled(&here).await).proceed);
+
+            let question = asked(settled(&other).await);
+            assert_eq!(question.choices, ["Trust", "Decline and do not open it"]);
+            let answer = manager.answer_startup(false).await.expect("answered");
+            assert!(!answer.proceed);
+            assert_eq!(manager.farewell(), None, "the terminal goes on");
+
+            place.user_config(SHOWS_DESCRIPTIONS);
+            asked(settled(&other).await);
+            let answer = manager.answer_startup(false).await.expect("answered");
+            assert!(answer.proceed && answer.commands.is_none());
+            assert_eq!(answer.warnings.len(), 1);
+            let without = ProjectConfigPolicy::IgnoreUntrusted;
+            assert_eq!(manager.policy_in(&other), without);
+            assert_eq!(manager.policy_in(&here), ProjectConfigPolicy::RequireTrust);
+
+            asked(settled(&other).await);
+            let answer = manager.answer_startup(true).await.expect("answered");
+            assert!(answer.proceed && answer.warnings.is_empty());
+            let trusted = ProjectConfigPolicy::RequireTrust;
+            assert_eq!(manager.policy_in(&other), trusted);
+            ready(settled(&other).await);
+
+            // Its config has changed since, so it is asked about again.
+            place.project("other", r#"{"tui": {"bash_verbosity": "description"}}"#);
+            asked(settled(&other).await);
+        },
+    );
+}
+
 /// A plugin whose program is not there, which a listing of the plugins does not mind.
 struct Missing;
 

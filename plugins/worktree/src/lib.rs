@@ -9,6 +9,7 @@
 //! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
 
 mod activity;
+mod changes;
 mod commands;
 pub mod git;
 pub mod settings;
@@ -16,7 +17,8 @@ pub mod settings;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    HelpTopic, Manifest, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+    SlashCommandOptions,
 };
 
 use commands::{BranchCommand, WorktreeCommand};
@@ -38,7 +40,7 @@ impl Plugin for Worktree {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Git worktrees: /worktree, /branch, and a checkout of its own per session",
+            "Git worktrees: /worktree, /branch, and what is not committed for /diff",
         )
     }
 
@@ -54,6 +56,8 @@ impl Plugin for Worktree {
         let root = host
             .servo_home()
             .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
+        registry.change_source(Arc::new(changes::Commits { root: root.clone() }));
+        registry.register(RegisteredHook::session_end(ID, Arc::new(changes::Tidy)));
         registry.slash_command_with(
             Arc::new(WorktreeCommand::from_host(
                 root,

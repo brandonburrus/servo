@@ -70,6 +70,10 @@ fn overheard(home: &Home, mock: &Mock, id: &str) -> (Terminal, Relay) {
     first.wait_for(&newest());
     first.wait_until_ready();
     drop(first);
+    // The host writes its file once more when nobody shows it, over that of the relay.
+    eventually("the host has seen the terminal go", || {
+        home.host().surfaces == 0
+    });
     let relay = Relay::before(home);
     // Over `ssh` it asks the terminal to copy, and no clipboard is touched.
     let over_ssh = |command: &mut CommandBuilder| {

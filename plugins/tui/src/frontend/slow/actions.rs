@@ -36,6 +36,8 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::ForceStop => stopping_jobs_does_not_hold_the_surface,
     Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
     Action::Queue(_) => a_message_that_waits_does_not_hold_the_surface,
+    Action::ShowSessions => the_list_of_sessions_does_not_hold_the_surface,
+    Action::Sessions(_) => what_is_asked_of_a_session_does_not_hold_the_surface,
 };
 
 /// The check these tests rest on: with nothing stuck it finds a key drawn and frames.
@@ -276,4 +278,48 @@ async fn a_message_that_waits_does_not_hold_the_surface() {
     desk.press(KeyCode::Esc);
     desk.settles().await;
     desk.keeps_what_was_typed();
+}
+
+/// The screen is up and searches, though neither list has come.
+#[tokio::test(start_paused = true)]
+async fn the_list_of_sessions_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.gates.hold(Call::Library);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('g'));
+    desk.press(KeyCode::Char('/'));
+    desk.stays_up_during(Call::Library).await;
+
+    desk.gates.let_go(Call::Library);
+    desk.press(KeyCode::Esc);
+    desk.press(KeyCode::Esc);
+    desk.until("the session", |desk| desk.shared.app().sessions.is_none())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_asked_of_a_session_does_not_hold_the_surface() {
+    let desk = Desk::open().await;
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('g'));
+    desk.shows("Rate limiter").await;
+    desk.gates.hold(Call::StopSession);
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('x'));
+    desk.shows("Stop Rate limiter?").await;
+    desk.press(KeyCode::Enter);
+    desk.press(KeyCode::Char('/'));
+    desk.stays_up_during(Call::StopSession).await;
+    desk.gates.let_go(Call::StopSession);
+    desk.shows("Rate limiter was stopped").await;
+
+    // Neither does the one that is opened, though no other can be asked for until it is.
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c'));
+    desk.gates.hold(Call::Open);
+    desk.press(KeyCode::Enter);
+    desk.until_stuck(Call::Open).await;
+    desk.shows("Opening Rate limiter").await;
+    let frames = desk.shared.drawn().len();
+    desk.until("more frames", |desk| desk.shared.drawn().len() > frames + 3)
+        .await;
+    desk.gates.let_go(Call::Open);
+    desk.until("the session", |desk| desk.shared.app().sessions.is_none())
+        .await;
 }

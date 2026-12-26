@@ -998,6 +998,7 @@ pub(super) fn caps(manager: &Arc<Where>) -> Capabilities {
         sessions: Arc::clone(manager) as Arc<dyn Sessions>,
         control: Some(Arc::clone(manager) as Arc<dyn servo_agent_sdk::SessionControl>),
         surfaces: Some(Arc::clone(manager) as Arc<dyn SessionSurfaces>),
+        providers: None,
     }
 }
 
@@ -2818,6 +2819,8 @@ pub(super) fn attended_on<'a>(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        diff: crate::diff::Watch::default(),
+        choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),

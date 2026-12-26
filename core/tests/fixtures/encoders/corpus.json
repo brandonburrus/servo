@@ -55,6 +55,9 @@
         },
         "7": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },
@@ -154,6 +157,9 @@
         },
         "7": {
           "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         }
       }
     },
@@ -218,6 +224,9 @@
         },
         "7": {
           "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },
@@ -262,6 +271,9 @@
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
         },
         "7": {
+          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
+        },
+        "8": {
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
         }
       }
@@ -313,6 +325,9 @@
         },
         "7": {
           "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
+        },
+        "8": {
+          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
         }
       }
     },
@@ -356,6 +371,9 @@
           "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         },
         "7": {
+          "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
+        },
+        "8": {
           "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         }
       }
@@ -424,6 +442,9 @@
           "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\none file\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "7": {
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\none file\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
           "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\none file\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
@@ -500,6 +521,9 @@
         },
         "7": {
           "error": "Invalid: this encoder writes a tool result's text parts only"
+        },
+        "8": {
+          "error": "Invalid: this encoder writes a tool result's text parts only"
         }
       }
     },
@@ -549,6 +573,9 @@
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"split this up\",\"role\":\"user\"},{\"content\":\"Agent 1 finished.\",\"role\":\"developer\"},{\"content\":\"<answer>done</answer>\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"split this up\",\"role\":\"user\"},{\"content\":\"Agent 1 finished.\",\"role\":\"developer\"},{\"content\":\"<answer>done</answer>\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
@@ -601,6 +628,9 @@
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"Not the owner's.\\n\\n[t begins]\\nit crashes\\n[t ends]\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"Not the owner's.\\n\\n[t begins]\\nit crashes\\n[t ends]\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
@@ -665,6 +695,201 @@
         },
         "7": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":[{\"text\":\"Not the owner's.\\n\\n[t begins]\\n\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"text\":\"it crashes\\n[t ends]\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":[{\"text\":\"Not the owner's.\\n\\n[t begins]\\n\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"text\":\"it crashes\\n[t ends]\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "a cache key names the conversation from version 8 on",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "hello",
+            "reasoning": "plan first",
+            "tool_calls": []
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "again"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {},
+        "cache_key": "session-1"
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"session-1\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "a configured cache key wins over the conversation",
+      "extra_body": {
+        "prompt_cache_key": "mine"
+      },
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "hello",
+            "reasoning": "plan first",
+            "tool_calls": []
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "again"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {},
+        "cache_key": "session-1"
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":false}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        }
+      }
+    },
+    {
+      "name": "a null cache key sends none from version 8 on",
+      "extra_body": {
+        "prompt_cache_key": null
+      },
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "hello",
+            "reasoning": "plan first",
+            "tool_calls": []
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "again"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "params": {},
+        "cache_key": "session-1"
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":false}"
+        },
+        "2": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "3": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "4": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "5": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "6": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "7": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        },
+        "8": {
+          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     }

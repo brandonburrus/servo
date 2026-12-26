@@ -28,6 +28,9 @@ use auto_setting::AutoSetting;
 use command::Compact;
 use settings::Settings;
 
+/// The id of the plugin, which its warnings are logged under.
+const ID: &str = "compaction";
+
 /// The plugin handle for the composition root.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
@@ -41,7 +44,7 @@ struct Compaction;
 impl Plugin for Compaction {
     fn manifest(&self) -> Manifest {
         Manifest::new(
-            "compaction",
+            ID,
             env!("CARGO_PKG_VERSION"),
             "Context compaction: /compact and optional automatic summarizing of older turns",
         )
@@ -86,7 +89,7 @@ struct CompactionPolicy;
 
 impl ContextPolicy for CompactionPolicy {
     fn id(&self) -> &str {
-        "compaction"
+        ID
     }
 
     fn wraps(&self) -> Option<&str> {
