@@ -905,7 +905,7 @@ pub struct Session {
     thinking: Arc<Mutex<ThinkingMemory>>,
     /// The replies with thinking a model switch was sending, when its preview
     /// kept all of them and the first request to the new model still has to
-    /// check after hooks and redaction.
+    /// check after hooks.
     thinking_switch: Mutex<Option<BTreeSet<Sha256Hex>>>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
@@ -1524,7 +1524,7 @@ impl Session {
     }
 
     /// Check the first request to a model reached by a switch whose preview kept
-    /// all earlier thinking: a hook or redaction may have left some out after all.
+    /// all earlier thinking: a hook may have left some out after all.
     pub(super) fn check_thinking_switch(&self, request: &ModelRequest) {
         let Some(old) = self
             .thinking_switch
@@ -1540,12 +1540,21 @@ impl Session {
             model: &self.settings.model,
             encoder_version: self.provider.encoder_version(),
         };
-        let kept = self
+        // An edit since the switch, such as a compaction, takes thinking out for any
+        // model, so only what the preview would still send counts.
+        let preview = self.preview_request(self.settings.reasoning.dialect);
+        let memory = self
             .thinking
             .lock()
-            .expect("no holder of the memory panics")
-            .keeps(request, &to, &old)
+            .expect("no holder of the memory panics");
+        let kept = memory
+            .sent_thinking(&preview, &to)
+            .and_then(|sendable| {
+                let sent = old.intersection(&sendable).cloned().collect();
+                memory.keeps(request, &to, &sent)
+            })
             .unwrap_or(false);
+        drop(memory);
         if !kept {
             self.warn_thinking_left_out(&self.settings.provider, &self.settings.model);
         }
@@ -1628,8 +1637,8 @@ impl Session {
             withdrawn,
         } = prepared;
         // What went back to the old model, compared with what the new one takes
-        // before hooks and redaction. A switch whose preview keeps all of it is
-        // checked again on the first request, after both have run.
+        // before hooks. A switch whose preview keeps all of it is
+        // checked again on the first request, after they have run.
         let old_request = self.preview_request(self.settings.reasoning.dialect);
         let new_request = self.preview_request(reasoning.dialect);
         let switch = self.switch_thinking(

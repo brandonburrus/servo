@@ -70,7 +70,7 @@ pub(crate) enum Switch {
     /// Some thinking that went back to the old model does not go to the new one.
     LeavesOut,
     /// The preview keeps all of it; the first request to the new model checks
-    /// again, after hooks and redaction, by the blocks of each reply.
+    /// again, after hooks, by the blocks of each reply.
     Pending(BTreeSet<Sha256Hex>),
 }
 
@@ -194,9 +194,9 @@ impl ThinkingMemory {
     /// What switching from `old_request` to `old_to` to `new_request` and
     /// `new_to` does to the thinking that was going back.
     ///
-    /// `new_request` is built before hooks and redaction, so when it keeps
+    /// `new_request` is built before hooks, so when it keeps
     /// everything the switch stopped nothing, the caller checks the first
-    /// request to the new model again: a hook or redaction can still leave some
+    /// request to the new model again: a hook can still leave some
     /// out.
     pub(crate) fn switch(
         &self,
