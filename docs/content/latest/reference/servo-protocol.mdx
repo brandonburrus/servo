@@ -264,7 +264,7 @@ A session that opens in a terminal starts like this:
 
 ### From host to client
 
-`ui.ask`, `ui.pick`, `ui.page`, `ui.page.ask`, and `ui.switch` are calls that the client answers. The rest are
+`ui.ask`, `ui.pick`, `ui.model`, `ui.page`, `ui.page.ask`, and `ui.switch` are calls that the client answers. The rest are
 notifications.
 
 | Method | Holds |
@@ -278,6 +278,7 @@ notifications.
 | `ui.submit` | `text` |
 | `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
 | `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
+| `ui.model` | `offers`: the models a slash command offers, in the shape `session.models` answers. With `role` in it, the model is for that and not for the conversation. Answered with `pick?` {`model`, `effort?`, `save_default?`}, or without it when the person backed out. |
 | `ui.page` | `page_id`, `title`, `content`, `open?`. Answered when it is closed. With `open` the command goes on while the page is up, and takes `page.act`. |
 | `ui.page.show` | `page_id`, `title`, `content`: what to show in place of an open page. Without `content`, close it. |
 | `ui.page.say` | `page_id`, `text`: one line to show on an open page. |

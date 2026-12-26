@@ -5104,6 +5104,13 @@
             "$ref": "#/$defs/ProviderOffers"
           },
           "type": "array"
+        },
+        "role": {
+          "description": "What the model is chosen for, such as `Reviewer`, when it is not to hold the\nconversation. It is then only chosen: no effort, and no default to save.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5111,6 +5118,46 @@
         "conversation_tokens",
         "providers"
       ],
+      "type": "object"
+    },
+    "ModelPick": {
+      "description": "The model a person chose.",
+      "properties": {
+        "effort": {
+          "description": "The effort level, or `None` for the model's own choice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "save_default": {
+          "description": "Whether new sessions start on it too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "ModelPicked": {
+      "description": "The model the person chose, or none when they backed out.",
+      "properties": {
+        "pick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "type": "object"
     },
     "ModelRole": {
@@ -6733,6 +6780,18 @@
       },
       "required": [
         "label"
+      ],
+      "type": "object"
+    },
+    "PickModel": {
+      "description": "Show the models a slash command offers, and answer with the one the person chose.",
+      "properties": {
+        "offers": {
+          "$ref": "#/$defs/ModelOffers"
+        }
+      },
+      "required": [
+        "offers"
       ],
       "type": "object"
     },
@@ -9802,6 +9861,14 @@
       },
       "reply": {
         "$ref": "#/$defs/AskResult"
+      }
+    },
+    "ui.model": {
+      "params": {
+        "$ref": "#/$defs/PickModel"
+      },
+      "reply": {
+        "$ref": "#/$defs/ModelPicked"
       }
     },
     "ui.page": {

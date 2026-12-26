@@ -430,7 +430,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     }
 
     let owners = loaded::owners(&layer_sources);
-    let reviewer = match loaded::reviewer(sources, &owners, &origins, &providers) {
+    let reviewer = match loaded::reviewer(sources, &owners, &origins, &providers, true) {
         Ok(reviewer) => reviewer,
         Err(error) => {
             diagnosis.errors.push(error);

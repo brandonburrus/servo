@@ -15,6 +15,7 @@ use servo_agent_sdk::{Error, ErrorKind, ProviderFactory, SecretStore, SecretValu
 use crate::args::Fail;
 
 pub(crate) mod admin;
+pub(crate) mod reviewers;
 
 use crate::{config, secrets};
 
@@ -72,6 +73,7 @@ pub(crate) fn identify(named: &str) -> Result<NewProvider, Fail> {
         model: None,
         default: false,
         effort: None,
+        reviewer: false,
     })
 }
 

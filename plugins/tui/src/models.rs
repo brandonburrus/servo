@@ -141,12 +141,33 @@ fn room(height: usize) -> usize {
     }
 }
 
+/// `offers` for what `before` were chosen from.
+pub(crate) fn like(before: &ModelOffers, mut offers: ModelOffers) -> ModelOffers {
+    if before.role.is_some() {
+        offers.role.clone_from(&before.role);
+        offers.current.clone_from(&before.current);
+    }
+    offers
+}
+
+/// `offers` without what they say of the conversation, when the model is not for it.
+fn of_role(mut offers: ModelOffers) -> ModelOffers {
+    if offers.role.is_some() {
+        offers.default = None;
+        offers.conversation_tokens = 0;
+        let models = offers.providers.iter_mut().flat_map(|it| &mut it.models);
+        models.for_each(|model| model.unusable = None);
+    }
+    offers
+}
+
 fn name(provider: &ProviderOffers, model: &OfferedModel) -> String {
     format!("{}/{}", provider.name, model.id)
 }
 
 impl Models {
     pub(crate) fn open(keymap: Arc<Keymap>, offers: ModelOffers, height: u16) -> Self {
+        let offers = of_role(offers);
         let mut screen = Self {
             at: At::Model(offers.current.clone()),
             keymap,
@@ -208,7 +229,7 @@ impl Models {
     pub(crate) fn offered(&mut self, offers: Result<ModelOffers, String>) {
         match offers {
             Ok(offers) => {
-                self.offers = offers;
+                self.offers = of_role(like(&self.offers, offers));
                 self.asking = Asking::Asked;
             }
             Err(problem) => {
@@ -467,6 +488,7 @@ impl Models {
             KeyCode::Esc => return Outcome::Close,
             KeyCode::Char('u') if ctrl && self.searching => self.clear(),
             KeyCode::Char('s' | 'r') if ctrl && self.step.is_some() => {}
+            KeyCode::Char('s') if ctrl && self.offers.role.is_some() => {}
             KeyCode::Char('s') if ctrl => return self.take(true),
             KeyCode::Char('r') if ctrl => return self.ask(Asking::Every),
             KeyCode::Enter => return self.take(false),
@@ -559,6 +581,9 @@ impl Models {
             return;
         };
         let levels = levels(model);
+        if self.offers.role.is_some() {
+            return;
+        }
         if model.unusable.is_some() || levels.is_empty() {
             return;
         }
@@ -585,10 +610,11 @@ impl Models {
             hints.push((&["Ctrl", "R"], "Refresh"));
         }
         if let Some((provider, model)) = chosen {
-            if listed {
+            let converses = self.offers.role.is_none();
+            if listed && converses {
                 hints.push((&["Ctrl", "S"], "Use as default"));
             }
-            if !levels(model).is_empty() {
+            if converses && !levels(model).is_empty() {
                 hints.push((&["←→"], "Effort"));
             }
             hints.push((
@@ -711,7 +737,9 @@ impl Models {
             line.extend(spans);
             Line::from(fit_spans(line, inner, dim))
         };
-        lines.push(field("Effort", self.effort_spans(provider, model, palette)));
+        if self.offers.role.is_none() {
+            lines.push(field("Effort", self.effort_spans(provider, model, palette)));
+        }
         if let Some(inputs) = &model.inputs {
             let has = |kind: &str| inputs.iter().any(|input| input == kind);
             let reads = match (has("image"), has("pdf")) {
@@ -932,7 +960,13 @@ pub(crate) fn draw(
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(height);
     let (title, right) = match &screen.step {
         Some(step) => (step.as_str(), screen.said.clone().unwrap_or_default()),
-        None => ("Models", format!("In use: {}", screen.offers.current)),
+        None => (
+            screen.offers.role.as_deref().unwrap_or("Models"),
+            match screen.offers.current.as_str() {
+                "" => String::new(),
+                current => format!("In use: {current}"),
+            },
+        ),
     };
     let title = list::fit(title, width.saturating_sub(5));
     let right = list::fit(&right, width.saturating_sub(list::cells(&title) + 7));

@@ -236,7 +236,7 @@ impl Cutoff {
 
     /// The estimate Servo ships for a model that the config sets none for.
     #[must_use]
-    pub(crate) fn estimate(model: &str) -> Self {
+    pub fn estimate(model: &str) -> Self {
         let name = model.rsplit('/').next().unwrap_or(model);
         if name.starts_with("jev") {
             Self::JEV

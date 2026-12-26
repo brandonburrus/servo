@@ -25,6 +25,8 @@ pub struct NewProvider {
     pub default: bool,
     /// The effort `model` is asked for when a session starts on it.
     pub effort: Option<String>,
+    /// Whether `model` is also the one that reviews commands.
+    pub reviewer: bool,
 }
 
 impl NewProvider {
@@ -40,6 +42,7 @@ impl NewProvider {
             model: None,
             default: false,
             effort: None,
+            reviewer: false,
         }
     }
 
@@ -57,7 +60,7 @@ impl NewProvider {
         set("api_key_env", self.api_key_env.as_deref());
         let effort = self.effort.as_deref();
         if let Some(model) = &self.model
-            && (!self.default || effort.is_some())
+            && (!(self.default || self.reviewer) || effort.is_some())
         {
             let profile = match effort {
                 Some(effort) => json!({ "default_reasoning_effort": effort }),
@@ -148,11 +151,16 @@ pub fn add_provider<E: From<ConfigError>>(
     };
     let entry = provider.entry();
     let mut edits = vec![(key.to_vec(), Some(entry))];
-    if let Some(model) = provider.model.as_ref().filter(|_| provider.default) {
-        edits.push((
-            vec!["model".to_owned(), "default".to_owned()],
-            Some(json!(format!("{}/{model}", provider.name))),
-        ));
+    for (role, chosen) in [
+        ("default", provider.default),
+        ("permissions", provider.reviewer),
+    ] {
+        if let Some(model) = provider.model.as_ref().filter(|_| chosen) {
+            edits.push((
+                vec!["model".to_owned(), role.to_owned()],
+                Some(json!(format!("{}/{model}", provider.name))),
+            ));
+        }
     }
     write::edit_keys_if(path, &edits, |before, after| {
         if before

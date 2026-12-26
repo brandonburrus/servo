@@ -478,6 +478,17 @@ makes a title safe to show. The frontend decides whether the person is away.
   the keychain.
 - `remove` takes a provider out, with its stored key. Ask the person before you call it.
 - `test` asks a configured provider for its models, and answers in Markdown.
+- `reviewers` answers a `ReviewerChoices`: the models that could review commands in the
+  permission mode `auto`. `used` names the models that are sent the commands today, as
+  `provider/model`, and `also` one more model to list. The default is an error, for a host
+  that cannot say.
+
+Each `ReviewerChoice` names who `receives` the commands with that model, in the order they
+go through, and which of them are `new_to` them. Say so before you make it the reviewer. One
+with a `setup` needs its provider added first: pass its id to `with_reviewer` on the
+`ProviderSetup`, and `add` writes the provider and the reviewer together. For any other, set
+`model.permissions` through `ConfigAdmin`. `fallback` marks the model that reviews while
+`model.permissions` is unset.
 
 A slash command that wants the guided setup calls `set_up_provider` on its
 `FrontendServices`. It answers what the person set up, or `None` when they left it.
@@ -662,6 +673,10 @@ such as `KeyMissing`. Each `OfferedModel` has its price, context window, effort 
 and what it reads, where those are known. The answer comes from the kept lists, so it
 only waits for a provider that was never asked. With `refresh` every provider is asked
 again.
+
+To choose a model for something else than the conversation, set `role`, such as
+`Reviewer`, before you pass the offers to `pick_model`. The list then has that title and
+offers no effort and no default.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`

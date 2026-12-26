@@ -241,3 +241,30 @@ fn a_decision_model_is_added_but_never_starts_a_session() {
         "{added:?}"
     );
 }
+
+#[test]
+fn a_provider_is_added_with_the_model_that_reviews() {
+    let work = Workspace::new();
+    let mock = Mock::start(Vec::new());
+    let add = |words: &[&str]| {
+        let mut all = vec!["provider", "add"];
+        all.extend(words);
+        all.extend(["--no-check", "--key-env", "PATH", "--reviewer"]);
+        work.servo(&mock, &all)
+    };
+    let nameless = add(&["openrouter"]);
+    assert_eq!(nameless.status.code(), Some(2), "{nameless:?}");
+    assert!(stderr(&nameless).contains("--model"), "{nameless:?}");
+
+    // Every model of TypeSafe is one for this, so the newest needs no name.
+    let added = add(&["typesafe"]);
+    assert!(added.status.success(), "{added:?}");
+    let said = stdout(&added);
+    assert!(
+        said.contains("typesafe/jev-1.16.0 reviews your commands in auto mode"),
+        "{said}"
+    );
+    assert!(said.contains("goes to TypeSafe, with"), "{said}");
+    let named = work.succeeds(&mock, &["config", "get", "model.permissions"]);
+    assert!(stdout(&named).contains("typesafe/jev-1.16.0"), "{named:?}");
+}

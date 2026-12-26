@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Auto permissions
 
-**Status**: Built, apart from what names a later feature (`F127`, `F133`, `F179`) · **Owner**: @brandonburrus
+**Status**: Built, apart from what names a later feature (`F127`, `F133`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
@@ -101,6 +101,23 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
   mix both kinds. `backup_switch: "ask"` does not apply, because a question about the reviewer would
   come before the question about the command.
 
+### Choosing the reviewer
+
+`r` on Auto in `/permissions` lists the models that could review: Jev at each provider that serves it, the
+models the config names, and the one that reviews when none is named. Any other is behind "All models", which is
+the list of `/model`. Each says its price, its cutoff, whether its key is there, and who receives the commands.
+
+- **Who is new to them is said first.** When a company that gets no commands today would, the owner is told
+  what it gets and asked, before a key or anything else. The working model's provider gets them already.
+  A gateway is named with the maker behind it when only one can serve the model.
+- **A provider without a key is added on the way.** The key is checked with the free model list, and the
+  entry and `model.permissions` are written in one step. Closing the page before that writes nothing.
+- **It applies from the next command**, without `/reload`. Choosing the one that reviews anyway unsets `model.permissions`.
+- **From a script**, `servo provider add <preset> --reviewer` does the same and prints who receives the commands. It
+  needs `--model`, except for `typesafe`, where the newest Jev is meant.
+
+`ProviderAdmin::reviewers` is where a surface gets the list, so what is said of who receives what is decided in one place.
+
 ### `systemone`
 
 This API is built into core. It sends `POST <base_url>/systemone`
@@ -109,7 +126,7 @@ carry no reason.
 
 - **The `typesafe` preset** uses `https://api.typesafe.ai/v1` and `TYPESAFE_API_KEY`. Its key is
   checked with the free model list. Guided setup leaves it out, since it cannot be a main model, and
-  offering it when a reviewer is being chosen is planned (`F179`).
+  it is offered where [a reviewer is chosen](#choosing-the-reviewer).
 - **OpenRouter, OpenCode, and OpenCode Go** serve Jev under keys the owner may already have, and their presets ask it over
   `systemone` by themselves. They go by the name: `jev-` and a version, `latest`, or `preview`, so `typesafe/jev-router`, an
   ordinary model, is not one. Any other decision model behind a gateway is named in `api_by_model`. Vercel serves Jev on a
@@ -227,7 +244,7 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 - **For an ordinary model**, the parts that stay the same come first, so its cache is used.
 
 **Another company may receive this.** Choosing Jev sends the owner's messages and commands to
-TypeSafe or the gateway. The docs say so, and setup will before it is chosen (`F179`).
+TypeSafe or the gateway. The docs say so, and so does Servo [before it is chosen](#choosing-the-reviewer).
 
 ## The questions
 
@@ -340,7 +357,7 @@ the turn stops. One `bash` call can need many reviews, because a script can call
 the next request of the working model would let all of them through. Only reviews that are already on their way can
 pass a limit.
 
-The price is the config's, the catalog's, or the one the `typesafe` preset ships (planned, `F179`).
+The price is the config's, the catalog's, or the one that ships with the presets that serve Jev.
 
 As a guide, a full 24,000-token review costs about $0.001 with Jev 1.16 and $0.0024 with
 Claude Haiku 5.5 before caching.
