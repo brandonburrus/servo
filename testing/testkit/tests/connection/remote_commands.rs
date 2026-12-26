@@ -905,9 +905,13 @@ async fn an_aside_whose_host_is_lost_says_so() {
 
 #[tokio::test]
 async fn the_commands_change_when_the_session_loads_its_plugins_again() {
-    let host = Host::doing(Doing::new(|services, _| {
+    let go = Arc::new(Notify::new());
+    let gate = Arc::clone(&go);
+    let host = Host::doing(Doing::new(move |services, _| {
+        let gate = Arc::clone(&gate);
         Box::pin(async move {
             services.print("first");
+            gate.notified().await;
             Ok(())
         })
     }));
@@ -917,11 +921,15 @@ async fn the_commands_change_when_the_session_loads_its_plugins_again() {
     assert!(Arc::ptr_eq(&before[0], &same[0]), "nothing changed");
 
     let gone = command(&session, "do");
+    let person = Arc::new(Person::default());
+    let running = start(&session, &person);
+    eventually("it runs", || person.saw() == ["first"]).await;
+    // The host looks at them again after any command, and can have done so before that.
     let rich = Arc::new(SlashCommandEntry::ordinary(Arc::new(Rich)));
     *host.owner.commands.lock().unwrap() = vec![rich];
-    // The host looks at them again after any command.
-    let person = Person::default();
-    run(&session, &person).await.expect("it is still there");
+    go.notify_one();
+    let ended = soon("it ends", running).await.expect("it did not panic");
+    ended.expect("it was there when it began");
     let names = |commands: Vec<Arc<SlashCommandEntry>>| {
         let names = commands.iter().map(|command| command.name().to_owned());
         names.collect::<Vec<_>>()
@@ -931,7 +939,7 @@ async fn the_commands_change_when_the_session_loads_its_plugins_again() {
     assert_eq!(person.saw(), ["first", "rich"]);
 
     let own = Arc::clone(&session) as Arc<dyn SessionHandle>;
-    let refused = gone.run("it well", &person, own).await;
+    let refused = gone.run("it well", &*person, own).await;
     invalid(refused, "there is no /do");
 }
 
