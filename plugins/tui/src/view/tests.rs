@@ -182,7 +182,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         preview: None,
-        queued: queued.iter().map(String::as_str).collect(),
+        queued: queued.iter().map(|line| line.as_str().into()).collect(),
         steering: Vec::new(),
         unsent: Vec::new(),
         files: 0,
@@ -190,6 +190,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         opens: None,
         submit_while_running: SubmitWhileRunning::default(),
         enhanced_keys: true,
+        pictures: None,
         alternate_held: false,
         keys: Keymap::standard(),
         keybinds: None,
@@ -1238,7 +1239,7 @@ fn steered_lines_dock_above_the_queue_under_their_own_heading() {
     let queued = vec!["then update the docs".to_owned()];
     let status = Status::Executing;
     let view = View {
-        steering: steering.iter().map(String::as_str).collect(),
+        steering: steering.iter().map(|line| line.as_str().into()).collect(),
         ..queued_view(&blocks, &status, &queued)
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -1281,8 +1282,8 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
     let unsent = ["fix the parser", "then the docs", "and the changelog"];
     let queued = vec!["update the lockfile".to_owned()];
     let view = View {
-        unsent: unsent.to_vec(),
-        steering: vec!["use the v2 api"],
+        unsent: unsent.map(Docked::from).to_vec(),
+        steering: vec!["use the v2 api".into()],
         ..queued_view(&blocks, &Status::Executing, &queued)
     };
     insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -1296,7 +1297,7 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
 
     // The label is what a narrow row keeps.
     let narrow = View {
-        unsent: vec!["a line that is longer than the row it is drawn on"],
+        unsent: vec!["a line that is longer than the row it is drawn on".into()],
         ..queued_view(&blocks, &Status::Idle, &[])
     };
     let drawn = drawn_at(&narrow, 30, 16);
@@ -1452,7 +1453,7 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
     let queued = vec!["then update the docs".to_owned()];
     let status = Status::Executing;
     let view = View {
-        steering: steering.iter().map(String::as_str).collect(),
+        steering: steering.iter().map(|line| line.as_str().into()).collect(),
         ..queued_view(&blocks, &status, &queued)
     };
     let frame = probe_at(&view, 64, 16);
@@ -2209,7 +2210,40 @@ fn file(kind: AttachmentKind, name: Option<&str>) -> Attachment {
     Attachment {
         kind,
         name: name.map(str::to_owned),
+        kept: None,
     }
+}
+
+/// An image is drawn under its name in a terminal that shows them, and in any other the
+/// message is as it was.
+#[test]
+fn an_image_is_drawn_under_its_name_where_the_terminal_shows_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("shot.png");
+    image::RgbImage::new(200, 40).save(&path).expect("an image");
+    let mut shot = file(AttachmentKind::Image, Some("shot.png"));
+    shot.kept = Some(path);
+    let blocks = [carrying("look", vec![shot]), turn("and now?")];
+    let mut view = view(&blocks, &Status::Idle);
+    let without = drawn(&view, 24);
+    assert!(!without.contains('\u{10eeee}'), "{without}");
+
+    view.pictures = Some(crate::pictures::Cell {
+        width: 10,
+        height: 20,
+    });
+    let with = drawn(&view, 24);
+    let pictured: Vec<usize> = (0..)
+        .zip(with.lines())
+        .filter(|(_, line)| line.contains('\u{10eeee}'))
+        .map(|(at, _)| at)
+        .collect();
+    let named = with
+        .lines()
+        .position(|line| line.contains("Image \u{b7} shot.png"));
+    let named = named.expect("its name");
+    assert_eq!(pictured, [named + 1, named + 2], "{with}");
+    assert!(with.contains("and now?"));
 }
 
 /// The rows a block draws at `width`, with the padding that fills them dropped.
@@ -7393,12 +7427,12 @@ fn the_keybinds_screen_over_a_painted_page_leaves_no_hole_in_it() {
 fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
     let blocks = vec![turn("run the tests")];
     let status = Status::Idle;
-    let editor = screen("", 26);
+    let editor = screen("", 27);
     let view = View {
         keybinds: Some(&editor),
         ..view(&blocks, &status)
     };
-    let drawn = drawn_at(&view, 80, 26);
+    let drawn = drawn_at(&view, 80, 27);
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(
         rows[1].starts_with('╭') && rows[1].contains("Keybinds"),

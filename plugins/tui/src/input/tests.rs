@@ -380,7 +380,7 @@ fn files_come_back_with_their_words_and_leave_with_a_clear() {
     // Whatever takes the place of the words leaves the files.
     input.replace("another line");
     assert_eq!(names(&input.files), ["a.pdf", "b.pdf"]);
-    assert_eq!(input.draft(), carries("another line", &[]));
+    assert_eq!(input.draft(), Draft::recalled("another line".to_owned()));
 
     input.clear();
     assert!(input.files.is_empty());
@@ -414,6 +414,24 @@ fn file(name: &str, bytes: &[u8]) -> Attachment {
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n1";
+
+#[test]
+fn what_was_written_since_goes_behind_an_unsent_line_with_its_files() {
+    let mut since = Input::default();
+    since.attach(file("shot.png", b"\x89PNG\r\n\x1a\n2"));
+    since.insert("and this");
+    let mut input = Input::default();
+    input.attach(file("shot.png", PNG));
+    input.insert("look");
+    input.append(since.draft());
+    assert_eq!(
+        input.text(),
+        "[Image: shot.png] look\n[Image: shot.png 2] and this"
+    );
+    assert_eq!(input.draft().attachments().len(), 2);
+    input.append(Draft::default());
+    assert!(input.text().ends_with("and this"));
+}
 
 #[test]
 fn an_attached_file_is_one_character_that_the_words_do_not_have() {
