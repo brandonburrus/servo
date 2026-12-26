@@ -4,8 +4,9 @@
 
 - Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
   [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
-  instead, and gets the hooks these expect (`F182`): ones that give the model text or keep a turn going. Both need a design. `M19` is
-  now packages and editors.
+  instead, which still needs a design. `M19` is now packages and editors.
+- Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F182`), which such packages expect. The owner approved
+  the contract: `context` for the model to read, a `pre_turn_end` event that can keep a turn going, and `tool_input` at `tool_after`.
 - The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
   record, and one [`NameSource`](tech/plugin-system.md#other-contribution-traits) for `@agent` and `#123`, which replaces the planned
   `ReferenceSource` of `F95`. A mock of the prompt field is still to be reviewed.

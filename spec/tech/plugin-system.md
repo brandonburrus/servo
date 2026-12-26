@@ -362,6 +362,27 @@ offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
 fall through to the owner, or to the headless policy when there is no owner.
 Failure never allows.
 
+- **Planned (`F182`, [ADR-0102](../adr/0102-hooks-that-steer-the-model.md)): hooks that steer the model.** The owner approved
+  the contract on 2026-12-26.
+  - **`context`**, a string in the reply of a `session_start`, `user_message`, or `tool_after` handler, is text for the model:
+    `{"context": "Use the staging database for this branch."}`. It is redacted and cut to 16 KiB with a note that it was. A handler
+    answers `HookOutcome::Context { text }`, which lets the event go on. At any other event it is ignored.
+  - **The model reads it as a named hook's**, between two lines with a random token, and not as the owner's or Servo's
+    ([`hook.context`](protocols.md#event-schema)). The text of `session_start` stands before the first message, that of
+    `user_message` after the message, and that of `tool_after` after the results of all calls of the reply.
+  - **The same text from the same handler is not added again** while the conversation still holds it, so a resume or a reload
+    repeats nothing. Text for a prompt that is blocked is dropped.
+  - **`pre_turn_end`** is a block-capable event with a matcher over `answer`. It fires in the main session when a reply without
+    tool calls has ended normally and no message waits to be read, before `turn.finished`. It does not fire after an interrupt, an
+    error, a stop, or a reply that was refused, filtered, or cut off by its length.
+  - **Its payload has `answer`**, the text of the reply, **and `continued`**, how often a hook already kept this turn going.
+  - **A block, by `decision: "block"` with a `reason` or by exit 2, keeps the turn going.** The reason reaches the model as
+    `context` does. `continue: false` is ignored at this event, where it would read as the opposite.
+  - **Five times in a turn at most.** The sixth block ends the turn as `completed`, with the warning `hook_continue_limit`, which
+    names the hook and its reason.
+  - **The owner goes first.** A message that arrives while the handlers run is read in the same turn, the block is dropped, and the
+    event fires again after the next answer. An interrupt ends the turn. A handler that fails lets it end.
+  - **`tool_after` has `tool_input`**, the call as it ran, in the form that `tool_before` has it.
 - **Transport contract.** Command handlers run the configured absolute
   `command` directly with `args` and no shell, receive the payload as JSON on
   stdin, and get the allowlisted environment (`PATH`, `HOME`, `TMPDIR`, `TMP`,
