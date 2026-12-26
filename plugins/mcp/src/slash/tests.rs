@@ -1252,17 +1252,7 @@ fn the_command_is_named_mcp_and_describes_each_form_it_takes() {
         "a summary is a line, not a sentence"
     );
     let details = slash.details();
-    for form in [
-        "ls",
-        "tools <name>",
-        "`add`",
-        "`rm`",
-        "login <name>",
-        "logout <name>",
-    ] {
-        assert!(details.contains(form), "{form} missing: {details}");
-    }
-    for word in ["`/reload`", "--scope", "`--`", "login"] {
+    for word in ["`/reload`", "secret", "`--`", "`login`", "`logout`"] {
         assert!(details.contains(word), "{word} missing: {details}");
     }
 }

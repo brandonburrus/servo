@@ -1,14 +1,27 @@
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FrontendServices, InspectedMessage, Inspection, NoticeKind, Page, PageRow, Result,
-    SessionHandle, SlashCommand,
+    FrontendServices, NoticeKind, Page, PriceTable, Result, SessionHandle, SlashCommand,
 };
 
-/// `/inspect`: every message of the session as the log holds it.
-pub(super) struct Inspect;
+mod beside;
+mod book;
+mod compaction;
+mod ending;
+mod figures;
+mod message;
+mod permissions;
+mod sheets;
+mod words;
+
+use book::Book;
+
+/// `/inspect`: everything the session did, and what the log holds of it.
+pub(super) struct Inspect {
+    /// What each model costs, as the config had it when the plugin was registered.
+    pub(super) prices: PriceTable,
+}
 
 #[async_trait]
 impl SlashCommand for Inspect {
@@ -17,13 +30,15 @@ impl SlashCommand for Inspect {
     }
 
     fn summary(&self) -> &str {
-        "Look through the session's messages and the records behind them"
+        "Look through everything this session did, what it cost, and what the model was sent"
     }
 
     fn details(&self) -> &str {
-        "Opens a table of every message this session has committed.\n\n\
-         - Each row has its id, author, estimated size, source record, and the commands it ran\n\
-         - Opening a message shows every record about it as the log stores it, with nothing cut\n\
+        "Opens a page that lists every step of this session, with the details of the selected one beside it.\n\n\
+         - `Tab` goes between everything, commands, problems, permissions, and cost and time\n\
+         - `/` searches all of it, the output of commands included\n\
+         - `Enter` opens a step on the whole page, or goes into an agent\n\
+         - `m` shows what was sent to the model for a step, and `r` shows its records in the log\n\
          - Read-only, with no arguments, and a running turn carries on"
     }
 
@@ -39,78 +54,13 @@ impl SlashCommand for Inspect {
             services.notice(NoticeKind::Feedback, "This session has no messages yet");
             return Ok(());
         }
-        services.page(inspection_page(&inspection)).await
+        // The names of the parts of the prompt. A session that cannot say them still has the
+        // text of it.
+        let prompt = session.system_prompt().await.ok();
+        let book = Book::new(inspection, &self.prices, prompt);
+        let browser = book.browser();
+        services.page(Page::browser("Inspect", browser, book)).await
     }
-}
-
-/// What `/inspect` opens: a row per message, and behind each row the records about it.
-fn inspection_page(inspection: &Inspection) -> Page {
-    let rows: Vec<PageRow> = inspection
-        .messages
-        .iter()
-        .map(|message| {
-            let message = message.clone();
-            let unread = inspection.unread.clone();
-            PageRow::new([
-                message.id.to_string(),
-                message.role.clone(),
-                format!("~{}", message.tokens),
-                format!("seq {} {}", message.seq, message.kind),
-                commands_cell(&message.commands),
-            ])
-            .with_detail_lazy(move || records_text(&message, unread.as_deref()))
-        })
-        .collect();
-    let count = rows.len();
-    // A problem with the log is on the page's edge as well as in every detail, so a
-    // person who reads the table and never opens a row is still told.
-    let problem = if inspection.unread.is_some() {
-        " · log problem"
-    } else {
-        ""
-    };
-    let title = format!(
-        "Session · {count} {}{problem}",
-        if count == 1 { "message" } else { "messages" }
-    );
-    Page::table(
-        title,
-        ["Message", "Role", "Tokens", "Record", "Commands"],
-        rows,
-    )
-}
-
-/// What a message ran, in the width of a cell: nothing, the one command, or how many
-/// and the first.
-fn commands_cell(commands: &[String]) -> String {
-    match commands {
-        [] => "-".to_owned(),
-        [only] => only.clone(),
-        [first, ..] => format!("{} · {first}", commands.len()),
-    }
-}
-
-/// Every record about a message, in log order, each as the line the log stores it. A
-/// record the log had no line for says so where its line would be, and a log that could
-/// not be read says why before any of them.
-fn records_text(message: &InspectedMessage, unread: Option<&str>) -> String {
-    let mut text = String::new();
-    if let Some(why) = unread {
-        let _ = write!(text, "Problem with the log: {why}\n\n");
-    }
-    let records: Vec<String> = message
-        .records
-        .iter()
-        .map(|record| match &record.json {
-            Some(json) => format!("seq {}  {}\n{json}", record.seq, record.kind),
-            None => format!(
-                "seq {}  {}: not in the log on disk",
-                record.seq, record.kind
-            ),
-        })
-        .collect();
-    text.push_str(&records.join("\n\n"));
-    text
 }
 
 #[cfg(test)]

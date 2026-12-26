@@ -146,3 +146,41 @@ fn the_other_modes_ask_no_model() {
     world.servo(&["run", "--permissions", "auto", "go"]);
     assert_eq!(world.reviewed(), ["touch made"]);
 }
+
+#[test]
+fn the_log_says_what_let_each_command_run_and_what_the_reviewer_was_sent() {
+    let world = World::running(
+        &[
+            "ls -la",
+            "printf x",
+            "touch one",
+            "ls && printf x && touch two",
+        ],
+        [],
+    )
+    .with(&json!({"permissions": {"commands": {"printf *": "allow"}}}));
+    world.goes();
+    let allowed: Vec<_> = world
+        .records("tool.started")
+        .into_iter()
+        .map(|record| record["allowed"].clone())
+        .collect();
+    let by: Vec<_> = allowed.iter().map(|allowed| &allowed["by"]).collect();
+    assert_eq!(by, ["read_only", "entry", "reviewer", "reviewer"]);
+    assert_eq!(allowed[1]["entry"], "printf *");
+    assert!(allowed.iter().all(|allowed| allowed["mode"] == "auto"));
+
+    let review = &world.records("permission.reviewed")[0];
+    let id = review["req_ids"][0].as_str().expect("an id");
+    let kept = world
+        .workspace
+        .home
+        .join("sessions")
+        .join(world.workspace.session_of("go"))
+        .join(format!("reviews/{id}.json"));
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(kept).expect("it is kept")).expect("JSON");
+    let state = kept["state"].as_str().expect("what it was shown");
+    assert!(state.contains("touch one") && world.reviews()[0].shown.contains(state.trim()));
+    assert_eq!(kept["questions"][0]["id"], "harm.loses_work");
+}

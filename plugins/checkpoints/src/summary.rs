@@ -27,7 +27,7 @@ fn clean(text: &str) -> String {
 }
 
 /// Up to [`LISTED`] paths in backticks, then how many more there were.
-fn list(paths: &[String]) -> String {
+pub(crate) fn list(paths: &[String]) -> String {
     let shown = paths
         .iter()
         .take(LISTED)
@@ -48,10 +48,22 @@ pub(crate) fn changed_anything(undone: &Undone) -> bool {
 /// What the person is told when an undo is done.
 pub(crate) fn report(label: &str, undone: &Undone) -> String {
     let label = clean(label);
+    let too_large = match undone.too_large.is_empty() {
+        true => String::new(),
+        false => format!(
+            "\n\nLeft as they are, because they are too large for a checkpoint ({}): {}",
+            undone.too_large.len(),
+            list(&undone.too_large)
+        ),
+    };
     if !changed_anything(undone) {
-        return format!(
-            "The workspace already matched what it was before \"{label}\"; nothing was changed."
-        );
+        return match too_large.is_empty() {
+            true => format!(
+                "The workspace already matched what it was before \"{label}\"; nothing was \
+                 changed."
+            ),
+            false => format!("Nothing was changed.{too_large}"),
+        };
     }
     let mut text = format!("Restored the workspace to before \"{label}\".\n");
     for (name, paths) in [
@@ -69,6 +81,7 @@ pub(crate) fn report(label: &str, undone: &Undone) -> String {
             list(&undone.outside)
         ));
     }
+    text.push_str(&too_large);
     text
 }
 
@@ -89,6 +102,12 @@ pub(crate) fn note(label: &str, undone: &Undone) -> String {
         if !paths.is_empty() {
             text.push_str(&format!(" {name}: {}.", list(paths)));
         }
+    }
+    if !undone.too_large.is_empty() {
+        text.push_str(&format!(
+            " Left as they are, because they are too large to restore: {}.",
+            list(&undone.too_large)
+        ));
     }
     text.push_str(" Anything you read or wrote earlier may no longer be on disk as you remember it; read a file again before relying on it.]");
     text

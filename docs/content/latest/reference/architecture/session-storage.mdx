@@ -22,6 +22,7 @@ list, see the [Servo Events](/reference/servo-events/) and
 | `events.jsonl` | Append-only authoritative event log. |
 | `meta.json` | Listing and open cache, rebuilt from the log when missing or stale. |
 | `blobs/<sha256>` | Content-addressed system prompts and the files attached to messages; older logs also keep parsed replies here. |
+| `reviews/<req_id>.json` | What a [permission review](/reference/built-in-plugins/reviewer/) asked: its instructions, what the reviewer saw, and its questions, after redaction. |
 | `outputs/bash-<n>.txt` | Full output for a shell result the log truncated inline, whether the model ran the command or a person did with `!`. |
 | `lock` | Exclusive `flock` held by the one process allowed to write the session. |
 | `run/<pid>-<n>.guard` | Process group of a running command, so a later resume can reconcile it. |
@@ -30,7 +31,7 @@ list, see the [Servo Events](/reference/servo-events/) and
 | `unsaved` | Marks a session of `servo run --no-session` and holds the id of the run's first session. Agents' sessions have it too. |
 | `storage.json` | What was [trimmed](/reference/commands/storage/) from the session, and whether you keep it. |
 | `bin/` | Command shims rebuilt at each process start. |
-| `tmp/` | Private scratch directory exported as `TMPDIR` to `bash` commands; mode `0700`. |
+| `tmp/` | Private scratch directory exported as `TMPDIR` to `bash` commands; mode `0700`. [Emptied](/reference/commands/storage/#temporary-folders) when the session ends, unless you keep it. |
 
 The session ID is a 26-character Crockford base32 ULID. ULIDs sort by creation
 time, so directory order roughly follows session age. Directories are mode

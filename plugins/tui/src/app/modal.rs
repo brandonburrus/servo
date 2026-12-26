@@ -1,5 +1,5 @@
 //! What a command puts in front of the surface and waits for the person at: a list, an
-//! ask, a page, or the keybindings screen.
+//! ask, a page, the keybindings screen, or the help.
 //!
 //! The command runs beside the loop and reads no key. The loop gives a key to what is up,
 //! here, and the command hears what that came to through the channel it left. A channel
@@ -12,7 +12,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
+use crate::browser::{Ask, Browser, Got};
 use crate::form::{Answer, Form};
+use crate::help;
 use crate::history::Walk;
 use crate::input::{Draft, Input};
 use crate::keybinds::{Editor, Outcome};
@@ -47,6 +49,12 @@ pub(crate) enum Shown {
         typing: bool,
         heard: oneshot::Sender<()>,
     },
+    Help {
+        screen: Box<help::Screen>,
+        /// As for the keybindings screen.
+        typing: bool,
+        heard: oneshot::Sender<()>,
+    },
     Models {
         screen: Box<Models>,
         /// As the keybindings screen has it.
@@ -75,6 +83,10 @@ pub(crate) enum Row {
 pub(crate) enum Reading {
     /// A row was opened, whose detail the page has yet to be given.
     Opened(usize, PageDetail),
+    /// The page is to be told these.
+    Asked(Vec<Ask>),
+    /// This is to go on the clipboard.
+    Copied(String),
     Closed,
 }
 
@@ -99,7 +111,7 @@ impl Shown {
             Self::List { heard, .. } => heard.is_closed(),
             Self::Ask { heard, .. } => heard.is_closed(),
             Self::Page { heard, .. } => heard.is_closed(),
-            Self::Keybinds { heard, .. } => heard.is_closed(),
+            Self::Keybinds { heard, .. } | Self::Help { heard, .. } => heard.is_closed(),
             Self::Models { heard, .. } => heard.is_closed(),
             Self::Form { heard, .. } => heard.is_closed(),
         }
@@ -147,6 +159,7 @@ impl App {
     /// Nobody is at the surface from now on, so nothing that is asked here is answered.
     pub(crate) fn hang_up(&mut self) {
         self.unattended = true;
+        self.drop_question();
         self.close_modal();
     }
 
@@ -203,7 +216,10 @@ impl App {
             Some(Shown::List { picker, .. }) => picker.resize(height),
             Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
             Some(Shown::Models { screen, .. }) => screen.resize(height),
-            Some(Shown::Ask { .. } | Shown::Page { .. } | Shown::Form { .. }) | None => {}
+            Some(
+                Shown::Ask { .. } | Shown::Page { .. } | Shown::Help { .. } | Shown::Form { .. },
+            )
+            | None => {}
         }
     }
 
@@ -252,6 +268,12 @@ impl App {
                 Control::Open(row, detail) => {
                     let _ = heard.send(Reading::Opened(row, detail));
                 }
+                Control::Ask(asks) => {
+                    let _ = heard.send(Reading::Asked(asks));
+                }
+                Control::Copy(text) => {
+                    let _ = heard.send(Reading::Copied(text));
+                }
                 Control::Close => self.close_read(),
             },
             Shown::Keybinds { editor, typing, .. } => {
@@ -274,6 +296,30 @@ impl App {
                     // in force from the next keypress on is what it now says.
                     Outcome::Changed(keymap) => self.keymap = keymap,
                     Outcome::Stay => {}
+                }
+            }
+            Shown::Help { screen, typing, .. } => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None if *typing => return self.write_beneath(key),
+                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                        *typing = false;
+                    }
+                    Some(KeyAction::PickerCancel) => {}
+                    Some(_) if *typing => return,
+                    _ => {}
+                }
+                // The `Enter` of a line that was being written is no answer to the screen.
+                if !settled && key.code == KeyCode::Enter {
+                    return;
+                }
+                match screen.key(keymap, key) {
+                    help::Outcome::Stay => {}
+                    help::Outcome::Close => self.close_read(),
+                    help::Outcome::Write(text) => {
+                        self.close_read();
+                        self.write_in_prompt(&text);
+                    }
                 }
             }
             Shown::Models {
@@ -382,11 +428,20 @@ impl App {
             Some(Shown::Page { heard, .. }) => {
                 let _ = heard.send(Reading::Closed);
             }
-            Some(Shown::Keybinds { heard, .. }) => {
+            Some(Shown::Keybinds { heard, .. } | Shown::Help { heard, .. }) => {
                 let _ = heard.send(());
             }
             _ => {}
         }
+    }
+
+    /// Write what the person chose to use in the field, for them to finish and send.
+    ///
+    /// Ahead of a line that is there already: a command starts its line, and what they
+    /// wrote is not lost.
+    fn write_in_prompt(&mut self, text: &str) {
+        self.input.prepend(text);
+        self.input.start_over();
     }
 
     /// Give the page that is up the `text` behind its `row`.
@@ -394,6 +449,39 @@ impl App {
         if let Some(Shown::Page { pager, .. }) = self.modal.as_mut().map(|up| &mut up.shown) {
             pager.read(row, text);
         }
+    }
+
+    /// The rows to look through that are up, with where to say what they ask for.
+    fn browser(&mut self) -> Option<(&mut Browser, &mpsc::UnboundedSender<Reading>)> {
+        match self.modal.as_mut().map(|up| &mut up.shown)? {
+            Shown::Page { pager, heard } => Some((pager.browser_mut()?, heard)),
+            _ => None,
+        }
+    }
+
+    /// Give the page that is up what it asked for.
+    pub(crate) fn page_got(&mut self, got: Got) {
+        if let Some((browser, heard)) = self.browser() {
+            let asks = browser.got(got);
+            ask(heard, asks);
+        }
+    }
+
+    /// Say `text` on the page that is up.
+    pub(crate) fn page_told(&mut self, text: String) {
+        if let Some((browser, _)) = self.browser() {
+            browser.tell(text);
+        }
+    }
+
+    /// Give a click to the page that is up. Says whether there was one to take it.
+    pub(super) fn modal_click(&mut self, event: &MouseEvent) -> bool {
+        let Some((browser, heard)) = self.browser() else {
+            return false;
+        };
+        let asks = browser.click(event.column, event.row);
+        ask(heard, asks);
+        true
     }
 
     fn ask_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
@@ -428,13 +516,21 @@ impl App {
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::Ask { .. }) => self.input.paste(text),
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
-            Some(Shown::Keybinds { typing: true, .. }) => self.input.paste(text),
+            Some(Shown::Keybinds { typing: true, .. } | Shown::Help { typing: true, .. }) => {
+                self.input.paste(text);
+            }
+            Some(Shown::Help { screen, .. }) => screen.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
+            Some(Shown::Page { pager, heard }) => {
+                if let Some(browser) = pager.browser_mut() {
+                    ask(heard, browser.paste(text));
+                }
+            }
             Some(Shown::Models { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Models { screen, .. }) => screen.search(text),
             Some(Shown::Form { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Form { form, .. }) => form.write(text),
-            Some(Shown::List { .. } | Shown::Page { .. }) | None => {}
+            Some(Shown::List { .. }) | None => {}
         }
     }
 
@@ -454,12 +550,21 @@ impl App {
                 }
                 Some(moves)
             }
-            Shown::Page { pager, .. } => {
-                pager.wheel(down, WHEEL);
+            Shown::Page { pager, heard } => {
+                match pager.browser_mut() {
+                    Some(browser) => {
+                        ask(heard, browser.wheel(down, WHEEL, event.column, event.row));
+                    }
+                    None => pager.wheel(down, WHEEL),
+                }
                 Some(true)
             }
             Shown::Keybinds { editor, .. } => {
                 editor.wheel(down);
+                Some(true)
+            }
+            Shown::Help { screen, .. } => {
+                screen.wheel(down, WHEEL, event.column);
                 Some(true)
             }
             Shown::Models { screen, .. } => {
@@ -471,6 +576,13 @@ impl App {
                 Some(true)
             }
         }
+    }
+}
+
+/// Pass on what a page asks for, when it asks for anything.
+fn ask(heard: &mpsc::UnboundedSender<Reading>, asks: Vec<Ask>) {
+    if !asks.is_empty() {
+        let _ = heard.send(Reading::Asked(asks));
     }
 }
 

@@ -11,6 +11,8 @@
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   unsaved                # only in a run that is not saved: the id of its top session
+//!   ended.json             # how the last work ended while no surface showed the session
+//!   seen                   # when the owner last saw the session
 //!   storage.json           # what was trimmed from it, and whether the person keeps it
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/bash-<n>.txt   # full bash output the log truncated
@@ -55,12 +57,13 @@ pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
 pub use servo_agent_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
-pub(crate) use servo_agent_sdk::{DELETED_DIR, UNSAVED_FILE};
+pub(crate) use servo_agent_sdk::{DELETED_DIR, ENDED_FILE, SEEN_FILE, UNSAVED_FILE};
 
 mod blobs;
 mod catalog;
 mod codec;
 mod deleting;
+mod ending;
 mod files;
 mod forking;
 mod locking;
@@ -85,11 +88,12 @@ pub(crate) use codec::{last_activity, raw_records};
 use deleting::remove_session;
 pub(crate) use deleting::remove_tree;
 use files::{
-    copy_private, ensure_session_tmp, has_committed_event, is_initialized, open_bounded,
-    open_private, same_workspace, sync_dir, validate_id, verify_private_dir, within_limit,
+    copy_private, has_committed_event, is_initialized, open_bounded, open_private, same_workspace,
+    sync_dir, validate_id, verify_private_dir, within_limit,
 };
 pub(crate) use files::{
-    create_dir_private, create_new_dir_private, ensure_private_dir, read_private,
+    create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
+    read_private,
 };
 #[cfg(test)]
 use forking::publish_fork;

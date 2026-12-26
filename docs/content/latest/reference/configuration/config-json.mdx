@@ -91,7 +91,7 @@ The published file describes the latest release.
 | `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, and `notifications` are user-only | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
@@ -1194,6 +1194,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
 | `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `diff_tint` | Yes | boolean | `true` | Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens. | next session |
 | `notifications.method` | Yes | `auto` \| `bell` \| `off` | `"auto"` | How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing. | next session |
 | `notifications.on` | Yes | array of strings | `["needs_you", "error", "finished"]` | What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done. | next session |
 | `notifications.min_work_s` | Yes | integer | `30` | Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does. | next session |
@@ -1204,7 +1205,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 {/* /config */}
 
 `bash_verbosity`, `transcript_verbosity`, `submit_while_running`, `editing_mode`,
-and `notifications` are `tui` config read by core, accepted even in a build
+`diff_tint`, and `notifications` are `tui` config read by core, accepted even in a build
 without the TUI plugin linked.
 `disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
 plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
@@ -1320,7 +1321,9 @@ follow that session's config while the process's exporter is shared.
 
 ## `logging`
 
-Local diagnostic log at `<servo_home>/logs/servo.log`.
+Local diagnostic log at `<servo_home>/logs/servo.log`. Servo begins a new file
+each day, and when one reaches 25 MiB. It keeps up to six earlier days as
+`servo.log.<date>`, at most 50 MiB in all, and drops the oldest lines first.
 
 {/* config:logging */}
 
@@ -1339,11 +1342,12 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 |---|---|---|---|---|---|
 | `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
 | `storage.limit` | Yes | string | `"16GiB"` | The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024). | restart |
-| `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes nothing by itself, whatever its age, and says when the total is over. | restart |
+| `storage.session_limit` | Yes | string | `"1GiB"` | The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the oldest checkpoints go first, then the saved output and job logs of agents that have ended. | restart |
+| `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes none of it by itself, whatever its age, and says when the total is over. | restart |
 | `storage.trim` | Yes | array of strings | `["checkpoints", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
 | `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
 | `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
-| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
+| `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
 
 {/* /config */}
 
@@ -1837,6 +1841,7 @@ left out below except where shown for the host-owned keys they still accept.
     "transcript_verbosity": "condensed",
     "submit_while_running": "steer",
     "editing_mode": "default",
+    "diff_tint": true,
     "notifications": {
       "method": "auto",
       "on": ["needs_you", "error", "finished"],

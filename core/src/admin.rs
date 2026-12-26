@@ -159,6 +159,14 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .push(source.item().id().to_owned());
         }
     }
+    for source in contributions.change_sources() {
+        if let Some(index) = row_for(&mut rows, source.plugin()) {
+            rows[index]
+                .contributions
+                .change_sources
+                .push(source.item().id().to_owned());
+        }
+    }
     for external in contributions.external_commands() {
         if let Some(index) = row_for(&mut rows, external.plugin()) {
             rows[index]

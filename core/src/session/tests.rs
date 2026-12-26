@@ -7820,6 +7820,7 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
         CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),

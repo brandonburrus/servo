@@ -1,14 +1,13 @@
-//! `/storage`, what stored sessions take on disk, and `/sessions keep`, which protects
-//! the one on screen.
+//! `/storage`: what stored sessions take on disk.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle,
-    SessionId, SlashCommand, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport,
-    TrimRequest, Warning, readable_size as size,
+    CommandDoc, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle, SessionId,
+    SlashCommand, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest,
+    Warning, readable_size as size,
 };
 
 use crate::text::{cell, first_word, plain};
@@ -392,80 +391,6 @@ async fn keep(
     };
     services.notice(NoticeKind::Feedback, said);
     Ok(())
-}
-
-/// `/sessions`: what can be done with a stored session.
-pub(super) struct Sessions;
-
-#[async_trait]
-impl SlashCommand for Sessions {
-    fn name(&self) -> &str {
-        "sessions"
-    }
-
-    fn usage(&self) -> &str {
-        "keep [off]"
-    }
-
-    fn summary(&self) -> &str {
-        "Keep this session's files from being trimmed"
-    }
-
-    fn details(&self) -> &str {
-        "Protects the session on screen.\n\n\
-         - `keep` keeps every file of this session and its agents: the daily cleanup and `/storage trim` leave them alone\n\
-         - `keep off` stops that\n\
-         - `/resume` opens another session, and `/storage sessions` lists the largest ones"
-    }
-
-    fn subcommands(&self) -> Vec<CommandDoc> {
-        vec![
-            CommandDoc::new("keep", "Keep this session's files from being trimmed")
-                .with_usage("[off]")
-                .with_details("With `off`, the cleanup may trim the session again."),
-        ]
-    }
-
-    async fn completions(
-        &self,
-        args: &str,
-        _services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Vec<Completion> {
-        match first_word(args) {
-            ("keep", rest) if "off".starts_with(rest) && args.len() > "keep".len() => {
-                vec![Completion::new("keep off", "Stop keeping this session")]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    async fn run(
-        &self,
-        args: &str,
-        services: &dyn FrontendServices,
-        session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        let kept = match first_word(args) {
-            ("keep", "") => true,
-            ("keep", "off") => false,
-            (asked, rest) => {
-                let problem = match asked {
-                    "" => "/sessions needs to know what to do".to_owned(),
-                    _ => format!(
-                        "/sessions does not take {}",
-                        format!("{asked} {rest}").trim()
-                    ),
-                };
-                services.warn(&Warning::new(
-                    problem,
-                    "use /sessions keep or /sessions keep off; /resume opens another session",
-                ));
-                return Ok(());
-            }
-        };
-        keep(services, &*admin(services)?, &session.id(), kept).await
-    }
 }
 
 #[cfg(test)]

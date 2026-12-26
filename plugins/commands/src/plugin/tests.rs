@@ -1,5 +1,6 @@
 use servo_agent_sdk::{
-    CreateOpts, EndReason, ListFilter, PluginAdmin, ResumeOpts, SessionSurfaces, Sessions,
+    CreateOpts, EndReason, ListFilter, PluginAdmin, PriceTable, ResumeOpts, SessionSurfaces,
+    Sessions,
 };
 
 use super::*;
@@ -127,7 +128,7 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
         ],
     });
     let surface = Said::plugins(manager);
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     plugin
         .run("", &surface, Fake::ready())
@@ -202,7 +203,7 @@ async fn plugin_list_prints_what_plugin_ls_prints() {
             PluginContributionsListing::default(),
         )],
     });
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     let mut said = Vec::new();
     for args in ["", "ls", "list"] {
@@ -221,7 +222,7 @@ async fn plugin_list_prints_what_plugin_ls_prints() {
 #[tokio::test]
 async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
     let surface = Said::plugins(Arc::new(PluginManager { rows: Vec::new() }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     let error = plugin
         .run("bogus", &surface, Fake::ready())

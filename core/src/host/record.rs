@@ -13,7 +13,7 @@ pub(super) const HOST_SCHEMA: u32 = 1;
 
 /// The longest line that is written or read, in characters: more than a listing shows of
 /// one, and little enough that a file stays small.
-pub(super) const LINE_CHARS: usize = 200;
+pub(crate) const LINE_CHARS: usize = 200;
 
 /// What a host says about itself to whoever looks for it.
 ///
@@ -169,7 +169,7 @@ fn malformed(error: serde_json::Error) -> Undecoded {
 
 /// `text` as one line that hides nothing and that a terminal can draw, of at most `limit`
 /// characters.
-pub(super) fn one_line(text: &str, limit: usize) -> String {
+pub(crate) fn one_line(text: &str, limit: usize) -> String {
     // A line separator is both a space and invisible. It parts two words, so it stays one.
     let seen: String = display_safe(text)
         .chars()
