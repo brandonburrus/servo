@@ -9,7 +9,7 @@
 
 mod worktree;
 
-pub(crate) use worktree::release;
+pub(crate) use worktree::{Ground, release};
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -39,7 +39,7 @@ fn moved_to(store: &SessionStore, id: &str) -> Vec<(String, String)> {
         .expect("a log")
         .into_iter()
         .filter_map(|event| match event.payload {
-            EventPayload::SessionMoved { from, to } => Some((from, to)),
+            EventPayload::SessionMoved { from, to, .. } => Some((from, to)),
             _ => None,
         })
         .collect()

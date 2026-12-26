@@ -3,12 +3,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::ForkedFiles;
 use servo_agent_sdk::{
-    Completion, ContentPart, Error, EventPayload, ForkOpts, FrontendServices, NoticeKind, Result,
-    SessionHandle, SlashCommand, StoredSession, SwitchTo, TurnReason, display_safe, outside_words,
+    Completion, ContentPart, Error, EventPayload, ForkFiles, ForkOpts, Forked, FrontendServices,
+    NoticeKind, Result, SessionHandle, SlashCommand, StoredSession, SwitchTo, TurnReason,
+    display_safe, outside_words,
 };
 
 use crate::turn::running;
+
+mod files;
+mod question;
+mod take;
 
 /// The most turns the prompt offers.
 const OFFERED: usize = 100;
@@ -26,17 +32,23 @@ impl SlashCommand for Fork {
     }
 
     fn summary(&self) -> &str {
-        "Copy this session up to a finished turn into a new one and switch to it"
+        "Try another direction in a copy of this session, in a worktree of its own"
     }
 
     fn usage(&self) -> &str {
-        "[turn]"
+        "[turn] [--here] [--files turn|now] | take [session] [--undo]"
     }
 
     fn details(&self) -> &str {
         "Copies this session up to a finished turn and switches to the copy.\n\n\
          - With no argument, the copy ends on the latest finished turn\n\
          - With a number, on that turn, counting from 1\n\
+         - The copy gets a Git worktree on a branch of its own, with the files as they are now, uncommitted ones too\n\
+         - With `--here`, it works in the same folder as this session instead\n\
+         - When this session went on after that turn and files changed since, `/fork` asks which ones the copy gets, and `--files turn` or `--files now` answers it\n\
+         - `/fork take` shows what is new in a fork and brings it into your files, uncommitted. In a session with forks it lists them, and in a fork it shows its own\n\
+         - `/fork take --undo` puts back what was taken last\n\
+         - Where no worktree can be made, such as outside a Git repository, it works in the same folder and says why\n\
          - After a space, the prompt lists the finished turns, newest first; words narrow them to the messages that have them\n\
          - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
          - This session is unchanged, and `/resume` with its id returns to it\n\
@@ -49,7 +61,15 @@ impl SlashCommand for Fork {
         _services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Vec<Completion> {
-        finished_turns(&*session, args).await.unwrap_or_default()
+        let mut rows = Vec::new();
+        if args.starts_with("take ") {
+            return rows;
+        }
+        if !args.is_empty() && "take".starts_with(args) {
+            rows.push(Completion::new("take", "bring changes back from a fork"));
+        }
+        rows.extend(finished_turns(&*session, args).await.unwrap_or_default());
+        rows
     }
 
     async fn run(
@@ -58,17 +78,19 @@ impl SlashCommand for Fork {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let turn = match args.trim() {
-            "" => None,
-            text => match text.parse::<u32>() {
-                Ok(turn) if turn > 0 => Some(turn),
-                _ => {
-                    services.notice(NoticeKind::Feedback,
-                        "/fork takes a turn counted from 1, or nothing for the latest finished turn",
-                    );
-                    return Ok(());
+        let mut words = args.split_whitespace();
+        if words.next() == Some("take") {
+            return match take::Asked::read(words) {
+                Some(asked) => take::run(asked, services, &*session).await,
+                None => {
+                    services.notice(NoticeKind::Feedback, take::USAGE);
+                    Ok(())
                 }
-            },
+            };
+        }
+        let Some(asked) = Asked::read(args) else {
+            services.notice(NoticeKind::Feedback, USAGE);
+            return Ok(());
         };
         // Switching to the fork closes a session that cannot go on by itself, and closing it
         // mid-turn would interrupt the turn; the person decides that with Esc.
@@ -102,38 +124,114 @@ impl SlashCommand for Fork {
         // nothing said about it.
         here()?;
         let source = session.id();
-        let opts = ForkOpts::new(source.to_string());
-        let opts = match turn {
+        let opts = ForkOpts::new(source.to_string())
+            .with_here(asked.here)
+            .with_files(asked.files);
+        let opts = match asked.turn {
             Some(turn) => opts.at(turn),
             None => opts,
         };
         let manager = services.sessions();
+        let start = manager.fork_start(&opts).await?;
+        let opts = match start.is_choice() {
+            true => match question::choose(start, services).await? {
+                Some(files) => opts.with_files(Some(files)),
+                None => return Ok(()),
+            },
+            false => opts,
+        };
         let forked = manager.fork(opts).await?;
-        let said = format!(
-            "Forked {source} at turn {}{} into {}",
-            forked.from.turn,
-            ended(forked.reason),
-            forked.id
-        );
         let to = SwitchTo::Stored(StoredSession::new(forked.id.to_string()));
         match services.switch_to(to).await {
             Ok(_) => {
-                services.notice(
-                    NoticeKind::Feedback,
-                    &format!("{said}; /resume {source} goes back to the source"),
-                );
+                services.notice(NoticeKind::Feedback, &made(&forked));
                 Ok(())
             }
             // The fork is stored whatever happened to the resume, so it is named
             // rather than lost behind the error.
             Err(error) => {
-                services.notice(
-                    NoticeKind::Feedback,
-                    &format!("{said}, but it could not be opened: {error}"),
+                let mut said = format!(
+                    "Forked {source} at turn {}{} into {}, but it could not be opened: {error}",
+                    forked.from.turn,
+                    ended(forked.reason),
+                    forked.id
                 );
+                for note in &forked.notes {
+                    said.push_str(&format!("\n{note}"));
+                }
+                services.notice(NoticeKind::Feedback, &said);
                 Ok(())
             }
         }
+    }
+}
+
+/// What is said in the copy once it is open: where it works, and how to go back.
+fn made(forked: &Forked) -> String {
+    let from = &forked.from;
+    let mut said = format!(
+        "Forked at turn {}{}. This is the copy",
+        from.turn,
+        ended(forked.reason)
+    );
+    let place = from.workspace.as_ref();
+    let own = place.and_then(|place| place.worktree.as_ref().zip(place.branch.as_ref()));
+    let mut back = format!("/resume {} goes back.", from.session_id);
+    match own {
+        Some((worktree, branch)) => {
+            let files = match place.is_some_and(|place| place.files == ForkedFiles::Turn) {
+                true => format!("as they were at the end of turn {}", from.turn),
+                false => "as they are now".to_owned(),
+            };
+            said.push_str(&format!(
+                ", on branch {branch}\nFolder: {worktree}\nFiles: {files}"
+            ));
+            back.push_str(" /fork take brings changes back.");
+        }
+        // A note says it with the reason.
+        None if forked.notes.iter().any(|note| note.starts_with(SAME)) => said.push('.'),
+        None => said.push_str(&format!(". {SAME}.")),
+    }
+    for line in forked.notes.iter().chain([&back]) {
+        said.push_str(&format!("\n{line}"));
+    }
+    said
+}
+
+/// How a copy without a worktree of its own works, and how the host's note on why begins.
+const SAME: &str = "It works in the same folder";
+
+/// What `/fork` says to a line it cannot read.
+const USAGE: &str = "/fork takes a turn counted from 1, or nothing for the latest finished turn, \
+                     --here to work in this folder, and --files turn or --files now for which \
+                     files a worktree of its own gets. /fork take brings its changes back";
+
+/// What a `/fork` line asks for.
+#[derive(Default)]
+struct Asked {
+    turn: Option<u32>,
+    here: bool,
+    files: Option<ForkFiles>,
+}
+
+impl Asked {
+    /// Read `args`, or `None` for a line that is not one of `/fork`.
+    fn read(args: &str) -> Option<Self> {
+        let mut asked = Self::default();
+        let mut words = args.split_whitespace();
+        while let Some(word) = words.next() {
+            match word {
+                "--files" if asked.files.is_none() => {
+                    asked.files = Some(ForkFiles::parse(words.next()?)?);
+                }
+                "--here" if !asked.here => asked.here = true,
+                turn if asked.turn.is_none() => {
+                    asked.turn = Some(turn.parse().ok().filter(|turn| *turn > 0)?);
+                }
+                _ => return None,
+            }
+        }
+        Some(asked)
     }
 }
 

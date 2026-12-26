@@ -26,6 +26,22 @@
   its log again byte for byte ([provider APIs](tech/provider-apis.md#testing), `S25`).
 - Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
   such as the `/model` picker, cover the need. `M11` no longer requires it.
+- [`/fork take`](tech/fork-worktrees.md#the-pages) shows what is new in a fork, line by line, and takes it with `t`, also
+  from a fork that is open in another process, through `session.take`. `/fork` asks on a page which files a fork starts
+  with. This finishes `S564`. The owner approved the mock and the SDK names. `F8` keeps `S840`, its performance targets.
+- [`servo session take <id>`](tech/fork-worktrees.md#bringing-work-back) brings a closed fork's changes into its source's
+  checkout, uncommitted, and `--undo` reverses it (first part of `S564`). `fork.taken` and `fork.untaken` record it, a
+  session holds `turn.lock` while a turn runs, and the source's model is told with the owner's next message.
+- [A fork can start from the files of an earlier turn](tech/fork-worktrees.md#which-files-it-starts-with) (`S563`):
+  `/fork` asks when they changed, and `--files turn|now` answers. The `worktree` plugin records each turn's files in the
+  session's folder, `worktree.snapshots` of them, and `snapshots` can be [trimmed](tech/storage.md). `SessionCtx::spawn`
+  is new, for a plugin that starts a process in the session's sandbox. The oldest records go when the session reaches
+  its [storage limit](tech/storage.md#while-a-session-is-open).
+- [A fork's worktree that was never used goes when its session closes](tech/fork-worktrees.md#cleanup), and a resume
+  makes a missing one again at the same path (`S22`).
+- [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
+  model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
+  `session.moved` has an optional `fork`, so a resume tells the model the same words.
 - [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
   with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
   Added while building it: a report names its sessions and messages and splits each cost by part,
