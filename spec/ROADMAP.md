@@ -132,10 +132,10 @@ Every open feature, by priority, with deferred ones last:
 | [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
 | [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
-| [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F66` |
+| [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
 | [F157](roadmap/open/e02-cli.md) | `servo rpc` | P3 | M14 | `F136`, `F139` |
-| [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66` |
+| [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66`, `F67` |
 | [F100](roadmap/open/e02-cli.md) | Local automations | P3 | M15 | `F136`, `F91`, `F38` |
 | [F137](roadmap/open/e01-core.md) | Attach over SSH (proposed) | P3 | M15 | `F136` |
 | [F71](roadmap/open/e08-web.md) | Browser surface | P3 | M16 | `F157`, `F36` |

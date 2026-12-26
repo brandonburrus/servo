@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Mac app
-description: "The planned native Mac app: its window, how a conversation is shown and driven, approvals, notifications, the menu bar and quick window, how it carries and updates Servo, and what comes in the release after the first."
+description: "The planned native Mac app: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, how it carries and updates Servo, and what comes in the release after the first."
 tags: [spec, tech, desktop, macos]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
+**Status**: Approved by the owner on 2026-12-24 and changed by them on 2026-12-26. What is marked *Proposed* waits for the owner. Nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0106](../adr/0106-a-chat-is-a-session-in-a-folder-of-its-own.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
 while they work elsewhere, or show changes and pictures as a window can. This app does, and is
@@ -21,37 +21,44 @@ It is written in Swift for macOS 26 and later, and reaches Servo only through [`
 
 The owner approved what the first release holds, how it asks, what a notification can do, and how it
 is released, as below. A change to one goes back to the
-owner before it is built.
+owner before it is built. The app does everything the terminal does with a session. Only what is
+about the terminal itself stays there: `/theme`, `/keybinds`, the title and status rows, and
+`servo run`.
+
+The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it looks. The canvas is
+still under review, and this spec says what it does.
 
 ## The window
 
 ```
-+--------------+---------------------------------+--------------+
-| Needs you    |  Fix the parser        model v  |  Changes     |
-|  Billing     |  ~/servo  main      $1.84  auto |  Agents      |
-| Working      |                                 |              |
-|  API     12m |   conversation                  |              |
-| Finished     |                                 |              |
-|  Docs        |                                 |              |
-| ~/web        |                                 |              |
-|  Login test  |  +---------------------------+  |              |
-|              |  | message                   |  |              |
-+--------------+--+---------------------------+--+--------------+
++---------------+-----------------------------------+------------------+
+| Pinned        | Public API > Rate limiter  main v |  Changes  Files  |
+|  Store rewrite|                             2 jobs|  Agents          |
+| Sessions      |                                   |            |     |
+| Chats         |   conversation                    |  limit.rs  | tree|
+| Public API    |                                   |            |     |
+|  Rate limiter |                                   |            |     |
+| Billing       |  +-----------------------------+  |            |     |
+|  Export     ? |  | +  message              mic |  |            |     |
+|               |  +-----------------------------+  |            |     |
+| Settings      |  model  effort  mode   $1.84  38% |            |     |
++---------------+-----------------------------------+------------------+
 ```
 
-- **The sidebar** has every session: `Needs you`, `Working`, `Finished`, and `Idle` across projects,
-  then each project with its saved ones. The groups, their order, and each row's line are those of
-  the [sessions screen](sessions-screen.md). A search field at its top finds sessions, and what was
-  said in them once `F23` ships. A context menu renames, archives, keeps, stops, marks as seen, and
-  deletes. A project shows its 10 latest saved sessions, and the rest on a click. Rows do not move
-  while the pointer is over the sidebar.
-- **`Cmd+N` starts a session**, in the project of the one in view or in a folder that is chosen. So
-  does the button over the sidebar. Nothing is stored before the first message, as in the terminal.
+- **The sidebar** has every session, below.
+- **`Cmd+N` starts a session**, in the workspace of the one in view. So does the button over the
+  sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
-- **The panel** on the right shows `Changes` and `Agents`, and can be closed. `Inspector` and
-  [canvases](canvases.md) join it later.
-- **The toolbar** has the title, folder, branch, model, effort, permission mode, and cost. Each
-  opens its choices.
+- **The panel** on the right shows `Changes`, `Files`, and `Agents`, and can be closed and made
+  wider. [Canvases](canvases.md) join it later.
+- **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
+  many run, and the panel's button. The way starts with the workspace, then the session, then each
+  agent that was entered or the inspector, and a click on a part goes back to it. The branch opens a
+  list to switch, to start a new one, and to move into a worktree.
+- **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
+  the context is are at its right. Each opens its choices.
+- **The context is a ring** that fills. A click shows what takes the space, with `Compact` and `Open
+  inspector`.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
@@ -60,6 +67,72 @@ owner before it is built.
 - **When the window is narrow**, the panel goes first, then the sidebar, each with a button that
   brings it over the conversation. Long titles are cut in the middle and shown whole under the
   pointer.
+
+### The sidebar
+
+- **`Pinned` is first**, with the sessions that the owner pinned. Then come all others, grouped by
+  workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
+  a repository with all of its worktrees, or a folder.
+- **`Chats` is the first group.** A [chat](#chats) belongs to no workspace.
+- **A row is a mark and a title.** The mark says whether the session needs the owner, works, is
+  finished, has failed, or has nothing to do. One that needs the owner also has the line of the
+  [sessions screen](sessions-screen.md). The time shows under the pointer.
+- **A closed group with a session that needs the owner** has its mark on the group.
+- **A workspace shows its 10 latest sessions**, with one that needs the owner or works always among
+  them, and the rest on a click. One without a session says so.
+- **Under the pointer a workspace has three buttons**: its name, icon, and color, `Create from…`,
+  and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
+- **One menu groups, sorts, and filters.** Groups are by workspace, by status, or none. The order is
+  by last activity, name, or status. The filters are status, branch, and where a session was started:
+  the app, a terminal, or an automation. The same menu shows times always, closes or opens every
+  group, and marks everything as read. These choices belong to the app, not to Servo.
+- **A context menu** on a session renames, pins, archives, exports, keeps, stops, marks as seen, and
+  deletes it.
+- **Rows do not move** while the pointer is over the sidebar.
+
+### Workspaces
+
+A workspace has a name, an icon, and a color, and the owner can change each. The name starts as the
+folder's, the icon as a folder, and the color as gray. The color is on both the icon and the name,
+here and in the toolbar. A setting turns icons and colors off.
+
+- *Proposed*: **14 colors**, gray among them, each with a shade for light and for dark that has a
+  contrast of at least 4.5 to 1 on the sidebar.
+- *Proposed*: **74 icons** from [Lucide](https://lucide.dev), found by name in a field.
+- *Proposed*: **[Servo keeps them](rpc.md#about-workspaces)**, by the project's root, in the owner's
+  Servo home and never in the repository. So they are personal, and every surface can show them.
+
+### Chats
+
+A chat is a session without a workspace, to ask or try something. It has the same field, model, and
+inspector, and no branch or files, and no panel until a [canvas](canvases.md) opens one. *Proposed*: it works in an empty folder of its own, which
+Servo makes and deletes with it ([ADR-0106](../adr/0106-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+
+### A new session
+
+The message field is in the middle of the conversation, and moves to its place with the first message.
+Under it, where cost and context will be, the owner picks the workspace, `Chats`, or another folder.
+The branch button says where the work will happen, such as `New worktree from main`. The panel shows
+the files of the chosen workspace, so lines can be attached before the first message. Nothing is
+stored before that, as in the terminal.
+
+### Search everything
+
+`Cmd+K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
+the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
+owner and those used last. What was said in a session is searched once `F23` ships. The arrows and
+`Return` choose, and `Esc` closes it.
+
+### How it looks and moves
+
+- **It follows Apple's Human Interface Guidelines** for macOS 26. Liquid Glass is on what floats:
+  the sidebar, the panel, the field, menus, and buttons. Text and code are on solid ground, and glass
+  is never on glass.
+- **The colors are the terminal's**, in dark and in light ([DESIGN](../DESIGN.md)). The theme is
+  light, dark, or the system's. How solid the window is can be set, and `Reduce transparency` makes
+  it solid.
+- **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
+  can be interrupted, and none is longer than 280 ms. With `Reduce motion` nothing travels.
 
 **The first start** shows one page in place of the conversation: `Choose a folder`, then the trust
 question for it, then the [guided setup](provider-setup.md) when no model is configured. Each step
@@ -72,14 +145,16 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   stays at the end while it is there, and stays put when the owner has scrolled away, with a button
   that says how much is new.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
-  opens it, a command, or its full output. A setting shows everything.
+  opens it, a command, or its full output. A setting shows everything. How long it took is at the
+  right under the pointer. The time of what runs now is always there.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
   first message or command.
 - **Text can be selected across blocks and copied** as Markdown or plain. Code has a copy button and
   colors. A picture is shown, a `mermaid` diagram is drawn as text shows it in the terminal, and a
   link opens in the browser after the app shows where it leads when the text says otherwise.
 - **`Cmd+F` finds text** in the whole conversation, older blocks included.
-- **The field** grows to half the window. `Return` sends, `Shift+Return` starts a new line, and
+- **The field** is one line and grows to half the window. A `+` at its left attaches files and
+  inserts mentions, skills, and commands. `Return` sends, `Shift+Return` starts a new line, and
   `Cmd+Return` does the other of steering and queueing while a turn runs. Undo, spelling, and
   dictation are the system's own. A draft is kept for each session, also through an update or a
   crash.
@@ -89,14 +164,35 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   sends.
 - **`@` and `/` complete** files, skills, and commands. Every slash command works, and what one
   shows is drawn as a sheet, a list, or a page of text. `/help`, `/copy`, `/new`, `/sessions`,
-  `/detach`, `/quit`, and `/changelog` act on the app. `/theme` and `/keybinds` say that they are
-  the terminal's. `/inspect` is a list without actions until the inspector ships.
+  `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
+  `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
+  `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and `/inspect` and
+  `/system-prompt` the [inspector](#the-inspector). `/btw` answers in a panel beside the
+  conversation. `/theme` and `/keybinds` say that they are the terminal's.
+- **A reply has a button that copies it**, and a finished turn a menu that forks from there.
 - **Files are attached** by dropping or pasting them, or with a button. They are shown as small
   pictures that can be removed. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md).
+- **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
+  shown in the field with the file's name and the line numbers. The model gets the lines [as the owner
+  saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
   recalled text is unchanged, from the history that the terminal shares.
+
+### Voice
+
+A microphone in the field turns speech into text there, with the plugin, the models, and the rules of
+[voice input](voice.md). A click starts, a second one stops, and holding the button, or its shortcut,
+records for as long as it is held when `voice.record` is `hold`. The field shows words as they are
+recognized, a level, and the time. Nothing is sent by it.
+
+- **It works through [`servo rpc`](rpc.md#voice)**, since the app links none of Servo.
+- **macOS asks for the microphone in the app's name**, at the first use. A command that a session runs
+  outside the sandbox could then record as well, as in a terminal, and the app says so before the
+  first recording.
+- **The first use names the download** and asks, in a sheet that shows how far it is.
+- **Without the plugin there is no microphone.**
 
 ## Being asked
 
@@ -121,16 +217,77 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **Whoever answers first wins**, here, in the terminal, or from a notification. The others show the
   answer and who gave it.
 
-## Changes and agents
+## The panel
 
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
-  and the branch. Files are in a list, with changes in one column or two, colored, and pictures side
-  by side. The owner selects lines and comments, and the comments go to the field as they do in the
-  terminal. It changes no file.
+  and the branch. Files are in a tree, with changes in one column or two, colored, and pictures side
+  by side. The owner selects lines, and comments on them or attaches them. The comments go to the
+  field as they do in the terminal. A menu goes back to an earlier state, as `/undo` does. The app
+  edits no file itself.
+- **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
+  colors, to read only. Files that Git ignores are dimmed, and [those that Servo never
+  reads](terminal-attachments.md#which-paths-may-be-read) are listed and cannot be opened.
+- **The tree is at the right of the file**, can be closed, and a setting moves it to the left.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
-  the place of the conversation, where it can be messaged and stopped. Background jobs are listed
-  under it, each with its output and a button that stops it.
-- **A changed file opens in the owner's editor** from its row, at the line in view.
+  the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
+  back.
+- **A file opens in the owner's editor** from its row, at the line in view.
+
+*Proposed*: **background jobs** are behind their own button in the toolbar, each with its output and a
+button that stops it, because they go on whatever the panel shows.
+
+## The inspector
+
+It is [`/inspect`](surfaces.md) as a view of the window, in the place of the conversation and the
+panel, and reads only. It shows as much as the terminal's:
+
+- **The steps**, at the left, with the time and cost of each, and the same views: `Everything`,
+  `Commands`, `Problems`, `Permissions`, and `Cost & time`. A field finds text in all of them. The
+  whole session, its system prompt, and its tool definitions are the first rows. An agent is a row
+  that can be entered.
+- **`Details`** says in words what the step was.
+- **`Sent to the model`** lists the system prompt, the tools, and each message of the request, with
+  what the request before it did not have marked as new.
+- **`Raw request`** is the exact JSON body, shown only when its hash is the recorded one. Otherwise it
+  says why there is none.
+- **`Log records`** has the lines of the log behind the step.
+- **For a command that a reviewer decided**, what the reviewer was sent is there in both forms.
+- **Each can be copied.** Like `/inspect` it shows what was committed when it opened, and has a button
+  that reads again.
+
+## Settings
+
+`Cmd+,` opens a window of its own, with a field that finds a setting on any page. A change applies at
+once, and one that waits for the next session says so.
+
+*Proposed*, the pages:
+
+| Page | Holds |
+|---|---|
+| General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, the shortcut of the quick window, updates, and the `servo` link |
+| Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors |
+| Notifications | Which events tell the owner, what a notification shows, and approving from one |
+| Voice | On or off, toggle or hold, language, and the installed model |
+| Models | The model and effort of new sessions, the backup, the one for titles and summaries, and the providers |
+| Permissions | The mode, its reviewer, the rules for commands and files, the sandbox, and the network |
+| Agents and limits | How many agents and how deep, limits on cost and turns, and compaction |
+| MCP servers | Each server with its state, tools, and sign-in |
+| Plugins and skills | Each with where it comes from, and whether it is on |
+| Workspaces | Each with its name, icon, color, trust, and whether new sessions get a worktree |
+| Storage | What sessions take, how long they are kept, and trimming |
+
+- **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
+  rpc`](rpc.md#about-servo). What only the app knows, such as its theme and the file tree's side, is
+  in its own preferences.
+- **Models, permissions, agents, MCP servers, and plugins can be set for one workspace.** A menu at
+  the top of the page chooses all of them or one. A value that differs is marked, with a button that
+  goes back to the shared one. *Open*: Servo has no place for such a value today. A project's
+  `.servo.json` is part of the repository, can only [tighten](config.md) most settings, and asks about
+  trust again when it changes. The proposal is a layer of the owner's own, in their Servo home and by
+  project root, between their config and the project's. It needs an ADR first. Until then these pages
+  change the shared values only.
+- **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
+- **A key is typed into a secure field**, goes to the keychain, and is never shown again.
 
 ## Outside the window
 
@@ -233,9 +390,9 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Widgets (`S727`) | The sessions that need the owner, and what is working, in three sizes. A tap opens one. macOS lets a widget refresh every 15 minutes or so, so it says when it was last right |
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | Finder and other apps (`S729`) | `New Servo session here` on a folder, a share extension for text, links, and pictures, a Service for selected text, and files that can be dragged out of `Changes` |
-| Inspector (`F67`) | Every event with the block it made, the prompt and its parts, each request with its check, and the [edits of `/inspect`](inspect-editing.md) |
+| Editing from the inspector (`F158`) | The [edits of `/inspect`](inspect-editing.md) |
 | [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes, a [browser](browser.md) that it drives, and panels from plugins, as tabs of the panel |
-| Later | The terminal's themes, keys, vim editing, [title and status rows](title-and-status-rows.md), and [voice](voice.md) |
+| Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
 
 A widget and a share extension run in Apple's sandbox. They read a small file that the app keeps up
 to date in a folder the two share, with titles, states, and times and nothing from a conversation,
@@ -248,6 +405,9 @@ and act only by opening the app.
 | `servo rpc` ends or does not answer for 10 seconds | Starts it again up to 3 times in a minute, then says so with a button. Sessions go on. The field keeps its text, and sending waits |
 | No network | The turn retries and fails as in the terminal, and the conversation says so. Everything stored can still be read |
 | A project's folder is gone | Its sessions can be read. A message to one says which folder is missing |
+| A file is too large to show, is no text, or is gone | Says which, in place of its text. A picture is shown |
+| Lines were attached and the file changed since | They are sent as they were seen, and marked as out of date |
+| The microphone was refused, or another Servo uses it | Says which, and opens the place in System Settings |
 | A dropped file cannot be attached | It is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
 | A session's host crashes | Says so in the conversation, and opens it again on a click |
 | No model is configured | Opens the guided setup of [provider setup](provider-setup.md) as a window |
@@ -266,6 +426,8 @@ Measured on an M1 with 8 GB, with the app's own signposts, in a test that runs f
 | Scrolling through 10,000 messages | No frame over 16 ms at the 99th percentile |
 | A key to its letter in the field while a reply is written | p95 at most 16 ms |
 | Memory with one long session open | At most 250 MB, Servo's processes left out |
+| A file of 1 MB opened in `Files`, or the tree's next folder | p95 at most 100 ms |
+| `Cmd+K` to its field taking keys | The next frame |
 | Processor use with nothing working | At most 0.1% |
 
 The list of blocks is AppKit's table with SwiftUI inside each row, because SwiftUI's own lists guess
@@ -276,7 +438,13 @@ meet the scrolling target before the rest is built on it.
 
 | Area | Cases |
 |---|---|
-| Window | Each group and its order; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
+| Sidebar | Each grouping, order, and filter; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
+| New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted |
+| Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
+| Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
+| Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
+| Settings | Each page against `servo config`; a value for one workspace and back; one that a flag decides; no key in a log |
+| Window | Each part of the way in the toolbar; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |
 | Being asked | Each kind; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
@@ -298,6 +466,9 @@ only when the app or the protocol changes, within the 10 minute cap.
 | Native, for macOS first | The owner's choice. The integrations are the reason for an app |
 | The first release is for sessions and conversations, complete | The owner's choice. It can be worked in all day, and the rest is added to something in use |
 | A short, sandboxed command can be approved from a notification, once | The owner's choice. It is offered only when all of it is in view, and macOS makes sure that the owner is there |
+| Sessions are grouped by workspace | The owner's choice, after the Copilot app. Other groupings are one menu away |
+| Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
+| The file tree is there before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |
 | No default for the global shortcut | `Ctrl+Option+Space` and its like are taken by VoiceOver and by switching keyboards |

@@ -86,7 +86,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0076 | [The system prompt states nothing that changes by itself](0076-the-prompt-states-nothing-that-changes-by-itself.md) | Accepted | 2026-12-23 |
 | 0077 | [The config JSON Schema is generated from the key tree and from each plugin's own settings](0077-generated-config-schema.md) | Accepted | 2026-12-23 |
 | 0078 | [A sandboxed command reads the arguments and environment of only its own processes](0078-a-command-reads-only-its-own-processes.md) | Accepted, amends 0015, 0074 | 2026-12-23 |
-| 0079 | [A session writes in its own worktree under the Servo home](0079-a-session-writes-in-its-own-worktree.md) | Accepted, amends 0015, 0028, amended by 0080 | 2026-12-23 |
+| 0079 | [A session writes in its own worktree under the Servo home](0079-a-session-writes-in-its-own-worktree.md) | Accepted, amends 0015, 0028, amended by 0080, 0106 | 2026-12-23 |
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
 | 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082, 0088 | 2026-12-24 |
 | 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
@@ -107,3 +107,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072 | 2026-12-24 |
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Proposed, amends 0043 | 2026-12-25 |
+| 0106 | [A chat is a session in a folder of its own](0106-a-chat-is-a-session-in-a-folder-of-its-own.md) | Proposed, amends 0079 | 2026-12-26 |

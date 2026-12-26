@@ -90,6 +90,34 @@ the paste stays text and the refusal is shown. A paste into a question's answer 
 - **One that cannot be attached does not stop the line**: it is sent as typed with a warning, as
   today.
 
+## Lines of a file
+
+*Proposed*, for the [Mac app](mac-app.md), and open to every surface. The owner selects lines of a text
+file or of a change, and they go with the next message.
+
+- **The surface sends what the owner saw**: `excerpts` [{`path`, `first`, `last`, `text`, `old?`}] in `send`
+  and `steer`. The host opens the file only to compare, so an edit that the agent makes in the meantime does not
+  change what was asked about. `old` marks lines that a change removed.
+- **The model gets a block after the text**, as for a text mention, with the line numbers:
+
+  ```
+  <file path="src/limit.rs" lines="22-26">
+  ...
+  </file>
+  ```
+
+  Removed lines have `version="old"` and are not compared. When the file no longer has the others where
+  they were, or is gone, the block has `changed="true"`, so the model reads the file before it edits.
+- **It cannot pose as anything else.** `path` is checked as for a mention: inside the workspace,
+  [readable](#which-paths-may-be-read), and without quotes, angle brackets, or line breaks. `<file` in the
+  text is escaped as in a mentioned file. Nothing in it is read as a mention, and it is redacted like the
+  rest of the message.
+- **What reads the blocks back learns the attributes** (`mention_block`, `split_mentions`). An older Servo
+  shows them as part of the file's name.
+- **The limits are those of text mentions**: 256 KiB for each and 1 MiB for a message, mentions included.
+  At most 20 for one message.
+- **A message to an agent carries none**, and neither does a command line.
+
 ## Which paths may be read
 
 A pasted path and an `@path` attachment may name any file the owner can read, except a path under
