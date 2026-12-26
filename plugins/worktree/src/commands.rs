@@ -483,12 +483,9 @@ impl WorktreeCommand {
             let name = name.trim().to_owned();
             let branch = git::prefixed(&self.prefix, &name);
             error = match git::validate_name(&name) {
-                Err(refusal) => Some(match refusal.hint {
-                    Some(hint) if !name.is_empty() => {
-                        format!("{}. {}", refusal.problem, capitalised(&hint))
-                    }
-                    _ => "It needs a name".to_owned(),
-                }),
+                _ if name.is_empty() => Some("It needs a name".to_owned()),
+                // The field has the name, so only the reason is said.
+                Err(refusal) => refusal.problem.rsplit(": ").next().map(capitalised),
                 Ok(()) => {
                     let taken = trees.has(&branch)
                         || blocking({

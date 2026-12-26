@@ -79,7 +79,7 @@ async fn an_undo_can_itself_be_undone() {
     assert_eq!(
         surface.pages()[0].1,
         [
-            "Not in answer to a message",
+            "Between your messages",
             "/undo to before Edit the readme",
             "\u{201c}fix the readme\u{201d}",
             "Edit the readme"

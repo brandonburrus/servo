@@ -67,8 +67,11 @@ pub(super) struct Trees {
     home: Option<PathBuf>,
 }
 
-/// The groups in order, and which worktrees are in each.
-const GROUPS: [(&str, fn(&Tree) -> bool); 3] = [
+/// What a group is called, and which worktrees are in it.
+type Group = (&'static str, fn(&Tree) -> bool);
+
+/// The groups in order.
+const GROUPS: [Group; 3] = [
     ("You are here", |tree| tree.here),
     ("In use", |tree| !tree.here && !tree.held.is_empty()),
     ("Free", |tree| !tree.here && tree.held.is_empty()),
@@ -258,8 +261,14 @@ fn row(tree: &Tree, prefix: &str) -> BrowserRow {
 
 /// The files of `changes`, and how many more there are.
 fn files(changes: &git::Changes) -> Vec<PagePart> {
+    // git puts what became of a file before its name.
+    let name = |file: &str| {
+        let file = file.trim();
+        let name = file.split_once(' ').map_or(file, |(_, name)| name);
+        PagePart::text(name.trim_start())
+    };
     let shown = changes.dirty.iter().take(LISTED);
-    let mut parts: Vec<PagePart> = shown.map(|file| PagePart::text(file.trim())).collect();
+    let mut parts: Vec<PagePart> = shown.map(|file| name(file)).collect();
     let more = changes.dirty_count.saturating_sub(parts.len());
     if more > 0 {
         parts.push(PagePart::note(format!("and {more} more")));

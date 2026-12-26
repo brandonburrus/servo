@@ -171,7 +171,7 @@ async fn files_that_are_as_they_were_are_said_to_be() {
     let points = points(&project);
     // The undo is the newest point now, under no message.
     let page = points.browser();
-    assert_eq!(page.rows[0].text, "Not in answer to a message");
+    assert_eq!(page.rows[0].text, "Between your messages");
     let details = said(&points.read(3, Sheet::Details));
     assert!(details.contains("already as they were"), "{details}");
 }

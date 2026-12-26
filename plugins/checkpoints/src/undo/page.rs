@@ -77,7 +77,7 @@ fn sum(files: &[ChangedFile]) -> LineCounts {
 fn heading(prompt: Option<&str>) -> String {
     match prompt {
         Some(prompt) => format!("\u{201c}{prompt}\u{201d}"),
-        None => "Not in answer to a message".to_owned(),
+        None => "Between your messages".to_owned(),
     }
 }
 

@@ -156,7 +156,7 @@ async fn a_worktree_says_who_is_in_it_and_what_only_it_has() {
         details(1),
         format!(
             "{}\n\nSession: Fix the discount (this one)\nCommits: this is the main checkout\n\
-             Created: by you\n# Not committed\nM README",
+             Created: by you\n# Not committed\nREADME",
             shop.repo.display()
         )
     );
@@ -180,7 +180,7 @@ async fn a_worktree_says_who_is_in_it_and_what_only_it_has() {
         details(7),
         format!(
             "{}\n\nSession: none is using it\nCommits: 1 that main does not have\n\
-             Created: by Servo\n# Not committed\n?? notes.txt",
+             Created: by Servo\n# Not committed\nnotes.txt",
             path(1)
         )
     );
@@ -302,7 +302,8 @@ async fn a_new_worktree_is_named_on_the_page_until_the_name_can_be_used() {
     let asked = said.board.asked.lock().unwrap();
     let errors: Vec<_> = asked.iter().map(|asked| asked.error.as_deref()).collect();
     assert_eq!(errors[0], None);
-    assert!(errors[1].is_some_and(|why| why.contains("lowercase letters")));
+    let why = "It must start with a lowercase letter or a digit";
+    assert_eq!(errors[1], Some(why));
     assert_eq!(errors[2], Some("It needs a name"));
     assert_eq!(errors[3], Some("There is already one with that name"));
     assert_eq!(errors[4], Some("There is already one with that name"));
@@ -342,7 +343,7 @@ async fn removing_says_what_is_lost_and_takes_only_that() {
     assert_eq!(title, "Remove agents/yen?");
     assert_eq!(
         lost,
-        "! These were never committed, and are deleted\n?? notes.txt\n\n\
+        "! These were never committed, and are deleted\nnotes.txt\n\n\
          Its branch has 1 commit that main does not have, so the branch is kept."
     );
     assert_eq!(said.board.asked.lock().unwrap()[0].start, 0, "on Keep");

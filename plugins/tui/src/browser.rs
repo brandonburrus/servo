@@ -1374,7 +1374,9 @@ impl Browser {
             || self.sent.is_some()
             || self.raw != Raw::No
             || self.finding()
-            || self.within.is_some();
+            || self.within.is_some()
+            // There is a page under this one.
+            || !self.trail.is_empty();
         hints.push(hint("Esc", if back { "Back" } else { "Close" }));
         hints
     }

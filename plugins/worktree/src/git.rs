@@ -346,7 +346,7 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
         byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
     };
     if !name.bytes().all(allowed) {
-        return refuse("it has a character outside the allowed set");
+        return refuse("it can only have lowercase letters, digits, ., _, and -");
     }
     // The rules of `git check-ref-format` the allowed set does not already rule out.
     if name.contains("..") || name.ends_with('.') || name.ends_with(".lock") {
