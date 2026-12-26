@@ -911,7 +911,7 @@ const SESSION: Node = Node::Object(&[
                     Json(r#""trim""#),
                     "`trim` removes what `trim` lists, first by age and then from the least \
                      recently used sessions until the total is under `limit`. `warn` removes \
-                     nothing by itself, whatever its age, and says when the total is over.",
+                     none of it by itself, whatever its age, and says when the total is over.",
                 ),
                 Node::OneOf(OVER_LIMIT),
             ),

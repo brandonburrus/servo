@@ -1538,7 +1538,7 @@
             },
             "over_limit": {
               "default": "trim",
-              "description": "`trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes nothing by itself, whatever its age, and says when the total is over.",
+              "description": "`trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes none of it by itself, whatever its age, and says when the total is over.",
               "enum": [
                 "trim",
                 "warn"
