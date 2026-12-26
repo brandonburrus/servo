@@ -86,6 +86,8 @@ impl OwnerRequests {
             let since = left_at.map_or(asked, |left| left.max(asked));
             // One that is further away than the clock goes never comes.
             let until = patience.and_then(|patience| since.checked_add(patience));
+            // Refusing at once is no time that could run out.
+            let looked_at = patience != Some(Duration::ZERO);
             let counted = watched.attendance.clone();
             let came = async {
                 let came = |now: &Attendance| now.surfaces > 0 || now.left_at != left_at;
@@ -96,7 +98,7 @@ impl OwnerRequests {
                 goes_on = came => if !goes_on {
                     return pending().await;
                 },
-                () = passed(until, counted) => return,
+                () = passed(until, looked_at, counted) => return,
             }
         }
     }
@@ -147,13 +149,19 @@ impl OwnerRequests {
 }
 
 /// Wait until it is `at`, and until whoever is connecting by then has said what they are: it
-/// may be a person. They have a few seconds for that.
-async fn passed(at: Option<Instant>, mut attendance: watch::Receiver<Attendance>) {
+/// may be a person. They have a few seconds for that. When it may be `looked_at`, it does not
+/// pass while a preview shows the question, because whoever reads it may be about to answer.
+async fn passed(
+    at: Option<Instant>,
+    looked_at: bool,
+    mut attendance: watch::Receiver<Attendance>,
+) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => pending().await,
     }
-    let _ = attendance.wait_for(|now| now.arriving == 0).await;
+    let gone = |now: &Attendance| now.arriving == 0 && !(looked_at && now.previews > 0);
+    let _ = attendance.wait_for(gone).await;
 }
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 use servo_agent_core::SessionStore;
-use servo_agent_sdk::{AttentionKind, Ended, RunningState, SessionLibrary as _};
+use servo_agent_sdk::{
+    AttentionKind, Ended, Input, Preview, RunningState, SessionLibrary as _,
+    WatchFrom,
+};
 
 use super::*;
 
@@ -82,6 +85,57 @@ fn a_stored_session_says_what_it_came_to_until_it_is_seen() {
                 .close(session, EndReason::Completed)
                 .await
                 .expect("it ends");
+        },
+    );
+}
+
+#[test]
+fn a_session_is_looked_at_and_nobody_is_there() {
+    at_home(
+        "host::hosted::tests::library::a_session_is_looked_at_and_nobody_is_there",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let sessions = hosted(&root);
+            let id = SessionId::from(STORED);
+            let looked = sessions.preview(&id).await.expect("it can be read");
+            let Preview::Stored(page) = &looked else {
+                panic!("nothing runs it: {looked:?}");
+            };
+            assert!(!page.events.is_empty() && !page.more, "{page:?}");
+            assert_eq!(pid(&root, &id), None, "none was started for that");
+            let nowhere = sessions.preview(&SessionId::new("not-there")).await;
+            nowhere.expect_err("there is none");
+
+            let opened = sessions.resume(stored(&root, STORED)).await;
+            let open = opened.expect("it opens").session;
+            let looked = sessions.preview(&id).await.expect("it answers");
+            let Preview::Running(session) = &looked else {
+                panic!("it runs: {looked:?}");
+            };
+            assert_eq!(session.id(), id);
+            assert_eq!(open.activity().surfaces, Some(1));
+            session.watch(WatchFrom::Newest(1)).await.expect("it is told");
+            drop(looked);
+            sessions.close(open, EndReason::Completed).await.expect("it ends");
+        },
+    );
+}
+
+#[test]
+fn a_message_starts_a_session_that_does_not_run() {
+    at_home(
+        "host::hosted::tests::library::a_message_starts_a_session_that_does_not_run",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let sessions = hosted(&root);
+            let id = SessionId::from(STORED);
+            let sent = sessions.send(&id, Input::new("go on")).await;
+            sent.expect("it is taken");
+            let host = pid(&root, &id).expect("it has a host");
+            let sent = sessions.send(&id, Input::new("and then")).await;
+            sent.expect("it is taken too");
+            assert_eq!(pid(&root, &id), Some(host), "by the same one");
+            sessions.stop(&id).await.expect("it ends");
         },
     );
 }

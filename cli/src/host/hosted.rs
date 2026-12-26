@@ -81,22 +81,17 @@ impl Hosted {
         dir: Option<&Path>,
         effort: Option<ReasoningEffort>,
     ) -> Result<Opened> {
-        let policy = match dir {
-            Some(dir) => self.manager.policy_in(dir),
-            None => self.manager.policy(),
-        };
         let asked = self.manager.first();
         let first = asked.is_some();
         let asked = asked.unwrap_or_default();
         let start = Start {
-            walk: self.manager.startup_walk(),
             permissions: asked.permissions.mode,
             effort,
             read_only: asked.read_only,
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
-            ..Start::plain(session, self.manager.given().clone(), policy)
+            ..self.start_in(session, dir)
         };
         let others = async {
             match first {
@@ -118,6 +113,18 @@ impl Hosted {
         Ok(Opened::new(session)
             .with_warnings(warnings)
             .with_notes(notes))
+    }
+
+    /// How `session`, which works in `dir` if that is known, is started here.
+    pub(super) fn start_in(&self, session: Asked, dir: Option<&Path>) -> Start {
+        let policy = match dir {
+            Some(dir) => self.manager.policy_in(dir),
+            None => self.manager.policy(),
+        };
+        Start {
+            walk: self.manager.startup_walk(),
+            ..Start::plain(session, self.manager.given().clone(), policy)
+        }
     }
 
     fn remember(&self, session: &Arc<RemoteSession>) {

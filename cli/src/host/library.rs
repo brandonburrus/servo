@@ -7,18 +7,23 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
-use servo_agent_core::{SessionStore, rfc3339_millis};
+use servo_agent_core::{SessionStore, StoreError, rfc3339_millis};
 use servo_agent_sdk::{
-    AttentionKind, Ended, Error, ListFilter, Result, RunningSession, RunningState, SessionId,
-    SessionLibrary, SessionOps as _, SessionRef as _, Sessions as _, StoredList,
+    AttentionKind, Ended, Error, Input, ListFilter, Preview, Result, RunningSession, RunningState,
+    SessionDriver as _, SessionId, SessionLibrary, SessionOps as _, SessionRef as _, Sessions as _, StoredList,
 };
 
 use super::hosted::Hosted;
+use super::start::Asked;
 use crate::manager::failed;
 use crate::sessions::{self, running, stopping};
 
 /// What a session came to whose process was killed while it was at work.
 const CRASHED: &str = "Its process ended before the work was done";
+
+/// About how many events the preview of a stored session shows. It has no older ones to ask
+/// for, and all of them are read either way.
+const NEWEST: usize = 4_000;
 
 #[async_trait]
 impl SessionLibrary for Hosted {
@@ -85,9 +90,52 @@ impl SessionLibrary for Hosted {
     async fn stop(&self, id: &SessionId) -> Result<()> {
         stopping::stop(id).await.map_err(failed)
     }
+
+    async fn preview(&self, id: &SessionId) -> Result<Preview> {
+        if let Some(session) = self.hosts.for_preview().running(id).await? {
+            return Ok(Preview::Running(session));
+        }
+        let id = id.clone();
+        self.at_home("the session", move |_, store| {
+            let page = store.newest(&id, NEWEST);
+            let page = page.and_then(|page| match page.events.is_empty() {
+                // A session has a first event as soon as it is stored.
+                true => Err(StoreError::NotFound(id.clone())),
+                false => Ok(page),
+            });
+            let page = page.map_err(|error| failed(sessions::fail(error)))?;
+            Ok(Preview::Stored(page))
+        })
+        .await
+    }
+
+    async fn send(&self, id: &SessionId, input: Input) -> Result<()> {
+        let hosts = self.hosts.for_preview();
+        let session = match hosts.running(id).await? {
+            Some(session) => session,
+            None => {
+                let stored = Asked::Stored {
+                    id: id.clone(),
+                    model: None,
+                };
+                let dir = self.cwd_of(id).await?;
+                let start = self.start_in(stored, dir.as_deref());
+                hosts.open(&start, false).await?.session
+            }
+        };
+        let sent = session.send(input).await;
+        let _ = session.leave().await;
+        sent.map(drop)
+    }
 }
 
 impl Hosted {
+    async fn cwd_of(&self, id: &SessionId) -> Result<Option<PathBuf>> {
+        let id = id.clone();
+        self.at_home("the session", move |_, store| Ok(store.cwd_of(&id)))
+            .await
+    }
+
     /// Read or write files of this home, away from the thread that drives the surface.
     async fn at_home<T: Send + 'static>(
         &self,
