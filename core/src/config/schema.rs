@@ -1030,8 +1030,8 @@ const SESSION: Node = Node::Object(&[
                     Json(r#""1GiB""#),
                     "The most that one session and its agents may take of what `trim` can \
                      name, also while the session is open, or `none`. Over it, the oldest \
-                     checkpoints go first, then the saved output and job logs of agents that \
-                     have ended.",
+                     checkpoints and the files of the oldest turns go first, then the saved \
+                     output and job logs of agents that have ended.",
                 ),
                 Node::String,
             ),

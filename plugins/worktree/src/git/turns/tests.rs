@@ -257,10 +257,11 @@ fn a_turn_whose_files_are_not_known_says_why() {
     assert_eq!(why("turn_2"), "more than 100 MiB was uncommitted then");
     fs::remove_file(world.repo.join("big")).expect("removed");
 
-    record(&world.dir, &world.repo, "turn_3", 100, true, &|_| {
-        Err("warning: hm\nfatal: no space left on device\n".to_owned())
-    })
-    .expect("recorded");
+    let failing = Session {
+        sandbox: &|_| Err("warning: hm\nfatal: no space left on device\n".to_owned()),
+        ..session(&|| StorageRoom::Free)
+    };
+    record(&world.dir, &world.repo, "turn_3", 100, failing).expect("recorded");
     assert_eq!(why("turn_3"), "no space left on device");
 
     world.write("secret", "mine\n");
@@ -371,11 +372,20 @@ fn a_fork_is_given_the_turns_it_keeps() {
 #[test]
 fn the_oldest_turns_make_room() {
     let world = World::new();
+    // Large and unlike each other, so that a pack is not mostly its own index.
+    let files = |turn: u64| -> String {
+        std::iter::successors(Some(turn), |last| {
+            Some(last.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(turn))
+        })
+        .take(2_000)
+        .map(|number| format!("{number}\n"))
+        .collect()
+    };
     for turn in 1..=8 {
-        world.write("new", &format!("{turn}\n"));
+        world.write("new", &files(turn));
         world.ends(&format!("turn_{turn}"));
     }
-    world.write("new", "9\n");
+    world.write("new", &files(9));
     world.ends_with("turn_9", &[StorageRoom::Trim(1)]);
     for turn in 1..=2 {
         assert_eq!(
@@ -385,13 +395,13 @@ fn the_oldest_turns_make_room() {
     }
     for turn in 3..=9 {
         let start = world.fork(&format!("turn_{turn}"));
-        assert_eq!(world.show(&format!("{start}:new")), format!("{turn}\n"));
+        assert_eq!(world.show(&format!("{start}:new")), files(turn));
     }
 
     world.ends_with("turn_10", &[StorageRoom::Trim(u64::MAX)]);
     assert_eq!(world.find("turn_9").expect_err("gone"), REMOVED);
     let start = world.fork("turn_10");
-    assert_eq!(world.show(&format!("{start}:new")), "9\n");
+    assert_eq!(world.show(&format!("{start}:new")), files(9));
 }
 
 /// A turn that there is no room for says why, and the next one is recorded again.
@@ -400,7 +410,7 @@ fn a_turn_without_room_is_not_recorded() {
     let world = World::new();
     world.write("new", "1\n");
     let full = StorageRoom::Stop("the disk is full".to_owned());
-    world.ends_with("turn_1", &[full.clone()]);
+    world.ends_with("turn_1", std::slice::from_ref(&full));
     assert_eq!(
         world.find("turn_1").expect_err("no room"),
         "the disk is full"

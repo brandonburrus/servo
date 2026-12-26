@@ -1634,7 +1634,7 @@
             },
             "session_limit": {
               "default": "1GiB",
-              "description": "The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the oldest checkpoints go first, then the saved output and job logs of agents that have ended.",
+              "description": "The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the oldest checkpoints and the files of the oldest turns go first, then the saved output and job logs of agents that have ended.",
               "type": "string"
             },
             "trim": {
