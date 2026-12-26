@@ -133,11 +133,12 @@ fn worktrees_are_made_gone_to_and_removed_on_their_page() {
     surface.press_until_gone("\r", "Remove agents/spare?");
     surface.wait_for("Removed ");
     assert!(!spare.exists());
+    surface.wait_for("Nothing matches");
 
-    // Esc ends the search, and then closes the page.
-    surface.type_at(ESC);
-    surface.wait_until_gone("Nothing matches");
-    surface.type_at(ESC);
+    // Esc ends the search, and then closes the page. The first one can come before the
+    // command is through with the removal.
+    surface.press_until_gone(ESC, "Nothing matches");
+    surface.press_until_gone(ESC, "Worktrees \u{203a}");
     surface.wait_for(SETTLED);
     leave_from(&mut surface, 0);
 }
