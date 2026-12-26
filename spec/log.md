@@ -10,9 +10,21 @@
   a plugin asks before it writes more. Decided while building it: a kept session drops nothing and stops at its limit, job logs
   go on when the disk is nearly full, a warning says so in place of the status row, and a file that was over
   `checkpoints.max_file_size` stays out until it is gone. `checkpoints.max_history` and `max_file_size` are user-only.
+- Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
+  agent only when it starts with that mention and names no other agent, and the main session handles the rest.
+  Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
 
 ## 2026-12-25
 
+- Drafted [GitHub references](tech/github.md) (`F95`, [ADR-0099](adr/0099-github-references-resolve-through-gh.md)). The owner approved a removable
+  `github` plugin, active only in a trusted project, whose references
+  the session resolves when the turn starts, as it reads `@` files, through the owner's `gh` login into a bounded `<github-reference>` block treated as data, with a cached completion list that ranks open issues and PRs
+  first, the project-only `github.repo` and user-only `github.include_body` settings, a `ReferenceSource` SDK contribution,
+  and a `ProjectOnly` narrowing check. `F95` moves ahead of `F59`.
+- Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model
+  list, and names who says each fact (`F126`, [ADR-0053](adr/0053-discover-models-and-capabilities.md),
+  now accepted). `servo provider test <name> [--probe]` is the first `servo provider` command
+  ([provider setup](tech/provider-setup.md#from-a-script)); setup and the model picker stay in `F103`.
 - Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
   ([storage](tech/storage.md#order-of-work), `F135`). The daily pass, the settings, `servo storage`, `/storage`,
   `servo session keep`, and `/sessions keep` are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the

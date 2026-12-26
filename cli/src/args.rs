@@ -61,6 +61,7 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Worktree(WorktreeArgs),
     Permissions(PermissionsArgs),
+    Provider(ProviderArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     Doctor(DoctorArgs),
@@ -543,6 +544,15 @@ pub(crate) struct PermissionsArgs {
     pub json: bool,
 }
 
+/// `servo provider test`: what an endpoint says about its models.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProviderArgs {
+    /// The provider's name in the config.
+    pub name: String,
+    /// Also send paid requests to find out what a model rejects.
+    pub probe: bool,
+}
+
 /// `servo plugin`: what to ask about the plugins this build installs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
@@ -706,6 +716,8 @@ pub(crate) enum HelpTopic {
     WorktreeRm,
     Permissions,
     PermissionsCheck,
+    Provider,
+    ProviderTest,
     Plugin,
     PluginLs,
     PluginEnable,
@@ -1427,6 +1439,33 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
         mode,
         json,
     }))
+}
+
+/// `servo provider test <name> [--probe]`.
+pub(crate) fn provider_test(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let example = "such as servo provider test openai; a provider is named under providers in \
+                   the config";
+    let mut name = None;
+    let mut probe = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("probe") => probe = true,
+            Value(value) if name.is_none() => {
+                name = Some(
+                    value
+                        .into_string()
+                        .map_err(|_| Fail::new("a provider's name has to be text", example))?,
+                );
+            }
+            Value(_) => return Err(Fail::new("provider test takes one provider", example)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| Fail::new("provider test needs a provider's name", example))?;
+    Ok(Command::Provider(ProviderArgs { name, probe }))
 }
 
 /// The value of the limit `name`, as `parse` reads it.
@@ -3246,6 +3285,7 @@ Commands:
   usage [options]        Report the tokens and cost stored sessions used
   storage [options]      Show what stored sessions take on disk, or free some of it
   permissions <cmd>      Say what would decide a command here
+  provider <cmd>         Check a model provider and what its models can do
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
@@ -3989,6 +4029,33 @@ MCP server is not asked what it does, so `manual` shows its command as asked.
 Options:
   --mode <mode>   Decide in all or manual mode, over the configured one
   --json          Print one JSON object
+";
+
+pub(crate) const PROVIDER_HELP: &str = "\
+Usage: servo provider <cmd>
+
+Model providers. Without a command, test one.
+
+Sub-commands:
+  test <name> [options]    Ask a provider for its models and show what is known of yours
+";
+
+pub(crate) const PROVIDER_TEST_HELP: &str = "\
+Usage: servo provider test <name> [--probe]
+
+Ask the provider for its list of models, which costs nothing, and keep the list.
+Then show what is known about each model your config names for it, and who says so:
+your config, the provider's list, a probe, or the models.dev catalog. Starting a
+session never asks for the list.
+
+With --probe, also send short requests that the provider bills, to find out which
+effort levels and parameters a model rejects. Servo says how many before it sends
+them. What is rejected is kept and refused from then on. What is accepted is only
+shown, because a provider can accept something and ignore it. The model is the
+default one when this provider serves it, else the only one configured for it.
+
+Options:
+  --probe    Send the billed requests too
 ";
 
 pub(crate) const PLUGIN_HELP: &str = "\

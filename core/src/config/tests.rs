@@ -882,7 +882,7 @@ fn a_messages_model_needs_the_catalog_until_its_output_limit_is_stated() {
     let stated = |request: serde_json::Value| {
         let config = caching_config(
             json!({"api": "messages", "capabilities": {
-                "reasoning": {"echo": "none"}, "parts": ["image"]}}),
+                "reasoning": {"echo": "none", "efforts": ["low"]}, "parts": ["image"]}}),
             json!({"request": request}),
         );
         config.configured_capabilities(&config.model)
@@ -1284,7 +1284,10 @@ fn any_bad_model_field_on_a_dotted_id_points_at_what_set_it() {
     )]);
     for (field, expected) in [
         ("context_window=0", "context_window"),
-        ("default_reasoning_effort=warp", "default_reasoning_effort"),
+        (
+            "default_reasoning_effort=two words",
+            "default_reasoning_effort",
+        ),
         (
             "capabilities.reasoning.efforts=warp",
             "capabilities.reasoning.efforts",
@@ -1761,12 +1764,10 @@ fn a_model_default_must_be_in_the_effective_supported_set() {
             }
         }
     }))
-    .expect_err("no declared levels");
-    assert!(
-        undeclared.hint().contains("capabilities.reasoning.efforts"),
-        "{}",
-        undeclared.hint()
-    );
+    .expect("other sources settle it once the model is known");
+    let profile = undeclared.reasoning_profile(&undeclared.model);
+    assert!(!profile.knows_efforts());
+    assert_eq!(profile.check_default("openai", "gpt-5"), Ok(()));
 
     config_from(json!({
         "model": {"default": "openai/gpt-5"},

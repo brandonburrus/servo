@@ -219,7 +219,7 @@ model's mouth in the transcript.
 
 A `ModelRequest` hook can change `params` or set and clear the canonical
 `reasoning_effort`. The loop validates the post-hook effort before encoding. If
-it names a level the model does not declare or the encoder does not accept, the
+it names a level the model does not support or the encoder does not accept, the
 turn ends with an error and no request is sent.
 
 ## Child sessions

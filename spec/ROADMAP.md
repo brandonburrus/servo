@@ -88,7 +88,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M8 | Permissions | delivered | none |
 | M9 | Detached sessions | open | `F139`, `F154` |
 | M10 | Agent visibility | open | `F125` |
-| M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F126`, `F127` |
+| M11 | Providers | open | `F9`, `F94`, `F103`, `F124`, `F127` |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
@@ -116,7 +116,6 @@ Every open feature, by priority, with deferred ones last:
 | [F98](roadmap/open/e05-plugins.md) | Local model provider plugin (proposed) | P2 | M11 |  |
 | [F103](roadmap/open/e02-cli.md) | Provider management | P2 | M11 | `F13`, `F89`, `F9`, `F126` |
 | [F124](roadmap/open/e04-execution.md) | Model-decided permissions | P2 | M11 | `F38` |
-| [F126](roadmap/open/e01-core.md) | Model and capability discovery | P2 | M11 | `F112`, `F9` |
 | [F127](roadmap/open/e01-core.md) | Backup model | P2 | M11 | `F103` |
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
@@ -132,6 +131,7 @@ Every open feature, by priority, with deferred ones last:
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
 | [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
+| [F178](roadmap/open/e05-plugins.md) | Agent mentions | P3 | M12 | `F54`, `S229` |
 | [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
 | [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
@@ -158,8 +158,8 @@ Every open feature, by priority, with deferred ones last:
 | [F85](roadmap/open/e05-plugins.md) | External plugin session operations | P3 | M19 | `F53` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
-| [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58` |
-| [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M20 | `F45`, `F59` |
+| [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58`, `F95` |
+| [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M20 | `F45`, `F23`, `F124` |
 | [F131](roadmap/open/e05-plugins.md) | Cross-session memory (proposed) | P4 | M19 |  |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
 | [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
@@ -182,11 +182,11 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [8](roadmap/open/e01-core.md) | [26](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [7](roadmap/open/e01-core.md) | [27](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [19](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [8](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

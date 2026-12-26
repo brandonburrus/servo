@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretEntry, SecretStore,
-    SecretValue,
+    Error, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory, Result,
+    SecretEntry, SecretStore, SecretValue,
 };
 
 use crate::config::{KeySource, Sources, load};
@@ -1239,4 +1239,163 @@ fn a_switched_model_takes_the_response_format_of_the_address_it_is_sent_to() {
     };
     assert!(newer(&[]));
     assert!(!newer(&[("SERVO_BASE_URL", "http://gateway.test/v1")]));
+}
+
+/// A plugin's provider that answers for its models without a network.
+struct Lists(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl ProviderFactory for Lists {
+    fn api(&self) -> &str {
+        "lists"
+    }
+
+    fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
+        Err(Error::Invalid("nothing is sent here".to_owned()))
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        _: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key = endpoint.api_key.clone().expect("the key is read first");
+        match asked {
+            0 => Ok(Some(vec![
+                ListedModel::new("one"),
+                ListedModel::new(format!("bad-{key}")),
+            ])),
+            1 => Err(Error::Other(format!("refused {key}"))),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_providers_list_is_kept_until_it_is_asked_for_again() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"model": {"default": "p/one"}, "providers": {
+            "p": {"api": "lists", "base_url": "http://h.test/v1", "api_key_env": "K"},
+            "other": {"api": "none", "base_url": "http://h.test/v1", "api_key_env": "K"},
+            "locked": {"api": "lists", "base_url": "http://h.test/v1", "api_key_env": "UNSET"}}}"#,
+    )
+    .expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("SERVO_HOME", &dir.path().display().to_string())
+        .with_env("K", "a-long-enough-key");
+    let config = load(&sources, None).expect("loads");
+    let lists = Arc::new(Lists(std::sync::atomic::AtomicUsize::new(0)));
+    let providers = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::clone(&lists) as Arc<dyn ProviderFactory>]);
+
+    assert_eq!(providers.listed_models("p"), None);
+    assert_eq!(
+        lists.0.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "looking at the list asks for nothing"
+    );
+    let listed = providers.list_models("p").await.expect("lists");
+    assert_eq!(listed.models(), Some(&[ListedModel::new("one")][..]));
+    assert_eq!(providers.listed_models("p").as_deref(), Some(&listed));
+
+    let error = providers.list_models("p").await.expect_err("refused");
+    assert!(!error.to_string().contains("a-long-enough-key"), "{error}");
+    assert_eq!(
+        providers.listed_models("p").as_deref(),
+        Some(&listed),
+        "a failure leaves the list from before"
+    );
+    let none = providers.list_models("p").await.expect("answers");
+    assert_eq!(none.models(), None);
+    assert_eq!(providers.listed_models("p").as_deref(), Some(&none));
+
+    for (provider, says) in [
+        ("other", "no enabled plugin implements"),
+        ("locked", "UNSET"),
+        ("missing", "is not defined"),
+    ] {
+        let error = providers.list_models(provider).await.expect_err("fails");
+        assert!(error.to_string().contains(says), "{error}");
+    }
+}
+
+#[test]
+fn what_the_endpoint_lists_reaches_the_model_and_the_checks_of_its_config() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"model": {"default": "p/one"}, "providers": {
+            "p": {"base_url": "http://h.test/v1", "api_key_env": "K"},
+            "q": {"base_url": "http://q.test/v1", "api_key_env": "K", "models": {
+                "strict": {"request": {"response_format": "json_object"}}}}}}"#,
+    )
+    .expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("SERVO_HOME", &dir.path().display().to_string())
+        .with_env("K", "k");
+    let config = load(&sources, None).expect("loads");
+    let list = |config: &crate::config::Config, provider: &str, model: ListedModel| {
+        let endpoint = config
+            .provider_endpoint(provider, &sources.env)
+            .expect("is configured");
+        let listing =
+            crate::config::ModelListing::new(Some(vec![model]), std::time::SystemTime::now());
+        config.listings.save(&endpoint, &listing).expect("saves");
+    };
+    list(
+        &config,
+        "p",
+        ListedModel::new("one")
+            .with_context_window(Some(64_000))
+            .with_efforts(Some(vec!["deep".parse().expect("a level")])),
+    );
+
+    let providers = ConfiguredProviders::new(config.clone(), sources.env.clone(), None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let (_, _, profile) = providers.resolve("p/one").expect("resolves");
+    assert_eq!(profile, config.reasoning_profile(&config.model));
+    assert_eq!(profile.context_window, Some(64_000));
+    let refused = profile.refusal("p", "one", &"high".parse().expect("a level"));
+    assert!(
+        refused.contains("supported: deep (from the provider's model list)"),
+        "{refused}"
+    );
+
+    // An address from the environment is another endpoint, which has listed nothing.
+    let mut moved = sources.env.clone();
+    moved.insert(
+        "SERVO_BASE_URL".to_owned(),
+        "http://moved.test/v1".to_owned(),
+    );
+    let providers = ConfiguredProviders::new(config.clone(), moved, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let (_, _, profile) = providers.resolve("p/one").expect("resolves");
+    assert_eq!(profile.context_window, None);
+
+    list(
+        &config,
+        "q",
+        ListedModel::new("strict").with_structured_output(Some(false)),
+    );
+    let refused = load(&sources, None).expect_err("refused").to_string();
+    assert!(
+        refused
+            .contains("q/strict is listed without structured output in the provider's model list"),
+        "{refused}"
+    );
+    let diagnosed = crate::config::diagnose(&mut sources.clone());
+    assert!(
+        diagnosed
+            .errors
+            .iter()
+            .any(|error| error.to_string() == refused),
+        "the diagnosis refuses what a load does"
+    );
 }

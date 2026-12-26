@@ -52,7 +52,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. The name is cut to 60 characters. One that is blank or has a control character, a second `--name`, and `--no-session` are refused with exit `2`. |
 | `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
-| `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
+| `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
 | `--fork` | With `-r`, continue in a copy and leave the original as it is. See [Continue a copy](#continue-a-copy). |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
@@ -551,7 +551,7 @@ whole, in `model.response`, and leaves out the `model.delta` events with its tex
 The model must be known to support structured output. Servo looks for
 `response_format` in
 [`capabilities.request_params`](/reference/configuration/config-json/#dialect-and-request-knobs),
-and in the models.dev catalog when that key is not set. Otherwise the run exits `2`
+and, when that key is not set, in the provider's saved model list and the models.dev catalog. Otherwise the run exits `2`
 before anything is sent.
 
 These also exit `2`:
