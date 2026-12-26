@@ -1,0 +1,137 @@
+---
+title: How a Turn Works
+description: "Follow one message from the moment you send it to the next reply, and see where tools, steering, and safety checks fit in."
+order: 10
+---
+
+A conversation in Servo is a series of turns. You send a message, the model
+answers, and if the answer asks for work to be done, Servo does it and asks the
+model again. This page follows one turn through that cycle so the rest of the
+docs have somewhere to land.
+
+## The shape of a turn
+
+1. **You send a message.** The terminal or a headless run adds it to the
+   conversation and opens a turn.
+2. **Servo builds a request.** It turns the conversation so far into the
+   messages the model provider accepts, attaches the system prompt, and sends
+   the request. The system prompt is built once when the session starts,
+   resumes, or reloads.
+3. **The model replies.** Text streams to your terminal as it arrives. A reply
+   may end there, or it may include one or more commands to run.
+4. **Servo runs the commands.** Servo first checks whether each command may run,
+   and may ask you. The command then goes through the session's executor, which decides what it can read, write, and reach. Its output
+   becomes a result the model sees on the next request.
+5. **The cycle repeats or ends.** Servo asks the model again with the results
+   until a reply has no commands, the turn is interrupted, a limit stops it, or
+   an error ends it.
+
+A reply with no commands is the answer to your message. The turn then closes
+with one of four outcomes: completed, interrupted, stopped by a plugin such as a
+budget, or an error.
+
+## One tool, many commands
+
+The model gets exactly one tool, `bash`. It does not have separate tools for
+reading files, searching, or calling a service. Instead, the system prompt lists
+every command the build makes available, and the model runs them through `bash`
+like a person at a shell would.
+
+That is why features such as [skills](/docs/customize/skills/),
+[MCP servers](/docs/customize/mcp/), and
+[background jobs](/docs/use/background-jobs/) arrive as commands. A new
+capability for the model is always another command, never a second tool. The
+request shape stays the same and there is one place to look for what the model
+can do.
+
+Each command starts a fresh shell process in the session's working directory.
+The directory and shell variables from one command do not carry to the next, so
+a `cd` inside one command does not move the session.
+
+The model can ask for more by naming a shell. Commands that name the same one
+share a folder and exported variables, so it can activate a virtual environment
+once and run the tests in the next command. The transcript shows the name in front
+of the command, such as `[py] pytest`. Functions, aliases, and running programs
+are still gone when the command ends, and quitting Servo clears every shell.
+
+## Bounds on each command
+
+Commands have limits you will notice eventually:
+
+- A command runs under the session's timeout: 120 seconds by default, up to 3600
+  seconds with `bash.max_timeout_s`.
+- Output shows inline up to 16384 bytes and 400 lines. More than that is written
+  to `outputs/bash-<n>.txt` and the model is given the path. The file keeps up
+  to 64 MiB, set by `bash.max_output_bytes`.
+- Binary output is reported as binary rather than pasted into the conversation.
+- A command that times out, is interrupted, is killed by a signal, or is refused
+  is recorded as a failure with the reason named.
+
+## Things that can happen mid-turn
+
+**You steer.** If you type while the model is working, your message joins the
+open turn after the current round. The turn does not start over; the model sees
+what you added on its next request. See
+[Steering and Answering Questions](/docs/use/steering-and-questions/).
+
+**The model asks you something.** A command can ask you a question, and the
+command waits while the question is open. The answer reaches the model as the
+command's output, not as approval. Interrupting the turn cancels the question.
+
+**A command needs your permission.** An entry in your config or the `manual` mode
+can make Servo ask before a command starts. Nothing on the line runs until you
+answer, and a refusal reaches the model as that command's result.
+
+**The sandbox refuses a command.** When the sandbox blocks part of a command, Servo can
+ask you to approve running it once. An approved rerun still produces one result
+for the model. [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+covers the choices.
+
+**A request is retried.** A network or provider failure may be retried according
+to `model.retry`. Each attempt is recorded. If all attempts fail, the turn ends
+with an error and the session stays usable.
+
+**A budget stops the turn.** Turn, request, token, and cost limits are checked
+as the turn runs. Crossing one closes the turn as stopped and names the limit in
+the terminal. See [Budgets](/docs/use/budgets/).
+
+**You interrupt.** Interrupting ends the turn and cancels its open question.
+Work the model already did stays in the conversation, and the turn is marked
+interrupted.
+
+## Child sessions
+
+A command can start a child session to handle part of a task with its own
+conversation and working directory. The parent waits for the child's answer, and
+interrupting the parent's turn interrupts the child at every level below it. A
+child has its own model profile and default reasoning effort, and does not
+inherit an explicit effort override from its parent.
+
+A child follows its parent's
+[permissions](/docs/use/sandbox-and-permissions/#what-agents-may-run) and has no
+prompt of its own. When an agent's command needs your answer, the question comes to the
+session you have open. For any other child, the command is refused.
+
+An [agent](/docs/use/agents/) is a child session that works beside its parent. The
+parent's turn goes on, and the agent's answer joins the next model request, or
+starts a turn when the session is idle. Interrupting the parent's turn leaves its
+agents working.
+
+## Recap
+
+- A turn is your message, then one or more model requests with command results
+  in between, until a reply with no commands or a stop.
+- The model has one tool, `bash`. Every capability is a command listed in the
+  prompt.
+- Each command runs in a fresh shell with limits on time and output. Commands that
+  name the same shell share a folder and exported variables.
+- Steering joins the open turn; questions and approvals are separate waits
+  handled while the turn is running.
+- A turn ends as completed, interrupted, stopped, or error.
+
+## Next
+
+- [How Sessions Remember](/docs/understand/sessions-and-memory/)
+- [How Sandboxing and Trust Work](/docs/understand/sandboxing-and-trust/)
+- [Prompting and Context](/docs/use/prompting-and-context/)
+- [Agentic Loop reference](/reference/architecture/agent-loop/)
