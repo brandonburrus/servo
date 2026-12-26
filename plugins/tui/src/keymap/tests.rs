@@ -13,7 +13,15 @@ fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
 #[test]
 fn every_default_key_parses_and_is_written_in_its_own_spelling() {
     for def in DEFS {
-        assert!(!def.keys.is_empty(), "{} has no key to start on", def.id);
+        // These are in `Ctrl+K`, and have a key once a person gives them one.
+        let none = [
+            KeyAction::SessionsKeep,
+            KeyAction::SessionsExport,
+            KeyAction::SessionsArchive,
+            KeyAction::SessionsDelete,
+        ]
+        .contains(&def.action);
+        assert_eq!(def.keys.is_empty(), none, "the keys {} starts on", def.id);
         for text in def.keys {
             let parsed = key(text);
             assert_eq!(

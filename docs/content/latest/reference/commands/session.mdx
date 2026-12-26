@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, search, resume, stop, message, wait for, fork, move, rename, archive, export, keep, and inspect sessions with servo session."
+description: "List, search, resume, stop, message, wait for, fork, move, rename, archive, export, keep, delete, and inspect sessions with servo session."
 order: 11
 ---
 
@@ -16,7 +16,7 @@ its own and goes on without the terminal.
 ## Synopsis
 
 ```text
-servo session [ls|search|resume|stop|send|wait|fork|move|export|archive|unarchive|keep|rename|inspect]
+servo session [ls|search|resume|stop|send|wait|fork|move|export|archive|unarchive|keep|rm|rename|inspect]
 ```
 
 Without a subcommand it opens the
@@ -25,7 +25,7 @@ script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
 A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`,
-`move`, `export`, `archive`, `unarchive`, and `keep`.
+`move`, `export`, `archive`, `unarchive`, `keep`, and `rm`.
 
 ## `servo session ls [--all] [--running] [--archived] [--limit N] [--json]`
 
@@ -638,6 +638,45 @@ Keeping 01J8Q2...: nothing is removed from it to free disk space.
 can be open. `--off` stops keeping it. The id of an agent's own session is
 refused with exit 1, and the message names the session it goes with. A command
 the model runs cannot use it.
+
+## `servo session rm <id>... [--yes]`
+
+Aliases: `remove`, `delete`. Deletes sessions, each with its agents, for good. There is no trash to
+bring one back from. To only hide one, [archive](#servo-session-archive-id) it.
+
+It says what goes and what stays, then asks. Several sessions are shown and agreed to together:
+
+```text
+$ servo session rm 01K1
+"Rate limiter for the API" (01K1QM...)
+  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost leaves servo usage.
+  Stays: its worktree, with uncommitted work   ~/.servo/worktrees/api/rate-limiter
+  Stays: the branch agents/parser, not merged
+Delete it for good? [y/N]
+```
+
+| Goes | Stays |
+|---|---|
+| The session and its agents, with everything stored in them | Forks of it, which are copies |
+| Its prompts, which `Up` and `Ctrl+R` no longer find | A worktree with uncommitted, unmerged, or ignored files in it, one that another session works in, and one Servo did not make |
+| An empty worktree that Servo made for it, with its trust | Branches that are not merged, its agents' included |
+| The Git refs Servo kept for its agents and forks | |
+
+A folder that Git ignores as a whole, such as `target/`, does not keep a worktree.
+
+What an agent started from can be the only copy of changes you never committed. The question says
+so first, and also when you [keep](#servo-session-keep-id---off) the session.
+
+`--yes` skips the question. It refuses a session you keep, and one whose deletion could lose such an
+only copy, and then deletes nothing.
+
+A running session cannot be deleted. The message names the process that has it open, and
+`servo session stop` ends one. The id of an agent's own session is refused with the name of the
+session it goes with. These refusals exit 1, and so does answering no. An id that names no session
+exits 2, and so does a question with no terminal to answer it on.
+
+If Servo is interrupted, the session is in no list all the same. The next start of Servo removes the
+rest, and names what it cannot remove.
 
 ## `servo session inspect <subject>`
 

@@ -271,6 +271,10 @@ actions! {
     SessionsPreview, Sessions, "preview", "Preview session", ["right"], false;
     SessionsScope, Sessions, "scope", "This project or all", ["tab"], false;
     SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
+    SessionsKeep, Sessions, "keep", "Keep its files, or stop that", [], false;
+    SessionsExport, Sessions, "export", "Export as Markdown", [], false;
+    SessionsArchive, Sessions, "archive", "Archive, or unarchive", [], false;
+    SessionsDelete, Sessions, "delete", "Delete session", [], false;
     SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
     SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;
 }

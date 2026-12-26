@@ -181,7 +181,7 @@ temporary fallback, its parent directory.
 
 None of this is built, and these specs own it:
 
-- [Session library](session-library.md) (`F23`): search, export, archiving, and deletion.
+- [Session library](session-library.md) (`F23`): searching, exporting, archiving, and deleting sessions.
 - [Storage](storage.md) (`F135`): the limit on stored sessions, what is trimmed, and keeping a session.
 - [Sessions screen](sessions-screen.md) (`F139`): the list, and switching between sessions.
 

@@ -53,6 +53,7 @@ impl SessionStore {
         };
         let mut matches = Vec::new();
         let mut unsaved = None;
+        let going = crate::storage::going(self);
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -65,6 +66,9 @@ impl SessionStore {
                     .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
             {
                 let id = SessionId::from(name.to_owned());
+                if going.contains(&id) {
+                    continue;
+                }
                 if !is_unsaved(&entry.path()) {
                     matches.push(id);
                 } else if unsaved.as_ref().is_none_or(|first| id < *first) {
@@ -590,6 +594,7 @@ impl SessionStore {
         };
 
         let mut listed = Listed::default();
+        let going = crate::storage::going(self);
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
             let dir = entry.path();
@@ -597,6 +602,9 @@ impl SessionStore {
                 continue;
             }
             let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
+            if going.contains(&id) {
+                continue;
+            }
             let unsaved = is_unsaved(&dir);
             let meta = match listed_meta(&dir, &id) {
                 Ok(Some(meta)) => meta,
@@ -655,6 +663,7 @@ impl SessionStore {
     /// is still here is all of it.
     ///
     /// A session that is being trimmed is free again in a moment, so that is waited for.
+    /// One that is being deleted is not there any more, whatever is left of it.
     pub(super) fn lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let give_up = Instant::now() + TRIMMED_WITHIN;
         loop {
@@ -663,6 +672,9 @@ impl SessionStore {
                     if Instant::now() < give_up && crate::storage::trimming(self, id) =>
                 {
                     thread::sleep(Duration::from_millis(20));
+                }
+                Ok(_) if crate::storage::going(self).contains(id) => {
+                    return Err(StoreError::NotFound(id.clone()));
                 }
                 answer => return answer,
             }

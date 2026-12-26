@@ -335,7 +335,7 @@ pub(crate) fn keys_of(typing: bool) -> [KeyAction; 3] {
 /// The keys the box answers to, on its top edge so that no row of the box is spent
 /// saying what to do with it: `↑↓ choose · Enter select · Esc cancel` until a person
 /// moves one.
-fn keys_line(keymap: &Keymap, typing: bool) -> String {
+pub(crate) fn keys_line(keymap: &Keymap, typing: bool) -> String {
     let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
     let [previous, next, choose] = keys_of(typing);
     [
@@ -414,7 +414,12 @@ pub(crate) fn bottom(width: usize, range: Option<String>, palette: &Palette) -> 
 
 /// One row of the list: the label, what the row is known by beside it, and the
 /// column it is known by against the right edge.
-fn line(width: usize, row: &PickItem, selected: bool, palette: &Palette) -> Line<'static> {
+pub(crate) fn line(
+    width: usize,
+    row: &PickItem,
+    selected: bool,
+    palette: &Palette,
+) -> Line<'static> {
     let inner = width.saturating_sub(2);
     // The trailing column gives up its cells before the label does, and keeps both
     // its ends when it does: an id cut in the middle still reads as an id. It never

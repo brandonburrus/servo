@@ -117,6 +117,10 @@ async fn what_is_offered_leaves_out_what_is_archived() {
     assert_eq!(offered("archive ").await, ["archive new1", "archive next1"]);
     assert_eq!(offered("archive names").await, ["archive next1"]);
     assert_eq!(offered("unarchive ").await, ["unarchive old1"]);
+    // One that is archived can be deleted, by whichever word is typed.
+    let delete = ["delete new1", "delete next1", "delete old1"];
+    assert_eq!(offered("delete ").await, delete);
+    assert_eq!(offered("rm docs").await, ["rm old1"]);
 }
 
 #[tokio::test]
@@ -144,4 +148,24 @@ async fn the_open_session_is_exported_as_the_words_say() {
     let refused = export(&surface, &*library, &id, "--html").await;
     let refused = refused.expect_err("there is none").to_string();
     assert!(refused.contains("--html is not a flag"), "{refused}");
+}
+
+#[tokio::test]
+async fn the_session_to_delete_is_found_by_its_title_and_nothing_goes_yet() {
+    let library = library();
+    let surface = Said::over(Arc::clone(&library) as Arc<_>).picking(1);
+    let current = SessionId::new("open1");
+    let found = async |words: &str| to_delete(&surface, &*library, &current, words).await;
+    let id = |found: Option<(String, Deletion)>| found.expect("one").1.id.to_string();
+    for word in ["rm", "remove", "delete"] {
+        let words = "docs search".to_owned();
+        let act = Act::of(&format!("{word} docs search"));
+        assert_eq!(act, Some(Act::Delete { words }));
+    }
+    assert_eq!(id(found("docs").await.expect("found")), "old1");
+    assert_eq!(id(found("").await.expect("picked")), "next1");
+    let refused = found("this").await.expect_err("this one is open here");
+    assert!(refused.to_string().contains("no other session"));
+    let did = library.did();
+    assert!(did.iter().all(|did| !did.starts_with("deleted")), "{did:?}");
 }

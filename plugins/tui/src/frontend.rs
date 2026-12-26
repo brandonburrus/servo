@@ -519,6 +519,7 @@ impl Attended<'_> {
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();
+                    let deleted = news.has_deleted_one();
                     let (changed, refused) = self.choosing.heard(
                         app.sessions.as_mut(),
                         &self.shared.drafts(),
@@ -526,6 +527,10 @@ impl Attended<'_> {
                     );
                     if let Some(refused) = refused {
                         app.report(refused, "open /sessions to see how it stands");
+                    }
+                    if deleted {
+                        // Its prompts went with it.
+                        app.history.reload();
                     }
                     self.arrived |= changed;
                 }
@@ -2012,6 +2017,7 @@ pub(crate) fn here() -> Result<PathBuf> {
 
 pub(crate) mod attaching;
 mod choosing;
+pub(crate) use choosing::put_up;
 pub(crate) mod command;
 mod contributed;
 mod dictation;

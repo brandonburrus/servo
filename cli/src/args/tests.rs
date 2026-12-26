@@ -2147,11 +2147,11 @@ fn an_option_at_the_wrong_level_points_at_the_sub_command_help() {
 
 #[test]
 fn a_session_sub_command_that_is_not_one_is_refused() {
-    let error = parse_args(&["session", "rm"]).unwrap_err();
-    assert_eq!(error.problem, "session rm is not a sub-command");
+    let error = parse_args(&["session", "drop"]).unwrap_err();
+    assert_eq!(error.problem, "session drop is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, export, archive, unarchive, keep, rename, and inspect"
+        "the sub-commands are ls, search, resume, stop, send, wait, fork, move, export, archive, unarchive, keep, rm, rename, and inspect"
     );
 }
 
@@ -3814,6 +3814,24 @@ fn sessions_are_archived_and_brought_back_by_their_ids() {
             parsed,
             Command::Session(SessionArgs::Ls { archived: true, .. })
         ));
+    }
+}
+
+#[test]
+fn sessions_are_deleted_by_their_ids() {
+    for verb in ["rm", "remove", "delete"] {
+        for (line, yes) in [
+            (&["session", verb, "01MAN5", "01MAN6"][..], false),
+            (&["session", verb, "--yes", "01MAN5", "01MAN6"], true),
+        ] {
+            let ids = vec!["01MAN5".to_owned(), "01MAN6".to_owned()];
+            let rm = Command::Session(SessionArgs::Rm { ids, yes });
+            assert_eq!(parse_args(line).unwrap(), rm);
+        }
+    }
+    for none in [&["session", "rm"][..], &["session", "rm", "a", ""]] {
+        let refused = parse_args(none).expect_err("no id");
+        assert!(refused.problem.contains("ids of sessions"));
     }
 }
 

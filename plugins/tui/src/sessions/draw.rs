@@ -90,10 +90,13 @@ pub(crate) fn draw(
     if let Some(Over::More { picker, .. }) = &screen.over {
         picker::draw(frame, area, picker, palette, keymap);
     }
+    if let Some(Over::Delete(question)) = &screen.over {
+        question.draw(frame, area, screen.now_ms, palette, keymap);
+    }
     caret.filter(|_| screen.over.is_none())
 }
 
-fn plain_row(width: usize, text: &str, role: Role, palette: &Palette) -> Line<'static> {
+pub(super) fn plain_row(width: usize, text: &str, role: Role, palette: &Palette) -> Line<'static> {
     let text = list::fit(text, width.saturating_sub(4));
     let said = vec![Span::styled(text, palette.style(role))];
     list::row(width, said, Vec::new(), false, palette)

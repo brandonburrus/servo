@@ -29,6 +29,9 @@ pub const FOLDER: &str = "agents";
 /// gone, so another agent of that name would lose its worktree to the first one's end.
 pub(super) const STARTS: &str = "refs/servo/agents";
 
+/// The same for what forks started from.
+const FORKS: &str = "refs/servo/forks";
+
 /// What the first line of a branch's reflog says when Servo made the branch.
 const MADE: &str = "servo: made for an agent";
 
@@ -341,12 +344,17 @@ impl Repo {
         }
     }
 
+    /// Whether Servo made `branch` for an agent.
+    fn made(&self, branch: &str) -> bool {
+        let reference = format!("refs/heads/{branch}");
+        self.git(&["log", "--walk-reflogs", "--format=%gs", &reference, "--"])
+            .is_ok_and(|log| log.lines().last() == Some(MADE))
+    }
+
     /// Delete `branch` if Servo made it and nobody has it checked out.
     fn drop_branch(&self, branch: &str, sandbox: Sandbox<'_>) {
         let reference = format!("refs/heads/{branch}");
-        let made = self
-            .git(&["log", "--walk-reflogs", "--format=%gs", &reference, "--"])
-            .is_ok_and(|log| log.lines().last() == Some(MADE));
+        let made = self.made(branch);
         let in_use = self.git(LIST).map_or(true, |list| {
             parse_entries(&list)
                 .iter()
@@ -560,6 +568,150 @@ pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec
         }
     }
     Ok(kept)
+}
+
+/// A ref to what an agent or a fork started from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// Its full name.
+    pub reference: String,
+    /// The commit it is at.
+    pub commit: String,
+    /// Whether no other ref leads to that commit, those of the same sessions aside.
+    pub only_copy: bool,
+}
+
+/// The refs that Servo made for `sessions` in the repository `source` is in, those of
+/// their agents and of the sessions themselves as forks.
+///
+/// # Errors
+///
+/// git could not say what is there, or it is more than agents leave.
+pub fn held(source: &Path, sessions: &[&str]) -> Result<Vec<Held>, Refusal> {
+    let repo = Repo::at(source)?;
+    let folders: Vec<String> = sessions
+        .iter()
+        .flat_map(|session| [STARTS, FORKS].map(|refs| format!("{refs}/{session}/")))
+        .collect();
+    let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+    let counted = format!("--count={}", MOST_KEPT + 1);
+    args.push(&counted);
+    args.extend(folders.iter().map(String::as_str));
+    let listed = repo.git(&args)?;
+    if listed.lines().count() > MOST_KEPT {
+        return Err(Refusal::new(format!(
+            "more than {MOST_KEPT} refs are kept for the session"
+        )));
+    }
+    let own = |name: &str| {
+        folders
+            .iter()
+            .any(|folder| name.starts_with(folder.as_str()))
+    };
+    let mut held = Vec::new();
+    for line in listed.lines() {
+        let Some((commit, reference)) = line.split_once(' ') else {
+            continue;
+        };
+        let leading = repo.git(&[
+            "for-each-ref",
+            "--format=%(refname)",
+            &format!("--contains={commit}"),
+        ])?;
+        held.push(Held {
+            reference: reference.to_owned(),
+            commit: commit.to_owned(),
+            only_copy: leading.lines().all(own),
+        });
+    }
+    Ok(held)
+}
+
+/// Delete `reference` in the repository `source` is in. One that is gone, or that is not
+/// at `commit` any more, is left alone. `refs` can write to the repository's refs.
+///
+/// # Errors
+///
+/// git refused.
+pub fn let_go_of(
+    source: &Path,
+    reference: &str,
+    commit: &str,
+    refs: Sandbox<'_>,
+) -> Result<(), Refusal> {
+    let repo = Repo::at(source)?;
+    let at = repo.git(&["for-each-ref", "--format=%(objectname)", reference])?;
+    if at.trim() != commit {
+        return Ok(());
+    }
+    repo.write(&["update-ref", "--no-deref", "-d", reference, commit], refs)
+}
+
+/// What there is of an agent's branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Branch {
+    /// It is gone, or it is not Servo's.
+    None,
+    /// Something is on it that the main checkout does not have.
+    Unmerged,
+    /// Nothing is lost with it.
+    Merged,
+}
+
+/// What there is of the agent's branch `branch` in the repository whose main checkout is
+/// `main`.
+///
+/// # Errors
+///
+/// git refused.
+pub fn branch(main: &Path, branch: &str) -> Result<Branch, Refusal> {
+    let repo = Repo::at(main)?;
+    let reference = format!("refs/heads/{branch}");
+    if repo
+        .git(&["rev-parse", "--verify", "--quiet", &reference])
+        .is_err()
+        || !repo.made(branch)
+    {
+        return Ok(Branch::None);
+    }
+    Ok(match super::unmerged(main, branch)?.is_empty() {
+        true => Branch::Merged,
+        false => Branch::Unmerged,
+    })
+}
+
+/// Delete the agent's branch `branch`, unless something is on it that the main checkout
+/// `main` does not have or it is checked out. `refs` can write to the repository's refs.
+///
+/// # Errors
+///
+/// git refused.
+pub fn drop_merged(main: &Path, branch: &str, refs: Sandbox<'_>) -> Result<(), Refusal> {
+    if self::branch(main, branch)? == Branch::Merged {
+        Repo::at(main)?.drop_branch(branch, refs);
+    }
+    Ok(())
+}
+
+/// Why the working tree at `path` holds something that would be lost with it, as the end
+/// of "a worktree with", or `None` when it holds nothing of the kind.
+///
+/// # Errors
+///
+/// `path` is not a working tree git can read.
+pub fn holds(path: &Path) -> Result<Option<&'static str>, Refusal> {
+    let checkout = checkout_of(path)?;
+    Ok(if checkout.git_dir.join("locked").exists() {
+        Some("a lock on it")
+    } else if unfinished(&checkout).is_some() {
+        Some("an unfinished merge or rebase")
+    } else if !super::dirty_files(path, true)?.is_empty() {
+        Some("uncommitted work")
+    } else if has_ignored_file(path)? {
+        Some("a file that git ignores")
+    } else {
+        None
+    })
 }
 
 /// What an agent will start from, once there is room for it.

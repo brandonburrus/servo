@@ -1,6 +1,6 @@
 ---
 title: /sessions
-description: "See what your sessions are doing in every project, search what was said in them, go to one or answer it from the list, and export, archive, or keep sessions."
+description: "See what your sessions are doing in every project, search what was said in them, go to one or answer it from the list, and export, archive, keep, or delete sessions."
 order: 11
 ---
 
@@ -15,6 +15,7 @@ project. Pick one to go to it. `Ctrl+G` opens the same screen from the prompt, a
 /sessions archive [<title> | <id>]
 /sessions unarchive [<title> | <id>]
 /sessions keep [off]
+/sessions rm [<title> | <id>]
 ```
 
 The session you leave keeps running, so you can switch during a turn and Servo does not ask.
@@ -42,11 +43,12 @@ Press `/` to [search](#search-your-sessions).
 | `/` | Search. What you type goes to the search until you press `Esc`. |
 | `Tab` | List the saved sessions of every project, or only of this one. In a search, look in every project or only in this one. |
 | `Ctrl+X` | Stop a running session, after a confirmation. |
-| `Ctrl+K` | List the other actions: stop, mark as seen, rename, keep its files, export, archive, and show all projects. |
+| `Ctrl+K` | List the other actions: stop, mark as seen, rename, keep its files, export, archive, delete, and show all projects. |
 | `Esc` / `Ctrl+C` | End the search. Without one, go back to the session you came from. |
 
 The [keybinds reference](/reference/configuration/keybinds/#sessions) says how to change
-these.
+these. Keeping files, exporting, archiving, and deleting have no key of their own until you give them
+one there.
 
 What you wrote and did not send stays with its session. It is in the prompt again when you
 come back to that session in the same terminal.
@@ -175,6 +177,25 @@ From the shell,
 does the same for any session, `Keep its files` in the `Ctrl+K` menu for the selected one, and
 [`/storage sessions`](/reference/slash-commands/storage/#storage-sessions) does it
 for the largest ones.
+
+## Delete a session
+
+Select a session in the list, press `Ctrl+K`, and choose `Delete`, or name it from the prompt:
+
+<Prompt>
+  /sessions rm docs search
+</Prompt>
+
+Servo says what goes and asks, with `No` selected. The session, its agents, its prompts in the
+history, and its cost in `servo usage` go, and nothing brings them back. `remove` and `delete` work in
+place of `rm`.
+
+A worktree or a branch with work in it stays, and the question names it. It also says so when you keep
+the session, or when the only copy of changes you never committed may go with it.
+[`servo session rm`](/reference/commands/session/#servo-session-rm-id---yes) lists what goes and what
+stays.
+
+Stop a running session before you delete it. To delete the one you are in, go to another one first.
 
 ## Related
 

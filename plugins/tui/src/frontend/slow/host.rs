@@ -13,14 +13,15 @@ use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
     ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
-    ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
-    ExportRequest, ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened,
-    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed,
-    Presentation, Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession,
-    RunningState, SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId,
-    SessionLibrary, SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces,
-    Sessions, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin,
-    ThemeList, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    ConfigChange, ConfigEntry, CreateOpts, Deleted, Deletion, Delivery, EndReason, Error, Event,
+    EventStream, ExportRequest, ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing,
+    ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport, Placed, Presentation, Preview, QuestionId, QuestionReply, QueueId, Result,
+    ResumeOpts, RunningSession, RunningState, SearchStream, SessionControl, SessionDriver,
+    SessionHandle, SessionId, SessionLibrary, SessionOps, SessionQuery, SessionRef,
+    SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry, Spawned, Standing,
+    StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason,
+    WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -316,6 +317,14 @@ impl SessionLibrary for SlowHost {
 
     async fn export(&self, _: &SessionId, _: ExportRequest) -> Result<PathBuf> {
         Err(Error::Invalid("nothing here exports one".to_owned()))
+    }
+
+    async fn deletion(&self, _: &SessionId) -> Result<Deletion> {
+        Err(Error::Invalid("nothing here deletes one".to_owned()))
+    }
+
+    async fn delete(&self, _: &Deletion) -> Result<Deleted> {
+        Err(Error::Invalid("nothing here deletes one".to_owned()))
     }
 
     async fn archive(&self, _: &SessionId, _: bool) -> Result<bool> {

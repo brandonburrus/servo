@@ -654,7 +654,7 @@ impl SlashCommand for Copy {
 struct GoTo;
 
 /// The words of `/sessions` that are no title, and what each does.
-const WORDS: [(&str, &str); 7] = [
+const WORDS: [(&str, &str); 8] = [
     ("search", "Search what was said in every session"),
     ("archive", "Hide another session from the list"),
     ("unarchive", "Bring an archived session back"),
@@ -662,6 +662,7 @@ const WORDS: [(&str, &str); 7] = [
     ("export --json", "Write this session's log to a file"),
     ("keep", "Keep this session's files from being trimmed"),
     ("keep off", "Stop keeping this session's files"),
+    ("rm", "Delete another session for good"),
 ];
 
 /// Keep the files of `id` from being trimmed, or stop that.
@@ -773,6 +774,13 @@ impl SlashCommand for GoTo {
                     "The daily cleanup and `/storage trim` leave its files alone. With `off`, \
                      they may trim the session again.",
                 ),
+            CommandDoc::new("rm", WORDS[7].1)
+                .with_usage("[title]")
+                .with_details(
+                    "Says what goes and what stays, then asks. It takes the session's agents, \
+                     its prompts in the history, and its cost in `servo usage` with it. A \
+                     worktree or a branch with work in it stays.",
+                ),
         ]
     }
 
@@ -786,7 +794,10 @@ impl SlashCommand for GoTo {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
             // The surface does these itself.
-            ["search" | "archive" | "unarchive" | "export", ..] => {
+            [
+                "search" | "archive" | "unarchive" | "export" | "rm" | "remove" | "delete",
+                ..,
+            ] => {
                 return Err(Error::Invalid(
                     "there is no list of sessions to look in here".to_owned(),
                 ));

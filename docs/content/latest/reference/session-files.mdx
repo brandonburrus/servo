@@ -51,6 +51,10 @@ A session of a run that is [not kept](/reference/commands/run/#run-without-keepi
 has a file `unsaved` and is in no list. Servo deletes a session by moving its directory to
 `$SERVO_HOME/deleted/` and removing it there.
 
+[`servo session rm`](/reference/commands/session/#servo-session-rm-id---yes) first writes all that will
+go to `$SERVO_HOME/deleting/<ulid>.json`. From then on no list shows the session. Servo removes the
+file when everything is gone, and the next start finishes what a crash cut short.
+
 The id is the name the UI shows; `servo session ls` puts it last on the row,
 after the title, because a ULID is 26 cells of noise ahead of what the session
 is about.

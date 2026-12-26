@@ -62,4 +62,5 @@ mod trace;
 mod view;
 mod words;
 
+pub use history::forget;
 pub use plugin::plugin;

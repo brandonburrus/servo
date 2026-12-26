@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests/deleting.rs
+expression: "surface.frame(80, 24)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ / to search                                                                  │
+│                                                                              │
+│ Needs you                                                                    │
+│ ? Billing export      Run git push origin main?                           4m │
+│                          ╭ Theme colors ──────────╮                          │
+│ Running                  │ Rename                 │                          │
+│ ◜ Rate limiter        Run│ Keep its files       f │                       1h │
+│ ◜ Sessions screen     Ope│ Export as Markdown   e │                       1h │
+│   Release notes       The│ Archive              a │                      30m │
+│                          │ Delete               d │                          │
+│ Finished                 │ Show all projects  Tab │                          │
+│ ✓ Flaky upload test   The╰────────────────────────╯                       3h │
+│ ✗ Bump the tools      The model could not be reached                      4h │
+│                                                                              │
+│ Saved in /work/servo                                                         │
+│   Theme colors                                                        Dec 25 │
+│   Docs search                                                         Dec 20 │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+/work/servo
