@@ -205,6 +205,64 @@ fn unknown(set: &PluginSet, id: &str) -> PluginError {
     )
 }
 
+/// What a session would lose with a plugin.
+enum Held<'a> {
+    /// This build does not start without it.
+    Required,
+    Frontend(&'a str),
+    Provider(&'a str),
+    Executor(&'a str),
+    Key {
+        store: &'a str,
+        key: &'a StoredKey,
+    },
+}
+
+/// What turning `id` off would take from the running session, if anything.
+fn held<'a>(
+    set: &'a PluginSet,
+    id: &str,
+    required: &[&str],
+    runtime: &PluginRuntimeView,
+    stored_key: Option<&'a StoredKey>,
+) -> Option<Held<'a>> {
+    if required.contains(&id) {
+        return Some(Held::Required);
+    }
+    let contributions = set.contributions();
+    let frontends = contributions.frontends().iter();
+    let active = runtime.active_frontend.as_deref();
+    if let Some(frontend) = frontends
+        .filter(|frontend| frontend.plugin() == id)
+        .find(|frontend| active == Some(frontend.item().id()))
+    {
+        return Some(Held::Frontend(frontend.item().id()));
+    }
+    let providers = contributions.providers().iter();
+    let used = runtime.provider_api.as_deref();
+    if let Some(provider) = providers
+        .filter(|provider| provider.plugin() == id)
+        .find(|provider| used == Some(provider.item().api()))
+    {
+        return Some(Held::Provider(provider.item().api()));
+    }
+    let executors = contributions.executors().iter();
+    let runs = runtime.executor.as_deref();
+    if let Some(executor) = executors
+        .filter(|executor| executor.plugin() == id)
+        .find(|executor| runs == Some(executor.item().id()))
+    {
+        return Some(Held::Executor(executor.item().id()));
+    }
+    let key = stored_key?;
+    let mut stores = contributions.secret_stores().iter();
+    let store = stores.find(|store| store.plugin() == id)?;
+    Some(Held::Key {
+        store: store.item().id(),
+        key,
+    })
+}
+
 /// Why turning `id` off would break the running session, if it would.
 fn refuse_disable(
     set: &PluginSet,
@@ -213,75 +271,65 @@ fn refuse_disable(
     runtime: &PluginRuntimeView,
     stored_key: Option<&StoredKey>,
 ) -> Result<(), PluginError> {
-    if required.contains(&id) {
-        return Err(PluginError::new(
+    let Some(held) = held(set, id, required, runtime, stored_key) else {
+        return Ok(());
+    };
+    Err(match held {
+        Held::Required => PluginError::new(
             format!("the {id} plugin cannot be disabled"),
             "this build requires it to start; leave it enabled",
-        ));
-    }
-    let contributions = set.contributions();
-    if let Some(frontend) = contributions.frontends().iter().find(|frontend| {
-        frontend.plugin() == id
-            && runtime
-                .active_frontend
-                .as_deref()
-                .is_some_and(|active| active == frontend.item().id())
-    }) {
-        return Err(PluginError::new(
-            format!(
-                "the {id} plugin supplies the active frontend {}",
-                frontend.item().id()
-            ),
+        ),
+        Held::Frontend(frontend) => PluginError::new(
+            format!("the {id} plugin supplies the active frontend {frontend}"),
             "start a different surface before disabling it",
-        ));
-    }
-    if let Some(provider) = contributions.providers().iter().find(|provider| {
-        provider.plugin() == id && runtime.provider_api.as_deref() == Some(provider.item().api())
-    }) {
-        return Err(PluginError::new(
+        ),
+        Held::Provider(api) => PluginError::new(
+            format!("the {id} plugin provides the provider api {api}, which this session is using"),
+            format!("switch the session's model away from {api} before disabling {id}"),
+        ),
+        Held::Executor(executor) => PluginError::new(
             format!(
-                "the {id} plugin provides the provider api {}, which this session is using",
-                provider.item().api()
+                "the {id} plugin provides the executor {executor}, which this session is using"
             ),
+            format!("change sandbox.mode away from {executor} before disabling {id}"),
+        ),
+        Held::Key { store, key } => PluginError::new(
             format!(
-                "switch the session's model away from {} before disabling {id}",
-                provider.item().api()
-            ),
-        ));
-    }
-    if let Some(executor) = contributions.executors().iter().find(|executor| {
-        executor.plugin() == id && runtime.executor.as_deref() == Some(executor.item().id())
-    }) {
-        return Err(PluginError::new(
-            format!(
-                "the {id} plugin provides the executor {}, which this session is using",
-                executor.item().id()
-            ),
-            format!(
-                "change sandbox.mode away from {} before disabling {id}",
-                executor.item().id()
-            ),
-        ));
-    }
-    if let Some(key) = stored_key
-        && let Some(store) = contributions
-            .secret_stores()
-            .iter()
-            .find(|store| store.plugin() == id)
-    {
-        return Err(PluginError::new(
-            format!(
-                "the {id} plugin provides the secret store {}, which provider {} reads its key from",
-                store.item().id(),
+                "the {id} plugin provides the secret store {store}, which provider {} reads its key from",
                 key.provider
             ),
             format!(
                 "replace the secret {} with providers.{}.api_key_env before disabling {id}",
                 key.secret, key.provider
             ),
-        ));
+        ),
+    })
+}
+
+/// [`listing`] for a session that depends on `runtime` and `stored_key`, saying of each
+/// plugin it cannot do without why that is.
+#[must_use]
+pub fn session_listing(
+    set: &PluginSet,
+    required: &[&str],
+    runtime: &PluginRuntimeView,
+    stored_key: Option<&StoredKey>,
+) -> Vec<PluginListing> {
+    let mut rows = listing(set, required);
+    for row in &mut rows {
+        row.needed = held(set, &row.id, required, runtime, stored_key).map(|held| match held {
+            Held::Required => "Servo does not start without it.".to_owned(),
+            Held::Frontend(_) => {
+                "You are looking at it, so it can't be turned off here.".to_owned()
+            }
+            Held::Provider(_) => "It reaches the model this session uses.".to_owned(),
+            Held::Executor(_) => "This session runs its commands through it.".to_owned(),
+            Held::Key { key, .. } => {
+                format!("It holds the key of the provider {}.", key.provider)
+            }
+        });
     }
-    Ok(())
+    rows
 }
 
 /// What a plugin enable/disable request names.

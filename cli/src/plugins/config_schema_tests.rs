@@ -1,7 +1,8 @@
 //! Holds the published config schema to the code, and to configs Servo loads.
 //!
-//! `docs/public/config.json` is what `getservo.dev/config.json` serves;
-//! `task docs:config` rewrites it.
+//! `docs/public/config.json` is what `getservo.dev/config.json` serves, and
+//! `cli/src/config/schema.json` is the same for the binary, which `/config` lists the
+//! settings from; `task docs:config` rewrites both.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,11 @@ const PROJECT: &str = include_str!("config_schema_tests/project.json");
 
 fn published_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/public/config.json")
+}
+
+/// The copy within this crate, because a published crate holds nothing outside it.
+fn embedded_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config/schema.json")
 }
 
 fn published() -> Value {
@@ -74,7 +80,8 @@ fn with(mut config: Value, path: &str, value: Value) -> Value {
 fn the_published_config_schema_is_what_the_code_gives() {
     let fresh = generated();
     if std::env::var_os("UPDATE_CONFIG_DOCS").is_some() {
-        std::fs::write(published_path(), fresh).expect("write the schema");
+        std::fs::write(published_path(), &fresh).expect("write the schema");
+        std::fs::write(embedded_path(), fresh).expect("write the schema");
         return;
     }
     let published = std::fs::read_to_string(published_path()).expect("the published schema");
@@ -85,6 +92,11 @@ fn the_published_config_schema_is_what_the_code_gives() {
     assert!(
         published == fresh,
         "docs/public/config.json is stale; run `task docs:config`. First difference: {stale:#?}"
+    );
+    let embedded = std::fs::read_to_string(embedded_path()).expect("the embedded schema");
+    assert!(
+        embedded == fresh,
+        "cli/src/config/schema.json is stale; run `task docs:config`"
     );
 }
 

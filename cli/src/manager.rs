@@ -933,6 +933,35 @@ impl Manager {
     ) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
+        let Uses {
+            sources,
+            set,
+            runtime,
+            stored_key,
+        } = self.uses(session)?;
+        let reload_sources = sources.clone();
+        servo_agent_core::admin::set_enabled(
+            servo_agent_core::admin::ToggleRequest {
+                sources: &sources,
+                set: &set,
+                id: name,
+                enabled,
+                required: plugins::REQUIRED,
+                runtime: &runtime,
+                stored_key: stored_key.as_ref(),
+            },
+            || plugins::validate_candidate(&sources, name, enabled),
+            || {
+                let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
+                Ok(set)
+            },
+        )
+        .map_err(app::fail_plugin)
+    }
+
+    /// What `session` depends on, or a session started here now when there is none, with
+    /// the config and the plugins of the folder it works in.
+    fn uses(&self, session: Option<&Arc<dyn SessionHandle>>) -> std::result::Result<Uses, Fail> {
         // What this manager keeps about the session asking, when one is and this
         // manager opened it.
         let live = match session {
@@ -998,24 +1027,21 @@ impl Manager {
             .with_provider_api(provider_api)
             .with_executor(executor)
             .with_context_policy(Some(context_policy));
-        let reload_sources = sources.clone();
-        servo_agent_core::admin::set_enabled(
-            servo_agent_core::admin::ToggleRequest {
-                sources: &sources,
-                set: &set,
-                id: name,
-                enabled,
-                required: plugins::REQUIRED,
-                runtime: &runtime,
-                stored_key: stored_key.as_ref(),
-            },
-            || plugins::validate_candidate(&sources, name, enabled),
-            || {
-                let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
-                Ok(set)
-            },
-        )
-        .map_err(app::fail_plugin)
+        Ok(Uses {
+            sources,
+            set,
+            runtime,
+            stored_key,
+        })
+    }
+
+    /// The folder `session` works in, when this manager has it open.
+    fn workspace_of(&self, session: &Arc<dyn SessionHandle>) -> Result<Option<PathBuf>> {
+        let registry = self.registry()?;
+        let registered = registry
+            .get(&session.id())
+            .filter(|registered| registered.holds(session));
+        Ok(registered.map(|registered| PathBuf::from(&registered.workspace)))
     }
 
     /// The sources a config command reads and writes: the user file this process
@@ -1884,6 +1910,14 @@ impl SessionSurfaces for Manager {
     }
 }
 
+/// What a session cannot do without, and where that was read from.
+struct Uses {
+    sources: servo_agent_core::Sources,
+    set: servo_agent_core::PluginSet,
+    runtime: PluginRuntimeView,
+    stored_key: Option<servo_agent_core::StoredKey>,
+}
+
 #[async_trait]
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
@@ -1896,6 +1930,23 @@ impl PluginAdmin for Manager {
             )
             .map_err(failed)?;
             Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+        })
+        .await
+    }
+
+    async fn plugins_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+        let session = Arc::clone(session);
+        self.on_blocking_pool("the plugin listing", move |manager| {
+            let uses = manager.uses(Some(&session)).map_err(failed)?;
+            Ok(servo_agent_core::admin::session_listing(
+                &uses.set,
+                plugins::REQUIRED,
+                &uses.runtime,
+                uses.stored_key.as_ref(),
+            ))
         })
         .await
     }
@@ -1986,6 +2037,24 @@ impl ConfigAdmin for Manager {
         self.on_blocking_pool("the config listing", |manager| {
             let sources = manager.config_sources().map_err(failed)?;
             config::entries(&sources).map_err(failed)
+        })
+        .await
+    }
+
+    async fn config_settings(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<servo_agent_sdk::ConfigSetting>> {
+        let session = Arc::clone(session);
+        self.on_blocking_pool("the settings", move |manager| {
+            let folder = manager.workspace_of(&session)?;
+            let sources = app::sources_at(
+                folder.or_else(|| manager.surface_dir()).as_deref(),
+                manager.policy(),
+                &manager.inner.overrides,
+            )
+            .map_err(failed)?;
+            config::settings(&sources).map_err(failed)
         })
         .await
     }

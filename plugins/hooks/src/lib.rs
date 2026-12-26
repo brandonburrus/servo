@@ -28,7 +28,7 @@ impl Plugin for Hooks {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "User-configured command and HTTP hooks at lifecycle points",
+            "Runs your own scripts when something happens in a session.",
         )
         .with_hook_timeout_s(600)
     }

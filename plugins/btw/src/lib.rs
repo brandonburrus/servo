@@ -29,7 +29,7 @@ impl Plugin for Btw {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Side questions: /btw asks the model about the conversation without adding to it",
+            "Answers a side question without touching the conversation.",
         )
     }
 

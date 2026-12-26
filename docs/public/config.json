@@ -27,7 +27,7 @@
     },
     "agents": {
       "additionalProperties": false,
-      "description": "Subagents: the model's `agent` command, `/agents`, and agent definition files",
+      "description": "Lets the model start other agents, and adds /agents.",
       "properties": {
         "allow_unenforced_read_only": {
           "default": false,
@@ -192,7 +192,7 @@
     },
     "btw": {
       "additionalProperties": false,
-      "description": "Side questions: /btw asks the model about the conversation without adding to it",
+      "description": "Answers a side question without touching the conversation.",
       "properties": {
         "disabled": {
           "default": false,
@@ -209,7 +209,7 @@
     },
     "budgeting": {
       "additionalProperties": false,
-      "description": "Session budgets: stops further turns and model requests at the turns, requests, tokens, or cost limits the owner sets",
+      "description": "Stops a session at the cost or token limits you set.",
       "properties": {
         "disabled": {
           "default": false,
@@ -289,7 +289,7 @@
     },
     "checkpoints": {
       "additionalProperties": false,
-      "description": "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
+      "description": "Records the files before each change, so you can go back.",
       "properties": {
         "disabled": {
           "default": false,
@@ -335,7 +335,7 @@
     },
     "commands": {
       "additionalProperties": false,
-      "description": "The slash commands that act on a session: its model, its permissions, its config, and what is in it",
+      "description": "The commands that act on the session.",
       "properties": {
         "disabled": {
           "default": false,
@@ -352,7 +352,7 @@
     },
     "compaction": {
       "additionalProperties": false,
-      "description": "Context compaction: /compact and optional automatic summarizing of older turns",
+      "description": "Summarizes old parts of a long conversation to make room.",
       "properties": {
         "auto": {
           "default": false,
@@ -398,7 +398,7 @@
     },
     "context": {
       "additionalProperties": false,
-      "description": "Model-managed context: usage, drop, summarize, pin, and a context meter",
+      "description": "Gives the model a command to look at its own context.",
       "properties": {
         "disabled": {
           "default": false,
@@ -415,7 +415,7 @@
     },
     "context_files": {
       "additionalProperties": false,
-      "description": "Repository context files and rule files in the prompt",
+      "description": "Reads AGENTS.md and rule files into the system prompt.",
       "properties": {
         "disabled": {
           "default": false,
@@ -511,7 +511,7 @@
     },
     "core": {
       "additionalProperties": false,
-      "description": "The agent loop, the built-in providers and executor, and the system prompt",
+      "description": "Runs the agent loop and reaches the built-in model providers.",
       "properties": {
         "disabled": {
           "default": false,
@@ -534,7 +534,7 @@
     },
     "hooks": {
       "additionalProperties": false,
-      "description": "User-configured command and HTTP hooks at lifecycle points",
+      "description": "Runs your own scripts when something happens in a session.",
       "properties": {
         "disabled": {
           "default": false,
@@ -648,7 +648,7 @@
     },
     "jobs": {
       "additionalProperties": false,
-      "description": "Background jobs: the model's `job` command, `/jobs`, and job lifecycle bookkeeping",
+      "description": "Lets the model keep commands running in the background.",
       "properties": {
         "disabled": {
           "default": false,
@@ -702,7 +702,7 @@
     },
     "mcp": {
       "additionalProperties": false,
-      "description": "MCP client: one mcp-<server> command per configured MCP server",
+      "description": "Connects MCP servers.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1487,7 +1487,7 @@
     "reasoning": false,
     "reviewer": {
       "additionalProperties": false,
-      "description": "Command review: what a model is asked about a command in permission mode auto",
+      "description": "The model that reviews commands in auto mode.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1574,7 +1574,7 @@
     },
     "secrets": {
       "additionalProperties": false,
-      "description": "OS keychain secret storage and redaction for provider credentials and command output",
+      "description": "Keeps keys in your keychain and out of the transcript.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1663,7 +1663,7 @@
     },
     "skills": {
       "additionalProperties": false,
-      "description": "Agent skills: loads instructions from skill directories on demand",
+      "description": "Loads your skills and suggests them.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1864,7 +1864,7 @@
     },
     "voice": {
       "additionalProperties": false,
-      "description": "Voice input: speech becomes editable text in the prompt field, on this machine",
+      "description": "Lets you speak a message.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1912,7 +1912,7 @@
     },
     "worktree": {
       "additionalProperties": false,
-      "description": "Git worktrees: /worktree, /branch, and what is not committed for /diff",
+      "description": "Works with git worktrees.",
       "properties": {
         "auto": {
           "default": false,

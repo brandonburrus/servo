@@ -73,7 +73,7 @@ impl Plugin for Checkpoints {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
+            "Records the files before each change, so you can go back.",
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
         .with_narrow(NARROW_RULES)

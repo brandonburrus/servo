@@ -17,7 +17,7 @@ impl Plugin for Tui {
         Manifest::new(
             "tui",
             env!("CARGO_PKG_VERSION"),
-            "The terminal surface: an interactive session with a transcript, tool output, and streaming replies",
+            "The terminal interface you are looking at.",
         )
     }
 

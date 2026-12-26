@@ -24,3 +24,25 @@ pub(crate) fn plain(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// `text` with room after it, so that what follows starts `wide` columns in.
+pub(crate) fn padded(text: &str, wide: usize) -> String {
+    format!("{text:<width$}  ", width = wide.saturating_sub(2))
+}
+
+/// `count` of `one`.
+pub(crate) fn many(count: usize, one: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        _ => format!("{count} {one}s"),
+    }
+}
+
+/// The items as a sentence names them: `a`, `a and b`, `a, b and c`.
+pub(crate) fn listed(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [before @ .., last] => format!("{} and {last}", before.join(", ")),
+    }
+}

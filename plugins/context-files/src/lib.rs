@@ -57,7 +57,7 @@ impl Plugin for ContextFiles {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Repository context files and rule files in the prompt",
+            "Reads AGENTS.md and rule files into the system prompt.",
         )
     }
 

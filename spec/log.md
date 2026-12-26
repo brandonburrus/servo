@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/plugin` and `/config` open pages (`S836`, [surfaces](tech/surfaces.md), [settings](tech/config.md#editing-from-a-session)),
+  as the owner approved from a mock. What they change applies at once ([ADR-0101](adr/0101-a-change-made-in-a-session-applies-at-once.md),
+  amending ADR-0023). The binary now holds the generated config schema, because the settings are listed from it.
 - `/mcp` opens a page of servers, what each offers, and what each needs, and adds one in steps. Prompts are slash commands and
   resources go in a message with `@` ([MCP](tech/mcp.md#prompts-and-resources), `S831` to `S834`). The owner approved the
   mock, the SDK shapes, and three choices: a change made on the page keeps a project trusted, what servers offer is kept

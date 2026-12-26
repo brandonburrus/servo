@@ -551,11 +551,16 @@ The default is an error, for a surface with no guided setup.
 `PluginAdmin` lists the build's plugins with `plugins` and changes them with
 `set_plugin_enabled`, `set_plugin_enabled_for_session` (which uses the running
 session's active frontend, provider `api`, and executor id for refusal and
-applicability), and `edit_plugin_setting`.
+applicability), and `edit_plugin_setting`. `plugins_for_session` lists them for
+one session: each `PluginListing` then has `needed`, a sentence that says why the
+session can't do without the plugin.
 
 `ConfigAdmin` reads and writes the user config file with `config_list`,
 `config_get`, `config_set`, `config_unset`, and the `_for_session` forms of the
-last two. It extends `ThemeAdmin`: `themes` returns a `ThemeList` whose
+last two. `config_settings` lists every setting the build reads as a
+`ConfigSetting`: its `key`, what it is `about`, the `kind` of value it takes, its
+`default`, what the user config has `set`, what is `overridden` for the session
+and by what, and when a change would `apply`. It extends `ThemeAdmin`: `themes` returns a `ThemeList` whose
 `entries` are the built-in themes in their own order, then the user theme files
 by name.
 

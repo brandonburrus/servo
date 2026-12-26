@@ -2613,7 +2613,7 @@ impl Plugin for CorePlugin {
         Manifest::new(
             "core",
             env!("CARGO_PKG_VERSION"),
-            "The agent loop, the built-in providers and executor, and the system prompt",
+            "Runs the agent loop and reaches the built-in model providers.",
         )
     }
 

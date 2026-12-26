@@ -497,3 +497,23 @@ fn a_resolved_listing_names_each_source_and_what_waits_for_trust() {
     assert_eq!(lines[0], format!("Set by {}", path.display()));
     assert!(lines[1].starts_with("Waits for trust: "), "{lines:?}");
 }
+
+#[test]
+fn every_setting_says_what_it_does_and_a_broken_project_does_not_hide_them() {
+    let (dir, sources, user) = home(Some(r#"{"voice": {"record": "hold"}}"#));
+    let all = settings(&sources).unwrap();
+    let find = |key: &str| all.iter().find(|setting| setting.key == key).unwrap();
+    for setting in &all {
+        assert!(!setting.about.is_empty(), "{}", setting.key);
+    }
+    let record = find("voice.record");
+    assert_eq!(record.set, Some(json!("hold")));
+    assert_eq!(record.default, Some(json!("toggle")));
+    assert_eq!(record.overridden, None);
+    assert!(all.iter().all(|setting| setting.key != "voice.disabled"));
+
+    fs::write(dir.path().join(".servo.json"), "{").unwrap();
+    assert_eq!(settings(&sources).unwrap().len(), all.len());
+    fs::write(user, "{").unwrap();
+    assert!(settings(&sources).is_err(), "the person's own file is read");
+}

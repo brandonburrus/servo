@@ -491,7 +491,7 @@ Failure never allows.
 
 **Editing a plugin's settings.** `PluginAdmin::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
 
-**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and `/plugin`. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, statuses, frontends, secret stores, redactors, executors, providers, context policies, external commands, and, planned with `F95`, reference sources — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
+**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and `/plugin`. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, statuses, frontends, secret stores, redactors, executors, providers, context policies, external commands, and, planned with `F95`, reference sources — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend). In a session `/plugin` applies the first kind itself, with [`apply_config`](#session-api). `plugins_for_session` says of each plugin why the session cannot do without it (`PluginListing::needed`), by the same rules that refuse the toggle, so the page offers no action that would be refused. A manifest's `description` is one plain sentence for the owner, because the page shows it.
 
 **Ordering:** ascending `HookPhase` (`Early`, `Normal`, `Late`, `Last`), then plugin id, then registration order. Configured handlers follow, in configuration order. The first `Stop`, `Deny`, `Allow`, `Ask`, or `Block` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
@@ -793,6 +793,10 @@ pub trait SessionSurfaces: Send + Sync + 'static {
 #[async_trait]
 pub trait PluginAdmin: Send + Sync + 'static {
     async fn plugins(&self) -> Result<Vec<PluginListing>>;
+    /// The same for one session, with the config of its folder and `needed`: why the
+    /// session cannot do without a plugin. The default is `plugins`.
+    async fn plugins_for_session(&self, session: &Arc<dyn SessionHandle>)
+        -> Result<Vec<PluginListing>>;
     async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
     async fn set_plugin_enabled_for_session(
         &self, session: &Arc<dyn SessionHandle>, name: &str, enabled: bool,
@@ -818,6 +822,9 @@ pub trait ThemeAdmin: Send + Sync + 'static {
 #[async_trait]
 pub trait ConfigAdmin: ThemeAdmin {
     async fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    /// Every setting this build reads, sorted by key. The default refuses.
+    async fn config_settings(&self, session: &Arc<dyn SessionHandle>)
+        -> Result<Vec<ConfigSetting>>;
     async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
     async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
     async fn config_unset(&self, key: &str) -> Result<ConfigChange>;
@@ -827,6 +834,16 @@ pub trait ConfigAdmin: ThemeAdmin {
     async fn config_unset_for_session(
         &self, session: &Arc<dyn SessionHandle>, key: &str,
     ) -> Result<ConfigChange>;
+}
+
+pub struct ConfigSetting {
+    pub key: String,
+    pub about: String,                     // what an editor shows in the config file
+    pub kind: ConfigSettingKind,           // Choice(values), Switch, Number, Text, Json
+    pub default: Option<Value>,            // None when no one value says it
+    pub set: Option<Value>,                // by the user config
+    pub overridden: Option<ConfigOverridden>, // { value, source }: what wins over it here
+    pub apply: ConfigApply,
 }
 
 #[async_trait]

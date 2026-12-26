@@ -37,11 +37,7 @@ struct Worktree;
 #[async_trait::async_trait]
 impl Plugin for Worktree {
     fn manifest(&self) -> Manifest {
-        Manifest::new(
-            ID,
-            env!("CARGO_PKG_VERSION"),
-            "Git worktrees: /worktree, /branch, and what is not committed for /diff",
-        )
+        Manifest::new(ID, env!("CARGO_PKG_VERSION"), "Works with git worktrees.")
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
