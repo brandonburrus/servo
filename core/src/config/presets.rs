@@ -302,6 +302,21 @@ impl Preset {
         self.api == SYSTEMONE_API
     }
 
+    /// What it calls the newest version of TypeSafe's Jev it serves, never an alias.
+    #[must_use]
+    pub fn newest_jev(&self) -> Option<&'static str> {
+        let pinned = |id: &&&str| !id.ends_with("latest") && !id.ends_with("preview");
+        self.jev.iter().rfind(pinned).copied()
+    }
+
+    /// What a million tokens of input and of output cost with Jev, in millionths of a
+    /// dollar.
+    #[must_use]
+    pub fn jev_price() -> (u64, u64) {
+        let micros = |dollars: f64| (dollars * 1e6).round() as u64;
+        (micros(JEV_PRICE.0), micros(JEV_PRICE.1))
+    }
+
     /// Whether `model` is asked over `systemone` here, whatever a catalog says of it.
     #[must_use]
     pub fn decides(&self, model: &str) -> bool {

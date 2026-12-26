@@ -66,12 +66,14 @@ pub(super) fn owners(layers: &[files::LayerSource]) -> (Value, Origins) {
 }
 
 /// Who reviews commands: the first of the owner's own `model.permissions`,
-/// `model.decision`, and default model. `merged` is where every key came from.
+/// `model.decision`, and default model. `merged` is where every key came from. Without
+/// `named`, who it would be if the first were not set.
 pub(super) fn reviewer(
     sources: &Sources,
     (owners, origins): &(Value, Origins),
     merged: &Origins,
     providers: &BTreeMap<String, ProviderConfig>,
+    named: bool,
 ) -> Result<Option<ReviewerModel>, ConfigError> {
     let env_provides = env_provides(&sources.env);
     let of_role = |name: &str| {
@@ -89,7 +91,8 @@ pub(super) fn reviewer(
     let flag = flag
         .filter(|item| item.key.is_empty())
         .find_map(|item| item.value.as_str());
-    let chosen = if let Some(chosen) = of_role("permissions")? {
+    let own = if named { of_role("permissions")? } else { None };
+    let chosen = if let Some(chosen) = own {
         Some(chosen)
     } else if let Some(chosen) = of_role("decision")? {
         Some(chosen)
@@ -342,7 +345,7 @@ impl LoadedConfig {
             refuse_decision_model(name, model, &providers, origins)?;
         }
         let owners = owners(&self.layers.sources);
-        let reviewer = reviewer(sources, &owners, origins, &settings.providers)?;
+        let reviewer = reviewer(sources, &owners, origins, &settings.providers, true)?;
         if reviewer.is_none() && settings.permissions.mode == PermissionMode::Auto {
             return Err(no_reviewer());
         }
@@ -564,6 +567,18 @@ impl LoadedConfig {
     #[must_use]
     pub fn tui(&self) -> TuiConfig {
         self.settings.tui.clone()
+    }
+
+    /// The model that reviews commands, or with `named` unset the one that would if
+    /// `model.permissions` named none.
+    ///
+    /// # Errors
+    ///
+    /// The model the config names for it does not resolve.
+    pub fn reviewer(&self, named: bool) -> Result<Option<ReviewerModel>, ConfigError> {
+        let owners = owners(&self.layers.sources);
+        let (origins, providers) = (&self.layers.origins, &self.settings.providers);
+        reviewer(&self.sources, &owners, origins, providers, named)
     }
 
     /// The settings of a session.

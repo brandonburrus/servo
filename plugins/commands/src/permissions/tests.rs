@@ -8,6 +8,7 @@ use super::*;
 use crate::builtins;
 use crate::testing::{Fake, Said, does_its_work, named};
 
+mod reviewer;
 mod screen;
 
 fn fold(events: Vec<Event>) -> SessionSnapshot {

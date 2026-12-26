@@ -188,13 +188,14 @@ default model counts as set up only when its provider is.
 
 ```
 servo provider add <preset|url> [--name NAME] [--api API] [--model ID] [--default]
-                   [--key-env VAR | --key-stdin] [--no-check]
+                   [--reviewer] [--key-env VAR | --key-stdin] [--no-check]
 servo provider ls | show <name> | rm <name> | test <name> [--probe]
 ```
 
 - `add` asks nothing. What is missing is an error that names the flag. A name that is already
   configured, and an API that no enabled plugin implements, are refused: only the guided setup offers
   another name.
+- `add --reviewer` also names the model as [the permission reviewer](auto-permissions.md#choosing-the-reviewer).
 - `rm` removes the config entry and the stored key, and refuses while a model role or a backup
   names the provider.
 - `test` asks the endpoint for its models, saves the list, and shows what is known of each

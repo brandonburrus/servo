@@ -82,6 +82,7 @@ pub(super) mod action {
     pub(crate) const MAKE: &str = "make";
     pub(crate) const ADD: &str = "add";
     pub(crate) const CHECK: &str = "check";
+    pub(crate) const REVIEWER: &str = "reviewer";
 }
 
 /// What the page is made from, read again each time something changed.
@@ -93,6 +94,8 @@ pub(super) struct Facts {
     pub(super) approvals: Vec<ApprovalRecord>,
     /// The owner's own rules. Nothing can be written without them.
     pub(super) owned: Option<Owned>,
+    /// The surface can offer other reviewers.
+    pub(super) reviewers: bool,
 }
 
 /// The page as it was last shown.
@@ -145,7 +148,7 @@ impl Shown {
             shown.add(row, Item::Part(part), Vec::new());
         }
         if let Some(report) = &facts.report {
-            shown.modes(report);
+            shown.modes(report, facts.reviewers);
             shown.rules(report, facts.owned.as_ref());
             shown.reviews(report.reviewer.as_ref());
         }
@@ -253,7 +256,7 @@ impl Shown {
         parts
     }
 
-    fn modes(&mut self, report: &PermissionReport) {
+    fn modes(&mut self, report: &PermissionReport, reviewers: bool) {
         let within = Some(Self::part(Part::Mode));
         for mode in PermissionMode::MODES {
             let (name, does, more) = words::mode(mode);
@@ -287,6 +290,11 @@ impl Shown {
             {
                 sheet.push(PagePart::note(""));
                 sheet.extend(goes_by(reviewer));
+                // A narrow terminal has no room for the hint.
+                if self.writes && reviewers {
+                    sheet.push(PagePart::note(""));
+                    sheet.push(PagePart::note("r chooses another reviewer"));
+                }
             }
             let mut actions = Vec::new();
             if !current {
@@ -296,6 +304,10 @@ impl Shown {
             if self.writes {
                 let save = Some(PageKey::Ctrl('S'));
                 actions.push(PageAction::new(action::DEFAULT, save, "Make default"));
+            }
+            if self.writes && reviewers && mode == PermissionMode::Auto {
+                let key = Some(PageKey::Letter('r'));
+                actions.push(PageAction::new(action::REVIEWER, key, "Change reviewer"));
             }
             let sign = match current {
                 true => BrowserCell::new("●", Role::Key),
@@ -708,6 +720,18 @@ fn listed(name: &str, values: Vec<String>, none: &str) -> Vec<PagePart> {
         .collect()
 }
 
+/// What a reviewer is sent.
+pub(super) fn sees(context: ReviewContext) -> &'static str {
+    match context {
+        ReviewContext::Minimal => "the command, what you typed, and facts about the project",
+        ReviewContext::Scripts => {
+            "the command, what you typed, facts about the project, the earlier commands, and the \
+             scripts a command runs"
+        }
+        _ => "the command, what you typed, facts about the project, and the earlier commands",
+    }
+}
+
 /// Who reviews commands, and by what.
 fn goes_by(reviewer: &ReviewerReport) -> Vec<PagePart> {
     let chosen = plain(&reviewer.chosen_by);
@@ -722,15 +746,12 @@ fn goes_by(reviewer: &ReviewerReport) -> Vec<PagePart> {
             tone: Role::Alert,
         });
     }
-    let sees = match reviewer.context {
-        ReviewContext::Minimal => "the command, what you typed, and facts about the project",
-        ReviewContext::Scripts => {
-            "the command, what you typed, facts about the project, the earlier commands, and the \
-             scripts a command runs. Text in a file can try to talk the reviewer into a yes"
-        }
-        _ => "the command, what you typed, facts about the project, and the earlier commands",
+    let warns = match reviewer.context {
+        ReviewContext::Scripts => ". Text in a file can try to talk the reviewer into a yes",
+        _ => "",
     };
-    parts.push(PagePart::field("It sees", sees));
+    let sees = sees(reviewer.context);
+    parts.push(PagePart::field("It sees", format!("{sees}{warns}")));
     if let Some(cutoff) = &reviewer.flag_above {
         let from = match reviewer.flag_above_set {
             true => "from your config",

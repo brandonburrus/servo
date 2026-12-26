@@ -12,7 +12,7 @@ session, [`/provider`](/reference/slash-commands/provider/) does the same with a
 
 ```text
 servo provider add <preset|url> [--name <name>] [--api <api>] [-m <id>] [--default]
-                   [--key-env <var> | --key-stdin] [--no-check]
+                   [--reviewer] [--key-env <var> | --key-stdin] [--no-check]
 servo provider ls
 servo provider show <name>
 servo provider rm <name>
@@ -38,9 +38,17 @@ and brings its address, API, and key variable. For any other provider give its U
 | `--api <api>` | `chat_completions`, `messages`, `responses`, `generate_content`, `interactions`, or `systemone`. |
 | `-m`, `--model <id>` | A model of it to set up. |
 | `--default` | Start new sessions on that model. A [decision model](/reference/configuration/config-json/#the-systemone-api) is refused. |
+| `--reviewer` | Have that model [review commands](/docs/use/sandbox-and-permissions/#choose-the-reviewer) in `auto` mode. For `typesafe` it is the newest Jev unless `--model` names another. |
 | `--key-env <var>` | Read the key from this environment variable. |
 | `--key-stdin` | Read the key from stdin and keep it in the keychain. |
 | `--no-check` | Add it without asking it anything. |
+
+With `--reviewer`, the output names the companies that receive the commands. This uses Jev
+through OpenRouter:
+
+```sh
+servo provider add openrouter --model typesafe/jev-1.16 --reviewer
+```
 
 Without a key option, the preset's variable is used when exactly one is set. The provider is asked for its
 models first, which costs nothing. When it cannot be reached or refuses the key, nothing is

@@ -9,6 +9,7 @@ use super::*;
 
 const ASKED: &str = "Run this command?";
 const DOWN: &str = "\u{1b}[B";
+const UP: &str = "\u{1b}[A";
 const ESC: &str = "\u{1b}";
 const CTRL_P: &str = "\u{10}";
 const PUBLISHES: &str = "harm_publishes";
@@ -299,5 +300,78 @@ fn the_mode_key_reaches_auto_and_passes_it_by_when_it_cannot_start() {
     surface.type_at(CTRL_P);
     surface.wait_for("Manual permissions");
     surface.wait_for("NOT_SET");
+    world.leave(surface);
+}
+
+/// Another reviewer is chosen from the page. Who would be new to the commands is said
+/// first, and going back changes nothing. The one that is chosen reviews the next command.
+#[test]
+fn another_reviewer_is_chosen_on_the_permissions_page() {
+    let world = World::new(
+        &json!({"model": {}}),
+        vec![runs("touch made"), says("done")],
+        [],
+    );
+    let path = world.home.join(".servo/config.json");
+    let read = || std::fs::read_to_string(&path).expect("the config");
+    let mut config: Value = serde_json::from_str(&read()).expect("JSON");
+    config["providers"]["jev"]["models"] = json!({"jev-1.13": {}});
+    std::fs::write(&path, config.to_string()).expect("the config");
+    let before = read();
+
+    let mut surface = world.open();
+    surface.type_at("/permissions\r");
+    surface.wait_for("Permissions › Mode");
+    surface.type_at("\r");
+    surface.wait_for("Permissions › Mode › All");
+    surface.type_at(DOWN);
+    surface.wait_for("Permissions › Mode › Auto");
+    surface.type_at("\r");
+    surface.wait_for("r chooses another reviewer");
+    surface.type_at("r");
+    surface.wait_for("Reviewer › The model you start with");
+    // Any other model is behind the list that `/model` shows.
+    surface.type_at(DOWN);
+    surface.wait_for("Reviewer › All models");
+    surface.type_at("\r");
+    surface.wait_for("Opens the list that /model shows");
+    surface.type_at("\r");
+    surface.wait_for("╭ Reviewer ");
+    surface.type_at(ESC);
+    surface.wait_until_gone("╭ Reviewer ");
+    surface.type_at(ESC);
+    surface.wait_until_gone("Opens the list that /model shows");
+    surface.type_at(UP);
+    surface.wait_for("Reviewer › The model you start with");
+    surface.type_at(UP);
+    surface.wait_for("Reviewer › Jev 1.13");
+    surface.type_at(UP);
+    surface.wait_for("Reviewer › Jev 1.16");
+    surface.type_at("\r");
+    surface.wait_for("TypeSafe doesn't get them today");
+    surface.type_at("\r");
+    surface.wait_for("TypeSafe will receive your commands");
+    surface.type_at(ESC);
+    surface.wait_until_gone("TypeSafe will receive your commands");
+    assert_eq!(read(), before);
+
+    surface.type_at(ESC);
+    surface.wait_until_gone("TypeSafe doesn't get them today");
+    surface.type_at(DOWN);
+    surface.wait_for("Reviewer › Jev 1.13");
+    surface.type_at("\r");
+    surface.wait_for("They stay on this computer");
+    surface.type_at("\r");
+    surface.wait_for("jev/jev-1.13 reviews from the next command");
+    let config: Value = serde_json::from_str(&read()).expect("JSON");
+    assert_eq!(config["model"]["permissions"], "jev/jev-1.13");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("Permissions › Mode");
+
+    surface.type_at("go\r");
+    surface.wait_for("done");
+    surface.wait_until_idle();
+    assert!(world.has("made"));
+    assert_eq!(world.mock.reviewed(), ["touch made"]);
     world.leave(surface);
 }

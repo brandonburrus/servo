@@ -12,7 +12,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
-    ProviderChoices, ProviderRemoved, ProviderSetup, Result, SetupKey,
+    ProviderChoices, ProviderRemoved, ProviderSetup, Result, ReviewerChoices, SetupKey,
 };
 
 use super::{Adding, api_text, key_state, stored_names, unanswered, variables_set};
@@ -47,6 +47,16 @@ impl Admin {
             added: Arc::new(move || {
                 opens.take_startup();
             }),
+        }
+    }
+
+    /// One that reads `sources` and tells nobody.
+    #[cfg(test)]
+    pub(super) fn reading(sources: Sources) -> Self {
+        Self {
+            sources: Arc::new(move || Ok(sources.clone())),
+            given: Given::default(),
+            added: Arc::new(|| ()),
         }
     }
 
@@ -100,6 +110,14 @@ fn adding(setup: &ProviderSetup) -> std::result::Result<Adding, Fail> {
         SetupKey::Given(key) => (None, Some(key.clone())),
         _ => (None, None),
     };
+    if let (Some(default), Some(reviewer)) = (&setup.default_model, &setup.reviewer)
+        && default != reviewer
+    {
+        return Err(Fail::new(
+            "a provider is added with one model",
+            "add it for one of the two, and choose the other afterwards",
+        ));
+    }
     Ok(Adding {
         provider: NewProvider {
             name: setup.name.clone(),
@@ -107,16 +125,17 @@ fn adding(setup: &ProviderSetup) -> std::result::Result<Adding, Fail> {
             api: setup.api.clone(),
             base_url: setup.base_url.clone(),
             api_key_env,
-            model: setup.default_model.clone(),
+            model: setup.default_model.clone().or(setup.reviewer.clone()),
             default: setup.default_model.is_some(),
             effort: setup.default_effort.clone(),
+            reviewer: setup.reviewer.is_some(),
         },
         key,
     })
 }
 
 /// A name for a provider that would be called `name`, which nothing in `taken` is.
-fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
+pub(super) fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
     std::iter::once(name.to_owned())
         .chain((2..).map(|count| format!("{name}-{count}")))
         .find(|name| !taken.contains(name))
@@ -170,6 +189,10 @@ fn offered(
     check: &ProviderCheck,
 ) -> std::result::Result<Vec<servo_agent_sdk::OfferedModel>, Fail> {
     let provider = &adding.provider;
+    if provider.preset.is_some_and(Preset::only_decides) {
+        // Nobody holds a conversation with these, so there is none to offer.
+        return Ok(Vec::new());
+    }
     let endpoint = provider.endpoint()?;
     // A cache. Without it only less is known of each model.
     let _ = servo_agent_core::keep_listing(&sources.env, &endpoint, &check.listing);
@@ -340,6 +363,17 @@ impl ProviderAdmin for Admin {
         self.loaded("removing the provider", move |sources, setup, plugins| {
             let removed = super::remove(sources, &setup.runtime, plugins, &name)?;
             Ok(ProviderRemoved::new(removed.path, removed.secret))
+        })
+        .await
+    }
+
+    async fn reviewers(&self, used: &[String], also: Option<&str>) -> Result<ReviewerChoices> {
+        let (used, also) = (used.to_vec(), also.map(str::to_owned));
+        self.loaded("the look for reviewers", move |sources, setup, plugins| {
+            let choices =
+                super::reviewers::choices(sources, setup, plugins, &used, also.as_deref())?;
+            let adds = choices.iter().any(|choice| choice.setup.is_some());
+            Ok(ReviewerChoices::new(choices, adds && keeps_keys(plugins)))
         })
         .await
     }

@@ -3,6 +3,7 @@
 
 mod check;
 mod page;
+mod reviewer;
 mod rule;
 mod screen;
 mod words;
@@ -47,6 +48,7 @@ impl SlashCommand for Permissions {
          - `Enter` changes the mode or a rule, and `a` adds a rule. A rule is saved in your own config\n\
          - `c` says what would happen to a command, without running it\n\
          - `Ctrl+S` on a mode makes it your default\n\
+         - `r` on Auto chooses the model that reviews, and says who receives your commands with it\n\
          - `all`, `auto`, and `manual` set the mode for this session, and a resume keeps it\n\
          - `forget` drops one answer you gave for this session, spelled as it is listed, or all of them with `--all`; `rm`, `remove`, and `delete` do the same\n\
          - A change applies from the next command, so it works while a turn is running"

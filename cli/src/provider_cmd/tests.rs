@@ -95,6 +95,7 @@ fn an_add_reads_every_flag_and_refuses_what_contradicts() {
         "-m",
         "m",
         "--default",
+        "--reviewer",
         "--key-env",
         "K",
         "--no-check",
@@ -108,6 +109,7 @@ fn an_add_reads_every_flag_and_refuses_what_contradicts() {
             api: Some("messages".to_owned()),
             model: Some("m".to_owned()),
             default: true,
+            reviewer: true,
             key: ProviderKey::Env("K".to_owned()),
             no_check: true,
         }
@@ -216,5 +218,68 @@ fn an_add_says_what_a_decision_model_is_for() {
     ] {
         let text = said(preset, model);
         assert!(text.contains(use_of_it), "{preset} {model:?}: {text}");
+    }
+}
+
+#[test]
+fn an_add_says_who_receives_the_commands_with_the_reviewer() {
+    let said = |preset: Option<&str>, url: Option<&str>, model: &str| {
+        let mut provider = match preset {
+            Some(preset) => NewProvider::of(Preset::named(preset).expect("a preset")),
+            None => NewProvider {
+                name: "work".to_owned(),
+                api: Some("chat_completions".to_owned()),
+                preset: None,
+                ..NewProvider::of(Preset::named("openai").expect("a preset"))
+            },
+        };
+        provider.base_url = url.map(str::to_owned);
+        provider.api_key_env = Some("A_KEY".to_owned());
+        provider.model = Some(model.to_owned());
+        provider.reviewer = true;
+        let added = Added {
+            endpoint: provider.endpoint().expect("whole"),
+            path: "/c.json".to_owned(),
+        };
+        let adding = Adding {
+            provider,
+            key: None,
+        };
+        said_of_add(&adding, &added, None)
+    };
+    for (preset, url, model, goes) in [
+        (
+            Some("typesafe"),
+            None,
+            "jev-1.16.0",
+            "goes to TypeSafe, with",
+        ),
+        (
+            Some("openrouter"),
+            None,
+            "typesafe/jev-1.16",
+            "goes to OpenRouter, which passes them on to TypeSafe, with",
+        ),
+        (
+            None,
+            Some("https://llm.test/v1"),
+            "m",
+            "goes to llm.test, with",
+        ),
+        (
+            None,
+            Some("http://localhost:1/v1"),
+            "m",
+            "They stay on this computer",
+        ),
+        (Some("ollama"), None, "m", "They stay on this computer"),
+    ] {
+        let text = said(preset, url, model);
+        assert!(text.contains(goes), "{text}");
+        assert!(
+            text.contains(&format!("{model} reviews your commands")),
+            "{text}"
+        );
+        assert!(!text.contains("model.permissions"), "{text}");
     }
 }

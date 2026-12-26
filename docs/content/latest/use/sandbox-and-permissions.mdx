@@ -181,7 +181,11 @@ never run in `permissions.commands` as `deny`, and keep the sandbox on.
 ### Choose the reviewer
 
 By default the model you start sessions with also does the reviews. A small, cheap
-model is often enough, and it answers faster:
+model is often enough, and it answers faster. To choose one, open `/permissions`, go to
+`Auto` under `Mode`, and press `r`. The list shows what each model costs and
+[who receives your commands](/reference/slash-commands/permissions/#change-the-reviewer) with it.
+
+You can also name it in your config:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -194,15 +198,15 @@ model is often enough, and it answers faster:
 ```
 
 The reviewer can also be a decision model, such as TypeSafe's Jev. It writes no text
-and answers only yes or no questions, each with a probability. Add TypeSafe as a
-provider, with its key in `TYPESAFE_API_KEY`:
+and answers only yes or no questions, each with a probability. The list in
+`/permissions` offers it and asks for its key. From a shell, with the key in
+`TYPESAFE_API_KEY`:
 
 ```sh
-servo provider add typesafe -m jev-1.16.0
+servo provider add typesafe --reviewer
 ```
 
-Then set `model.permissions` to `typesafe/jev-1.16.0`. With an OpenRouter or OpenCode key
-you can use Jev there instead, under
+With an OpenRouter or OpenCode key you can use Jev there instead, under
 [the name each gives it](/reference/configuration/config-json/#the-systemone-api).
 
 <Callout type="note" label="What the reviewer's provider receives">

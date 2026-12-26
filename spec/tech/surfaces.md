@@ -224,7 +224,7 @@ mean two inventories that drift, and most of the second one nobody would type.
 `/undo` has no verb, because it acts on the open session's checkout: it puts back the files that session changed, from restore points the session recorded in its own plugin state directory, and it is refused while a turn is running.
 `/permissions` has no verb, because it is about the open session. Alone, or as `ls` or `list`, it opens
 [a page](permissions.md#modes) with the mode, the rules, the reviews, and the sandbox, where the owner
-changes the mode and their own rules and checks a command. `/permissions all` and `/permissions manual`
+changes the mode, the [reviewer](auto-permissions.md#choosing-the-reviewer), and their own rules, and checks a command. `/permissions all` and `/permissions manual`
 choose the mode, and `/permissions forget <glob>` or `forget --all` (`rm`, `remove`, `delete`) takes
 back answers. It works while a turn runs, from the next command.
 
