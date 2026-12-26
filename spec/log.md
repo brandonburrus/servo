@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Alternate providers (`F9`) are delivered. One session goes through all five APIs in a test, and every request comes out of
+  its log again byte for byte ([provider APIs](tech/provider-apis.md#testing), `S25`).
 - Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
   such as the `/model` picker, cover the need. `M11` no longer requires it.
 - [`/fork take`](tech/fork-worktrees.md#the-pages) shows what is new in a fork, line by line, and takes it with `t`, also
