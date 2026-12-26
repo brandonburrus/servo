@@ -76,6 +76,8 @@ mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
 #[cfg(feature = "plugin")]
+mod page_actions;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -223,6 +225,11 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, split_mentions};
+#[cfg(feature = "plugin")]
+pub use page_actions::{
+    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
+    PageQuestion,
+};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]

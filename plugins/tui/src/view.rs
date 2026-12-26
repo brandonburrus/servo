@@ -939,7 +939,10 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
         piece.push(Span::styled(key.clone(), palette.style(Role::Prose)));
     }
     piece.push(Span::raw(" "));
-    piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
+    piece.push(Span::styled(
+        hint.verb.to_string(),
+        palette.style(Role::Dim),
+    ));
     piece
 }
 
@@ -948,7 +951,7 @@ struct Hint {
     /// Each cap of the chord, joined with `+` when it is drawn.
     keys: Vec<String>,
     /// What it does, one word, in the dim tone behind the caps.
-    verb: &'static str,
+    verb: Cow<'static, str>,
 }
 
 /// The keys worth teaching right now, at most four, chosen by what has the
@@ -980,7 +983,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(editor) = view.keybinds {
         let piece = |keys: &[&str], verb: &'static str| Hint {
             keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+            verb: verb.into(),
         };
         return match editor.mode() {
             crate::keybinds::Mode::Browse => vec![
@@ -997,7 +1000,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
-            verb,
+            verb: verb.into(),
         })
     };
     if view.startup.is_some() {
@@ -1032,7 +1035,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         // What grants something can come up under a line being typed, where `j` and `k`
         // are text: only the question about leaving teaches them.
         return [
-            moving(keys, previous, next, view.leaving).map(|hint| Hint { verb: mark, ..hint }),
+            moving(keys, previous, next, view.leaving).map(|hint| Hint {
+                verb: mark.into(),
+                ..hint
+            }),
             // With no choice marked there is nothing for the key to take.
             hint(choose, take).filter(|_| view.startup_pick.is_some()),
             hint(leave, refuse),
@@ -1054,7 +1060,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                     hint(KeyAction::QuestionNewline, "Newline"),
                     Some(Hint {
                         keys: vec!["Tab".to_owned()],
-                        verb: "Choices",
+                        verb: "Choices".into(),
                     }),
                     hint(KeyAction::QuestionSubmit, "Submit"),
                     decline,
@@ -1065,16 +1071,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
             let move_hint = Some(Hint {
                 keys: vec!["j".to_owned(), "k".to_owned()],
-                verb: "Move",
+                verb: "Move".into(),
             });
             let context = Some(Hint {
                 keys: vec!["Tab".to_owned()],
-                verb: "Context",
+                verb: "Context".into(),
             });
             if question.multiple {
                 let toggle = Hint {
                     keys: vec!["Space".to_owned()],
-                    verb: "Toggle",
+                    verb: "Toggle".into(),
                 };
                 return [
                     move_hint,
@@ -1139,45 +1145,45 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(hints) = view.page.and_then(Pager::hints) {
+        return hints
+            .into_iter()
+            .map(|(key, verb)| Hint {
+                keys: key.split('+').map(str::to_owned).collect(),
+                verb: verb.into(),
+            })
+            .collect();
+    }
     if let Some(page) = view.page {
         let esc = Hint {
             keys: vec!["Esc".to_owned()],
             verb: if page.mode() == Mode::Detail {
-                "Back"
+                "Back".into()
             } else {
-                "Close"
+                "Close".into()
             },
         };
         return match page.mode() {
             Mode::List => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
-                    verb: "Move",
+                    verb: "Move".into(),
                 },
                 Hint {
                     keys: vec!["Enter".to_owned()],
-                    verb: "Open",
+                    verb: "Open".into(),
                 },
                 esc,
             ],
-            Mode::Browse => page
-                .browser()
-                .map(Browser::hints)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(key, verb)| Hint {
-                    keys: vec![key.to_owned()],
-                    verb,
-                })
-                .collect(),
+            Mode::Browse => Vec::new(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
-                    verb: "Scroll",
+                    verb: "Scroll".into(),
                 },
                 Hint {
                     keys: vec!["PgUp/PgDn".to_owned()],
-                    verb: "Page",
+                    verb: "Page".into(),
                 },
                 esc,
             ],
@@ -1201,7 +1207,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             .closing()
             .map(|key| Hint {
                 keys: key.caps(),
-                verb: "Close",
+                verb: "Close".into(),
             })
             .into_iter()
             .collect();
@@ -1291,9 +1297,9 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.push(Hint {
             keys: key.caps(),
             verb: match view.submit_while_running.inverse() {
-                SubmitWhileRunning::Steer => "Steer",
-                SubmitWhileRunning::Queue => "Queue",
-                _ => "Submit",
+                SubmitWhileRunning::Steer => "Steer".into(),
+                SubmitWhileRunning::Queue => "Queue".into(),
+                _ => "Submit".into(),
             },
         });
     }
@@ -1343,7 +1349,7 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
     };
     Some(Hint {
         keys: caps,
-        verb: "Move",
+        verb: "Move".into(),
     })
 }
 
