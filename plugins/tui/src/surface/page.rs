@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use futures::future::OptionFuture;
 use futures::stream::FuturesUnordered;
-use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageQuestion};
+use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageContent, PageQuestion};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, spawn_blocking};
 
@@ -16,6 +16,7 @@ use crate::app::modal::{PageId, Reading, Shown};
 use crate::browser::{Ask, Browser, Got};
 use crate::clipboard;
 use crate::pager::Pager;
+use crate::seen;
 
 /// What a command's own code ended in where the page asked it something.
 type Panic = Box<dyn Any + Send>;
@@ -118,6 +119,14 @@ pub(super) async fn attend(
     }
 }
 
+/// Whether anything can be done on `page`, beyond looking at it.
+pub(super) fn has_actions(page: &Page) -> bool {
+    let PageContent::Browser { browser, .. } = &page.content else {
+        return false;
+    };
+    !browser.actions.is_empty() || browser.rows.iter().any(|row| !row.actions.is_empty())
+}
+
 fn say(board: &Board, id: PageId, text: String) {
     board.app().with_page(id, |pager| {
         if let Some(browser) = pager.browser_mut() {
@@ -193,6 +202,7 @@ impl OpenPage for Up {
     }
 
     async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        seen::asked();
         let (answer, answered) = oneshot::channel();
         self.board
             .app()

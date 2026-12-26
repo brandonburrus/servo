@@ -189,8 +189,10 @@ impl PageField {
 /// draws, and may skip a text that another was typed after.
 #[derive(Clone)]
 pub struct PagePreview {
-    says: Arc<dyn Fn(&str) -> Vec<PagePart> + Send + Sync>,
+    says: Arc<Says>,
 }
+
+type Says = dyn Fn(&str) -> Vec<PagePart> + Send + Sync;
 
 impl PagePreview {
     #[must_use]

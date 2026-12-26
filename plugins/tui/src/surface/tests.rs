@@ -1044,3 +1044,27 @@ async fn a_page_that_cannot_be_read_fails_the_command_that_goes_on() {
     let panic = failed.await.expect_err("the command does not go on");
     assert_eq!(panicked(&*panic), "no such rule");
 }
+
+/// Whoever only looked at a page that can be acted on has not had its work done, unless
+/// the command says so.
+#[tokio::test]
+async fn a_page_with_actions_is_no_work_done() {
+    let shared = writing("draft");
+    let opens = |page: Page| async {
+        let (opened, saw) = seen::watch(shared.open_page(page)).await;
+        (opened.expect("it opens"), saw.did_its_work())
+    };
+    assert!(opens(Page::text("Words", "only")).await.1);
+    let (page, done) = opens(changeable()).await;
+    assert!(!done);
+    press(&shared, KeyCode::Char('x'));
+    page.next().await.expect("an act");
+    let choices = vec![PageChoice::new("Keep")];
+    let ((), saw) = seen::watch(async {
+        let asks = page.ask(PageQuestion::new("Sure?").with_choices(choices));
+        answered(&shared, &[KeyCode::Enter], asks).await;
+        shared.print("Kept it");
+    })
+    .await;
+    assert!(!saw.did_its_work());
+}
