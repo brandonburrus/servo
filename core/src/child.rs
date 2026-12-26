@@ -7,10 +7,11 @@
 //! Dropping the handle ends the child, which is what fires its `session.end` hooks;
 //! so does the process ending, which is why `Children` outlives every handle.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
@@ -432,6 +433,10 @@ impl ReasoningSelector {
 #[derive(Clone, Debug, Default)]
 pub struct SharedContext(Arc<Published>);
 
+/// The commands a session hosts. They can hold the session, which would then never end
+/// if what it publishes held them.
+type HostedWeakly = BTreeMap<String, Weak<dyn servo_agent_sdk::Command>>;
+
 #[derive(Debug, Default)]
 struct Published {
     info: Mutex<ContextInfo>,
@@ -439,7 +444,7 @@ struct Published {
     /// starts and each time a reload rebuilds it. `None` until the session has one.
     prompt: Mutex<Option<PromptReport>>,
     /// Where a line of the session runs, for whoever asks what would come of one.
-    surroundings: Mutex<Option<Surroundings>>,
+    surroundings: Mutex<Option<(Surroundings, HostedWeakly)>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<TranscriptEntry>>,
@@ -475,19 +480,27 @@ impl SharedContext {
 
     /// Where a line of the session would run now, or `None` before it has started.
     pub(crate) fn surroundings(&self) -> Option<Surroundings> {
-        self.0
-            .surroundings
-            .lock()
+        let published = self.0.surroundings.lock();
+        let (mut around, hosted) = published
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .clone()?;
+        let hosted = hosted.into_iter();
+        let there = hosted.filter_map(|(name, command)| Some((name, command.upgrade()?)));
+        around.hosted = Arc::new(there.collect());
+        Some(around)
     }
 
-    pub(crate) fn set_surroundings(&self, around: Surroundings) {
+    pub(crate) fn set_surroundings(&self, mut around: Surroundings) {
+        let hosted = std::mem::take(&mut around.hosted);
+        let hosted = hosted
+            .iter()
+            .map(|(name, command)| (name.clone(), Arc::downgrade(command)))
+            .collect();
         *self
             .0
             .surroundings
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(around);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((around, hosted));
     }
 
     /// Publish the prompt as the next request carries it.
