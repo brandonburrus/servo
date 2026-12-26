@@ -637,10 +637,10 @@ impl Tally {
             self.cache_write_tokens =
                 Some(self.cache_write_tokens.unwrap_or(0).saturating_add(written));
         }
-        match price {
-            Some(price) => {
+        match cost::of_usage(usage, price) {
+            Some(cost) => {
                 self.priced += 1;
-                self.cost_units = self.cost_units.saturating_add(cost::of_usage(usage, price));
+                self.cost_units = self.cost_units.saturating_add(cost);
             }
             None => self.unpriced += 1,
         }

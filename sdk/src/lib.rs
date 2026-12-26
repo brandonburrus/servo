@@ -275,7 +275,9 @@ pub use plugin::{
     SettingsLayer,
 };
 #[cfg(feature = "pricing")]
-pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
+pub use pricing::{
+    CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier, cost_of_reply,
+};
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]

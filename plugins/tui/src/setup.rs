@@ -343,7 +343,7 @@ impl Shared {
             if choice.preset.is_none() {
                 setup.base_url = Some(choice.base_url.clone());
             }
-            if !choice.local {
+            if asks_key(choice) {
                 match self.key(chosen, keeps_keys).await? {
                     Some(key) => setup.key = key,
                     // A server of one's own that asks for no key is set up as the one that
@@ -356,7 +356,7 @@ impl Shared {
             }
             match self.checked(admin, choice, setup, purpose).await {
                 Ok(done) => return Ok(done),
-                Err(Gone::Back) if !choice.local => {}
+                Err(Gone::Back) if asks_key(choice) => {}
                 Err(gone) => return Err(gone),
             }
         }
@@ -562,6 +562,11 @@ fn text_of(error: &Error) -> String {
     }
 }
 
+/// Whether setting `choice` up includes a key.
+fn asks_key(choice: &ProviderChoice) -> bool {
+    !choice.local && !choice.signs_in
+}
+
 /// The row of a provider that can be chosen.
 fn listed(choice: &ProviderChoice) -> Choice {
     let mut row = match choice.title.to_lowercase() == choice.name {
@@ -574,6 +579,8 @@ fn listed(choice: &ProviderChoice) -> Choice {
         row = row.note("Running").good();
     } else if choice.local {
         row = row.note("Not running");
+    } else if choice.signs_in {
+        row = row.note("Uses its own sign-in");
     } else if let Some(name) = choice.key_env_set.first() {
         row = row.note(format!("{name} is set")).good();
     }

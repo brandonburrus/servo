@@ -250,6 +250,7 @@ impl ProviderAdmin for Admin {
                         .with_key_env(preset.key_env.iter().map(|&name| name.to_owned()).collect())
                         .with_key_env_set(set.into_iter().map(str::to_owned).collect())
                         .with_local(preset.is_local())
+                        .with_signs_in(preset.signs_in)
                 })
                 .collect();
             taken.extend(PRESETS.iter().map(|preset| preset.name.to_owned()));

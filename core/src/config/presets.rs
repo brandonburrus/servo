@@ -9,6 +9,9 @@ use super::{
     CacheMode, DEFAULT_API, GENERATE_CONTENT_API, INTERACTIONS_API, MESSAGES_API, RESPONSES_API,
 };
 
+/// What the `copilot` plugin serves.
+const COPILOT_API: &str = "copilot";
+
 /// One provider Servo ships support for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Preset {
@@ -34,6 +37,9 @@ pub struct Preset {
     pub(crate) chat_cache_key: bool,
     /// The header that has to name the conversation in each request, when it asks for one.
     pub(crate) session_header: Option<&'static str>,
+    /// Whether it is reached through a program that holds a sign-in of its own, so that
+    /// a key is optional.
+    pub signs_in: bool,
 }
 
 /// A hosted provider with one API and one address.
@@ -55,6 +61,7 @@ const fn hosted(
         catalog: Some(name),
         chat_cache_key: false,
         session_header: None,
+        signs_in: false,
     }
 }
 
@@ -223,6 +230,18 @@ pub static PRESETS: &[Preset] = &[
             &["OPENCODE_API_KEY"],
         )
     },
+    // Through GitHub's own program, which the `copilot` plugin runs. A token is optional.
+    Preset {
+        catalog: Some("github-copilot"),
+        signs_in: true,
+        ..hosted(
+            "copilot",
+            "GitHub Copilot",
+            COPILOT_API,
+            "https://github.com",
+            &[],
+        )
+    },
     local("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
     local("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
     local("llamacpp", "llama.cpp", "http://127.0.0.1:8080/v1"),
@@ -250,7 +269,13 @@ impl Preset {
     /// Whether it is a server on this machine, which needs no key.
     #[must_use]
     pub fn is_local(&self) -> bool {
-        self.key_env.is_empty()
+        self.key_env.is_empty() && !self.signs_in
+    }
+
+    /// Whether a request to it has to carry a key of the entry's own.
+    #[must_use]
+    pub fn needs_key(&self) -> bool {
+        !self.is_local() && !self.signs_in
     }
 
     /// Every API it asks a model over when nothing else says.

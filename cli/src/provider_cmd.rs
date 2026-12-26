@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use servo_agent_core::{
     Config, ConfigOverride, ConfiguredProviders, FactSource, KeySource, KeyVerdict, LoadedConfig,
-    ModelListing, NewProvider, Part, Preset, ProbeAnswer, ProbeOutcome, ProbeReport, ProviderCheck,
+    ModelListing, NewProvider, Part, ProbeAnswer, ProbeOutcome, ProbeReport, ProviderCheck,
     ResolvedModel, model_list_is_public,
 };
 use servo_agent_sdk::{Error, redacted_url};
@@ -102,7 +102,7 @@ fn found_key(
     provider: &NewProvider,
     env: &BTreeMap<String, String>,
 ) -> Result<Option<String>, Fail> {
-    if provider.preset.is_some_and(Preset::is_local) {
+    if provider.preset.is_some_and(|preset| !preset.needs_key()) {
         return Ok(None);
     }
     let how = "name the variable that holds it with --key-env, or pass the key on stdin with \

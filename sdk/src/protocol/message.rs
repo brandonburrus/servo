@@ -622,6 +622,10 @@ pub struct Usage {
     /// Input tokens the provider wrote into its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u64>,
+    /// What the provider says it charged for the reply, in billionths of a US
+    /// dollar, when it says. It is the cost, whatever the token counts come to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charged_nano_usd: Option<u64>,
 }
 
 impl Usage {
@@ -638,7 +642,14 @@ impl Usage {
             reasoning_tokens: None,
             cached_tokens,
             cache_write_tokens,
+            charged_nano_usd: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_charged_nano_usd(mut self, charged_nano_usd: Option<u64>) -> Self {
+        self.charged_nano_usd = charged_nano_usd;
+        self
     }
 
     #[must_use]

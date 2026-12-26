@@ -581,7 +581,9 @@ impl ProviderConfig {
         match (&self.api_key_env, &self.api_key_secret) {
             (Some(env), _) => KeySource::Env(env.clone()),
             (None, Some(secret)) => KeySource::Secret(secret.clone()),
-            (None, None) if self.preset.is_some_and(Preset::is_local) => KeySource::Unneeded,
+            (None, None) if self.preset.is_some_and(|preset| !preset.needs_key()) => {
+                KeySource::Unneeded
+            }
             (None, None) => KeySource::Secret(format!("provider/{name}")),
         }
     }

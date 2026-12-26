@@ -130,6 +130,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     let mut plugins: Vec<Arc<dyn Plugin>> = vec![
         Arc::new(CorePlugin),
         secrets_plugin(),
+        servo_agent_plugin_copilot::plugin(),
         servo_agent_plugin_context::plugin(),
         servo_agent_plugin_compaction::plugin(),
         servo_agent_plugin_worktree::plugin(),

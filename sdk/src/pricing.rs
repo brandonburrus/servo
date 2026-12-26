@@ -338,6 +338,17 @@ impl Pricing {
     }
 }
 
+/// What a reply with `usage` cost, in trillionths of a dollar: what the provider says
+/// it charged, else what its tokens come to at `price`. `None` when neither is known.
+#[must_use]
+pub fn cost_of_reply(usage: Usage, price: Option<&Pricing>) -> Option<u128> {
+    const UNITS_PER_NANO_USD: u128 = 1_000;
+    usage
+        .charged_nano_usd
+        .map(|charged| u128::from(charged) * UNITS_PER_NANO_USD)
+        .or_else(|| price.map(|price| price.cost_of(usage)))
+}
+
 fn usd(micros: u64) -> f64 {
     micros as f64 / MICROS_PER_USD
 }

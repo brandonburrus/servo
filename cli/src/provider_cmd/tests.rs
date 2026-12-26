@@ -3,6 +3,8 @@ use std::time::SystemTime;
 use servo_agent_core::{Sources, load};
 use servo_agent_sdk::{ApiError, ErrorKind, ListedModel};
 
+use servo_agent_core::Preset;
+
 use super::*;
 
 fn config(text: &str) -> Config {
