@@ -11,6 +11,14 @@
   [editing from /inspect](tech/inspect-editing.md) had planned.
 - Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
   [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
+- A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
+  points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
+  has too, which the checkout may delete.
+- `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
+  `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
