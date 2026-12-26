@@ -20,8 +20,8 @@ use servo_agent_core::{
     Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
     REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
-    StoredLog, TuiConfig, recorded_read_only, turn_left_open,
+    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
+    StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -1303,6 +1303,7 @@ async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
     pub(crate) changes: ChangeSources,
+    pub(crate) accounts: SpendingSources,
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a reload reads config under too.
     pub(crate) overrides: Given,
@@ -1457,8 +1458,11 @@ impl SessionRefresher for CliRefresher {
         let statuses = refreshed.statuses.clone();
         let changes = self.changes.clone();
         let change_sources = prepared.plugins.change_sources().to_vec();
+        let accounts = self.accounts.clone();
+        let spending_sources = prepared.plugins.spending_sources().to_vec();
         let on_commit = Box::new(move || {
             changes.set(&change_sources);
+            accounts.set(&spending_sources);
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;

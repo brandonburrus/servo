@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+- [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
+  with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
+  Added while building it: a report names its sessions and messages and splits each cost by part,
+  `/inspect cost [id]` opens on `Cost & time`, and `servo plugin list` has the spending sources.
+- [`/diff`](tech/visibility.md#comments) takes comments on lines and puts them in the prompt, opens a file at a line in the
+  editor, and shows the command that changed a file in `/inspect` (`S551`). `ChangeSet` has the folder its files are in, and
+  `/inspect` takes the id of a call.
 - [Backup models](tech/provider-setup.md#backup-models) are delivered (`F127`): a turn goes on with another model when a
   provider is down, for agents, summaries, and the reviewer of [auto mode](tech/auto-permissions.md) too. Settled while
   building: the main model is tried first when the backup fails, and `model.changed` has no reason `resume`.

@@ -26,6 +26,8 @@ mod names;
 mod permissions;
 #[path = "connection/placing.rs"]
 mod placing;
+#[path = "connection/spending.rs"]
+mod spending;
 #[path = "connection/surroundings.rs"]
 mod surroundings;
 #[path = "connection/unattended.rs"]
@@ -452,6 +454,7 @@ struct Contributed {
     config: Option<Arc<dyn ConfigAdmin>>,
     /// Who compares the files.
     changes: servo_agent_core::ChangeSources,
+    accounts: servo_agent_core::SpendingSources,
 }
 
 impl Host {
@@ -522,6 +525,7 @@ impl Host {
         });
         session.share_context(&servo_agent_core::SharedContext::default());
         session.share_change_sources(&contributed.changes);
+        session.share_spending_sources(&contributed.accounts);
         session.set_slash_commands(contributed.commands.clone());
         if let Some(first) = contributed.first {
             session.set_first_names(first);

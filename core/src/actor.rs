@@ -23,8 +23,8 @@ use servo_agent_sdk::{
     ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason,
     Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId,
     QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, Standing, TurnOutcome, WakeTrigger, WatchFrom,
-    Watched, Withdrawal,
+    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, TurnOutcome,
+    WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -36,6 +36,7 @@ use servo_agent_sdk::{
     PermissionReport,
 };
 
+use crate::accounts::SpendingSources;
 use crate::agents::{Doorbell, Stop};
 use crate::aside::AsideSeed;
 use crate::attached_env::AttachedEnv;
@@ -545,6 +546,7 @@ pub(crate) fn launch(
     }
     let published = session.shared_context().unwrap_or_default();
     let changes = session.change_sources();
+    let accounts = session.spending_sources();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
     if let Some(background) = session.background() {
@@ -598,6 +600,7 @@ pub(crate) fn launch(
         names: names.clone(),
         published,
         changes,
+        accounts,
         hosted,
         calls,
         queue,
@@ -652,6 +655,8 @@ struct Driven {
     published: SharedContext,
     /// Who compares the files, asked here so that it answers while a turn runs.
     changes: ChangeSources,
+    /// Who keeps count of what is spent, asked here for the same reason.
+    accounts: SpendingSources,
     calls: mpsc::UnboundedSender<Call>,
     /// What waits to be read, for a message to be taken back from.
     queue: Queue,
@@ -1025,6 +1030,10 @@ impl SessionDriver for Driven {
 
     async fn changes(&self, view: &ChangeView) -> Result<ChangeSet> {
         self.changes.files(self, view).await
+    }
+
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        self.accounts.report(self).await
     }
 
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {

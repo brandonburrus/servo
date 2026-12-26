@@ -40,6 +40,7 @@ use crate::session::{
     ApprovalReport, ConfigApplied, HistoryPage, Moment, PromptReport, ReasoningInfo, ReloadReport,
     StreamItem, TurnOutcome,
 };
+use crate::spending::SpendingReport;
 use crate::warning::Warning;
 
 mod surface_env;
@@ -171,6 +172,7 @@ methods! {
         ReadChangeViews => "changes.views" -> ChangeViews,
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
+        ReadSpending => "spending" -> Spent,
         ReadModels => "session.models" -> ModelOffers,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
@@ -1177,6 +1179,29 @@ impl ChangeViews {
     #[must_use]
     pub fn new(views: Vec<ChangeView>) -> Self {
         Self { views }
+    }
+}
+
+/// Read what the session and everything below it spent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSpending {}
+
+/// What the session and everything below it spent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Spent {
+    /// Absent when no plugin keeps count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<SpendingReport>,
+}
+
+impl Spent {
+    #[must_use]
+    pub fn new(report: Option<SpendingReport>) -> Self {
+        Self { report }
     }
 }
 

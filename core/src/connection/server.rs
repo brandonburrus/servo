@@ -18,9 +18,10 @@ use servo_agent_sdk::protocol::connection::{
     CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
     ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
     PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadData,
-    ReadDetail, ReadFileChanges, ReadModels, ReleaseAttachment, Reload, RunShell, RunSlash,
-    Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile,
-    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    ReadDetail, ReadFileChanges, ReadModels, ReadSpending, ReleaseAttachment, Reload, RunShell,
+    RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome,
+    Spent, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
+    UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost,
@@ -1104,6 +1105,9 @@ impl Served {
             }),
             ReadChanges::METHOD => self.run(id, params, |asked: ReadChanges| async move {
                 session.changes(&asked.view).await
+            }),
+            ReadSpending::METHOD => self.run(id, params, |_: ReadSpending| async move {
+                Ok(Spent::new(session.spending_report().await?))
             }),
             ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
                 session.file_changes(&asked.set, 0).await

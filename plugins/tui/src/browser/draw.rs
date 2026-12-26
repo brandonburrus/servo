@@ -655,7 +655,14 @@ impl Pen<'_> {
             room: 1,
             width: changed.width,
         };
-        let drawn = drawn_lines(lines, &window, None, self.browser.tint, self.palette);
+        let drawn = drawn_lines(
+            lines,
+            Vec::new(),
+            &window,
+            None,
+            self.browser.tint,
+            self.palette,
+        );
         let Some(row) = drawn.into_iter().next() else {
             return Vec::new();
         };
