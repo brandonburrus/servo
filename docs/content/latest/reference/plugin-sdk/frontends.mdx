@@ -205,12 +205,31 @@ command with its options and answers `yields()`, `kind()`, and
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
-completed, and list that kind's commands in a table of their own. Use a
+completed, and list that kind's commands in a section of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
 
 A command is for the session unless it says otherwise, so any frontend can offer
 it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
 frontend that runs it, as the terminal's `/theme` and `/copy` do.
+
+`SlashCommandOptions::topic` takes a `HelpTopic` (`Sessions`, `Conversation`,
+`Model`, `Files`, `Background`, `Permissions`, or `Setup`), which is the group
+that `/help` lists the command in. A command without one is listed under Other:
+
+```rust
+registry.slash_command_with(
+    Arc::new(Deploy),
+    SlashCommandOptions::new().topic(HelpTopic::Files),
+);
+```
+
+`help_section` adds a list to `/help` of things a person set up and uses through
+the command. The `agents` plugin lists agent definitions this way. Return a
+`HelpSection` with a name, a sentence or two about the entries, and one
+`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`insert` text that choosing the entry writes in the prompt. `with_empty` sets
+what is shown when there are no entries. The default is `None`, which adds
+nothing.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
+  skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
 - [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
   changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.

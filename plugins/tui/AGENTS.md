@@ -197,10 +197,11 @@ one:
   `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
 - `commands.rs`: the slash commands that act on the terminal, and the order of every
-  built-in one in `/help` (`LISTED`) and its completion (`OFFERED`), the `commands`
+  built-in one in completion (`LISTED`, `OFFERED`), the `commands`
   plugin's included. `commands/testing.rs`: stand-ins for those, since the crate
   cannot link that plugin. `keybinds.rs`: the `/keybinds` screen, which `frontend.rs`
-  opens by name.
+  opens by name, as it does `help.rs`, the `/help` screen. `help/topics.rs`: its topics, and
+  the order of Servo's commands in them (`ORDER`). A command names its topic when it registers.
 - Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
   only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion),
   `files.rs` (the files the session offers), `mention.rs` (where a line names something),

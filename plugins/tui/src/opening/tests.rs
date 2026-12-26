@@ -1781,7 +1781,7 @@ async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_builtin_that_does_its_work_is_sent() {
-    for line in ["/help", "/help quit", "/theme light", "/agents"] {
+    for line in ["/help quit", "/theme light", "/agents"] {
         let desk = released_command(line);
         desk.until(line, |desk| !desk.host.took().is_empty()).await;
         assert_eq!(desk.host.took(), ["then this"], "{line}");

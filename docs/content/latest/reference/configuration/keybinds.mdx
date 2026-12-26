@@ -136,8 +136,9 @@ while no action is bound to it.
 ### Scrolling everywhere
 
 The keys in this table that scroll also work in everything else that scrolls:
-pickers, pages, answer boxes, the `/agents` and `/sessions` lists, the `/diff` screen,
-and the `/keybinds` list. They move by a line, half a page, or a page of what is in front, or jump to either
+pickers, pages, answer boxes, the `/agents` and `/sessions` lists, the `/diff` and
+`/help` screens, and the `/keybinds` list. They move by a line, half a page, or a
+page of what is in front, or jump to either
 end. In a list they move the selection and stop at the ends.
 
 While a question is up, they scroll the transcript behind it. If you
@@ -149,6 +150,8 @@ it moves the box instead:
 
 - A page, such as `/system-prompt`, a picker, and the `/keybinds`, `/agents`, `/diff`,
   and `/sessions` screens take the wheel wherever the pointer is.
+- `/help` scrolls the text under the pointer, or moves the selection when the
+  pointer is over the list.
 - A side answer takes it while there is more of the answer to show.
 - A question, approval, or permission box takes it over its own rows. Above the
   box, the wheel still scrolls the transcript. It never changes the choice in an

@@ -293,17 +293,11 @@ impl SlashCommand for McpSlash {
     }
 
     fn details(&self) -> &str {
-        "With no argument or `ls` it lists every configured MCP server with its status and \
-         tool count, starting any that have not started. `tools <name>` lists one server's \
-         tools. `add` and `rm` take the flags `servo mcp add` and `servo mcp rm` do: \
-         `--scope user|project`, and for `add` also `--description`, `--env KEY=VALUE`, \
-         `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, `--insecure`, \
-         `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` flags. A stdio server's program \
-         follows `--`, as in `/mcp add github --env-secret GITHUB_TOKEN=github-pat -- \
-         github-mcp-server stdio`. No flag takes a secret value: store it with `servo secret \
-         set` and name it. A change is written to config and applies after `/reload`. \
-         `login <name>` runs the OAuth flow for a remote server and waits for the browser, and \
-         `logout <name>` deletes the stored login and keeps the entry."
+        "Lists the MCP servers in your config, with each one's status and tool count.\n\n\
+         - `add` takes the flags `servo mcp add` does, and a stdio server's program after `--`\n\
+         - No flag takes a secret value: store it with `servo secret set` and name it\n\
+         - A change is written to config and applies after `/reload`\n\
+         - `login` opens the browser for a remote server, and `logout` deletes the stored login"
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {
@@ -326,7 +320,7 @@ impl SlashCommand for McpSlash {
                     "Adds an MCP server to config; it applies after `/reload`. Takes the flags \
                      `servo mcp add` does: `--scope user|project`, `--description`, \
                      `--env KEY=VALUE`, `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, \
-                     `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
+                     `--insecure`, `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` \
                      flags. A stdio server's program follows `--`, as in `/mcp add github \
                      --env-secret GITHUB_TOKEN=github-pat -- github-mcp-server stdio`. No flag \
                      takes a secret value: store it with `servo secret set` and name it.",
