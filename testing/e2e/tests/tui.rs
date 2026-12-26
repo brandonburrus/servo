@@ -1108,6 +1108,8 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     surface.wait_for("\u{25c6} lead");
     surface.wait_for("\u{25c6}   digger");
     surface.wait_for("\u{25c7} builder");
+    // The first list can be from before the last start.
+    surface.wait_for("\u{25c7} looker");
     // The newest is first, and the arrows go on through the others' details.
     surface.type_at("\r");
     surface.wait_for("Agents \u{203a} looker");
