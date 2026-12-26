@@ -29,7 +29,7 @@ servo session unarchive <id>...
 servo session rm <id>... [--yes]
 ```
 
-`/session search|export|archive|unarchive|rm` does the same in the terminal, beside `/session keep`,
+`/sessions search|export|archive|unarchive|rm` does the same in the terminal, beside `/sessions keep`,
 and so does the list that `Ctrl+K` opens in `/sessions`.
 `remove` and `delete` also mean `rm`, as everywhere. From a `bash` call all of them are refused. Letting
 the model read earlier sessions waits for the decision on memory (`F131`).
@@ -55,7 +55,7 @@ Sessions                                                     All projects
      $ rg "token bucket" src/
 ```
 
-- **Titles match at once**, and the conversations follow as they are found. `/session search <text>`
+- **Titles match at once**, and the conversations follow as they are found. `/sessions search <text>`
   opens the same screen with the text filled in.
 - **What is searched**: titles, what the owner typed, the model's replies, and commands with their
   descriptions, in every project. Command output and thinking are not, since they are long and mostly
@@ -113,7 +113,7 @@ and so is the text of files and skills that a prompt brought in. Attached files,
 the logs of its agents are not. An agent's session can be exported by
 its own ID.
 
-- `servo session export` writes to standard output, or to `--out`. `/session export [file]` writes to
+- `servo session export` writes to standard output, or to `--out`. `/sessions export [file]` writes to
   `exports/` in Servo's home, readable only by the owner, and prints the path. It does not write to the
   project, where the next snapshot or commit would pick it up. Neither overwrites a file.
 - A running session is exported up to its last recorded event. The source is never changed.
@@ -158,7 +158,7 @@ Delete "Rate limiter for the API"?
   A repository that cannot be read counts as that case.
 - **A running session is refused.** The message names `servo session stop`, or the process when it is a
   plain `servo run` or an older Servo. The session that is open cannot delete itself.
-- **A session kept with `/session keep`** can be deleted, and the first line of the box says that it is
+- **A session kept with `/sessions keep`** can be deleted, and the first line of the box says that it is
   kept. `keep` protects it from [trimming](storage.md), not from its owner.
 - **`--yes` skips the question** for scripts. It refuses a session that is kept, and one whose deletion
   would lose the only copy of some work.

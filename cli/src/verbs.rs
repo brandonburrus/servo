@@ -45,6 +45,8 @@ pub(crate) enum Denial {
     WorktreeRm,
     PermissionsCheck,
     SessionMove,
+    SessionKeep,
+    StorageTrim,
     Config,
     PluginToggle,
     McpAdmin,
@@ -104,6 +106,14 @@ impl Denial {
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
                 "ask a person to move the session; it decides which files the session gets",
+            ),
+            Self::SessionKeep => Fail::new(
+                "servo session keep is not available from a bash tool call",
+                "ask a person which sessions to keep",
+            ),
+            Self::StorageTrim => Fail::new(
+                "servo storage trim is not available from a bash tool call",
+                "ask a person to free the space; servo storage shows what takes it",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
@@ -259,6 +269,11 @@ const SKILL_COMMAND: Needs = Needs {
 /// A report reads stored records and the user's prices, so a project that is not
 /// trusted is left out rather than refused: there is nothing in it to ask about.
 const USAGE_REPORT: Needs = under(ProjectConfigPolicy::IgnoreUntrusted, Load::Listing);
+/// The storage settings are the person's alone, so nothing of a project is asked about.
+const STORAGE: Needs = Needs {
+    trust: Trust::Under(ProjectConfigPolicy::IgnoreUntrusted),
+    ..NOTHING
+};
 /// `servo mcp` skips and reports an untrusted project's servers.
 const MCP_APPROVE: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
 const MCP_CONNECT: Needs = Needs {
@@ -627,6 +642,38 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "storage",
+        aliases: &[],
+        topic: HelpTopic::Storage,
+        access: ALLOWED,
+        parse: args::storage,
+        help: args::STORAGE_HELP,
+        needs: STORAGE,
+        plugin: None,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Storage,
+        name: "trim",
+        aliases: &[],
+        topic: HelpTopic::StorageTrim,
+        access: denied(Denial::StorageTrim),
+        parse: args::storage_trim,
+        help: args::STORAGE_TRIM_HELP,
+        needs: STORAGE,
+        plugin: None,
+        takes: takes(
+            &[Value::OneOf(crate::storage::KINDS)],
+            &[
+                switch(&["--dry-run"]),
+                switch(&["--yes"]),
+                always(&["--older-than"], Value::Text),
+                always(&["--session"], Value::Session),
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "config",
         aliases: &[],
         topic: HelpTopic::Config,
@@ -815,6 +862,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[Value::Session, Value::Dir], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "keep",
+        aliases: &[],
+        topic: HelpTopic::SessionKeep,
+        access: denied(Denial::SessionKeep),
+        parse: args::session_keep,
+        help: args::SESSION_KEEP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[Value::Session], &[switch(&["--off"])]),
     },
     Verb {
         parent: HelpTopic::Session,

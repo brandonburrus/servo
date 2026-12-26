@@ -2,6 +2,11 @@
 
 ## 2026-12-25
 
+- Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
+  ([storage](tech/storage.md#order-of-work), `F135`). The daily pass, the settings, `servo storage`, `/storage`,
+  `servo session keep`, and `/sessions keep` are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the
+  action words go under `/sessions`, and two changes for [workflows](tech/workflows.md#past-runs): files of finished runs can be
+  trimmed, and an open session's limit counts what its agents save.
 - Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
   caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
 - A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,

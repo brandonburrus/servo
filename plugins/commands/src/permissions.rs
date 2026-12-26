@@ -9,10 +9,10 @@ use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, Error,
     FrontendServices, NetworkGrant, NoticeKind, PermissionAccess, PermissionMode,
     PermissionModeSource, PermissionPattern, PermissionReport, Result, SessionHandle, SlashCommand,
-    Warning, display_safe,
+    Warning,
 };
 
-use crate::text::{cell, first_word};
+use crate::text::{cell, first_word, plain};
 
 /// Every form the command takes, for whoever typed another.
 const FORMS: &str = "use /permissions to see them, /permissions all or /permissions manual to set the \
@@ -336,16 +336,6 @@ fn reruns_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) -> Stri
         let _ = writeln!(text, "| Granted this session | nothing |");
     }
     text
-}
-
-/// `text` on one line, with nothing in it a terminal would act on and no run of
-/// spaces to push what follows onto a row of its own.
-fn plain(text: &str) -> String {
-    display_safe(text)
-        .replace('`', "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
