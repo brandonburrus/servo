@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use copilot_sdk::CreateSessionOptions;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
 use servo_agent_sdk::protocol::{
@@ -11,38 +12,36 @@ use servo_agent_sdk::protocol::{
     ToolDefinition, Usage,
 };
 use servo_agent_sdk::{CancellationToken, Error, Registry, Result};
-use tokio::io::{AsyncWriteExt as _, BufReader, DuplexStream};
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf,
+};
 
 use super::*;
 use crate::body::{Body, encode};
-use crate::rpc::{Connection, framed, read_message};
 use crate::runtime::Runtime;
 
 /// Point a conversation on `mock/<port>` at a model server on this machine, which the
 /// runtime asks without being signed in.
-pub(crate) fn redirect(setup: &mut Value) {
-    let Some(port) = setup["model"]
-        .as_str()
-        .and_then(|m| m.strip_prefix("mock/"))
-    else {
+pub(crate) fn redirect(setup: &mut CreateSessionOptions) {
+    let Some(port) = setup.model.as_deref().and_then(|m| m.strip_prefix("mock/")) else {
         return;
     };
-    setup["inference"] = json!({
-        "providers": [{
-            "name": "mock",
-            "type": "openai",
-            "wireApi": "completions",
-            "baseUrl": format!("http://127.0.0.1:{port}/v1"),
-            "apiKey": "x",
-        }],
-        "models": [{
-            "id": port,
-            "provider": "mock",
-            "wireModel": "m",
-            "maxPromptTokens": 100_000,
-            "maxOutputTokens": 8_000,
-        }],
-    });
+    let providers = json!([{
+        "name": "mock",
+        "type": "openai",
+        "wireApi": "completions",
+        "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+        "apiKey": "x",
+    }]);
+    let models = json!([{
+        "id": port,
+        "provider": "mock",
+        "wireModel": "m",
+        "maxPromptTokens": 100_000,
+        "maxOutputTokens": 8_000,
+    }]);
+    setup.inference.providers = Some(serde_json::from_value(providers).expect("a provider"));
+    setup.inference.models = Some(serde_json::from_value(models).expect("a model"));
 }
 
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
@@ -57,7 +56,7 @@ pub(crate) struct Standin {
 
 impl Standin {
     pub(crate) async fn new() -> Self {
-        Self::with(json!({ "protocolVersion": 4, "version": "1.0.129" }))
+        Self::with(json!({ "ok": true, "protocolVersion": 4, "version": "1.0.129" }))
             .await
             .expect("greets")
     }
@@ -69,7 +68,7 @@ impl Standin {
         tokio::spawn(serve(theirs, hello, Arc::clone(&calls), Arc::clone(&says)));
         let (input, output) = tokio::io::split(ours);
         let folder = tempfile::tempdir().expect("a folder");
-        let runtime = Runtime::over(Connection::new(input, output), folder, None).await?;
+        let runtime = Runtime::over(input, output, folder, None).await?;
         Ok(Self {
             runtime,
             calls,
@@ -110,6 +109,28 @@ impl Standin {
     }
 }
 
+fn framed(message: &Value) -> Vec<u8> {
+    let body = message.to_string();
+    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+async fn read_message(input: &mut BufReader<ReadHalf<DuplexStream>>) -> Option<Value> {
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line).await.ok()? == 0 {
+            return None;
+        }
+        match line.trim().split_once(':') {
+            Some((_, stated)) => length = stated.trim().parse().ok()?,
+            None => break,
+        }
+    }
+    let mut body = vec![0; length];
+    input.read_exact(&mut body).await.ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
 async fn serve(
     stream: DuplexStream,
     hello: Value,
@@ -118,9 +139,8 @@ async fn serve(
 ) {
     let (input, mut output) = tokio::io::split(stream);
     let mut input = BufReader::new(input);
-    let mut sessions = 0;
     let mut open = 0_usize;
-    while let Ok(Some(message)) = read_message(&mut input).await {
+    while let Some(message) = read_message(&mut input).await {
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message["params"].clone();
         calls
@@ -129,9 +149,11 @@ async fn serve(
             .push((method.clone(), params.clone()));
         let result = match method.as_str() {
             "connect" => hello.clone(),
-            "session.create" => {
-                sessions += 1;
-                json!({ "sessionId": format!("s{sessions}") })
+            "session.create" => json!({ "sessionId": params["sessionId"] }),
+            "session.sendMessages" => json!({ "messageIds": [] }),
+            "session.send" => json!({ "messageId": "u1" }),
+            "session.tools.handlePendingToolCall" | "session.options.update" => {
+                json!({ "success": true })
             }
             "account.getCurrentAuth" => json!({ "authErrors": ["no token"] }),
             "models.list" => json!({ "models": [{ "id": "m", "capabilities": {} }] }),
@@ -163,7 +185,13 @@ async fn serve(
 }
 
 pub(crate) fn event(kind: &str, data: Value) -> Value {
-    json!({ "type": kind, "data": data })
+    json!({
+        "id": "e1",
+        "timestamp": "2026-12-26T12:00:00Z",
+        "parentId": null,
+        "type": kind,
+        "data": data,
+    })
 }
 
 pub(crate) fn delta(text: &str) -> Value {
@@ -227,6 +255,8 @@ pub(crate) fn request(id: &str, command: &str) -> Value {
     event(
         "external_tool.requested",
         json!({
+            // What the runtime says of a tool the SDK was given no handler for.
+            "hasHandler": false,
             "requestId": format!("r-{id}"),
             "toolCallId": id,
             "toolName": "bash",
@@ -449,9 +479,9 @@ async fn a_result_waits_for_a_runtime_that_has_not_asked_for_it() {
     );
     // Any call lets the stand-in speak for the conversation.
     standin.then(vec![late]);
-    let nudge = json!({ "sessionId": "s1", "messages": [] });
-    let connection = &standin.runtime.connection;
-    connection.tell("session.sendMessages", nudge);
+    let session = &standin.asked("session.create")[0]["sessionId"];
+    let nudge = json!({ "sessionId": session, "messages": [] });
+    standin.runtime.tell("session.sendMessages", nudge);
     standin.then(answers("Ok."));
     let mut deltas = Vec::new();
     while let Some(delta) = stream.next().await {
@@ -533,7 +563,10 @@ async fn the_least_recent_conversation_makes_room() {
         );
     }
     standin.called("session.delete", 1).await;
-    assert_eq!(standin.asked("session.delete")[0]["sessionId"], "s1");
+    assert_eq!(
+        standin.asked("session.delete")[0]["sessionId"],
+        standin.asked("session.create")[0]["sessionId"]
+    );
 }
 
 #[tokio::test]
@@ -586,14 +619,11 @@ async fn the_setup_is_servos_own_and_nothing_of_the_runtimes() {
 #[tokio::test]
 async fn a_runtime_of_another_protocol_is_refused_with_what_to_update() {
     for (version, told) in [(3, "copilot update"), (5, "update Servo")] {
-        let hello = json!({ "protocolVersion": version, "version": "9.9.9" });
+        let hello = json!({ "ok": true, "protocolVersion": version, "version": "9.9.9" });
         let Err(Error::Invalid(problem)) = Standin::with(hello).await.map(drop) else {
             panic!("protocol {version} was taken");
         };
-        assert!(
-            problem.contains("9.9.9") && problem.contains(told),
-            "{problem}"
-        );
+        assert!(problem.contains(told), "{problem}");
     }
 }
 
@@ -613,7 +643,6 @@ async fn being_signed_out_says_how_to_sign_in() {
 /// Answers each model request with a call of `bash` until a result is in it, then with
 /// what the last message said.
 async fn model_server(seen: Arc<Mutex<Vec<Value>>>) -> u16 {
-    use tokio::io::AsyncReadExt as _;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("binds");

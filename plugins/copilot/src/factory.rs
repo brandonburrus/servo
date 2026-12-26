@@ -36,7 +36,7 @@ impl Runtimes {
         let mut runtimes = self.0.lock().await;
         let token = token.map(str::to_owned);
         if let Some(runtime) = runtimes.get(&token) {
-            if !runtime.connection.is_closed() {
+            if !runtime.is_closed() {
                 return Ok(Arc::clone(runtime));
             }
             runtimes.remove(&token);

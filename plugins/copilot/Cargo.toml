@@ -12,6 +12,7 @@ license = "FSL-1.1-MIT"
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+copilot-sdk.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -19,7 +20,6 @@ servo-agent-sdk.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "process", "time", "sync", "io-util", "macros"] }
-tracing.workspace = true
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.

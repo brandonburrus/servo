@@ -8,11 +8,10 @@ fn read(events: &[(&str, Value)]) -> (Vec<ModelDelta>, Step) {
     let mut out = VecDeque::new();
     let mut credits = 0.0;
     for (kind, data) in events {
-        let event = Event {
-            kind: (*kind).to_owned(),
-            agent: data["agent"] == true,
-            data: data.clone(),
-        };
+        let agent = (data["agent"] == true).then_some("a1");
+        let event = crate::tests::event(kind, data.clone());
+        let mut event: SessionEvent = serde_json::from_value(event).expect("an event");
+        event.agent_id = agent.map(str::to_owned);
         match reply.take(&event, &mut credits, &mut out) {
             Step::On => {}
             Step::Over(end) => {

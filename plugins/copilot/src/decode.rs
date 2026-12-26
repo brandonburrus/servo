@@ -9,8 +9,8 @@ use servo_agent_sdk::protocol::{
 use servo_agent_sdk::{ApiError, Error};
 
 use crate::body::Call;
-use crate::rpc::Event;
 use crate::runtime::signed_out;
+use copilot_sdk::types::SessionEvent;
 
 /// One AI credit is a cent, and the runtime counts in billionths of a credit.
 const NANO_CREDITS_PER_NANO_USD: f64 = 100.0;
@@ -61,6 +61,11 @@ pub(crate) struct Reply {
     credits: Option<f64>,
 }
 
+/// Whether `event` is a sub-agent's and not the conversation's own.
+fn is_agents(event: &SessionEvent) -> bool {
+    event.agent_id.as_deref().is_some_and(|id| !id.is_empty())
+}
+
 impl Reply {
     pub(crate) fn new(tools: BTreeSet<String>, fusion: bool) -> Self {
         Self {
@@ -74,18 +79,18 @@ impl Reply {
     /// been charged so far, over all of its replies.
     pub(crate) fn take(
         &mut self,
-        event: &Event,
+        event: &SessionEvent,
         turn_credits: &mut f64,
         out: &mut VecDeque<ModelDelta>,
     ) -> Step {
         let data = &event.data;
-        match event.kind.as_str() {
+        match event.event_type.as_str() {
             "assistant.usage" => self.count(event, turn_credits),
             // Wherever it comes from, the runtime waits for its answer.
             "external_tool.requested" => return asked(data),
             "session.error" => return Step::Failed(failure(data)),
             "session.idle" => return self.idle(out),
-            _ if event.agent => {}
+            _ if is_agents(event) => {}
             "assistant.reasoning_delta" => think(out, text_of(data, "deltaContent")),
             "assistant.message_delta" if is_staged(data) => {
                 think(out, text_of(data, "deltaContent"));
@@ -186,7 +191,7 @@ impl Reply {
         Step::Over(End::Answer)
     }
 
-    fn count(&mut self, event: &Event, turn_credits: &mut f64) {
+    fn count(&mut self, event: &SessionEvent, turn_credits: &mut f64) {
         let data = &event.data;
         if let Some(credits) = data["copilotUsage"]["totalNanoAiu"].as_f64() {
             *turn_credits += credits;
@@ -194,7 +199,7 @@ impl Reply {
         }
         // The token counts say how large the conversation is, so they are those of the
         // call that read it last, and not of a reviewer or a helper beside it.
-        if event.agent || data["fusion"]["conversationScope"] == "review" {
+        if is_agents(event) || data["fusion"]["conversationScope"] == "review" {
             return;
         }
         let tokens = |name: &str| data[name].as_u64();

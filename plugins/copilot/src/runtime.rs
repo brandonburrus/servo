@@ -7,24 +7,24 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use copilot_sdk::{Client, ClientMode, ErrorKind, ProtocolErrorKind};
 use serde_json::{Value, json};
 use servo_agent_sdk::protocol::ReasoningEffort;
 use servo_agent_sdk::{Error, ListedModel, Result};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader};
 use tokio::process::{Child, ChildStderr, Command};
 
 use crate::body::{FUSION, TIERS};
 use crate::live::Lives;
-use crate::rpc::Connection;
 
-/// Names the program to run, as GitHub's own SDK reads it.
+/// Names the program to run, as the SDK reads it when it starts one.
 const PROGRAM_VARIABLE: &str = "COPILOT_CLI_PATH";
 
 /// Hands the program a token without writing it on a command line.
 const TOKEN_VARIABLE: &str = "COPILOT_SDK_AUTH_TOKEN";
 
-/// The version of the runtime's protocol this plugin speaks.
-const PROTOCOL: u64 = 4;
+/// How long a call that asks no model may take. The SDK waits without an end.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many of the program's last stderr lines explain a failure.
 const TAIL_LINES: usize = 8;
@@ -35,7 +35,7 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// A running `copilot`, with the conversations it holds.
 pub(crate) struct Runtime {
-    pub(crate) connection: Connection,
+    pub(crate) client: Client,
     pub(crate) lives: Lives,
     /// Where the runtime keeps its copy of a conversation, gone with this.
     folder: tempfile::TempDir,
@@ -78,8 +78,7 @@ impl Runtime {
         };
         let tail = Arc::new(Tail::default());
         let draining = tokio::spawn(drain(errors, Arc::clone(&tail)));
-        let connection = Connection::new(output, input);
-        match Self::over(connection, folder, Some(child)).await {
+        match Self::over(output, input, folder, Some(child)).await {
             Ok(runtime) => Ok(runtime),
             Err(Error::Connect(problem)) => {
                 let _ = tokio::time::timeout(LAST_WORDS, draining).await;
@@ -92,34 +91,55 @@ impl Runtime {
         }
     }
 
-    /// Greet the runtime behind `connection`.
+    /// Greet the runtime that writes `output` and reads `input`.
+    ///
+    /// The SDK could start the program itself, but only with a feature that links
+    /// OpenSSL, and it would look for the program in relative folders of `PATH` too.
     pub(crate) async fn over(
-        connection: Connection,
+        output: impl AsyncRead + Unpin + Send + 'static,
+        input: impl AsyncWrite + Unpin + Send + 'static,
         folder: tempfile::TempDir,
         child: Option<Child>,
     ) -> Result<Arc<Self>> {
-        let hello = connection.call("connect", json!({})).await?;
-        let version = hello["version"].as_str().unwrap_or("unknown");
-        match hello["protocolVersion"].as_u64() {
-            Some(PROTOCOL) => {}
-            Some(older) if older < PROTOCOL => {
-                return Err(Error::Invalid(format!(
-                    "GitHub Copilot CLI {version} is too old for Servo: run `copilot update`"
-                )));
+        let cwd = folder.path().to_owned();
+        let client = Client::from_streams(ClientMode::CodingAgent, output, input, cwd)
+            .map_err(|error| problem(&error))?;
+        within("connect", async {
+            match client.verify_protocol_version().await {
+                Err(error) => match error.kind() {
+                    ErrorKind::Protocol(ProtocolErrorKind::VersionMismatch {
+                        server, min, ..
+                    }) => Ok(Err(mismatch(server < min))),
+                    _ => Err(error),
+                },
+                // One that states no version is from before there was one.
+                Ok(()) if client.protocol_version().is_none() => Ok(Err(mismatch(true))),
+                Ok(()) => Ok(Ok(())),
             }
-            _ => {
-                return Err(Error::Invalid(format!(
-                    "GitHub Copilot CLI {version} is newer than this version of Servo can use: \
-                     update Servo, or install an earlier Copilot CLI"
-                )));
-            }
-        }
+        })
+        .await??;
         Ok(Arc::new(Self {
-            connection,
+            client,
             lives: Lives::default(),
             folder,
             _child: child,
         }))
+    }
+
+    /// Whether the program is gone.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.client.connection_closed().is_cancelled()
+    }
+
+    /// Ask for `method` and wait for the answer.
+    pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        within(method, self.client.call(method, Some(params))).await
+    }
+
+    /// Ask for `method` without waiting, for a caller that is going away.
+    pub(crate) fn tell(&self, method: &str, params: Value) {
+        // A program that is gone has nothing left to be told.
+        let _ = self.client.begin_call(method, Some(params));
     }
 
     /// The folder of this runtime's own, which holds no project.
@@ -129,10 +149,7 @@ impl Runtime {
 
     /// Fail when nobody is signed in.
     pub(crate) async fn check_signed_in(&self) -> Result<()> {
-        let auth = self
-            .connection
-            .call("account.getCurrentAuth", json!({}))
-            .await?;
+        let auth = self.call("account.getCurrentAuth", json!({})).await?;
         if auth["authInfo"].is_object() {
             return Ok(());
         }
@@ -145,9 +162,58 @@ impl Runtime {
 
     /// The models this account can use.
     pub(crate) async fn models(&self) -> Result<Vec<ListedModel>> {
-        let answer = self.connection.call("models.list", json!({})).await?;
+        let answer = self.call("models.list", json!({})).await?;
         Ok(listed(&answer))
     }
+}
+
+/// The answer to `method`, which must come within [`CALL_TIMEOUT`].
+pub(crate) async fn within<T>(
+    method: &str,
+    answer: impl Future<Output = copilot_sdk::Result<T>>,
+) -> Result<T> {
+    match tokio::time::timeout(CALL_TIMEOUT, answer).await {
+        Ok(answer) => answer.map_err(|error| problem(&error)),
+        Err(_) => Err(Error::Timeout(format!(
+            "the copilot program did not answer {method} within {} seconds",
+            CALL_TIMEOUT.as_secs()
+        ))),
+    }
+}
+
+/// What the SDK reports, as Servo says it.
+fn problem(error: &copilot_sdk::Error) -> Error {
+    match error.kind() {
+        ErrorKind::Io | ErrorKind::Protocol(ProtocolErrorKind::RequestCancelled) => gone(),
+        ErrorKind::Rpc { .. } | ErrorKind::Session(_) => {
+            let said = error.to_string();
+            // "Request <method> failed with message: <reason>" says nothing of use
+            // before its last part.
+            let said = said
+                .split_once(" failed with message: ")
+                .map_or(said.as_str(), |(_, reason)| reason);
+            Error::Other(format!("copilot refused: {said}"))
+        }
+        _ => Error::Decode(format!(
+            "copilot gave an answer that cannot be read: {error}"
+        )),
+    }
+}
+
+pub(crate) fn gone() -> Error {
+    Error::Connect("the copilot program stopped".to_owned())
+}
+
+fn mismatch(old: bool) -> Error {
+    Error::Invalid(
+        if old {
+            "the installed GitHub Copilot CLI is too old for Servo: run `copilot update`"
+        } else {
+            "the installed GitHub Copilot CLI is newer than this version of Servo can use: \
+             update Servo, or install an earlier Copilot CLI"
+        }
+        .to_owned(),
+    )
 }
 
 /// Nobody is signed in to Copilot, with `why` when the runtime said.

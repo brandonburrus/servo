@@ -73,14 +73,19 @@ servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.16.0" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).
-# `serde_json` must stay without `preserve_order`: wire objects sort their keys,
-# which is what makes `encode` byte-deterministic.
+# A dependency (`copilot-sdk`) turns on `serde_json`'s `preserve_order` for the whole
+# build, so nothing may count on a JSON object being sorted. Bytes that are hashed,
+# compared, or cached go through `servo_agent_sdk::json::sorted`.
 # The end-to-end suite's mock model server. The spec names it, and only
 # `servo-agent-e2e` dev-depends on it: nothing the binary builds pulls it in.
 # Plugin traits are `async fn`. A hand-rolled `BoxFuture` in every trait forced
 # every implementation to pin a future itself, and the dispatcher and hooks add
 # enough async methods that the boxing belongs in one macro.
 async-trait = "0.1"
+# GitHub's client of the Copilot CLI. Without its default features it starts no
+# program and links no OpenSSL. Pinned exactly: it is a preview, and the protocol
+# version it speaks is the CLI version Servo asks for.
+copilot-sdk = { version = "=2.0.17-preview.12", default-features = false }
 # Keychain storage for the secrets plugin. `keyring-core` is the trait layer;
 # each platform links only its native store, and Linux uses the pure-Rust
 # Secret Service client so the binary needs no libdbus. The async-io runtime

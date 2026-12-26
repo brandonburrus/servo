@@ -27,7 +27,8 @@ def write(message):
     sys.stdout.buffer.flush()
 
 def event(kind, **data):
-    write({"method": "session.event", "params": {"sessionId": session, "event": {"type": kind, "data": data}}})
+    write({"method": "session.event", "params": {"sessionId": session, "event": {
+        "id": "e", "timestamp": "2026-12-26T12:00:00Z", "parentId": None, "type": kind, "data": data}}})
 
 def answer(text):
     event("assistant.message_delta", messageId="m", deltaContent=text)
@@ -52,11 +53,11 @@ while True:
     session = params.get("sessionId") or "s%d" % len(said)
     signed_in = os.environ.get("SIGNED_OUT") is None
     result = {
-        "connect": {"protocolVersion": 4, "version": "1.0.129"},
+        "connect": {"ok": True, "protocolVersion": 4, "version": "1.0.129"},
         "account.getCurrentAuth": {"authInfo": {"type": "user"}} if signed_in else {},
         "session.create": {"sessionId": session},
         "models.list": {"models": [{"id": "claude-opus-5.6", "capabilities": {}}]},
-    }.get(method, {})
+    }.get(method, {"success": True})
     write({"id": call["id"], "result": result})
     if method == "session.create":
         said[session] = 0
@@ -73,7 +74,7 @@ while True:
             event("assistant.message", messageId="c", content="", toolRequests=[
                 {"toolCallId": "call_1", "name": "bash", "arguments": arguments}])
             event("external_tool.requested", requestId="r", toolCallId="call_1", toolName="bash",
-                  arguments=arguments)
+                  arguments=arguments, hasHandler=False)
         else:
             answer("I hold %d events." % said[session])
     if method == "session.tools.handlePendingToolCall":

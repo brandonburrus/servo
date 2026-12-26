@@ -1,7 +1,7 @@
 //! GitHub Copilot as a provider.
 //!
 //! Copilot's models are asked through GitHub's own runtime, the `copilot` program,
-//! which this plugin starts and speaks JSON-RPC with. The runtime sends the model
+//! which this plugin starts and speaks to with GitHub's SDK. The runtime sends the model
 //! requests and, for Copilot Fusion, decides which models take which step. Every
 //! command a model wants to run comes back here as a call of Servo's one tool.
 
@@ -9,7 +9,6 @@ mod body;
 mod decode;
 mod factory;
 mod live;
-mod rpc;
 mod runtime;
 
 use std::sync::Arc;

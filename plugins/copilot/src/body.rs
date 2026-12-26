@@ -8,6 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::protocol::{ContentPart, Message, ModelRequest, ReasoningEffort};
 use servo_agent_sdk::{Error, Result};
 use sha2::{Digest, Sha256};
@@ -101,7 +102,7 @@ impl Turn {
                     .iter()
                     .map(|call| json!([call.id, call.name, call.read_arguments()]))
                     .collect();
-                mark(&json!(["assistant", text, calls]))
+                mark(&sorted(json!(["assistant", text, calls])))
             }
             other => mark(other),
         }
@@ -120,7 +121,12 @@ impl Body {
     /// What tells a conversation's setup from another: everything but the turns, and
     /// the reply format, which is asked for with each message.
     pub(crate) fn setup_mark(&self) -> Mark {
-        mark(&json!([self.model, self.effort, self.system, self.tools]))
+        mark(&sorted(json!([
+            self.model,
+            self.effort,
+            self.system,
+            self.tools
+        ])))
     }
 
     pub(crate) fn is_fusion(&self) -> bool {
@@ -158,10 +164,10 @@ pub(crate) fn encode(model: &str, req: &ModelRequest) -> Result<Vec<u8>> {
             .map(|tool| Tool {
                 name: tool.function.name.clone(),
                 description: tool.function.description.clone(),
-                parameters: tool.function.parameters.clone(),
+                parameters: sorted(tool.function.parameters.clone()),
             })
             .collect(),
-        response_format: response_format(&req.params)?,
+        response_format: response_format(&req.params)?.map(sorted),
         turns: req
             .messages
             .iter()

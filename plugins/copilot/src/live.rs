@@ -10,17 +10,23 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use copilot_sdk::rpc::HandlePendingToolCallRequest;
+use copilot_sdk::session::Session;
+use copilot_sdk::types::{
+    Attachment, CapiSessionOptions, DeliveryMode, FusionTier, InfiniteSessionConfig,
+    MemoryConfiguration, MessageOptions, RequestId, SessionEvent, SystemMessageConfig, Tool,
+    ToolResultExpanded,
+};
+use copilot_sdk::{CreateSessionOptions, EventSubscription};
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::protocol::ModelDelta;
 use servo_agent_sdk::{CancellationToken, Error, Result};
-use tokio::sync::mpsc;
 
 use crate::body::{Body, File, Mark, TIERS, Turn};
 use crate::decode::{End, Reply, Step};
-use crate::rpc::Event;
-use crate::runtime::Runtime;
+use crate::runtime::{Runtime, gone, within};
 
 /// How many conversations are kept for a next request. One that is dropped costs its
 /// next request the prompt cache and the model's own notes, and nothing else.
@@ -39,19 +45,19 @@ pub(crate) struct Lives(Mutex<Vec<Live>>);
 
 /// One conversation in the runtime.
 struct Live {
-    id: String,
+    session: Session,
     setup: Mark,
     /// Every turn it holds, Servo's and the model's.
     seen: Vec<Mark>,
     /// The calls Servo was given and has not answered.
     open: BTreeSet<String>,
     /// What the runtime names a call it waits for, by the call's id.
-    requests: HashMap<String, String>,
+    requests: HashMap<String, RequestId>,
     /// Results that came before the runtime asked for them, by the call's id.
-    answers: HashMap<String, Value>,
+    answers: HashMap<String, ToolResultExpanded>,
     /// Calls the runtime asked for that Servo has not been given.
     unasked: VecDeque<crate::body::Call>,
-    events: mpsc::UnboundedReceiver<Event>,
+    events: EventSubscription,
     /// Billionths of a credit that the current turn was charged.
     turn_credits: f64,
 }
@@ -128,19 +134,16 @@ struct Going {
 impl Drop for Going {
     fn drop(&mut self) {
         if let Some(live) = self.live.take() {
-            self.runtime
-                .connection
-                .tell("session.abort", json!({ "sessionId": live.id }));
+            let session = json!({ "sessionId": live.session.id() });
+            self.runtime.tell("session.abort", session);
             forget(&self.runtime, &live);
         }
     }
 }
 
 fn forget(runtime: &Runtime, live: &Live) {
-    runtime.connection.stop_listening(&live.id);
-    runtime
-        .connection
-        .tell("session.delete", json!({ "sessionId": live.id }));
+    let session = json!({ "sessionId": live.session.id() });
+    runtime.tell("session.delete", session);
 }
 
 /// Send `body` and stream its reply.
@@ -195,18 +198,12 @@ fn cancelled() -> Error {
 impl Going {
     /// Start a conversation with the history of `body`, and send its last words.
     async fn begin(runtime: Arc<Runtime>, body: &Body) -> Result<Self> {
-        let made = runtime
-            .connection
-            .call("session.create", setup(body, &runtime))
-            .await?;
-        let id = made["sessionId"]
-            .as_str()
-            .ok_or_else(|| Error::Decode("copilot named no session".to_owned()))?
-            .to_owned();
+        let made = runtime.client.create_session(setup(body, &runtime)?);
+        let session = within("session.create", made).await?;
         let going = Self {
             live: Some(Live {
-                events: runtime.connection.listen(&id),
-                id: id.clone(),
+                events: session.subscribe(),
+                session,
                 setup: body.setup_mark(),
                 seen: Vec::new(),
                 open: BTreeSet::new(),
@@ -217,17 +214,6 @@ impl Going {
             }),
             runtime,
         };
-        let connection = &going.runtime.connection;
-        connection
-            .call(
-                "session.options.update",
-                json!({
-                    "sessionId": id,
-                    "instructions": { "skipCustomInstructions": true },
-                    "skills": { "includedBuiltinSkills": [] },
-                }),
-            )
-            .await?;
         let said = body
             .turns
             .iter()
@@ -235,12 +221,11 @@ impl Going {
             .take_while(|turn| matches!(turn, Turn::User { .. }))
             .count();
         let (history, said) = body.turns.split_at(body.turns.len() - said);
-        if !history.is_empty() {
-            connection
-                .call(
-                    "session.history.importConversation",
-                    json!({ "sessionId": id, "events": imported(history) }),
-                )
+        if let Some(live) = going.live.as_ref().filter(|_| !history.is_empty()) {
+            let history = json!({ "sessionId": live.session.id(), "events": imported(history) });
+            going
+                .runtime
+                .call("session.history.importConversation", history)
                 .await?;
         }
         going.say(body, said).await?;
@@ -256,17 +241,13 @@ impl Going {
             live.turn_credits = 0.0;
             return self.say(body, turns).await;
         }
-        let connection = &self.runtime.connection;
         // First what was said meanwhile, while the runtime still waits: it joins the
         // turn after the results. Said after them, it could come a reply too late.
         for turn in turns {
             if let Turn::User { text, files } = turn {
-                let mut message = message(text, files);
-                message.insert("sessionId".to_owned(), json!(live.id));
-                message.insert("mode".to_owned(), json!("immediate"));
-                connection
-                    .call("session.send", Value::Object(message))
-                    .await?;
+                let mut message = MessageOptions::new(text).with_mode(DeliveryMode::Immediate);
+                message.attachments = (!files.is_empty()).then(|| attachments(files));
+                within("session.send", live.session.send(message)).await?;
             }
         }
         for turn in turns {
@@ -276,20 +257,16 @@ impl Going {
                 failed,
             } = turn
             {
-                let result = json!({
-                    "textResultForLlm": text,
-                    "resultType": if *failed { "failure" } else { "success" },
-                    // Servo has cut the result to size already.
-                    "skipLargeOutputProcessing": true,
-                });
+                let kind = if *failed { "failure" } else { "success" };
+                let mut result = ToolResultExpanded::new(text, kind);
+                // Servo has cut the result to size already.
+                result.skip_large_output_processing = Some(true);
                 match live.requests.remove(call_id) {
                     Some(request) => {
-                        connection
-                            .call(
-                                "session.tools.handlePendingToolCall",
-                                answer(&live.id, &request, result),
-                            )
-                            .await?;
+                        let tools = live.session.rpc();
+                        let tools = tools.tools();
+                        let answered = tools.handle_pending_tool_call(answer(request, &result)?);
+                        within("session.tools.handlePendingToolCall", answered).await?;
                     }
                     None => {
                         live.answers.insert(call_id.clone(), result);
@@ -312,121 +289,114 @@ impl Going {
                 _ => None,
             })
             .collect();
-        let mut params = json!({ "sessionId": live.id, "messages": messages });
+        let mut params = json!({ "sessionId": live.session.id(), "messages": messages });
         if let Some(format) = &body.response_format {
             params["responseFormat"] = format.clone();
         }
         self.runtime
-            .connection
             .call("session.sendMessages", params)
             .await
             .map(drop)
     }
 }
 
-fn answer(session: &str, request: &str, result: Value) -> Value {
-    json!({ "sessionId": session, "requestId": request, "result": result })
+fn answer(request: RequestId, result: &ToolResultExpanded) -> Result<HandlePendingToolCallRequest> {
+    Ok(HandlePendingToolCallRequest {
+        request_id: request,
+        result: Some(serde_json::to_value(result).map_err(unwritable)?),
+        error: None,
+    })
+}
+
+fn unwritable(error: serde_json::Error) -> Error {
+    Error::Other(format!("copilot could not be asked: {error}"))
 }
 
 fn message(text: &str, files: &[File]) -> Map<String, Value> {
     let mut message = Map::new();
     message.insert("prompt".to_owned(), json!(text));
     if !files.is_empty() {
-        message.insert("attachments".to_owned(), attachments(files));
+        message.insert("attachments".to_owned(), json!(attachments(files)));
     }
     message
 }
 
-fn attachments(files: &[File]) -> Value {
+fn attachments(files: &[File]) -> Vec<Attachment> {
     files
         .iter()
-        .map(|file| {
-            json!({
-                "type": "blob",
-                "mimeType": file.media_type,
-                "displayName": file.name,
-                "data": file.data,
-            })
+        .map(|file| Attachment::Blob {
+            data: file.data.clone(),
+            mime_type: file.media_type.clone(),
+            display_name: Some(file.name.clone()),
         })
         .collect()
 }
 
 /// The conversation `body` asks for: its own prompt and tools, and none of the
 /// runtime's, nor anything the runtime would find on this machine by itself.
-fn setup(body: &Body, runtime: &Runtime) -> Value {
-    let tools: Vec<Value> = body
-        .tools
-        .iter()
-        .map(|tool| {
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": tool.parameters,
-                "overridesBuiltInTool": true,
-                // Servo asks before it runs a command.
-                "skipPermission": true,
-                "hasHandler": true,
-            })
-        })
-        .collect();
-    let offered: Vec<String> = body
-        .tools
-        .iter()
-        .map(|tool| format!("custom:{}", tool.name))
-        .collect();
-    let mut inference = json!({});
-    let mut capi = json!({ "enableWebSocketResponses": false });
+fn setup(body: &Body, runtime: &Runtime) -> Result<CreateSessionOptions> {
+    let tools = body.tools.iter().map(|tool| {
+        // Without a handler, so that the SDK leaves each call to be answered here.
+        let mut offered = Tool::new(&tool.name)
+            .with_description(&tool.description)
+            .with_overrides_built_in_tool(true)
+            // Servo asks before it runs a command.
+            .with_skip_permission(true);
+        offered.parameters = tool
+            .parameters
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        offered
+    });
+    let mut capi = CapiSessionOptions::new().with_enable_web_socket_responses(false);
+    let folder = runtime.folder();
+    let mut setup = CreateSessionOptions::default()
+        .with_model(&body.model)
+        .with_client_name("servo")
+        .with_system_message(
+            SystemMessageConfig::new()
+                .with_mode("replace")
+                .with_content(&body.system),
+        )
+        .with_working_directory(folder);
     if body.is_fusion() {
         // Stated also when nobody chose one, as for a title, so that it is the smallest.
-        capi["fusionTier"] = json!(body.effort.as_deref().unwrap_or(TIERS[0]));
-    } else if let Some(effort) = &body.effort {
-        inference["reasoningEffort"] = json!(effort);
+        let tier = body.effort.as_deref().unwrap_or(TIERS[0]);
+        let tier = serde_json::from_value::<FusionTier>(json!(tier)).map_err(unwritable)?;
+        capi = capi.with_fusion_tier(tier);
+    } else {
+        setup.inference.reasoning_effort.clone_from(&body.effort);
     }
-    #[cfg_attr(not(test), allow(unused_mut))]
-    let mut setup = json!({
-        "model": body.model,
-        "clientName": "servo",
-        "systemMessage": { "mode": "replace", "content": body.system },
-        "workingDirectory": runtime.folder(),
-        "configDirectory": runtime.folder(),
-        "enableConfigDiscovery": false,
-        "inference": inference,
-        "policy": {},
-        "events": { "streaming": true },
-        "interaction": {
-            "requestUserInput": false,
-            "requestExitPlanMode": false,
-            "requestAutoModeSwitch": false,
-            "requestElicitation": false,
-        },
-        "tools": { "definitions": tools, "availableTools": offered },
-        "canvases": {},
-        "extensions": {},
-        "agents": { "includedBuiltinAgents": [] },
-        "mcp": { "envValueMode": "direct", "enableApps": false },
-        "state": {
-            "skipEmbeddingRetrieval": true,
-            "infiniteSessions": { "enabled": false },
-            "memory": { "enabled": false },
-        },
-        "filesystem": {},
-        "instructions": { "onDemandDiscovery": false },
-        "hooks": {
-            "enableRepositoryHooks": false,
-            "enableHostHooks": false,
-            "hasHandlers": false,
-        },
-        "git": { "enableHostGitOperations": false },
-        "skills": { "enabled": false },
-        "permissions": { "request": false },
-        "github": { "capi": capi, "telemetryEnabled": false },
-        "plugins": {},
-        "execution": {},
-        "experiments": {},
-    });
+    setup.config_directory = Some(folder.to_owned());
+    setup.enable_config_discovery = Some(false);
+    setup.events.streaming = Some(true);
+    setup.tools.definitions = Some(tools.collect());
+    setup.tools.available_tools = Some(
+        body.tools
+            .iter()
+            .map(|tool| format!("custom:{}", tool.name))
+            .collect(),
+    );
+    setup.agents.included_builtin_agents = Some(Vec::new());
+    setup.mcp.enable_apps = Some(false);
+    setup.state.skip_embedding_retrieval = Some(true);
+    setup.state.infinite_sessions = Some(InfiniteSessionConfig::new().with_enabled(false));
+    setup.state.memory = Some(MemoryConfiguration::disabled());
+    setup.instructions.on_demand_discovery = Some(false);
+    setup.instructions.skip_custom_instructions = Some(true);
+    setup.hooks.enable_repository_hooks = Some(false);
+    setup.hooks.enable_host_hooks = Some(false);
+    setup.git.enable_host_git_operations = Some(false);
+    setup.skills.enabled = Some(false);
+    setup.skills.included_builtin_skills = Some(Vec::new());
+    setup.github.capi = Some(capi);
+    setup.github.telemetry_enabled = Some(false);
     #[cfg(test)]
     crate::tests::redirect(&mut setup);
-    setup
+    Ok(setup)
 }
 
 /// `turns` as the runtime takes a conversation that happened elsewhere.
@@ -520,10 +490,8 @@ impl Reading {
                         event = tokio::time::timeout(SILENCE, events.recv()) => event,
                     };
                     match event {
-                        Ok(Some(event)) => self.read(&event),
-                        Ok(None) => {
-                            Step::Failed(Error::Connect("the copilot program stopped".to_owned()))
-                        }
+                        Ok(Ok(event)) => self.read(&event),
+                        Ok(Err(_)) => Step::Failed(gone()),
                         Err(_) => Step::Failed(Error::Timeout(
                             "the copilot program said nothing for 15 minutes".to_owned(),
                         )),
@@ -554,7 +522,7 @@ impl Reading {
         Some(Step::Over(End::Calls))
     }
 
-    fn read(&mut self, event: &Event) -> Step {
+    fn read(&mut self, event: &SessionEvent) -> Step {
         // Told as it is written into the conversation, and Servo's already.
         let imported = event.data["messageId"]
             .as_str()
@@ -576,13 +544,17 @@ impl Reading {
             return;
         };
         if let Some(result) = live.answers.remove(&call.id) {
-            self.going.runtime.connection.tell(
-                "session.tools.handlePendingToolCall",
-                answer(&live.id, &request, result),
-            );
+            let answer = json!({
+                "sessionId": live.session.id(),
+                "requestId": request,
+                "result": result,
+            });
+            self.going
+                .runtime
+                .tell("session.tools.handlePendingToolCall", answer);
             return;
         }
-        live.requests.insert(call.id.clone(), request);
+        live.requests.insert(call.id.clone(), request.into());
         // A reply can come in parts, and a call of its first part be asked for already.
         if !self.reply.calls.iter().any(|known| known.id == call.id) {
             live.unasked.push_back(call);
