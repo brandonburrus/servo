@@ -1522,6 +1522,7 @@ fn an_agent_bash_call_cannot_ask_for_a_worktree() {
     for argv in [
         &["run", "--worktree", "x"][..],
         &["run", "--worktree=fix", "x"][..],
+        &["run", "-r", "01ABC", "--fork", "x"][..],
     ] {
         let command = invoke(argv).unwrap();
         let fail = Access::AgentBash.denied(&command).expect("refused");
@@ -2011,13 +2012,8 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
     }
 
     let fork = help(HelpTopic::SessionFork, Access::Human);
-    assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>]"));
+    assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>] [--here]"));
     assert!(fork.contains("--at <turn>"));
-    assert_eq!(
-        help(HelpTopic::SessionFork, Access::AgentBash),
-        fork,
-        "forking is not interactive, so an agent reads the same page"
-    );
     assert!(
         !session.contains("--all"),
         "the session index borrowed a ls flag"
@@ -2146,7 +2142,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
     assert_eq!(error.problem, "session rm is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, stop, send, wait, fork, move, keep, rename, and inspect"
+        "the sub-commands are ls, resume, stop, send, wait, fork, take, move, keep, rename, and inspect"
     );
 }
 
@@ -2154,10 +2150,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
 fn fork_takes_an_id_and_an_optional_turn() {
     assert_eq!(
         parse_args(&["session", "fork", "01ABC"]).unwrap(),
-        Command::Session(SessionArgs::Fork {
-            id: "01ABC".to_owned(),
-            at: None
-        })
+        Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC")))
     );
     for args in [
         &["session", "fork", "01ABC", "--at", "3"][..],
@@ -2165,13 +2158,14 @@ fn fork_takes_an_id_and_an_optional_turn() {
     ] {
         assert_eq!(
             parse_args(args).unwrap(),
-            Command::Session(SessionArgs::Fork {
-                id: "01ABC".to_owned(),
-                at: Some(3)
-            }),
+            Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC").at(3))),
             "{args:?}"
         );
     }
+    assert_eq!(
+        parse_args(&["session", "fork", "01ABC", "--here"]).unwrap(),
+        Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC").with_here(true)))
+    );
     assert_eq!(
         parse_args(&["session", "fork", "--help"]).unwrap(),
         Command::Help(HelpTopic::SessionFork)
@@ -2180,6 +2174,58 @@ fn fork_takes_an_id_and_an_optional_turn() {
         parse_args(&["help", "session", "fork"]).unwrap(),
         Command::Help(HelpTopic::SessionFork)
     );
+}
+
+#[test]
+fn take_asks_unless_it_is_told_not_to() {
+    let take = |how| {
+        let id = "01ABC".to_owned();
+        Command::Session(SessionArgs::Take { id, how })
+    };
+    for (args, how) in [
+        (&["session", "take", "01ABC"][..], TakeHow::Ask),
+        (&["session", "take", "--yes", "01ABC"][..], TakeHow::Yes),
+        (&["session", "take", "01ABC", "--undo"][..], TakeHow::Undo),
+    ] {
+        assert_eq!(parse_args(args).unwrap(), take(how), "{args:?}");
+    }
+    for (args, problem) in [
+        (&["take"][..], "session take needs the fork to take from"),
+        (
+            &["take", "01ABC", "01DEF"][..],
+            "session take takes one session id",
+        ),
+        (
+            &["take", "01ABC", "--yes", "--undo"][..],
+            "--yes and --undo cannot be combined",
+        ),
+    ] {
+        let line = [&["session"][..], args].concat();
+        assert_eq!(parse_args(&line).unwrap_err().problem, problem);
+    }
+    assert_eq!(
+        parse_args(&["session", "take", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionTake)
+    );
+}
+
+#[test]
+fn fork_takes_which_files_it_starts_with() {
+    for (name, files) in [("turn", ForkFiles::Turn), ("now", ForkFiles::Now)] {
+        assert_eq!(
+            parse_args(&["session", "fork", "01ABC", "--files", name]).unwrap(),
+            Command::Session(SessionArgs::Fork(
+                ForkOpts::new("01ABC").with_files(Some(files))
+            ))
+        );
+    }
+    let error = parse_args(&["session", "fork", "01ABC", "--files", "then"]).unwrap_err();
+    assert_eq!(error.problem, "--files then is not known");
+    let both = ["session", "fork", "01ABC", "--here", "--files", "turn"];
+    let error = parse_args(&both).unwrap_err();
+    assert_eq!(error.problem, "--files turn does not go with --here");
+    let both = ["session", "fork", "01ABC", "--here", "--files", "now"];
+    assert!(parse_args(&both).is_ok());
 }
 
 #[test]
@@ -2274,10 +2320,16 @@ fn an_agent_may_rename_a_session() {
 }
 
 #[test]
-fn an_agent_may_fork_a_session() {
+fn an_agent_may_not_fork_a_session() {
     let fork = invoke(&["session", "fork", "01ABC"]).unwrap();
-    assert!(Access::AgentBash.denied(&fork).is_none());
-    assert!(help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
+    let denied = Access::AgentBash.denied(&fork).expect("it is refused");
+    assert!(
+        denied
+            .problem
+            .contains("servo session fork is not available"),
+        "{denied}"
+    );
+    assert!(!help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
 }
 
 #[test]
@@ -3553,6 +3605,7 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
         Access::AgentBash.denied(&parse_invocation(raw).unwrap())
     };
     for (flag, argv) in [
+        ("--fork", &["run", "-r", "01ABC", "--fork", "go"][..]),
         ("--simple", &["run", "--simple", "go"][..]),
         ("--trust", &["run", "--trust", "go"][..]),
         ("--allow", &["run", "--allow", "git push", "go"][..]),
@@ -3568,7 +3621,6 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
     for argv in [
         &["run", "--deny", "git push", "go"][..],
         &["run", "--read-only", "go"][..],
-        &["run", "-r", "01ABC", "--fork", "go"][..],
     ] {
         assert_eq!(denied(argv).map(|fail| fail.to_string()), None, "{argv:?}");
     }

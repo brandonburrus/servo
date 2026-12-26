@@ -113,6 +113,10 @@ reasoning choices. The original session is never changed. A pending question in
 the original is cancelled for the fork. [Checkpoints](/docs/use/checkpoints/)
 and background jobs do not come along with the fork.
 
+In a git repository, the fork also gets files of its own: a
+[worktree](/docs/use/worktrees/) on a new branch, which starts as a copy of the files at
+that moment. The two sessions can then work side by side.
+
 Fork only copies sessions you started, not a helper session Servo created.
 
 ## Checkpoints are not conversation history
@@ -135,8 +139,8 @@ instead, fork at that point.
   you override it.
 - Compaction and context edits change what the model sees, not what the session
   recorded.
-- A fork copies the conversation to a new session; checkpoints snapshot
-  workspace files separately.
+- A fork copies the conversation to a new session, with a worktree of its own in a
+  git repository. Checkpoints snapshot workspace files separately.
 
 ## Next
 

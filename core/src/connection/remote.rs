@@ -26,10 +26,10 @@ use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
     Completions, ConfigApplied, Delivery, Error, Event, EventPayload, EventSink as _, EventStream,
-    FileDiff, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck,
-    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptAdornment,
-    PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result,
-    SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
+    PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
+    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
     SlashCommandEntry, Spawned, SpendingReport, Standing, StatusContribution, StoredSession,
     StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome, TurnReason, WarnParams,
     WatchFrom, Watched,
@@ -762,6 +762,10 @@ impl SessionOps for RemoteSession {
 
     async fn rename(&self, title: &str) -> Result<()> {
         self.call(Set::Name(title.to_owned())).await.map(drop)
+    }
+
+    async fn record_take(&self, take: ForkTake) -> Result<()> {
+        self.call(take).await.map(drop)
     }
 
     async fn complete(&self, typed: &str) -> Result<Completions> {

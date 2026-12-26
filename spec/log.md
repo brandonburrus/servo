@@ -29,6 +29,46 @@
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
+- Reviewed [automations](tech/automations.md) (`F100`) against what has shipped since. The owner approved that one can use the permission mode
+  `auto` when its file says so ([ADR-0104](adr/0104-an-automation-can-use-auto.md)), and that a fix which fails its checks goes back to its session
+  for two more tries. A run that waits no longer hides the owner's own work, dispatch asks the summarizer, and the spec says where each part lives.
+- The owner approved the [names in the SDK](tech/automations.md#names-in-the-sdk) that automations need: `RunHost`, `ReadScope`, and `RunTerms` with a
+  message. In an automation's file, `on_ask` replaces `when_asked` and `wait_for`, as `servo run --on-ask` and `session.on_ask_detached` name it.
+- Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
+  [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
+  instead. `M19` is now packages and editors.
+- Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
+  owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
+  each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
+- Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F184`), which such packages expect. The owner approved
+  the contract: `context` for the model to read, a `pre_turn_end` event that can keep a turn going, and `tool_input` at `tool_after`.
+- The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
+  record, and one [`NameSource`](tech/plugin-system.md#other-contribution-traits) for `@agent` and `#123`, which replaces the planned
+  `ReferenceSource` of `F95`. A mock of the prompt field is still to be reviewed.
+- Designed [trust that covers whole skills](adr/0105-trust-covers-whole-skills.md) (`F177`), approved by the owner: every file of a skill in a
+  `skills` folder, and not only three named folders of it.
+- Dropped the local model provider plugin (`F98`). [Presets](tech/provider-setup.md#local) for Ollama, LM Studio, and
+  llama.cpp cover it, over the APIs that core already speaks.
+- Alternate providers (`F9`) are delivered. One session goes through all five APIs in a test, and every request comes out of
+  its log again byte for byte ([provider APIs](tech/provider-apis.md#testing), `S25`).
+- Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
+  such as the `/model` picker, cover the need. `M11` no longer requires it.
+- [`/fork take`](tech/fork-worktrees.md#the-pages) shows what is new in a fork, line by line, and takes it with `t`, also
+  from a fork that is open in another process, through `session.take`. `/fork` asks on a page which files a fork starts
+  with. This finishes `S564`. The owner approved the mock and the SDK names. `F8` keeps `S840`, its performance targets.
+- [`servo session take <id>`](tech/fork-worktrees.md#bringing-work-back) brings a closed fork's changes into its source's
+  checkout, uncommitted, and `--undo` reverses it (first part of `S564`). `fork.taken` and `fork.untaken` record it, a
+  session holds `turn.lock` while a turn runs, and the source's model is told with the owner's next message.
+- [A fork can start from the files of an earlier turn](tech/fork-worktrees.md#which-files-it-starts-with) (`S563`):
+  `/fork` asks when they changed, and `--files turn|now` answers. The `worktree` plugin records each turn's files in the
+  session's folder, `worktree.snapshots` of them, and `snapshots` can be [trimmed](tech/storage.md). `SessionCtx::spawn`
+  is new, for a plugin that starts a process in the session's sandbox. The oldest records go when the session reaches
+  its [storage limit](tech/storage.md#while-a-session-is-open).
+- [A fork's worktree that was never used goes when its session closes](tech/fork-worktrees.md#cleanup), and a resume
+  makes a missing one again at the same path (`S22`).
+- [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
+  model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
+  `session.moved` has an optional `fork`, so a resume tells the model the same words.
 - [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
   with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
   Added while building it: a report names its sessions and messages and splits each cost by part,
@@ -458,7 +498,7 @@
   fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
   `--on-ask wait` needs `--detach`.
 - Five terminal features have a design the owner approved; nothing is built.
-  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
   a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
