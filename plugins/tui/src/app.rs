@@ -114,15 +114,19 @@ pub(crate) struct Attachment {
     pub(crate) kind: AttachmentKind,
     /// What the log called it, usually the file name. An image may have none.
     pub(crate) name: Option<String>,
+    /// Where an image is, for a terminal that shows it.
+    pub(crate) kept: Option<PathBuf>,
 }
 
 impl Attachment {
-    /// The attachment a part of a message is, when it is one.
-    fn of(part: &ContentPart) -> Option<Self> {
+    /// The attachment a part of a message is, when it is one. `folder` is that of the
+    /// session it is in.
+    fn of(part: &ContentPart, folder: Option<&Path>) -> Option<Self> {
         match part {
-            ContentPart::Image { name, .. } => Some(Self {
+            ContentPart::Image { name, blob, .. } => Some(Self {
                 kind: AttachmentKind::Image,
                 name: name.clone(),
+                kept: folder.and_then(|folder| crate::pictures::kept(folder, blob)),
             }),
             ContentPart::Document {
                 media_type, name, ..
@@ -132,10 +136,12 @@ impl Attachment {
                     _ => AttachmentKind::Document,
                 },
                 name: Some(name.clone()),
+                kept: None,
             }),
             ContentPart::Audio { name, .. } => Some(Self {
                 kind: AttachmentKind::Audio,
                 name: Some(name.clone()),
+                kept: None,
             }),
             _ => None,
         }

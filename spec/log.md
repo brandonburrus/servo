@@ -5,6 +5,8 @@
 - [`/diff`](tech/visibility.md#comments) takes comments on lines and puts them in the prompt, opens a file at a line in the
   editor, and shows the command that changed a file in `/inspect` (`S551`). `ChangeSet` has the folder its files are in, and
   `/inspect` takes the id of a call.
+- kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
+  their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
   path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
   uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.

@@ -2839,6 +2839,7 @@ fn attachment(kind: AttachmentKind, name: Option<&str>) -> Attachment {
     Attachment {
         kind,
         name: name.map(str::to_owned),
+        kept: None,
     }
 }
 
