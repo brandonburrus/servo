@@ -47,6 +47,15 @@ impl Question {
         self.ask.clone()
     }
 
+    /// The same question about one session among others: declining opens nothing, and the
+    /// surface stays.
+    pub(crate) fn about_a_session(mut self) -> Self {
+        if let (TrustDenyBehavior::Quit, Some(last)) = (self.deny, self.ask.choices.last_mut()) {
+            *last = "Decline and do not open it".to_owned();
+        }
+        self
+    }
+
     /// Record the answer and say how the surface continues.
     pub(crate) fn answer(&self, accept: bool) -> Result<Decision, Fail> {
         if accept {

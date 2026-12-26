@@ -11,7 +11,7 @@ expression: "surface.frame(120, 24)"
 │ ◇   tokens                                   1s │ the task of reviewer                                               │
 │                                                 │                                                                    │
 │ Ended                                           │ Now          Reading the parser                                    │
-│ ✗ docs            ╭ Stop reviewer?   ────────────────────────────────────────────────────────────╮                   │
+│ ✗ docs            ╭ Stop reviewer? ──────────────────────────────────────────────────────────────╮                   │
 │ ✓ lexer           │ The agent it started stops too. What they have done so far is kept.          │                   │
 │                   │                                                                              │                   │
 │                   │ Keep it running                                                              │s that             │

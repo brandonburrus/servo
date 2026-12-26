@@ -1,4 +1,5 @@
 mod environment;
+mod library;
 mod moving;
 
 use std::path::Path;
@@ -459,7 +460,7 @@ fn a_terminal_says_once_what_else_runs() {
             let first = sessions.create(new_in(&root)).await.expect("it opens");
             assert_eq!(
                 first.notes,
-                ["1 other session is running, 1 needs you: servo session ls --running"]
+                ["1 other session is running, 1 needs you: /sessions"]
             );
             let second = sessions.create(new_in(&root)).await.expect("it opens");
             assert_eq!(second.notes, [] as [&str; 0]);
