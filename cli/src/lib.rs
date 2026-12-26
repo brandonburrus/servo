@@ -217,8 +217,8 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             needs,
             overrides,
         ),
-        Command::Session(SessionArgs::Fork { id, at, here }) => {
-            match sessions::fork(&id, at, here, &Given::from(overrides)) {
+        Command::Session(SessionArgs::Fork(opts)) => {
+            match sessions::fork(&opts, &Given::from(overrides)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             }

@@ -32,11 +32,11 @@ The defaults, all optional:
     "limit": "16GiB",            // all stored sessions, or "none"
     "session_limit": "1GiB",     // PLANNED: the extras of one session, or "none"
     "over_limit": "trim",        // "trim" or "warn". PLANNED: "delete"
-    "trim": ["checkpoints", "outputs", "jobs"],  // PLANNED: "snapshots" after checkpoints, "runs" last
+    "trim": ["checkpoints", "snapshots", "outputs", "jobs"],  // PLANNED: "runs" last
     "trim_after_days": 30        // 0 turns this off
   }
 },
-"worktree": { "snapshots": 100 },   // PLANNED. 0 turns them off
+"worktree": { "snapshots": 100 },   // 0 turns them off
 "checkpoints": {
   "max_history": 50,
   "max_file_size": "50MiB"          // PLANNED
@@ -67,7 +67,7 @@ back `/undo` reaches.
 | Name | What is removed | What is lost |
 |---|---|---|
 | `checkpoints` | The `checkpoints` plugin's repository | `/undo`, and the turn and session views of `/diff`, for that session's past |
-| `snapshots` (planned) | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
+| `snapshots` | The `worktree` plugin's snapshot store, and nothing else it keeps | Forking an old turn with its files |
 | `outputs` | `outputs/bash-<n>.txt`: full command output that was too long to show the model | The part that was cut. The head and tail stay in the conversation |
 | `jobs` | `jobs/<id>.log` | The log. The result stays |
 | `runs` (planned) | The files that finished [workflow](workflows.md) runs handed from step to step | Those files. The steps and results stay. Files of a run that has not finished are never removed |
@@ -80,8 +80,8 @@ them again.
 anything else a resume needs.
 
 **A trimmed session still works.** It resumes, and it can be forked: a fork accepts that an output its
-log cites was trimmed, and carries that fact with it. `/undo` says why older points are gone. Planned:
-`/fork` says it for snapshots, and a resumed session's model is told that saved outputs were removed.
+log cites was trimmed, and carries that fact with it. `/undo` says why older points are gone, and
+`/fork` says it for snapshots. Planned: a resumed session's model is told that saved outputs were removed.
 
 **The last file stays as a note.** Outputs and jobs are numbered after the highest file there is, and
 the conversation names the numbers it used. So the file with the highest number is replaced by the line
@@ -312,8 +312,7 @@ settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, a
 doctor`.
 
 Next are the limits for an open session, the temporary folder, and
-the logs, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
-[turn snapshots](fork-worktrees.md#turn-snapshots) and [workflows](workflows.md).
+the logs, then `delete`, then memory. `runs` can be trimmed once there are [workflows](workflows.md).
 
 ## Decisions
 

@@ -1627,10 +1627,11 @@
             "trim": {
               "default": [
                 "checkpoints",
+                "snapshots",
                 "outputs",
                 "jobs"
               ],
-              "description": "What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself.",
+              "description": "What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself.",
               "items": {
                 "type": "string"
               },
@@ -1927,6 +1928,13 @@
             "string",
             "null"
           ]
+        },
+        "snapshots": {
+          "default": 100,
+          "description": "For how many of its latest turns a session keeps the files as they were then, so that a fork can start with them. `0` keeps none.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

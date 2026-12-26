@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- [A fork can start from the files of an earlier turn](tech/fork-worktrees.md#which-files-it-starts-with) (`S563`):
+  `/fork` asks when they changed, and `--files turn|now` answers. The `worktree` plugin records each turn's files in the
+  session's folder, `worktree.snapshots` of them, and `snapshots` can be [trimmed](tech/storage.md). `SessionCtx::spawn`
+  is new, for a plugin that starts a process in the session's sandbox.
 - [A fork's worktree that was never used goes when its session closes](tech/fork-worktrees.md#cleanup), and a resume
   makes a missing one again at the same path (`S22`).
 - [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its

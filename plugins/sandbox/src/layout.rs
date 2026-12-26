@@ -3,9 +3,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, ExecutorContext, LOCK_FILE, LOCK_SUFFIX, PROJECT_FILE, SERVO_HOME_DIR,
-    SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
-    WORKTREES_DIR, follow_links, lock_beside,
+    CONFIG_FILE, Error, ExecutorContext, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE,
+    Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    SESSION_TMP_DIR, SESSIONS_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -528,6 +528,26 @@ impl Layout {
             write_denied_patterns,
             locks,
         }
+    }
+}
+
+impl Layout {
+    /// `own`, when it is a folder inside the state folder of one of this session's plugins
+    /// and no link is on the way to it.
+    pub(crate) fn plugin_state(&self, own: &Path) -> Result<PathBuf> {
+        self.own_session
+            .as_ref()
+            .and_then(|session| own.strip_prefix(session.join(PLUGIN_STATE_DIR)).ok())
+            // The plugin's own folder comes first, and is never open as a whole.
+            .filter(|below| below.components().count() > 1)
+            .filter(|_| own.is_dir() && normalized(own) == own)
+            .map(|_| own.to_path_buf())
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "{} is not a folder in the state of a plugin of this session",
+                    own.display()
+                ))
+            })
     }
 }
 

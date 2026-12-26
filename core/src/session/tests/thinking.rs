@@ -597,7 +597,11 @@ async fn a_request_hook_drops_only_the_thinking_made_without_it() {
             Ok(TestOutcome::Continue)
         },
     )];
-    run.session.hooks = super::super::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.session.hooks = super::super::chain_for(
+        &run.session.settings,
+        &run.session.shell,
+        run.session.emitter.clone(),
+    );
     run.say("two").await;
     run.say("three").await;
     assert_eq!(run.signatures(), [vec![], vec![], vec!["b"]]);

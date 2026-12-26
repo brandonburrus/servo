@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::{ForkedFiles, safe_string};
 use servo_agent_sdk::{
-    Error, ForkOpts, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
-    StoredSession, SwitchTo, TurnReason,
+    ChangeStatus, ChangedFile, Error, ForkFiles, ForkOpts, ForkStart, FrontendServices, NoticeKind,
+    PickItem, Result, SessionHandle, SlashCommand, StoredSession, SwitchTo, TurnReason,
 };
 
 use crate::turn::running;
@@ -23,7 +24,7 @@ impl SlashCommand for Fork {
     }
 
     fn usage(&self) -> &str {
-        "[turn] [--here]"
+        "[turn] [--here] [--files turn|now]"
     }
 
     fn details(&self) -> &str {
@@ -32,6 +33,7 @@ impl SlashCommand for Fork {
          - With a number, on that turn, counting from 1\n\
          - The copy gets a Git worktree on a branch of its own, with the files as they are now, uncommitted ones too\n\
          - With `--here`, it works in the same folder as this session instead\n\
+         - When this session went on after that turn and files changed since, `/fork` asks which ones the copy gets, and `--files turn` or `--files now` answers it\n\
          - Where no worktree can be made, such as outside a Git repository, it works in the same folder and says why\n\
          - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
          - This session is unchanged, and `/resume` with its id returns to it\n\
@@ -80,12 +82,22 @@ impl SlashCommand for Fork {
         // nothing said about it.
         here()?;
         let source = session.id();
-        let opts = ForkOpts::new(source.to_string()).with_here(asked.here);
+        let opts = ForkOpts::new(source.to_string())
+            .with_here(asked.here)
+            .with_files(asked.files);
         let opts = match asked.turn {
             Some(turn) => opts.at(turn),
             None => opts,
         };
         let manager = services.sessions();
+        let start = manager.fork_start(&opts).await?;
+        let opts = match start.is_choice() {
+            true => match choose(&start, services).await? {
+                Some(files) => opts.with_files(Some(files)),
+                None => return Ok(()),
+            },
+            false => opts,
+        };
         let forked = manager.fork(opts).await?;
         let mut said = format!(
             "Forked {source} at turn {}{} into {}",
@@ -98,6 +110,9 @@ impl SlashCommand for Fork {
             place.and_then(|place| place.worktree.as_ref().zip(place.branch.as_ref()))
         {
             said.push_str(&format!(", in {worktree} on branch {branch}"));
+        }
+        if place.is_some_and(|place| place.files == ForkedFiles::Turn) {
+            said.push_str(", with the files as of that turn");
         }
         let notes: String = forked
             .notes
@@ -128,21 +143,83 @@ impl SlashCommand for Fork {
 
 /// What `/fork` says to a line it cannot read.
 const USAGE: &str = "/fork takes a turn counted from 1, or nothing for the latest finished turn, \
-                     and --here to work in this folder";
+                     --here to work in this folder, and --files turn or --files now for which \
+                     files a worktree of its own gets";
+
+/// How many of the files that changed are named in the question.
+const NAMED: usize = 6;
+
+/// Ask which files the fork gets. `None` when the person backs out.
+async fn choose(start: &ForkStart, services: &dyn FrontendServices) -> Result<Option<ForkFiles>> {
+    let turn = start.turn;
+    let now = PickItem::new("Files as they are now");
+    let mut answers = Vec::new();
+    let title = match &start.unknown {
+        Some(why) => {
+            let detail = format!("The files as of turn {turn} are not known: {why}");
+            answers.push((now.with_detail(detail), Some(ForkFiles::Now)));
+            format!("Fork from turn {turn}")
+        }
+        None => {
+            let then = PickItem::new(format!("Files as of turn {turn}"))
+                .with_detail("What the conversation remembers");
+            answers.push((then, Some(ForkFiles::Turn)));
+            answers.push((
+                now.with_detail(changes(&start.changed)),
+                Some(ForkFiles::Now),
+            ));
+            let since = match start.changed.len() {
+                1 => "1 file has".to_owned(),
+                count => format!("{count} files have"),
+            };
+            format!("Fork from turn {turn}: {since} changed since then")
+        }
+    };
+    answers.push((PickItem::new("Cancel"), None));
+    let (items, files): (Vec<_>, Vec<_>) = answers.into_iter().unzip();
+    let picked = services.pick(&title, items).await?;
+    Ok(picked.and_then(|row| files.get(row).copied().flatten()))
+}
+
+/// The first of `files` on one line, each after the letter of what happened to it.
+fn changes(files: &[ChangedFile]) -> String {
+    let mut named: Vec<String> = files
+        .iter()
+        .take(NAMED)
+        .map(|file| {
+            let letter = match file.status {
+                ChangeStatus::Added => 'A',
+                ChangeStatus::Deleted => 'D',
+                ChangeStatus::Renamed => 'R',
+                _ => 'M',
+            };
+            format!("{letter} {}", safe_string(file.path.clone()))
+        })
+        .collect();
+    if let Some(more) = files.len().checked_sub(NAMED).filter(|more| *more > 0) {
+        named.push(format!("{more} more"));
+    }
+    named.join(", ")
+}
 
 /// What a `/fork` line asks for.
 #[derive(Default)]
 struct Asked {
     turn: Option<u32>,
     here: bool,
+    files: Option<ForkFiles>,
 }
 
 impl Asked {
     /// Read `args`, or `None` for a line that is not one of `/fork`.
     fn read(args: &str) -> Option<Self> {
         let mut asked = Self::default();
-        for word in args.split_whitespace() {
+        let mut words = args.split_whitespace();
+        while let Some(word) = words.next() {
             match word {
+                "--files" if asked.files.is_none() => {
+                    asked.files = Some(ForkFiles::parse(words.next()?)?);
+                }
                 "--here" if !asked.here => asked.here = true,
                 turn if asked.turn.is_none() => {
                     asked.turn = Some(turn.parse().ok().filter(|turn| *turn > 0)?);

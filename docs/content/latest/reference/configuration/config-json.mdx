@@ -1327,7 +1327,7 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 | `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
 | `storage.limit` | Yes | string | `"16GiB"` | The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024). | restart |
 | `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes nothing by itself, whatever its age, and says when the total is over. | restart |
-| `storage.trim` | Yes | array of strings | `["checkpoints", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
+| `storage.trim` | Yes | array of strings | `["checkpoints", "snapshots", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
 | `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
 | `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
 | `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
@@ -1581,11 +1581,13 @@ Servo creates git worktrees, and whether new sessions get one automatically.
 | `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
 | `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
 | `default_prefix` | string | `"agents"` | The leading segment of every new worktree's branch and path, `<prefix>/<name>`, whether you choose the name or Servo draws one (`<adjective>-<noun>-<3 hex characters>`); empty turns it off. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. An [agent's own worktree](/reference/built-in-plugins/agents/#worktrees) ignores it: its branch always goes under `agents/`. |
+| `snapshots` | integer | `100` | How many turns of a session keep [a record of their files](/reference/built-in-plugins/worktree/#the-files-of-each-turn), for a fork that starts there. `0` turns the records off. User-only. |
 
-Any other key is an error. With `worktree.disabled: true`,
+Any other key is an error. The host-owned `worktree.hook_timeout_s` applies; the plugin's
+own default is `15`. With `worktree.disabled: true`,
 `servo run --worktree` is refused naming the plugin and `worktree.auto` has no
-effect. A project `.servo.json` may set the entry only when the project root is
-trusted.
+effect. A project `.servo.json` may set the entry, apart from `snapshots`, only when the
+project root is trusted.
 
 ### `checkpoints`
 
@@ -1907,7 +1909,8 @@ left out below except where shown for the host-owned keys they still accept.
   "worktree": {
     "root": "<SERVO_HOME>/worktrees",
     "auto": false,
-    "default_prefix": "agents"
+    "default_prefix": "agents",
+    "snapshots": 100
   },
   "checkpoints": {
     "max_history": 50,

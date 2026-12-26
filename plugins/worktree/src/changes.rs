@@ -128,13 +128,14 @@ impl ChangeSource for Commits {
     }
 }
 
-/// Removes what the comparisons of a session kept when it ends: nobody has a screen open
-/// on them any more.
+/// Removes what the comparisons of a session kept when it ends, since nobody has a screen
+/// open on them any more, and waits for the files of its last turn.
 pub(crate) struct Tidy;
 
 #[async_trait]
 impl SessionEndHook for Tidy {
     async fn call(&self, _input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer> {
+        crate::snapshots::recorded(ctx).await;
         if let Some(dir) = ctx.plugin_dir() {
             let _ = tokio::task::spawn_blocking(move || forget(&dir)).await;
         }

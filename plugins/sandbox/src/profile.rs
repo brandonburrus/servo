@@ -45,12 +45,14 @@ fn folders_above<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> BTreeSet<&'a P
 
 impl Profile {
     /// The profile of one spawn: every refusal is logged with `tag`, and
-    /// `grant` adds to what the policy allows without lifting a protection.
+    /// `grant` adds to what the policy allows without lifting a protection. `own_state` is
+    /// the folder of a plugin's state that this spawn may write.
     pub(crate) fn render(
         &self,
         socket: Option<&str>,
         tag: &str,
         grant: Option<&Capabilities>,
+        own_state: Option<&Path>,
     ) -> String {
         let tagged = format!("(with message {})", quote(tag));
         let open = matches!(
@@ -135,12 +137,25 @@ impl Profile {
                 ));
             }
         }
-        // The session's private scratch is carved out of the whole-home and
-        // coarse parent protections.
-        for path in &self.layout.scratch {
+        // The session's private scratch, and what a plugin's own process may write of its
+        // state, are carved out of the whole-home and coarse parent protections.
+        for path in self
+            .layout
+            .scratch
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(own_state)
+        {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
             }
+        }
+        // Not to be moved, or swapped for a link that the plugin would then follow.
+        if let Some(text) = own_state.and_then(Path::to_str) {
+            out.push_str(&format!(
+                "(deny file-write* (literal {}) {tagged})\n",
+                quote(text)
+            ));
         }
         for pattern in &self.layout.write_denied_patterns {
             out.push_str(&format!(

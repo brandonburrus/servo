@@ -97,7 +97,7 @@ fn render(
         policy: context.policy.clone(),
         broker_port,
     }
-    .render(socket, TAG, grant)
+    .render(socket, TAG, grant, None)
 }
 
 #[test]

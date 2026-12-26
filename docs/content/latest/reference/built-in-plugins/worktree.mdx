@@ -21,6 +21,8 @@ user config removes it.
 - The uncommitted and branch views of
   [`/diff`](/reference/slash-commands/diff/), and what an agent changed in a
   worktree of its own.
+- A record of the files at the end of each turn, for a
+  [fork that starts there](#the-files-of-each-turn).
 - A live status in the terminal interface, `Creating new worktree` or
   `Removing worktree`, while one is being made or removed.
 - The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
@@ -129,6 +131,28 @@ The session stays where it is, with one note saying why, when its directory:
 - a `servo run` started by the agent's `bash` tool (`SERVO_BASH`), which runs in
   place.
 
+## The files of each turn
+
+At the end of each turn, Servo records the files of the checkout and the commit that is
+checked out, so that you can
+[fork the session at that turn](/reference/commands/session/#which-files-a-fork-starts-with)
+with the files it had then.
+
+- A record holds what a commit of everything would hold: staged, unstaged, and untracked
+  files, and no ignored ones.
+- It is kept with the session and not in your repository, which gets no commit, branch,
+  or object from it until you make a fork.
+- It is made in the background, in the session's sandbox. The next command of the model
+  waits for it, for at most 10 seconds.
+- Nothing is recorded outside a git checkout, before the first commit, in the middle of a
+  merge or rebase, for an agent's session, or when more than 100 MiB is uncommitted.
+
+A session keeps the records of its latest 100 turns. Set `worktree.snapshots` in your user
+config to keep another number, or to `0` for none. Servo also
+[removes them with other old files](/reference/commands/storage/) of sessions you have not
+used for a while. These records are not what [`/undo`](/reference/slash-commands/undo/)
+goes back to.
+
 ## Trust
 
 A linked worktree is trusted when the repository's main checkout is trusted and
@@ -179,6 +203,7 @@ or enable the plugin again and use `/worktree rm`.
 | `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
 | `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
 | `default_prefix` | `"agents"` | The segment a session's new branch goes under (`<prefix>/<name>`). Empty turns it off. Agent branches always go under `agents/`. |
+| `snapshots` | `100` | How many turns of a session keep [a record of their files](#the-files-of-each-turn). `0` turns the records off. Only user config can set it. |
 
 Any other key stops startup and names it. The host-owned `worktree.disabled`
 applies. A project `.servo.json` may set the entry only when the project root is

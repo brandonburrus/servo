@@ -89,12 +89,15 @@ async fn a_fork_that_cannot_be_made_here_says_why() {
         surfaces: Some(1),
         ..first_turn
     });
-    let cases: [(&str, Arc<Fake>, &str); 8] = [
+    let cases: [(&str, Arc<Fake>, &str); 11] = [
         ("two", Fake::worked(), usage),
         ("0", Fake::worked(), usage),
         ("1 2", Fake::worked(), usage),
         ("--here --here", Fake::worked(), usage),
         ("--there", Fake::worked(), usage),
+        ("--files", Fake::worked(), usage),
+        ("--files then", Fake::worked(), usage),
+        ("--files now --files now", Fake::worked(), usage),
         (
             "",
             Fake::in_a_later_turn(false),
@@ -240,4 +243,140 @@ async fn a_fork_says_where_it_works() {
         let asked = ForkOpts::new("fake").at(1).with_here(args.contains("here"));
         assert_eq!(manager.forked(), vec![asked]);
     }
+}
+
+/// Run `/fork` with `args` where there is `start` to choose from, taking the row `takes`.
+/// Gives back the surface and the files each fork was asked with.
+async fn choosing(
+    args: &str,
+    start: ForkStart,
+    takes: Option<usize>,
+) -> (Said, Vec<Option<ForkFiles>>) {
+    let manager = Arc::new(Manager {
+        fork_start: start,
+        ..Manager::opening(&[])
+    });
+    let mut surface = Said::over(manager.clone());
+    surface.takes = takes;
+    let commands = builtins(PriceTable::default());
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+    command
+        .run(args, &surface, Fake::worked())
+        .await
+        .expect("a fork is not an error");
+    let files = manager.forked().iter().map(|opts| opts.files).collect();
+    (surface, files)
+}
+
+fn changed(names: &[(&str, ChangeStatus)]) -> ForkStart {
+    let files = names
+        .iter()
+        .map(|(name, status)| ChangedFile::new(*name, *status))
+        .collect();
+    ForkStart::new(1).with_changed(files)
+}
+
+/// The files of the turn come first, and what changed since is named. Backing out, by the
+/// row or by leaving the menu, makes nothing.
+#[tokio::test]
+async fn a_fork_asks_which_files_it_gets_when_they_changed() {
+    let start = changed(&[
+        ("src/a.rs", ChangeStatus::Modified),
+        ("b\u{1b}.rs", ChangeStatus::Added),
+        ("c.md", ChangeStatus::Deleted),
+    ]);
+    for (row, files) in [
+        (Some(0), vec![Some(ForkFiles::Turn)]),
+        (Some(1), vec![Some(ForkFiles::Now)]),
+        (Some(2), Vec::new()),
+        (None, Vec::new()),
+    ] {
+        let (surface, asked) = choosing("1", start.clone(), row).await;
+        assert_eq!(asked, files, "{row:?}");
+        assert_eq!(surface.switched().is_empty(), files.is_empty(), "{row:?}");
+        assert_eq!(
+            *surface.offered.lock().expect("not poisoned"),
+            ["Fork from turn 1: 3 files have changed since then"]
+        );
+        let rows = surface.rows.lock().expect("not poisoned").clone();
+        let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Files as of turn 1", "Files as they are now", "Cancel"]
+        );
+        let named = rows[1].1.clone().expect("what changed");
+        assert!(named.starts_with("M src/a.rs, A b"), "{named}");
+        assert!(named.ends_with(", D c.md"), "{named}");
+        assert!(!named.contains('\u{1b}'), "{named}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_first_files_that_changed_are_named() {
+    let names: Vec<String> = (0..9).map(|name| format!("{name}")).collect();
+    let files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), ChangeStatus::Modified))
+        .collect();
+    let (surface, _) = choosing("1", changed(&files), None).await;
+    let rows = surface.rows.lock().expect("not poisoned").clone();
+    assert_eq!(
+        rows[1].1.as_deref(),
+        Some("M 0, M 1, M 2, M 3, M 4, M 5, 3 more")
+    );
+}
+
+/// Without a copy of the turn's files there is one answer, and why.
+#[tokio::test]
+async fn files_that_are_not_known_are_not_offered() {
+    let start = ForkStart::new(1).with_unknown(Some("they were removed".to_owned()));
+    let (surface, asked) = choosing("1", start, Some(0)).await;
+    assert_eq!(asked, [Some(ForkFiles::Now)]);
+    let rows = surface.rows.lock().expect("not poisoned").clone();
+    assert_eq!(
+        rows,
+        [
+            (
+                "Files as they are now".to_owned(),
+                Some("The files as of turn 1 are not known: they were removed".to_owned())
+            ),
+            ("Cancel".to_owned(), None)
+        ]
+    );
+}
+
+/// `--files` answers the question before it is asked.
+#[tokio::test]
+async fn files_named_on_the_line_are_not_asked_about() {
+    let start = changed(&[("a", ChangeStatus::Modified)]);
+    for (args, files) in [
+        ("1 --files turn", ForkFiles::Turn),
+        ("--files now 1", ForkFiles::Now),
+    ] {
+        let (surface, asked) = choosing(args, start.clone(), None).await;
+        assert_eq!(asked, [Some(files)], "{args}");
+        assert!(surface.offered.lock().expect("not poisoned").is_empty());
+    }
+}
+
+/// A fork that has the files of its turn says so.
+#[tokio::test]
+async fn a_fork_says_that_its_files_are_those_of_the_turn() {
+    let own = ForkWorkspace::own("/work", "/trees/otter", "otter", "abc", ForkedFiles::Turn);
+    let manager = Arc::new(Manager {
+        fork_place: Some((own, Vec::new())),
+        ..Manager::opening(&[])
+    });
+    let surface = Said::over(manager);
+    let commands = builtins(PriceTable::default());
+    let command = named(&commands, "fork").expect("`/fork` is a command");
+    command
+        .run("--files turn", &surface, Fake::worked())
+        .await
+        .expect("a fork is not an error");
+    assert!(
+        surface.said()[0].contains("on branch otter, with the files as of that turn;"),
+        "{:?}",
+        surface.said()
+    );
 }

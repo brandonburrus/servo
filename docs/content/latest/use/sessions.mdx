@@ -234,8 +234,18 @@ session.
 In a git repository, a fork gets a [worktree](/docs/use/worktrees/): a second checkout on
 a branch of its own. The original and the fork can then both change files without
 getting in each other's way. The fork starts with the files as they are now, with your
-uncommitted changes, and also when you fork at an earlier turn. The command prints the
-folder and the branch.
+uncommitted changes. The command prints the folder and the branch.
+
+Fork at an earlier turn, and the files may no longer be the ones that the conversation is
+about. `/fork 2` then asks which you want. On the command line you say it yourself:
+
+```sh
+servo session fork <id> --at 2 --files turn   # as they were when turn 2 ended
+servo session fork <id> --at 2 --files now    # as they are now
+```
+
+Choose `turn` to go back and try something else from there. Choose `now` to keep the work
+that came after.
 
 Files that git ignores are not copied. If the project keeps its dependencies in such a
 folder, for example `node_modules`, install them again in the fork.

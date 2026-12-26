@@ -2150,11 +2150,7 @@ fn a_session_sub_command_that_is_not_one_is_refused() {
 fn fork_takes_an_id_and_an_optional_turn() {
     assert_eq!(
         parse_args(&["session", "fork", "01ABC"]).unwrap(),
-        Command::Session(SessionArgs::Fork {
-            id: "01ABC".to_owned(),
-            at: None,
-            here: false,
-        })
+        Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC")))
     );
     for args in [
         &["session", "fork", "01ABC", "--at", "3"][..],
@@ -2162,21 +2158,13 @@ fn fork_takes_an_id_and_an_optional_turn() {
     ] {
         assert_eq!(
             parse_args(args).unwrap(),
-            Command::Session(SessionArgs::Fork {
-                id: "01ABC".to_owned(),
-                at: Some(3),
-                here: false,
-            }),
+            Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC").at(3))),
             "{args:?}"
         );
     }
     assert_eq!(
         parse_args(&["session", "fork", "01ABC", "--here"]).unwrap(),
-        Command::Session(SessionArgs::Fork {
-            id: "01ABC".to_owned(),
-            at: None,
-            here: true,
-        })
+        Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC").with_here(true)))
     );
     assert_eq!(
         parse_args(&["session", "fork", "--help"]).unwrap(),
@@ -2186,6 +2174,25 @@ fn fork_takes_an_id_and_an_optional_turn() {
         parse_args(&["help", "session", "fork"]).unwrap(),
         Command::Help(HelpTopic::SessionFork)
     );
+}
+
+#[test]
+fn fork_takes_which_files_it_starts_with() {
+    for (name, files) in [("turn", ForkFiles::Turn), ("now", ForkFiles::Now)] {
+        assert_eq!(
+            parse_args(&["session", "fork", "01ABC", "--files", name]).unwrap(),
+            Command::Session(SessionArgs::Fork(
+                ForkOpts::new("01ABC").with_files(Some(files))
+            ))
+        );
+    }
+    let error = parse_args(&["session", "fork", "01ABC", "--files", "then"]).unwrap_err();
+    assert_eq!(error.problem, "--files then is not known");
+    let both = ["session", "fork", "01ABC", "--here", "--files", "turn"];
+    let error = parse_args(&both).unwrap_err();
+    assert_eq!(error.problem, "--files turn does not go with --here");
+    let both = ["session", "fork", "01ABC", "--here", "--files", "now"];
+    assert!(parse_args(&both).is_ok());
 }
 
 #[test]

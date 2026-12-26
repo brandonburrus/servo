@@ -13,14 +13,24 @@ mod changes;
 mod commands;
 pub mod git;
 pub mod settings;
+mod snapshots;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, RegisteredHook, Registry, Result};
+use servo_agent_sdk::{
+    Extra, Manifest, NarrowRule, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+};
 
 use commands::{BranchCommand, WorktreeCommand};
 pub use commands::{Counts, Removal, assess, counts_of, removed_message};
 pub use settings::{ID, Settings};
+
+/// How long the plugin's hooks get. A command waits this long at most for the files of the
+/// last turn, which are given up sooner than that.
+const HOOK_TIMEOUT_S: u64 = 15;
+
+/// How much is kept on the owner's disk is not a repository's to say.
+const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("snapshots")];
 
 /// The plugin handle for the composition root.
 #[must_use]
@@ -39,6 +49,10 @@ impl Plugin for Worktree {
             env!("CARGO_PKG_VERSION"),
             "Git worktrees: /worktree, /branch, and what is not committed for /diff",
         )
+        .with_hook_timeout_s(HOOK_TIMEOUT_S)
+        .with_narrow(NARROW_RULES)
+        // What it knows of the turns besides says that their files are gone.
+        .with_extras(&[Extra::new("snapshots", &[git::turns::STORE])])
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
@@ -55,6 +69,15 @@ impl Plugin for Worktree {
             .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
         registry.change_source(Arc::new(changes::Commits { root: root.clone() }));
         registry.register(RegisteredHook::session_end(ID, Arc::new(changes::Tidy)));
+        if settings.snapshots > 0 {
+            registry.register(RegisteredHook::turn_end(
+                ID,
+                Arc::new(snapshots::TurnEnd {
+                    most: settings.snapshots,
+                }),
+            ));
+            registry.register(RegisteredHook::tool_before(ID, Arc::new(snapshots::Before)));
+        }
         registry.slash_command(Arc::new(WorktreeCommand::from_host(
             root,
             settings.default_prefix,

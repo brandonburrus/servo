@@ -442,3 +442,223 @@ fn an_unused_worktree_goes_when_its_host_ends_and_after_a_crash() {
     work.succeeds(&mock, &["run", &resume, "look"]);
     assert!(!forked.worktree().exists());
 }
+
+/// What the session `id` keeps of its turns.
+fn kept_by(work: &Workspace, id: &str) -> PathBuf {
+    work.home.join("sessions").join(id).join("plugins/worktree")
+}
+
+/// What `servo session fork <args>` says when it makes none.
+fn refused(work: &Workspace, mock: &Mock, args: &[&str]) -> String {
+    let before = work.logs().len();
+    let mut line = vec!["session", "fork"];
+    line.extend(args);
+    let output = work.servo(mock, &line);
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(work.logs().len(), before);
+    stderr(&output)
+}
+
+/// Every object and ref of the repository of `work`.
+fn repository(work: &Workspace) -> String {
+    let objects = ["cat-file", "--batch-check", "--batch-all-objects"];
+    work.git(&objects) + &work.git(&["for-each-ref"])
+}
+
+/// A fork of an earlier turn has that turn's files on top of the commit that was checked out
+/// then, whatever was committed, edited and collected since, and a fork of the fork has them
+/// too. Until it is made, the repository has nothing of them.
+#[test]
+fn a_fork_can_start_from_the_files_of_an_earlier_turn() {
+    let mock = Mock::start(vec![
+        to("start", runs("echo first > made; echo first > README")),
+        to("start", says("done")),
+        to("go on", runs("echo second > made")),
+        to("go on", says("done")),
+        to("another way", runs("cat made README")),
+        to("another way", says("tried")),
+    ]);
+    let work = Workspace::repo();
+    let untouched = repository(&work);
+    work.succeeds(&mock, &["run", "start"]);
+    let source = work.session_of("start");
+    assert_eq!(repository(&work), untouched);
+    let then = work.git(&["rev-parse", "HEAD"]);
+
+    work.git(&["add", "."]);
+    work.git(&["commit", "--quiet", "-m", "by hand"]);
+    work.succeeds(&mock, &["run", &format!("-r={source}"), "go on"]);
+    work.write("README", "by hand\n");
+    work.write("later", "by hand\n");
+    let before = (status(&work.project), repository(&work));
+
+    let said = refused(&work, &mock, &[&source, "--at", "1"]);
+    assert!(said.contains("3 files have changed since turn 1"), "{said}");
+    assert!(said.contains("--files turn"), "{said}");
+    assert!(said.contains("--files now"), "{said}");
+    assert_eq!((status(&work.project), repository(&work)), before);
+
+    let now = fork(&work, &mock, &[&source, "--at", "1", "--files", "now"]);
+    let read = |forked: &Forked, name: &str| {
+        std::fs::read_to_string(forked.worktree().join(name)).unwrap_or_default()
+    };
+    assert_eq!(read(&now, "made"), "second\n");
+    assert_eq!(now.after("Files: "), Some("as they are now"));
+
+    work.git(&["gc", "--quiet", "--prune=now"]);
+    let forked = fork(&work, &mock, &[&source, "--at", "1", "--files", "turn"]);
+    assert_eq!(
+        forked.after("Files: "),
+        Some("as they were at the end of turn 1")
+    );
+    let of_it = fork(&work, &mock, &[forked.id(), "--files", "turn"]);
+    for forked in [&forked, &of_it] {
+        assert_eq!(read(forked, "made"), "first\n");
+        assert_eq!(read(forked, "README"), "first\n");
+        assert!(!forked.worktree().join("later").exists());
+        assert_eq!(status(&forked.worktree()), "");
+        assert_eq!(git(&forked.worktree(), &["rev-parse", "HEAD^"]), then);
+        assert_eq!(workspace_of(&work, forked.id())["files"], "turn");
+    }
+    assert_eq!(status(&work.project), before.0);
+
+    let resume = format!("-r={}", forked.id());
+    work.succeeds(&mock, &["run", &resume, "another way"]);
+    let result = printed(&mock, "another way");
+    assert!(result.contains("first\nfirst\n"), "{result}");
+    let told = mock.requests_to("another way")[0].to_string();
+    assert!(
+        told.contains("they were at the end of the conversation above"),
+        "{told}"
+    );
+}
+
+/// There is nothing to choose while the files are those of the turn, also when the session
+/// went on, or when they were changed and put back.
+#[test]
+fn a_fork_of_an_earlier_turn_goes_ahead_when_nothing_changed_since() {
+    let mock = Mock::start(vec![
+        to("start", runs("echo first > made")),
+        to("start", says("done")),
+        to("go on", runs("echo second > made; git add made")),
+        to("go on", says("done")),
+    ]);
+    let work = Workspace::repo();
+    work.succeeds(&mock, &["run", "start"]);
+    let source = work.session_of("start");
+    work.succeeds(&mock, &["run", &format!("-r={source}"), "go on"]);
+    let said = refused(&work, &mock, &[&source, "--at", "1"]);
+    assert!(said.contains("1 file has changed since turn 1"), "{said}");
+
+    work.write("made", "first\n");
+    let forked = fork(&work, &mock, &[&source, "--at", "1"]);
+    assert_eq!(forked.after("Files: "), Some("as they are now"));
+    // Its own later turn is no question, since a person sees those files.
+    work.write("made", "by hand\n");
+    let forked = fork(&work, &mock, &[&source]);
+    assert_eq!(forked.after("Files: "), Some("as they are now"));
+}
+
+/// A source that is in the middle of a turn is forked at the one before it, whose files it
+/// may have changed already.
+#[test]
+fn a_fork_of_a_running_source_asks_when_its_turn_changed_files() {
+    let mock = Mock::start(vec![
+        to("start", runs("echo first > made")),
+        to("start", says("done")),
+        to("go on", runs("echo second > made")),
+        to("go on", never()),
+    ]);
+    let work = Workspace::repo();
+    work.succeeds(&mock, &["run", "start"]);
+    let source = work.session_of("start");
+    let writer = work.spawn(&mock, &["run", "-r", &source, "go on"]);
+    wait_until("the second turn", || mock.received() == 4);
+
+    let said = refused(&work, &mock, &[&source]);
+    assert!(said.contains("1 file has changed since turn 1"), "{said}");
+    let forked = fork(&work, &mock, &[&source, "--files", "turn"]);
+    let made = std::fs::read_to_string(forked.worktree().join("made"));
+    assert_eq!(made.expect("a file"), "first\n");
+    writer.kill();
+}
+
+/// Each reason why the files of a turn are not known is given, with the way to go on.
+#[test]
+fn a_turn_whose_files_are_not_known_says_why() {
+    let turns = || {
+        Mock::start(vec![
+            to("start", runs("echo first > made")),
+            to("start", says("done")),
+            to("go on", runs("echo second > made")),
+            to("go on", says("done")),
+        ])
+    };
+    /// What happens before the first turn, and between the turns.
+    type Step = fn(&Workspace, &str);
+    let cases: [(&str, Step, Step); 5] = [
+        (
+            "none were recorded when it ended",
+            |work, _| work.configure(&json!({"worktree": {"snapshots": 0}})),
+            |_, _| {},
+        ),
+        (
+            "merge",
+            |work, _| {
+                let head = work.git(&["rev-parse", "HEAD"]);
+                std::fs::write(work.project.join(".git/MERGE_HEAD"), head).expect("a merge");
+            },
+            |work, _| {
+                std::fs::remove_file(work.project.join(".git/MERGE_HEAD")).expect("it is over");
+            },
+        ),
+        (
+            "only those of the latest turn are kept",
+            |work, _| work.configure(&json!({"worktree": {"snapshots": 1}})),
+            |_, _| {},
+        ),
+        (
+            "they were removed to free disk space",
+            |_, _| {},
+            |work, source| {
+                // The next turn would make the folder again.
+                work.configure(&json!({"worktree": {"snapshots": 0}}));
+                std::fs::remove_dir_all(kept_by(work, source).join("turns")).expect("removed");
+            },
+        ),
+        (
+            "the commit that was checked out then is gone",
+            |work, _| {
+                work.write("other", "x\n");
+                work.git(&["add", "other"]);
+                work.git(&["commit", "--quiet", "-m", "to be dropped"]);
+            },
+            |work, _| {
+                work.git(&["reset", "--quiet", "--hard", "HEAD^"]);
+                work.git(&["reflog", "expire", "--expire=now", "--all"]);
+                work.git(&["gc", "--quiet", "--prune=now"]);
+            },
+        ),
+    ];
+    for (why, before, between) in cases {
+        let mock = turns();
+        let work = Workspace::repo();
+        before(&work, "");
+        work.succeeds(&mock, &["run", "start"]);
+        let source = work.session_of("start");
+        between(&work, &source);
+        work.succeeds(&mock, &["run", &format!("-r={source}"), "go on"]);
+
+        for args in [&["--at", "1"][..], &["--at", "1", "--files", "turn"][..]] {
+            let said = refused(&work, &mock, &[&[source.as_str()], args].concat());
+            assert!(
+                said.contains("the files as of turn 1 are not known"),
+                "{why}: {said}"
+            );
+            assert!(said.contains(why), "{why}: {said}");
+            assert!(said.contains("--files now"), "{why}: {said}");
+        }
+        let now = ["--at", "1", "--files", "now"];
+        fork(&work, &mock, &[&[source.as_str()], &now[..]].concat());
+    }
+}

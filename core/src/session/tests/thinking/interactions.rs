@@ -148,8 +148,11 @@ async fn a_context_drop_in_the_middle_of_a_turn_keeps_the_turns_own_thoughts() {
             Ok(TestOutcome::Continue)
         },
     )];
-    run.session.hooks =
-        super::super::super::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.session.hooks = super::super::super::chain_for(
+        &run.session.settings,
+        &run.session.shell,
+        run.session.emitter.clone(),
+    );
     run.say("two").await;
     assert_eq!(
         sent(&run)[1..],

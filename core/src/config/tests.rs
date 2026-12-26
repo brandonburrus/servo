@@ -3111,7 +3111,10 @@ fn session_storage_reads_each_key_over_its_default() {
     let default = StorageConfig::default();
     assert_eq!(default.limit, Some(16 << 30));
     assert_eq!(default.over_limit, OverLimit::Trim);
-    assert_eq!(default.trim, ["checkpoints", "outputs", "jobs"]);
+    assert_eq!(
+        default.trim,
+        ["checkpoints", "snapshots", "outputs", "jobs"]
+    );
     assert_eq!(default.trim_after_days, Some(30));
     assert_eq!(storage(json!({})).expect("loads"), default);
 

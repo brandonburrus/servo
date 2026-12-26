@@ -428,3 +428,76 @@ fn a_tool_after_patch_keeps_its_annotations_across_the_boundary() {
 
     assert_eq!(serde_json::to_value(patch).unwrap(), wire);
 }
+
+/// Starts nothing, and says what it was asked to start.
+#[derive(Default)]
+struct Asked(Mutex<Vec<SpawnSpec>>);
+
+impl Executor for Asked {
+    fn id(&self) -> &str {
+        "asked"
+    }
+
+    fn info(&self) -> crate::ExecutorInfo {
+        crate::ExecutorInfo::new(true, "asked")
+    }
+
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        lock(&self.0).push(spec);
+        Err(Error::Process("nothing starts here".to_owned()))
+    }
+}
+
+/// A process of a plugin has the environment of the session's commands, with its own on top.
+#[tokio::test]
+async fn a_plugin_starts_a_process_as_the_session_does() {
+    let state = SessionState::new();
+    let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "jobs");
+    let refused = |result: Result<Box<dyn ExecChild>>| match result {
+        Ok(_) => panic!("nothing starts here"),
+        Err(error) => error.to_string(),
+    };
+    let nothing = refused(ctx.spawn(SpawnSpec::new("git", "/work")).await);
+    assert!(nothing.contains("nothing to run a process in"), "{nothing}");
+
+    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    let asked = Arc::new(Asked::default());
+    state.set_confinement(
+        asked.clone(),
+        vec![pair("PATH", "/bin"), pair("LANG", "de")],
+    );
+    let spec = SpawnSpec::new("git", "/work").with_env(vec![pair("LANG", "C")]);
+    refused(ctx.spawn(spec).await);
+    assert_eq!(
+        lock(&asked.0)[0].env,
+        [pair("PATH", "/bin"), pair("LANG", "C")]
+    );
+}
+
+/// Only a folder inside the plugin's own, and not by way of a link.
+#[tokio::test]
+async fn a_plugin_opens_only_its_own_state() {
+    let temp = tempfile::tempdir().expect("temp");
+    let session = temp.path().canonicalize().expect("canonical");
+    let state = SessionState::new();
+    let asked = Arc::new(Asked::default());
+    state.set_confinement(asked.clone(), Vec::new());
+    state.set_session_dir(Some(session.clone()));
+    let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "jobs");
+    let own = session.join("plugins/jobs");
+    let other = session.join("plugins/other/store");
+    for dir in [&own.join("store"), &other] {
+        std::fs::create_dir_all(dir).expect("dirs");
+    }
+    let link = own.join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &link).expect("linked");
+    for refused in [&own, &other, &link, &own.join("gone"), &session] {
+        let spec = SpawnSpec::new("git", "/work").with_own_state(Some(refused.clone()));
+        assert!(ctx.spawn(spec).await.is_err());
+        assert!(lock(&asked.0).is_empty(), "{}", refused.display());
+    }
+    let spec = SpawnSpec::new("git", "/work").with_own_state(Some(own.join("store")));
+    assert!(ctx.spawn(spec).await.is_err());
+    assert_eq!(lock(&asked.0).len(), 1);
+}

@@ -27,11 +27,12 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Result;
+use crate::executor::{ExecChild, Executor, SpawnSpec};
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
 use crate::spend::Spending;
 use crate::warning::Warning;
+use crate::{Error, Result};
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +248,15 @@ impl SessionState {
         *lock(&self.cells.session_dir) = dir;
     }
 
+    /// Say what the processes a plugin starts through [`SessionCtx::spawn`] run in: the
+    /// executor of the session's commands, and the environment those have.
+    ///
+    /// The host sets it again when a reload replaces either.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_confinement(&self, executor: Arc<dyn Executor>, env: Vec<(String, String)>) {
+        *lock(&self.cells.confinement) = Some(Confinement { executor, env });
+    }
+
     /// Say where a plugin's warnings go: called with the plugin's id and warning.
     #[cfg(any(feature = "host", test))]
     pub fn set_warner(&self, warner: WarnFn) {
@@ -386,6 +396,52 @@ impl SessionCtx {
         lock(&self.state.session_dir)
             .as_ref()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
+    }
+
+    /// Start a process where the session's commands run, confined as they are.
+    ///
+    /// It has the environment of those commands, with what `spec` says on top. The folder
+    /// that [`SpawnSpec::own_state`] names is writable for it besides, which no command of
+    /// the model can ask for. It has to exist inside [`plugin_dir`](Self::plugin_dir), and
+    /// to be named by its real path.
+    ///
+    /// Nothing ends the process but the caller, and nothing it prints is recorded.
+    ///
+    /// # Errors
+    ///
+    /// The host has no executor to give, `own_state` is not a folder of this plugin's state,
+    /// or the process could not start.
+    pub async fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        if let Some(own) = &spec.own_state {
+            let plugin = self.plugin_dir().and_then(|dir| dir.canonicalize().ok());
+            // Through no link, which could lead to a folder that is not the plugin's.
+            let inside = own.canonicalize().is_ok_and(|real| {
+                real == *own
+                    && real.is_dir()
+                    && plugin.is_some_and(|dir| real != dir && real.starts_with(dir))
+            });
+            if !inside {
+                return Err(Error::Invalid(format!(
+                    "{} is not a folder in the state of the {} plugin",
+                    own.display(),
+                    self.plugin
+                )));
+            }
+        }
+        let confinement = lock(&self.state.confinement).clone();
+        let Some(Confinement { executor, env }) = confinement else {
+            return Err(Error::Invalid(
+                "this session has nothing to run a process in".to_owned(),
+            ));
+        };
+        let own = std::mem::take(&mut spec.env);
+        spec.env = env
+            .into_iter()
+            .filter(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name))
+            .chain(own.iter().cloned())
+            .collect();
+        executor.prepare().await;
+        executor.spawn(spec)
     }
 
     /// The session the hooks run in, as a command running there would hold it.
@@ -545,6 +601,8 @@ struct StateMap {
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.
     session_dir: Mutex<Option<PathBuf>>,
+    /// What the processes a plugin starts run in.
+    confinement: Mutex<Option<Confinement>>,
     /// Where a plugin's warnings go.
     warner: Mutex<Option<Warner>>,
     /// Where a plugin's notices go.
@@ -564,6 +622,21 @@ impl StateMap {
             Some(Scrubber(redact)) => redact(text),
             None => text.to_owned(),
         }
+    }
+}
+
+/// The executor of a session's commands, and the environment those have.
+#[derive(Clone)]
+struct Confinement {
+    executor: Arc<dyn Executor>,
+    env: Vec<(String, String)>,
+}
+
+impl fmt::Debug for Confinement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Confinement")
+            .field("executor", &self.executor.id())
+            .finish_non_exhaustive()
     }
 }
 

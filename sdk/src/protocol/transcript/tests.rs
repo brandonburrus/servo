@@ -267,6 +267,11 @@ fn a_fork_is_told_where_it_works_and_what_its_files_are() {
     assert!(told[0].contains("ignores were not copied"), "{told:?}");
     assert!(!told[1].contains("fork"), "{told:?}");
 
+    assert!(
+        told[0].contains("as those in /a/sub, as they were when the fork was made"),
+        "{told:?}"
+    );
+
     let mut moved_on = Transcript::new();
     moved_on.apply(&put);
     moved_on.apply(&moved("/w/otter/sub", "/x"));
@@ -274,6 +279,24 @@ fn a_fork_is_told_where_it_works_and_what_its_files_are() {
     let told = notes(&moved_on);
     assert!(
         told[0].contains("from /a/sub to /x. This session is a fork"),
+        "{told:?}"
+    );
+}
+
+/// The files of an earlier turn are the ones the conversation remembers.
+#[test]
+fn a_fork_with_the_files_of_its_turn_is_told_so() {
+    let fork = ForkWorkspace::own("/a", "/w", "agents/otter", "abc", ForkedFiles::Turn);
+    let mut transcript = Transcript::new();
+    transcript.apply(&EventPayload::SessionMoved {
+        from: "/a".to_owned(),
+        to: "/w".to_owned(),
+        fork: Some(fork),
+    });
+    transcript.apply(&said("another way"));
+    let told = notes(&transcript);
+    assert!(
+        told[0].contains("as those in /a, as they were at the end of the conversation above"),
         "{told:?}"
     );
 }
