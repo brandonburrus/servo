@@ -150,7 +150,7 @@ Every open feature, by priority, with deferred ones last:
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F182](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
-| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F182` |
+| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F182` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58`, `F95` |

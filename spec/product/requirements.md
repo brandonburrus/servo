@@ -53,7 +53,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - A plugin can start a child session and read its result.
   - A plugin listing shows each plugin, whether it is enabled, and what it contributes. A disabled plugin is still listed, with no contributions.
 - Inputs: plugin build and configuration. Outputs: commands, behaviors, and UI available in sessions.
-- Business rules: built-in plugins compile into the Servo binary; plugins from other people are packages of skills, MCP servers, and hooks, planned with `F183`.
+- Business rules: built-in plugins compile into the Servo binary; plugins from other people are packages of skills, MCP servers, hooks, agents, and commands, planned with `F183`.
 - Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → Servo names the plugin and refuses to start.
 - Dependencies: the agent loop.
 

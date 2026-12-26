@@ -13,7 +13,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | # | Title | Status | Date |
 |---|---|---|---|
 | 0001 | [Single bash tool with progressive command disclosure](0001-single-bash-tool-progressive-disclosure.md) | Accepted | 2026-12-08 |
-| 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Accepted | 2026-12-08 |
+| 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Accepted, amended by 0103 | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Accepted, amended by 0030, 0044, 0046, 0102 | 2026-12-08 |
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Superseded by 0089, amended by 0063 | 2026-12-08 |
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Accepted, amended by 0062, 0082 | 2026-12-08 |
@@ -109,3 +109,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Proposed, amends 0043 | 2026-12-25 |
 | 0100 | [Trust covers every file of a project's skills](0100-trust-covers-whole-skills.md) | Proposed, amends 0043 | 2026-12-26 |
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Proposed, amends 0003, 0040 | 2026-12-26 |
+| 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Proposed, amends 0002 | 2026-12-26 |

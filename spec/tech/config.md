@@ -878,6 +878,8 @@ Future domains, owned by existing roadmap slices, are:
   scanned recursively, and a missing directory is not an error), and
   external plugins declared directly with `command` and `args` (`F53`, deferred;
   both are rejected).
+- **Plugin packages** (`F183`, planned): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7),
+  and `packages.overrides.<package>` ([plugin packages](plugin-packages.md#updates)).
 - **Updates** (`F76`): the user-only `update.check`, on by default
   ([distribution and updates](distribution.md#the-daily-check)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default

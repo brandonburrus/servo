@@ -25,8 +25,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S839** — Let a configured handler for `session_start`, `user_message`, and `tool_after` return `context`, a text of at most 16 KiB that the model reads as that hook's, recorded as `hook.context`, so that a resume sends the same conversation. A handler that fails adds nothing, and a blocked prompt drops the text with it.
   - [ ] **S840** — Fire `pre_turn_end` when the model has finished its answer, where a block keeps the main session's turn going with its reason, at most five times in a turn. The sixth ends it with the warning `hook_continue_limit`. It does not fire for a turn that was interrupted, failed, or was stopped, and an interrupt or a message from the owner always goes first.
   - [ ] **S841** — Give `tool_after` the call's `tool_input`, as `tool_before` has it, so that a handler knows which command its output came from.
-- [ ] **F183 — Plugin packages** (M19) (P3) (after `F49`, `F50`, `F182`)
-  - [ ] **S842** — Design how Servo installs and loads a plugin package in the [Agent Plugins](https://agent-plugins.org/specification) format and in Claude Code's: its skills, MCP servers, and hooks first, how each part is trusted, where packages come from, and how the owner is told of a part that Servo does not run.
+- [ ] **F183 — Plugin packages** (M19) (P3) (after `F49`, `F50`, `F54`, `F182`) ([ADR-0103](../../adr/0103-packages-in-the-formats-of-other-agents.md), [spec](../../tech/plugin-packages.md))
+  - [ ] **S842** — Install, list, and remove packages in the Agent Plugins format and in Claude Code's with `servo plugin add <source> [<name>]`, `ls`, and `rm`, from a git repository, a branch, a tag, a whole commit SHA, a folder, or a plugin list, after an approval that shows what runs and what is skipped. A changed copy is off until it is approved again.
+  - [ ] **S843** — Load a package's skills, agents, and MCP servers under its name, with the variables that the owner granted and no others.
+  - [ ] **S844** — Run a package's hooks by the rules of its format, where they can refuse and never approve, and name at approval the ones that can never fire.
+  - [ ] **S845** — Load a package's commands as `/<package>:<command>`, with their arguments filled in. Only packages have commands.
+  - [ ] **S846** — Install, update, and remove packages in a session with `/plugin add`, `update`, and `rm`, applied when no turn runs (after `S842`).
+  - [ ] **S847** — Update packages with `servo plugin update [<name>] [--latest]`, and by themselves with `packages.auto_update`, off by default, once a version has been known for `packages.min_age_days`. One that changes what runs waits for the owner.
 - [ ] **F56 — Web search and fetch (proposed)** (M20) (P3) (after `F38`)
   - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
   - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
