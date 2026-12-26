@@ -75,6 +75,10 @@ pub const DROPPED_FILE: &str = "dropped";
 pub const REAPED_FILE: &str = "reaped";
 /// Marks a session of a run that is not saved, and names the run's top session.
 pub const UNSAVED_FILE: &str = "unsaved";
+/// How the last work in a session ended, when no surface showed the session.
+pub const ENDED_FILE: &str = "ended.json";
+/// When the owner last saw a session.
+pub const SEEN_FILE: &str = "seen";
 
 /// Host-owned entries under the servo home that are protected from sandboxed
 /// reads and writes. The whole servo home is write-denied; this list is the
@@ -118,6 +122,8 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     REAPED_FILE,
     "reaped.tmp",
     UNSAVED_FILE,
+    ENDED_FILE,
+    SEEN_FILE,
 ];
 
 /// Relative paths under the user's home that hold credentials or shell history

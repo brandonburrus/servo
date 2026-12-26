@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::attachment::Attachment;
 use crate::dictation::Dictation;
+use crate::library::SessionLibrary;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
@@ -151,6 +152,11 @@ pub struct FrontendStart {
     pub attachments: Vec<Attachment>,
     /// A line about this start that stays on screen for as long as the surface is open.
     pub notice: Option<String>,
+    /// Whether to let the person choose among the sessions of
+    /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
+    /// and leaving opens none. A host sets it only when it has a library, and with nothing
+    /// that is about one session.
+    pub sessions: bool,
 }
 
 impl FrontendStart {
@@ -165,6 +171,7 @@ impl FrontendStart {
         with_theme => theme: Theme,
         with_attachments => attachments: Vec<Attachment>,
         with_notice => notice: Option<String>,
+        with_sessions => sessions: bool,
     );
 }
 
@@ -516,6 +523,7 @@ pub struct FrontendHost {
     config: Option<Arc<dyn ConfigAdmin>>,
     plugins: Option<Arc<dyn PluginAdmin>>,
     worktrees: Option<Arc<dyn WorktreeAdmin>>,
+    library: Option<Arc<dyn SessionLibrary>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -526,6 +534,7 @@ impl fmt::Debug for FrontendHost {
             .field("config", &self.config.is_some())
             .field("plugins", &self.plugins.is_some())
             .field("worktrees", &self.worktrees.is_some())
+            .field("library", &self.library.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -541,6 +550,7 @@ impl FrontendHost {
             config: None,
             plugins: None,
             worktrees: None,
+            library: None,
         }
     }
 
@@ -579,6 +589,13 @@ impl FrontendHost {
         self
     }
 
+    /// Add the list of every session there is, whichever process has it.
+    #[must_use]
+    pub fn with_library(mut self, library: Arc<dyn SessionLibrary>) -> Self {
+        self.library = Some(library);
+        self
+    }
+
     /// The session lifecycle.
     #[must_use]
     pub fn sessions(&self) -> Arc<dyn Sessions> {
@@ -613,6 +630,12 @@ impl FrontendHost {
     #[must_use]
     pub fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.worktrees.clone()
+    }
+
+    /// Every session there is, when this host opens each in a process of its own.
+    #[must_use]
+    pub fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
+        self.library.clone()
     }
 }
 

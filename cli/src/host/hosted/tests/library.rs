@@ -1,0 +1,87 @@
+use servo_agent_core::SessionStore;
+use servo_agent_sdk::{AttentionKind, Ended, RunningState, SessionLibrary as _};
+
+use super::*;
+
+fn ended(at: &str) -> Ended {
+    Ended::new(at, AttentionKind::Finished, "Built the docs")
+}
+
+#[test]
+fn a_session_is_listed_named_and_stopped_wherever_it_runs() {
+    at_home(
+        "host::hosted::tests::library::a_session_is_listed_named_and_stopped_wherever_it_runs",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let sessions = hosted(&root);
+            let opened = sessions.create(new_in(&root)).await.expect("it opens");
+            // Nobody has written in it, so there is nothing to go to.
+            assert_eq!(sessions.running().await.expect("read"), []);
+            let ended = sessions.close(opened.session, EndReason::Completed);
+            ended.await.expect("it ends");
+
+            let opened = sessions.resume(stored(&root, STORED)).await;
+            // Held, so that it is open here while it is named and stopped.
+            let session = opened.expect("it opens").session;
+            let id = session.id();
+
+            let named = sessions.rename(&id, " Fix the docs ").await;
+            assert_eq!(named.expect("it takes a name"), "Fix the docs");
+            let mut listed = Vec::new();
+            for _ in 0..100 {
+                listed = sessions.running().await.expect("read");
+                if listed[0].title.as_deref() == Some("Fix the docs") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, id);
+            assert_eq!(listed[0].title.as_deref(), Some("Fix the docs"));
+            assert_eq!(listed[0].state, RunningState::Idle);
+
+            let pid = pid(&root, &id).expect("it has a host");
+            sessions.stop(&id).await.expect("it ends");
+            eventually("the host is gone", || !runs(pid)).await;
+            assert_eq!(sessions.running().await.expect("read"), []);
+            sessions.stop(&id).await.expect("one that is over is fine");
+        },
+    );
+}
+
+#[test]
+fn a_stored_session_says_what_it_came_to_until_it_is_seen() {
+    at_home(
+        "host::hosted::tests::library::a_stored_session_says_what_it_came_to_until_it_is_seen",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let sessions = hosted(&root);
+            let id = SessionId::from(STORED);
+            let store = SessionStore::new(root.join("home/.servo"));
+            let now = servo_agent_core::rfc3339_millis(std::time::SystemTime::now());
+            store.note_ended(&id, &ended(&now)).expect("kept");
+            let list = sessions.stored().await.expect("read");
+            assert!(list.listing.entries.iter().any(|meta| meta.id == id));
+            assert_eq!(list.ended, [(id.clone(), ended(&now))]);
+
+            let name = sessions.rename(&id, "Docs").await.expect("it takes a name");
+            assert_eq!(name, "Docs");
+            sessions.mark_seen(&id).await.expect("marked");
+            assert_eq!(sessions.stored().await.expect("read").ended, []);
+
+            // To open one is to see it.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let later = servo_agent_core::rfc3339_millis(std::time::SystemTime::now());
+            store.note_ended(&id, &ended(&later)).expect("kept");
+            assert_eq!(store.unseen(&id), Some(ended(&later)));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let opened = sessions.resume(stored(&root, STORED)).await;
+            let session = opened.expect("it opens").session;
+            assert_eq!(store.unseen(&id), None);
+            sessions
+                .close(session, EndReason::Completed)
+                .await
+                .expect("it ends");
+        },
+    );
+}
