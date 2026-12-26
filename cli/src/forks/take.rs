@@ -1,5 +1,5 @@
-//! `servo session take <id>`: bring what is new in a fork into the files of the checkout it
-//! was forked from, and reverse that again.
+//! `servo session take <id>` and `/fork take`: bring what is new in a fork into the files of
+//! the checkout it was forked from, and reverse that again.
 //!
 //! The git work is that of [`Ground`]. What was taken is in the log of the fork, and the
 //! model of the source is told of it with the owner's next message.
@@ -8,12 +8,13 @@ use std::io::{self, IsTerminal as _};
 use std::path::Path;
 
 use servo_agent_core::host::HostFiles;
-use servo_agent_core::{SessionStore, StoreError, TurnLock};
-use servo_agent_plugin_worktree::git::take::{Changes, Since};
+use servo_agent_core::{OpenSession, SessionStore, StoreError, TurnLock};
+use servo_agent_plugin_worktree::git::take::{self, Changes, Since};
 use servo_agent_plugin_worktree::taken::{self, Note};
 use servo_agent_sdk::protocol::EventPayload;
 use servo_agent_sdk::{
-    ChangeStatus, ChangedFile, CommittedPayload, Event, JOBS_DIR, SESSION_RUN_DIR, SessionId,
+    ChangeStatus, ChangedFile, Event, FileDiff, ForkChanges, ForkTake, JOBS_DIR, SESSION_RUN_DIR,
+    SessionId, Taken,
 };
 
 use super::{Own, state};
@@ -35,10 +36,11 @@ pub(crate) fn run(id: &str, how: TakeHow, given: &Given) -> Result<u8, Fail> {
     };
     let mut out = Out::stdout();
     let mut say = |line: String| out.line(style::stdout(line)).map(drop);
-    let fork = Fork::open(&store, id, given)?;
+    let id = store.resolve(id).map_err(sessions::fail)?;
+    let (fork, log) = Fork::closed(&store, &id, given)?;
     match how {
-        TakeHow::Undo => fork.untake(&mut say)?,
-        TakeHow::Yes => fork.take(None, &mut say)?,
+        TakeHow::Undo => told_back(&fork.untake(log)?, &mut say)?,
+        TakeHow::Yes => fork.take_unasked(log, &mut say)?,
         TakeHow::Ask => {
             let ask = ask.ok_or_else(|| {
                 Fail::new(
@@ -46,7 +48,7 @@ pub(crate) fn run(id: &str, how: TakeHow, given: &Given) -> Result<u8, Fail> {
                     "pass --yes to take the changes",
                 )
             })?;
-            fork.take(Some(ask), &mut say)?;
+            fork.take_asked(log, ask, &mut say)?;
         }
     }
     Ok(0)
@@ -56,7 +58,9 @@ pub(crate) fn run(id: &str, how: TakeHow, given: &Given) -> Result<u8, Fail> {
 type Say<'a> = &'a mut dyn FnMut(String) -> Result<(), Fail>;
 
 /// A take that still stands.
-struct Taken {
+struct Standing {
+    /// When it was, which orders the takes of several forks.
+    at: String,
     snapshot: String,
     to: String,
     files: Vec<String>,
@@ -64,7 +68,7 @@ struct Taken {
 
 /// The takes that stand, oldest first, of the fork whose log is `events`. Those of a fork it
 /// was itself made from are not among them.
-fn standing(events: &[Event]) -> Vec<Taken> {
+fn standing(events: &[Event]) -> Vec<Standing> {
     let mut standing = Vec::new();
     for event in events {
         match &event.payload {
@@ -73,7 +77,12 @@ fn standing(events: &[Event]) -> Vec<Taken> {
                 snapshot,
                 to,
                 files,
-            } => standing.push(Taken {
+            } => standing.push(Standing {
+                at: event
+                    .stamp
+                    .as_ref()
+                    .map(|stamp| stamp.ts.clone())
+                    .unwrap_or_default(),
                 snapshot: snapshot.clone(),
                 to: to.clone(),
                 files: files.clone(),
@@ -87,21 +96,88 @@ fn standing(events: &[Event]) -> Vec<Taken> {
     standing
 }
 
-/// A fork with a worktree of its own, which nobody else can open meanwhile.
-struct Fork<'a> {
+/// The log of a fork whose changes are taken, which nothing else is added to meanwhile.
+pub(crate) enum Log<'a> {
+    /// Nobody else can open the fork.
+    Closed(Box<OpenSession>),
+    /// It is open, and `write` has whoever holds it write its log.
+    Running {
+        write: &'a dyn Fn(ForkTake) -> Result<(), Fail>,
+        _turns: TurnLock,
+    },
+}
+
+impl<'a> Log<'a> {
+    /// That of the fork `id`, which is open. No turn starts in it for as long as this is held.
+    pub(crate) fn running(
+        store: &SessionStore,
+        id: &SessionId,
+        write: &'a dyn Fn(ForkTake) -> Result<(), Fail>,
+    ) -> Result<Self, Fail> {
+        match store.hold_turns(id).map_err(sessions::fail)? {
+            Some(turns) => Ok(Self::Running {
+                write,
+                _turns: turns,
+            }),
+            None => Err(in_a_turn(id)),
+        }
+    }
+
+    /// Add `take`, and give back what keeps the fork as it is.
+    fn write(self, store: &SessionStore, take: ForkTake) -> Result<(), Fail> {
+        match self {
+            Self::Closed(open) => {
+                let payload = servo_agent_core::taken(take)
+                    .map_err(|error| Fail::new(error.message(), "update Servo"))?;
+                store.record(*open, payload).map_err(sessions::fail)
+            }
+            Self::Running { write, _turns } => write(take),
+        }
+    }
+}
+
+fn in_a_turn(id: &SessionId) -> Fail {
+    Fail::new(
+        format!("session {id} is running a turn"),
+        "try again when it is finished",
+    )
+}
+
+/// What is new in a fork, for the person to look at.
+struct Shown {
+    changes: Changes,
+    misfits: Vec<String>,
+}
+
+/// A fork with a worktree of its own.
+pub(crate) struct Fork<'a> {
     store: &'a SessionStore,
     given: &'a Given,
-    open: servo_agent_core::OpenSession,
+    id: SessionId,
     /// The session it was forked from, which may be gone.
     source: SessionId,
     own: Own,
-    taken: Vec<Taken>,
+    taken: Vec<Standing>,
 }
 
 impl<'a> Fork<'a> {
-    fn open(store: &'a SessionStore, id: &str, given: &'a Given) -> Result<Self, Fail> {
-        let id = store.resolve(id).map_err(sessions::fail)?;
-        let locked = crate::agent::lock(store, &id)?;
+    /// The fork `id`, as its log is now. It can be open.
+    pub(crate) fn stored(
+        store: &'a SessionStore,
+        id: &SessionId,
+        given: &'a Given,
+    ) -> Result<Self, Fail> {
+        let events = store.committed(id).map_err(sessions::fail)?;
+        Self::of(store, id, &events, given)
+    }
+
+    /// The fork `id`, which nobody has open, and its log.
+    pub(crate) fn closed(
+        store: &'a SessionStore,
+        id: &SessionId,
+        given: &'a Given,
+    ) -> Result<(Self, Log<'static>), Fail> {
+        let locked = crate::agent::lock(store, id)?;
         if !moving::settle(&locked) {
             return Err(Fail::new(
                 format!("a command session {id} left running could not be settled"),
@@ -109,7 +185,48 @@ impl<'a> Fork<'a> {
             ));
         }
         let open = moving::opened(locked)?;
-        let Some(from) = open.meta().forked_from else {
+        let fork = Self::of(store, id, open.events(), given)?;
+        Ok((fork, Log::Closed(Box::new(open))))
+    }
+
+    /// The fork of `source` whose changes were taken last and still stand. `None` when there
+    /// is none, or when something taken from `source` itself still stands.
+    pub(crate) fn taken_last(
+        store: &SessionStore,
+        source: &SessionId,
+    ) -> Result<Option<SessionId>, Fail> {
+        let own = store.committed(source).map_err(sessions::fail)?;
+        if !standing(&own).is_empty() {
+            return Ok(None);
+        }
+        let stored = store.list(None).map_err(sessions::fail)?.entries;
+        let forks = stored.into_iter().filter(|meta| {
+            let from = meta.forked_from.as_ref();
+            from.is_some_and(|from| from.session_id == *source && from.workspace.is_some())
+        });
+        let mut last = None;
+        for fork in forks {
+            // One that cannot be read is no reason to leave the others.
+            let Ok(events) = store.committed(&fork.id) else {
+                continue;
+            };
+            let taken = standing(&events).pop();
+            last = last.max(taken.map(|taken| (taken.at, fork.id)));
+        }
+        Ok(last.map(|(_, fork)| fork))
+    }
+
+    fn of(
+        store: &'a SessionStore,
+        id: &SessionId,
+        events: &[Event],
+        given: &'a Given,
+    ) -> Result<Self, Fail> {
+        let from = events.iter().find_map(|event| match &event.payload {
+            EventPayload::SessionCreated { forked_from, .. } => forked_from.clone(),
+            _ => None,
+        });
+        let Some(from) = from else {
             return Err(Fail::new(
                 format!("session {id} is not a fork"),
                 "name the fork; servo session ls prints the ids",
@@ -121,14 +238,13 @@ impl<'a> Fork<'a> {
                 "only a fork with a worktree of its own has changes to take",
             ));
         };
-        let taken = standing(open.events());
         Ok(Self {
             store,
             given,
-            open,
+            id: id.clone(),
             source: from.session_id,
             own,
-            taken,
+            taken: standing(events),
         })
     }
 
@@ -140,39 +256,22 @@ impl<'a> Fork<'a> {
     fn hold(&self) -> Result<Option<TurnLock>, Fail> {
         match self.store.hold_turns(&self.source) {
             Ok(Some(lock)) => Ok(Some(lock)),
-            Ok(None) => Err(Fail::new(
-                format!("session {} is running a turn", self.source),
-                "try again when it is finished",
-            )),
+            Ok(None) => Err(in_a_turn(&self.source)),
             Err(StoreError::NotFound(_)) => Ok(None),
             Err(error) => Err(sessions::fail(error)),
         }
     }
 
-    /// What the source runs besides a turn, which may be writing files.
+    /// What the two sessions run besides a turn, which may be writing files.
     fn busy(&self) -> Option<String> {
-        let home = self.store.root().parent()?;
-        let host = HostFiles::new(home).find(&self.source).ok()??;
-        let jobs = self.store.dir(&self.source).ok()?;
-        let jobs = std::fs::read_dir(jobs.join(JOBS_DIR).join(SESSION_RUN_DIR));
-        let jobs = jobs.map_or(0, |jobs| jobs.flatten().count());
-        let counted = |count: usize, one: &str| match count {
-            0 => None,
-            1 => Some(format!("1 {one}")),
-            count => Some(format!("{count} {one}s")),
-        };
-        let agents = usize::try_from(host.agents).unwrap_or(usize::MAX);
-        let running: Vec<String> = [counted(jobs, "job"), counted(agents, "agent")]
-            .into_iter()
-            .flatten()
-            .collect();
-        (!running.is_empty()).then(|| {
-            format!(
-                "Session {} is running {}, which may be writing files.",
-                self.source,
-                running.join(" and ")
-            )
-        })
+        let running = [&self.id, &self.source].into_iter().filter_map(|id| {
+            let running = running(self.store, id)?;
+            Some(format!("session {id} is running {running}"))
+        });
+        let running: Vec<String> = running.collect();
+        let mut said = running.join(", and ");
+        said.get_mut(..1)?.make_ascii_uppercase();
+        Some(format!("{said}, which may be writing files."))
     }
 
     /// What is new since the last take, or since the start.
@@ -187,7 +286,8 @@ impl<'a> Fork<'a> {
         )
     }
 
-    fn take(self, ask: Option<Ask<'_>>, say: Say<'_>) -> Result<(), Fail> {
+    /// What a take is made with, while both folders are there.
+    fn ground(&self) -> Result<Ground, Fail> {
         for (folder, what, hint) in [
             (
                 &self.own.path,
@@ -207,65 +307,58 @@ impl<'a> Fork<'a> {
                 ));
             }
         }
-        let ground = Ground::for_fork(&self.own.source, self.given)?;
-        let mut held = self.hold()?;
-        let mut changes = self.untaken(&ground)?;
-        if changes.files.is_empty() {
-            say(format!("Nothing is new in {}.", self.branch()))?;
-            return left_out(&changes, say);
+        Ground::for_fork(&self.own.source, self.given)
+    }
+
+    fn look(&self) -> Result<Shown, Fail> {
+        let ground = self.ground()?;
+        let changes = self.untaken(&ground)?;
+        let misfits = ground.apply(&changes, true)?;
+        Ok(Shown { changes, misfits })
+    }
+
+    /// What is new in it, for a surface to show.
+    pub(crate) fn changes(&self) -> Result<ForkChanges, Fail> {
+        let Shown { changes, misfits } = self.look()?;
+        let to = changes.to().to_string_lossy();
+        Ok(
+            ForkChanges::new(self.id.clone(), self.branch(), to, changes.tree.clone())
+                .with_files(changes.files)
+                .with_left_out(changes.left_out)
+                .with_misfits(misfits)
+                .with_busy(self.busy()),
+        )
+    }
+
+    /// How one of the files that [`changes`](Self::changes) gave differs.
+    pub(crate) fn file(&self, file: &ChangedFile) -> Result<FileDiff, Fail> {
+        take::hunks(&self.own.path, file).map_err(refused)
+    }
+
+    /// Bring what is new into the source's files. With `seen`, only if it still is what
+    /// [`ForkChanges::seen`] said. No files are given back when nothing is new.
+    pub(crate) fn take(&self, log: Log<'_>, seen: Option<&str>) -> Result<Taken, Fail> {
+        let ground = self.ground()?;
+        let _held = self.hold()?;
+        let changes = self.untaken(&ground)?;
+        if seen.is_some_and(|seen| seen != changes.tree) {
+            return Err(Fail::new(
+                "the files of the fork changed after they were shown, so nothing was taken",
+                "look at what is new now, and take that",
+            ));
         }
-        let busy = self.busy();
-        match ask {
-            None => {
-                if let Some(busy) = busy {
-                    say(busy)?;
-                }
-            }
-            Some(ask) => {
-                self.fitting(ground.apply(&changes, true)?)?;
-                // The source can go on while the question is open.
-                drop(held.take());
-                let to = changes.to().display();
-                say(format!("New in {}:", self.branch()))?;
-                for file in &changes.files {
-                    say(format!("  {}", line(file)))?;
-                }
-                left_out(&changes, say)?;
-                if let Some(busy) = busy {
-                    say(busy)?;
-                }
-                let question = format!("Bring {} into {to}? [y/N] ", count(changes.files.len()));
-                let answer = ask(&style::stdout(question).to_string()).map_err(|error| {
-                    Fail::new(
-                        format!("the answer could not be read: {error}"),
-                        "run it in a terminal",
-                    )
-                })?;
-                let answer = answer.trim();
-                if !["y", "yes"]
-                    .iter()
-                    .any(|yes| answer.eq_ignore_ascii_case(yes))
-                {
-                    return say("Nothing was taken.".to_owned());
-                }
-                held = self.hold()?;
-                let now = self.untaken(&ground)?;
-                if now.tree != changes.tree {
-                    return Err(Fail::new(
-                        "the files of the fork changed after they were shown, so nothing was taken",
-                        "run it again to see what is new now",
-                    ));
-                }
-                changes = now;
-            }
+        let mut notes = Vec::new();
+        if !changes.files.is_empty() {
+            self.write(&ground, &changes, log)?;
+            notes.extend(self.tell(&changes, changes.to(), false));
         }
-        self.write(&ground, &changes, say)?;
-        drop(held);
-        left_out(&changes, say)
+        notes.extend(left_out(&changes.left_out));
+        let files = changes.files.iter().map(|file| file.path.clone()).collect();
+        Ok(Taken::new(self.branch(), changes.to().to_string_lossy(), files).with_notes(notes))
     }
 
     /// Say which files do not fit, if there are any.
-    fn fitting(&self, misfits: Vec<String>) -> Result<(), Fail> {
+    fn fitting(&self, misfits: &[String]) -> Result<(), Fail> {
         if misfits.is_empty() {
             return Ok(());
         }
@@ -283,77 +376,51 @@ impl<'a> Fork<'a> {
         ))
     }
 
-    fn write(self, ground: &Ground, changes: &Changes, say: Say<'_>) -> Result<(), Fail> {
-        let id = self.open.meta().id;
+    fn write(&self, ground: &Ground, changes: &Changes, log: Log<'_>) -> Result<(), Fail> {
         // Before the files are written: git may clean up a commit that nothing names.
-        ground.note(changes, &id)?;
-        self.fitting(ground.apply(changes, false)?)?;
-        let to = changes.to().to_string_lossy().into_owned();
-        let files: Vec<String> = changes.files.iter().map(|file| file.path.clone()).collect();
-        let Self {
-            store,
-            open,
-            source,
-            own,
-            taken,
-            ..
-        } = self;
-        let branch = own.held.branch;
-        let recorded = store.record(
-            open,
-            CommittedPayload::ForkTaken {
+        ground.note(changes, &self.id)?;
+        self.fitting(&ground.apply(changes, false)?)?;
+        let to = changes.to().to_string_lossy();
+        let recorded = log.write(
+            self.store,
+            ForkTake::Taken {
                 snapshot: changes.snapshot.clone(),
-                to: to.clone(),
-                files: files.clone(),
+                to: to.clone().into_owned(),
+                files: changes.files.iter().map(|file| file.path.clone()).collect(),
             },
         );
-        if let Err(error) = recorded {
-            // Not known, it could neither be reversed nor left out of the next take.
-            let before = taken.last().map(|taken| taken.snapshot.as_str());
-            let back = Changes::of_take(changes.to(), &own.held.start, before, &changes.snapshot)
-                .map_err(refused)
-                .and_then(|back| ground.apply(&back, false));
-            let fail = sessions::fail(error);
-            return Err(match back {
-                Ok(misfits) if misfits.is_empty() => fail,
-                _ => Fail::new(
-                    format!("{}. The files stay changed in {to}", fail.problem()),
-                    fail.hint().to_owned(),
-                ),
-            });
-        }
-        say(format!(
-            "Took {} from {branch} into {to}, uncommitted.",
-            count(files.len())
-        ))?;
-        tell(
-            store,
-            &source,
-            Note {
-                branch,
-                to,
-                files,
-                snapshot: changes.snapshot.clone(),
-                undone: false,
-            },
-            say,
-        )
+        let Err(fail) = recorded else {
+            return Ok(());
+        };
+        // Not known, it could neither be reversed nor left out of the next take.
+        let before = self.taken.last().map(|taken| taken.snapshot.as_str());
+        let start = &self.own.held.start;
+        let back = Changes::of_take(changes.to(), start, before, &changes.snapshot)
+            .map_err(refused)
+            .and_then(|back| ground.apply(&back, false));
+        Err(match back {
+            Ok(misfits) if misfits.is_empty() => fail,
+            _ => Fail::new(
+                format!("{}. The files stay changed in {to}", fail.problem()),
+                fail.hint().to_owned(),
+            ),
+        })
     }
 
-    fn untake(mut self, say: Say<'_>) -> Result<(), Fail> {
-        let Some(last) = self.taken.pop() else {
+    /// Reverse the last take that stands.
+    pub(crate) fn untake(&self, log: Log<'_>) -> Result<Taken, Fail> {
+        let Some((last, before)) = self.taken.split_last() else {
             return Err(Fail::new(
                 format!(
                     "nothing that was taken from {} is left to put back",
                     self.branch()
                 ),
-                "servo session take brings its changes",
+                "take its changes first",
             ));
         };
-        let id = self.open.meta().id;
         let _held = self.hold()?;
         let to = Path::new(&last.to);
-        let before = self.taken.last().map(|taken| taken.snapshot.as_str());
+        let before = before.last().map(|taken| taken.snapshot.as_str());
         let changes =
             Changes::of_take(to, &self.own.held.start, before, &last.snapshot).map_err(refused)?;
         let ground = Ground::for_fork(to, self.given)?;
@@ -368,58 +435,132 @@ impl<'a> Fork<'a> {
             ));
         }
         let snapshot = last.snapshot.clone();
-        self.store
-            .record(self.open, CommittedPayload::ForkUntaken { snapshot })
-            .map_err(sessions::fail)?;
+        log.write(self.store, ForkTake::Untaken { snapshot })?;
         // One that stays holds a commit and nothing else.
-        let _ = ground.note(&changes, &id);
-        let branch = self.own.held.branch;
-        say(format!(
-            "Put back {} in {} that came from {branch}. They can be taken again.",
-            count(last.files.len()),
-            last.to
-        ))?;
-        tell(
-            self.store,
-            &self.source,
-            Note {
-                branch,
-                to: last.to,
-                files: last.files,
-                snapshot: last.snapshot,
-                undone: true,
-            },
-            say,
-        )
+        let _ = ground.note(&changes, &self.id);
+        let notes = self.tell(&changes, to, true).into_iter().collect();
+        Ok(Taken::new(self.branch(), &last.to, last.files.clone()).with_notes(notes))
+    }
+
+    /// Have the model of the source told what became of `changes`, if there still is such a
+    /// session. What is given back says that it could not be.
+    fn tell(&self, changes: &Changes, to: &Path, undone: bool) -> Option<String> {
+        let (store, source) = (self.store, &self.source);
+        if !store.dir(source).is_ok_and(|dir| dir.is_dir()) {
+            return None;
+        }
+        let note = Note {
+            branch: self.branch().to_owned(),
+            to: to.to_string_lossy().into_owned(),
+            files: changes.files.iter().map(|file| file.path.clone()).collect(),
+            snapshot: changes.snapshot.clone(),
+            undone,
+        };
+        let left = state(store, source)
+            .map_err(|error| error.to_string())
+            .and_then(|state| taken::leave(&state, note).map_err(|error| error.to_string()));
+        let why = left.err()?;
+        Some(format!(
+            "The model of session {source} could not be told: {why}."
+        ))
+    }
+
+    /// Take without a question.
+    fn take_unasked(&self, log: Log<'_>, say: Say<'_>) -> Result<(), Fail> {
+        let busy = self.busy();
+        let taken = self.take(log, None)?;
+        if let Some(busy) = busy.filter(|_| !taken.files.is_empty()) {
+            say(busy)?;
+        }
+        told(&taken, say)
+    }
+
+    /// Show what is new, and take it once `ask` was answered with a yes.
+    fn take_asked(&self, log: Log<'_>, ask: Ask<'_>, say: Say<'_>) -> Result<(), Fail> {
+        drop(self.hold()?);
+        let Shown { changes, misfits } = self.look()?;
+        if changes.files.is_empty() {
+            say(format!("Nothing is new in {}.", self.branch()))?;
+            return left_out(&changes.left_out).map_or(Ok(()), say);
+        }
+        self.fitting(&misfits)?;
+        let to = changes.to().display();
+        say(format!("New in {}:", self.branch()))?;
+        for file in &changes.files {
+            say(format!("  {}", line(file)))?;
+        }
+        for more in [left_out(&changes.left_out), self.busy()] {
+            more.map_or(Ok(()), &mut *say)?;
+        }
+        let question = format!("Bring {} into {to}? [y/N] ", count(changes.files.len()));
+        // The source can go on while the question is open.
+        let answer = ask(&style::stdout(question).to_string()).map_err(|error| {
+            Fail::new(
+                format!("the answer could not be read: {error}"),
+                "run it in a terminal",
+            )
+        })?;
+        let answer = answer.trim();
+        if !["y", "yes"]
+            .iter()
+            .any(|yes| answer.eq_ignore_ascii_case(yes))
+        {
+            return say("Nothing was taken.".to_owned());
+        }
+        told(&self.take(log, Some(&changes.tree))?, say)
     }
 }
 
-/// Have the model of `source` told, if there still is such a session.
-fn tell(store: &SessionStore, source: &SessionId, note: Note, say: Say<'_>) -> Result<(), Fail> {
-    let there = store.dir(source).is_ok_and(|dir| dir.is_dir());
-    if !there {
-        return Ok(());
-    }
-    let left = state(store, source)
-        .map_err(|error| error.to_string())
-        .and_then(|state| taken::leave(&state, note).map_err(|error| error.to_string()));
-    match left {
-        Ok(()) => Ok(()),
-        Err(why) => say(format!(
-            "The model of session {source} could not be told: {why}."
-        )),
-    }
+/// What session `id` runs besides a turn, when it is open.
+fn running(store: &SessionStore, id: &SessionId) -> Option<String> {
+    let home = store.root().parent()?;
+    let host = HostFiles::new(home).find(id).ok()??;
+    let jobs = store.dir(id).ok()?.join(JOBS_DIR).join(SESSION_RUN_DIR);
+    let jobs = std::fs::read_dir(jobs).map_or(0, |jobs| jobs.flatten().count());
+    let agents = usize::try_from(host.agents).unwrap_or(usize::MAX);
+    let counted = |count: usize, one: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {one}s")),
+    };
+    let running: Vec<String> = [counted(jobs, "job"), counted(agents, "agent")]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!running.is_empty()).then(|| running.join(" and "))
+}
+
+/// Say what was taken, and what there is to know about it.
+fn told(taken: &Taken, say: Say<'_>) -> Result<(), Fail> {
+    let Taken { branch, to, .. } = taken;
+    say(match taken.files.len() {
+        0 => format!("Nothing is new in {branch}."),
+        files => format!(
+            "Took {} from {branch} into {to}, uncommitted.",
+            count(files)
+        ),
+    })?;
+    taken.notes.iter().cloned().try_for_each(say)
+}
+
+/// Say what was put back.
+fn told_back(taken: &Taken, say: Say<'_>) -> Result<(), Fail> {
+    let Taken { branch, to, .. } = taken;
+    say(format!(
+        "Put back {} in {to} that came from {branch}. They can be taken again.",
+        count(taken.files.len())
+    ))?;
+    taken.notes.iter().cloned().try_for_each(say)
 }
 
 /// Name what is new and stays in the fork.
-fn left_out(changes: &Changes, say: Say<'_>) -> Result<(), Fail> {
-    if changes.left_out.is_empty() {
-        return Ok(());
-    }
-    say(format!(
-        "Not taken, because submodules and files that configure Servo are yours to change: {}.",
-        changes.left_out.join(", ")
-    ))
+fn left_out(files: &[String]) -> Option<String> {
+    (!files.is_empty()).then(|| {
+        format!(
+            "Not taken, because submodules and files that configure Servo are yours to change: {}.",
+            files.join(", ")
+        )
+    })
 }
 
 fn count(files: usize) -> String {

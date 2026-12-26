@@ -518,7 +518,8 @@ Git applies the changes in the sandbox of the original's folder, and under its
 
 It exits 2 and changes nothing when:
 
-- the fork is open. Close it, or end it with `servo session stop`;
+- the fork is open. Use [`/fork take`](/reference/slash-commands/fork/#bring-the-changes-back) in either
+  session, or end the fork with `servo session stop`;
 - the original session is running a turn. A turn that starts during a take waits for it. A
   running job or agent of that session does not stop a take, but Servo mentions it;
 - the fork was made with `--here`, so it has no changes of its own;

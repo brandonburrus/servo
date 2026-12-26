@@ -87,7 +87,7 @@ pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, Q
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{OnAsk, RunTerms};
 pub use session::{
-    CommandFilter, DEFAULT_MAX_DEPTH, ForkWorkspace, ForkedFiles, ForkedFrom, ModelRole,
+    CommandFilter, DEFAULT_MAX_DEPTH, ForkTake, ForkWorkspace, ForkedFiles, ForkedFrom, ModelRole,
     SessionMeta, SessionStatus,
 };
 pub use snapshot::{

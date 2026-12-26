@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- [`/fork take`](tech/fork-worktrees.md#the-pages) shows what is new in a fork, line by line, and takes it with `t`, also
+  from a fork that is open in another process, through `session.take`. `/fork` asks on a page which files a fork starts
+  with. This finishes `S564`. The owner approved the mock and the SDK names. `F8` keeps `S840`, its performance targets.
 - [`servo session take <id>`](tech/fork-worktrees.md#bringing-work-back) brings a closed fork's changes into its source's
   checkout, uncommitted, and `--undo` reverses it (first part of `S564`). `fork.taken` and `fork.untaken` record it, a
   session holds `turn.lock` while a turn runs, and the source's model is told with the owner's next message.

@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{ChangedFile, PROJECT_FILE};
+use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILE};
 
 use super::agent::{FORKS, Repo, Sandbox, Scratch, TAKEN, as_now, quoted, unfinished};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
@@ -79,6 +79,19 @@ pub struct Since<'a> {
     pub start: &'a str,
     /// The commit that was taken last.
     pub taken: Option<&'a str>,
+}
+
+/// How `file` of [`Changes::files`] differs, read in the checkout at `fork`.
+///
+/// # Errors
+///
+/// The checkout is gone, or git no longer has what the file held.
+pub fn hunks(fork: &Path, file: &ChangedFile) -> Result<FileDiff, Refusal> {
+    let repo = Repo::at(&checkout_of(fork)?.root)?;
+    compare::hunks(|args, stdin| repo.answer(args, stdin), file).map_err(|problem| match problem {
+        Problem::Git(refusal) => refusal,
+        _ => Refusal::new("git could not compare the file"),
+    })
 }
 
 impl Changes {

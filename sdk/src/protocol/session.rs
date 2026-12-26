@@ -122,6 +122,22 @@ pub struct ForkedFrom {
     pub workspace: Option<ForkWorkspace>,
 }
 
+/// What became of the changes of a fork, for the log of that fork.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ForkTake {
+    /// They were brought into the files the fork was made from, as `fork.taken` says.
+    Taken {
+        snapshot: String,
+        to: String,
+        files: Vec<String>,
+    },
+    /// The take of `snapshot` was reversed, as `fork.untaken` says.
+    Untaken { snapshot: String },
+}
+
 impl ForkedFrom {
     #[must_use]
     pub fn new(session_id: SessionId, turn: u32, seq: u64) -> Self {

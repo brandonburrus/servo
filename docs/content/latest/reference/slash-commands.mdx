@@ -16,6 +16,7 @@ command available in your build, including commands added by plugins.
 | `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
 | `/sessions [title \| id \| keep]` | See the running sessions of every project and the saved ones of this one, and go to one, or straight to one by words from its title or an ID prefix. `keep [off]` keeps this session's files from being removed to free disk space (`/resume` is an alias) |
 | `/fork [turn] [--here] [--files turn\|now]` | Try another direction in a copy of this session, in a worktree of its own |
+| `/fork take [session] [--undo]` | Bring what a copy did back into your files, or put it back |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/detach` | Leave the session running and close the terminal interface |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |

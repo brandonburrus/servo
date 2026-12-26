@@ -6,6 +6,7 @@ order: 12
 
 `/fork [turn] [--here] [--files turn|now]` copies the session you are in up to the end of a finished
 turn, gives the copy a git worktree and branch of its own, and switches to it.
+`/fork take [session] [--undo]` brings what the copy did back into your files.
 
 | Argument | Meaning |
 |---|---|
@@ -31,13 +32,20 @@ When you fork at an earlier turn and files have changed since, `/fork` asks whic
 the copy starts with:
 
 ```text
-Fork from turn 4: 4 files have changed since then
-  Files as of turn 4
-    What the conversation remembers
-  Files as they are now
-    M core/src/session.rs, M core/src/actor.rs, A core/src/queue.rs, D notes.md
-  Cancel
+Fork from turn 4 › Files as of turn 4
+
+  Files as of turn 4        The copy starts with your files as they were
+  Files as they are now     when turn 4 ended. This is what the
+                            conversation remembers.
+
+                            4 files changed since turn 4  +31 -12
+                            ~ core/src/session.rs  Changed  +9 -4
+                            ~ core/src/actor.rs    Changed  +2 -2
+                            + core/src/queue.rs    New      +20
+                            ✗ notes.md             Deleted  -6
 ```
+
+`Enter` forks with the files you are on, and `Esc` makes no copy.
 
 Take the files as of the turn to try that point again: the copy's branch starts at the
 commit that was checked out then. Take the files as they are now to keep the later work.
@@ -62,12 +70,49 @@ restore points, because those belong to the session they were made in. It keeps
 the source's permission mode and starts with none of the answers you gave for
 that session.
 
-The session you forked is not changed and keeps running. The line `/fork` prints names
-both sessions, the worktree, and the branch, and `/resume` with the original id switches back:
+The session you forked is not changed and keeps running. `/fork` prints where the copy
+works, and how to go back:
 
 ```text
-Forked 01J8Q2... at turn 2 into 01K3TA..., in /home/you/.servo/worktrees/app/agents/quiet-otter-3f1 on branch agents/quiet-otter-3f1; /resume 01J8Q2... goes back to the source
+Forked at turn 2. This is the copy, on branch agents/quiet-otter-3f1
+Folder: /home/you/.servo/worktrees/app/agents/quiet-otter-3f1
+Files: as they are now
+/resume 01J8Q2... goes back. /fork take brings changes back.
 ```
+
+## Bring the changes back
+
+`/fork take` shows what is new in a copy, and copies it into the checkout that the copy was made
+from once you say so.
+
+| Line | What it shows |
+|---|---|
+| `/fork take` in a copy | What is new in this copy |
+| `/fork take` in the original | The copies of this session that have a worktree. `Enter` shows what is new in one. |
+| `/fork take <session>` | What is new in that copy. The start of its id is enough. |
+| `/fork take --undo` | Nothing. It puts back what was taken last. |
+
+```text
+Take from a fork › Round per currency › All changes
+
+  All changes               Bring these changes back
+~ src/cart.js               They go into /home/you/shop, uncommitted.
++ src/currency.js           Your own changes stay.
+```
+
+Move to a file to read its changed lines. `t` takes everything, and nothing is written
+before that. If a job or an agent still works in either session, Servo asks first, because it
+may be writing files.
+
+All files are taken or none. When you changed the same lines, the page marks those files
+with `!`, gives you the `git merge` command to combine the two by hand, and has no `t`.
+
+The changes stay uncommitted, and the next `/fork take` brings only what is new since. The
+model of the original is told which files changed, with your next message there.
+
+The copy can be open in another terminal. Neither session may be running a turn while the files
+are copied. [`servo session take`](/reference/commands/session/#servo-session-take-id---yes----undo)
+does the same for a closed copy, and lists what is never taken.
 
 ## When it is refused
 

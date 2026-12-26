@@ -20,7 +20,7 @@ use crate::admin::{
 };
 use crate::attachment::Attachment;
 use crate::attention::Notifications;
-use crate::changes::ChangedFile;
+use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
@@ -803,6 +803,94 @@ impl Forked {
     with_fields!(with_notes => notes: Vec<String>);
 }
 
+/// What is new in a fork that has a worktree of its own, for a person to look at before it
+/// is taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ForkChanges {
+    /// The fork.
+    pub session: SessionId,
+    /// The branch it works on.
+    pub branch: String,
+    /// The checkout it was forked from, which the changes go into.
+    pub to: String,
+    /// What differs from what the fork started with, or from what was taken last. Empty when
+    /// nothing is new.
+    pub files: Vec<ChangedFile>,
+    /// What changed and is never taken: submodules, and files that configure Servo.
+    pub left_out: Vec<String>,
+    /// The files that do not fit what is in `to` now. With any, nothing can be taken.
+    pub misfits: Vec<String>,
+    /// What still runs in either session and may be writing files, as a sentence.
+    pub busy: Option<String>,
+    /// What [`Sessions::fork_take`] is told was seen. Only the manager knows what it means.
+    pub seen: String,
+}
+
+impl ForkChanges {
+    /// The changes of the fork `session` on `branch`, which go into `to`.
+    #[must_use]
+    pub fn new(
+        session: SessionId,
+        branch: impl Into<String>,
+        to: impl Into<String>,
+        seen: impl Into<String>,
+    ) -> Self {
+        Self {
+            session,
+            branch: branch.into(),
+            to: to.into(),
+            files: Vec::new(),
+            left_out: Vec::new(),
+            misfits: Vec::new(),
+            busy: None,
+            seen: seen.into(),
+        }
+    }
+
+    with_fields!(
+        with_files => files: Vec<ChangedFile>,
+        with_left_out => left_out: Vec<String>,
+        with_misfits => misfits: Vec<String>,
+        with_busy => busy: Option<String>,
+    );
+}
+
+/// The files that were taken from a fork, or put back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Taken {
+    /// The branch of the fork.
+    pub branch: String,
+    /// The checkout they are in, or were.
+    pub to: String,
+    pub files: Vec<String>,
+    /// What else the person should know, such as what was left out.
+    pub notes: Vec<String>,
+}
+
+impl Taken {
+    /// `files` between the fork on `branch` and the checkout at `to`.
+    #[must_use]
+    pub fn new(branch: impl Into<String>, to: impl Into<String>, files: Vec<String>) -> Self {
+        Self {
+            branch: branch.into(),
+            to: to.into(),
+            files,
+            notes: Vec::new(),
+        }
+    }
+
+    with_fields!(with_notes => notes: Vec<String>);
+}
+
+/// The answer of a manager whose forks have no files of their own.
+fn no_worktrees<T>() -> Result<T> {
+    Err(crate::Error::Invalid(
+        "this host does not bring back the changes of a fork".to_owned(),
+    ))
+}
+
 /// What a frontend opens sessions through.
 ///
 /// One per process, shared by every frontend the frontend asks for: two sessions
@@ -852,6 +940,51 @@ pub trait Sessions: Send + Sync + 'static {
     /// nothing to choose.
     async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
         Ok(ForkStart::new(opts.turn.unwrap_or_default()))
+    }
+    /// What is new in the fork `session` since it was made, or since its changes were last
+    /// taken. Nothing is written, and either session can be running.
+    ///
+    /// # Errors
+    ///
+    /// `session` is not a fork with a worktree of its own, or what is new in it cannot be
+    /// told: a folder is gone, or the two were merged.
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        let _ = session;
+        no_worktrees()
+    }
+    /// How `changes.files[file]` differs, as it was when `changes` were read.
+    ///
+    /// # Errors
+    ///
+    /// There is no such file, or its lines cannot be read any more.
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        let _ = (changes, file);
+        no_worktrees()
+    }
+    /// Bring what is new in the fork `session` into the files it was forked from,
+    /// uncommitted. All of it or none.
+    ///
+    /// `seen` is [`ForkChanges::seen`] of what the person was shown.
+    ///
+    /// # Errors
+    ///
+    /// The fork's files changed since, one does not fit, or either session runs a turn. Then
+    /// no file is changed.
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        let _ = (session, seen);
+        no_worktrees()
+    }
+    /// Reverse the last [`fork_take`](Self::fork_take) from `session` that still stands. Its
+    /// changes can be taken again. With none from `session` itself, it is
+    /// the last one that came into its files, from any of its forks.
+    ///
+    /// # Errors
+    ///
+    /// None stands, a file changed since, or either session runs a turn. Then no file is
+    /// changed.
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        let _ = session;
+        no_worktrees()
     }
     /// End a session and stop driving it.
     ///
